@@ -6,7 +6,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-[Quick start](#quick-start) · [Demo](#demo) · [Documentation](#documentation) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Demo](#demo) · [Roadmap](#roadmap) · [Documentation](#documentation) · [Contributing](#contributing)
 
 SSMCP is a Rust client and relay for the Model Context Protocol (MCP). Start a session in a project directory, authorize it, and connect an MCP client to the relay. The agent can discover the devices it can access and use the tools exposed by the selected session. Each device connects out to the relay, so it needs no public IP address.
 
@@ -62,6 +62,14 @@ return await exec.run(clientId, {
 ```
 
 Commands run with the SSMCP client's OS permissions. Grant control only to accounts and applications you trust. See the [English setup guide](https://ssmcp.lmm.best/guide/en) for device authorization and MCP setup.
+
+## Roadmap
+
+**Simple → Complex → Simple**
+
+1. **Make the workflow work.** Connect a device, authorize it, call a tool, and get the result back.
+2. **Build for efficiency.** Speed up tool calls, result delivery, and coordination across devices while using fewer resources.
+3. **Return to the core purpose.** Mount MCP services scattered across any number of devices on one server-side `ssmcpd` instance. MCP clients can then discover and call those services through a single endpoint.
 
 ## Documentation
 
