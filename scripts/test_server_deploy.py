@@ -154,16 +154,20 @@ class DeploymentContracts(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "original_runners_changed"):
                 deploy.verify_original_runners(saved)
 
-    def asset_fixture(self, brand="favicon.svg", corrupt=False, legacy=False, wrong_mime=False):
+    def asset_fixture(self, brand="favicon.svg", corrupt=False, legacy=False, wrong_mime=False, script=None):
         bodies = {name: ("fixture " + name).encode() for name in deploy.CORE_ASSET_NAMES | {brand}}
+        if script:
+            bodies[script] = ("fixture " + script).encode()
         urls = {name: "/account/assets/" + hashlib.sha256(body).hexdigest() + "/" + name for name, body in bodies.items()}
         tags = [('<link rel="stylesheet" href="' + urls[name] + '">') if name.endswith(".css") else
                 ('<script src="' + urls[name] + '"></script>') for name in sorted(deploy.CORE_ASSET_NAMES)]
         tags.append('<link rel="icon" href="' + urls[brand] + '">')
+        if script:
+            tags.append('<script defer src="' + urls[script] + '"></script>')
         if legacy:
             tags.append('<script src="/copy-command.js"></script>')
         html = ("<body>" + "".join(tags) + "</body>").encode()
-        request = {"public_url": "https://example.test", "assets": {
+        request = {"public_url": "https://example.test", "commit": COMMIT, "assets": {
             name: {"sha256": hashlib.sha256(bodies[name]).hexdigest(), "bytes": len(bodies[name]),
                    "content_types": deploy.asset_types(name)} for name in deploy.CORE_ASSET_NAMES}}
         def http(_base, path, **options):
@@ -208,6 +212,27 @@ class DeploymentContracts(unittest.TestCase):
         request, http = self.asset_fixture(legacy=True)
         with mock.patch.object(deploy, "health"), mock.patch.object(deploy, "request", side_effect=http), \
              self.assertRaisesRegex(RuntimeError, "unversioned_page_resource"):
+            deploy.checks("http://127.0.0.1:8080", request)
+
+    def test_optional_portal_script_must_match_release_source(self):
+        for source in (b"fixture portal.js", b"different script!"):
+            request, http = self.asset_fixture(script="portal.js")
+            with self.subTest(source=source), mock.patch.object(deploy, "health"), \
+                 mock.patch.object(deploy, "request", side_effect=http), \
+                 mock.patch.object(deploy, "fetch", return_value=source) as fetch:
+                if source == b"fixture portal.js":
+                    result = deploy.checks("http://127.0.0.1:8080", request)
+                    self.assertTrue(result["assets"]["portal.js"]["html_url_verified"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "html_asset_digest_portal.js"):
+                        deploy.checks("http://127.0.0.1:8080", request)
+                fetch.assert_called_once_with(
+                    f"https://raw.githubusercontent.com/{deploy.REPOSITORY}/{COMMIT}/src/portal/portal.js", 2_097_152)
+
+    def test_unrecognized_fingerprinted_script_is_rejected(self):
+        request, http = self.asset_fixture(script="extra.js")
+        with mock.patch.object(deploy, "health"), mock.patch.object(deploy, "request", side_effect=http), \
+             self.assertRaisesRegex(RuntimeError, "unexpected_asset_reference"):
             deploy.checks("http://127.0.0.1:8080", request)
 
     def test_asset_set_cannot_expand_after_stage(self):

@@ -126,6 +126,7 @@ RELEASE_SOURCE_REWRITES = {
 }
 RELEASE_SOURCE_REWRITES_SHA256 = 'd9cd1a5c0bccf2d6bd495d4bcc34bc764d9b120e6baa8caa730979e4b3e61b5e'
 CORE_ASSET_NAMES = {"portal.css", "portal-refresh.css", "traffic-meter.js", "client-install-copy.js", "copy-command.js"}
+OPTIONAL_PORTAL_SCRIPTS = {"portal.js"}
 LEGAL_PATHS = ("/legal/terms", "/legal/privacy", "/legal/refund")
 PROXY_CONFIG = "/etc/nginx/conf.d/ssmcp.lmm.best.conf"
 MAINTENANCE_HEADER = "X-SSMCP-Maintenance"
@@ -138,11 +139,16 @@ def require(ok, name):
 
 
 def asset_types(name):
-    if name in CORE_ASSET_NAMES:
+    if name in CORE_ASSET_NAMES or name in OPTIONAL_PORTAL_SCRIPTS:
         return ["text/css"] if name.endswith(".css") else ["text/javascript", "application/javascript"]
     image = re.fullmatch(r"(?:brand|favicon)(?:-[a-z0-9]+)*\.(svg|png|webp)", name)
     require(image is not None, "unexpected_asset_reference")
     return [{"svg": "image/svg+xml", "png": "image/png", "webp": "image/webp"}[image[1]]]
+
+
+def source_asset(commit, name):
+    data = fetch("https://raw.githubusercontent.com/" + REPOSITORY + "/" + commit + "/src/portal/" + name, 2_097_152)
+    return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "content_types": asset_types(name)}
 
 
 class StageCleanupDeferred(RuntimeError):
@@ -369,8 +375,8 @@ def checks(base, r, *, public=False):
     require(status == 200, "homepage")
     page = Page(html)
     require(not page.unversioned_resources, "unversioned_page_resource")
-    require(CORE_ASSET_NAMES.issubset(page.assets) and set(page.assets) - CORE_ASSET_NAMES,
-            "core_and_brand_assets_required")
+    brand_assets = set(page.assets) - CORE_ASSET_NAMES - OPTIONAL_PORTAL_SCRIPTS
+    require(CORE_ASSET_NAMES.issubset(page.assets) and brand_assets, "core_and_brand_assets_required")
     if r.get("assets_frozen"):
         require(set(page.assets) == set(r["assets"]), "page_asset_set_changed_after_stage")
     asset_checks = {}
@@ -380,7 +386,10 @@ def checks(base, r, *, public=False):
         if name not in r["assets"]:
             require(not public and not r.get("assets_frozen") and name not in CORE_ASSET_NAMES,
                     "asset_not_verified_in_stage")
-            r["assets"][name] = {"sha256": url.split("/")[3], "bytes": len(body), "content_types": asset_types(name)}
+            if name in OPTIONAL_PORTAL_SCRIPTS:
+                r["assets"][name] = source_asset(r["commit"], name)
+            else:
+                r["assets"][name] = {"sha256": url.split("/")[3], "bytes": len(body), "content_types": asset_types(name)}
         expected = r["assets"][name]
         require(url == "/account/assets/" + expected["sha256"] + "/" + name, "html_asset_digest_" + name)
         require(len(body) == expected["bytes"], "asset_length_" + name)
@@ -894,10 +903,7 @@ def prepare(intent, folder):
     require(run([str(folder / "candidate"), "--version"]) == "ssmcpd " + version, "release_binary_version")
     source_runner = fetch("https://raw.githubusercontent.com/" + REPOSITORY + "/" + commit + "/src/code_mode.js", 2_097_152)
     require(sha(folder / "runner.js") == hashlib.sha256(source_runner).hexdigest(), "release_runner_source_mismatch")
-    assets = {}
-    for name in sorted(CORE_ASSET_NAMES):
-        data = fetch("https://raw.githubusercontent.com/" + REPOSITORY + "/" + commit + "/src/portal/" + name, 2_097_152)
-        assets[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "content_types": asset_types(name)}
+    assets = {name: source_asset(commit, name) for name in sorted(CORE_ASSET_NAMES)}
     before = snapshot()
     current_version = run([before["exe"], "--version"])
     match = re.fullmatch(r"ssmcpd ([0-9]+)\.([0-9]+)\.([0-9]+)", current_version)
