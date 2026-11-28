@@ -1862,15 +1862,23 @@ impl Broker {
             // Check and insert under the same lock, including connections using another
             // SSH username or transport for the same authenticated account.
             let rejection = match session.owner_subject.as_deref() {
-                Some(subject) if commercial_portal => (!self.user_policies.has_recharged(subject)
-                    && sessions.values().any(|clients| {
-                        clients.values().any(|client| {
-                            client.is_alive() && client.owner_subject.as_deref() == Some(subject)
-                        })
-                    }))
-                .then_some(
-                    "online_session_limit: free accounts can have one online session at a time",
-                ),
+                Some(subject) if commercial_portal => {
+                    let is_admin = self
+                        .management
+                        .as_ref()
+                        .is_some_and(|state| state.policy.is_admin_subject(subject));
+                    (!is_admin
+                        && !self.user_policies.has_recharged(subject)
+                        && sessions.values().any(|clients| {
+                            clients.values().any(|client| {
+                                client.is_alive()
+                                    && client.owner_subject.as_deref() == Some(subject)
+                            })
+                        }))
+                    .then_some(
+                        "online_session_limit: free accounts can have one online session at a time",
+                    )
+                }
                 _ if external_paid.is_some() => (external_paid == Some(false)
                     && sessions
                         .get(&user)

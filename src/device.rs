@@ -2805,6 +2805,24 @@ mod tests {
             receive(&mut denied).await,
             Some(wire::Frame::Reject { message }) if message.starts_with("online_session_limit:")
         ));
+        let admin_token = broker
+            .portal
+            .client_storage(|store| store.device_login("999".into()))
+            .await
+            .unwrap()
+            .0;
+        assert!(!broker.user_policies.has_recharged("999"));
+        let (mut admin_first, mut admin_second) = tokio::join!(
+            open_socket(&base, &admin_token, vec![]),
+            open_socket(&base, &admin_token, vec![]),
+        );
+        let (first_reply, second_reply) =
+            tokio::join!(receive(&mut admin_first), receive(&mut admin_second));
+        for reply in [first_reply, second_reply] {
+            assert!(matches!(reply, Some(wire::Frame::Ready { .. })));
+        }
+        admin_first.close(None).await.unwrap();
+        admin_second.close(None).await.unwrap();
         broker.record_recharge("123").await.unwrap();
         let mut second = open_socket(&base, &alice, vec![]).await;
         let mut foreign = open_socket(&base, &bob, vec![]).await;
