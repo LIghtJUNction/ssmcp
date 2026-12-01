@@ -12,6 +12,10 @@ $evidence = New-Item -ItemType Directory -Force -Path $EvidenceDirectory
 $owned = [Collections.Generic.List[Diagnostics.Process]]::new()
 $relay = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $report = [ordered]@{ source_commit = $SourceCommit; status = 'failed'; windows = @() }
+$connectionForms = @(
+    @{ language = 'en'; username = 'Username'; relay = 'Relay address'; connect = 'Connect' }
+    @{ language = 'zh'; username = '用户名'; relay = '服务器地址'; connect = '连接' }
+)
 
 function Open-Workbench([bool]$fromCli) {
     $info = [Diagnostics.ProcessStartInfo]::new()
@@ -49,17 +53,20 @@ function Find-Form($owner, $previous) {
             $edits = $root.FindAll($desc, [Windows.Automation.PropertyCondition]::new(
                 [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
             $labels = @($edits | ForEach-Object { $_.Current.Name })
-            if ('用户名' -notin $labels -or '服务器地址' -notin $labels) { continue }
             $buttons = $root.FindAll($desc, [Windows.Automation.PropertyCondition]::new(
                 [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
-            if ('连接' -notin @($buttons | ForEach-Object { $_.Current.Name })) { continue }
+            $buttonLabels = @($buttons | ForEach-Object { $_.Current.Name })
+            $form = $connectionForms | Where-Object {
+                $_.username -in $labels -and $_.relay -in $labels -and $_.connect -in $buttonLabels
+            } | Select-Object -First 1
+            if (!$form) { continue }
             $gateway = Get-CimInstance Win32_Process -Filter "ProcessId=$($row.ParentProcessId)"
             if (!$gateway -or $gateway.ExecutablePath -ine $core) { throw 'Web window did not originate from the packaged sibling core.' }
-            return @{ browser = $browser; handle = $handle; gateway = Get-Process -Id $gateway.ProcessId }
+            return @{ browser = $browser; handle = $handle; gateway = Get-Process -Id $gateway.ProcessId; form = $form }
         }
         Start-Sleep -Milliseconds 250
     }
-    throw 'The actual system Edge window did not render the shared Chinese connection form.'
+    throw 'The actual system Edge window did not render the connection form in a supported language.'
 }
 
 function Control($window, $kind, [string]$name) {
@@ -103,11 +110,11 @@ function Submit-Loopback($window, [string]$origin) {
     $button = [Windows.Automation.ControlType]::Button
     $value = [Windows.Automation.ValuePattern]::Pattern
     $invoke = [Windows.Automation.InvokePattern]::Pattern
-    (Control $window $edit '用户名').GetCurrentPattern($value).SetValue('desktop-test')
-    $address = (Control $window $edit '服务器地址').GetCurrentPattern($value)
+    (Control $window $edit $window.form.username).GetCurrentPattern($value).SetValue('desktop-test')
+    $address = (Control $window $edit $window.form.relay).GetCurrentPattern($value)
     if ($address.Current.Value -cne 'ssmcp.lmm.best') { throw 'Unexpected default relay.' }
     Confirm-Account $window
-    (Control $window $button '连接').GetCurrentPattern($invoke).Invoke()
+    (Control $window $button $window.form.connect).GetCurrentPattern($invoke).Invoke()
     $wait = [Diagnostics.Stopwatch]::StartNew()
     do {
         $root = [Windows.Automation.AutomationElement]::FromHandle($window.handle)
@@ -121,7 +128,7 @@ function Submit-Loopback($window, [string]$origin) {
     }
     $address.SetValue($origin)
     Confirm-Account $window
-    (Control $window $button '连接').GetCurrentPattern($invoke).Invoke()
+    (Control $window $button $window.form.connect).GetCurrentPattern($invoke).Invoke()
     $wait.Restart()
     do {
         $starts = @(Owned-Core $window.gateway)
@@ -147,8 +154,8 @@ try {
     $b = Find-Form $second $a.browser.Id
     if ($a.gateway.Id -eq $b.gateway.Id) { throw 'Independent windows shared a gateway.' }
     $report.windows = @(
-        @{ entry = 'ssmcp-desktop.exe'; browser_pid = $a.browser.Id; gateway_pid = $a.gateway.Id }
-        @{ entry = 'ssmcp.exe gui'; browser_pid = $b.browser.Id; gateway_pid = $b.gateway.Id }
+        @{ entry = 'ssmcp-desktop.exe'; browser_pid = $a.browser.Id; gateway_pid = $a.gateway.Id; language = $a.form.language }
+        @{ entry = 'ssmcp.exe gui'; browser_pid = $b.browser.Id; gateway_pid = $b.gateway.Id; language = $b.form.language }
     )
     $session = Submit-Loopback $a $origin
     $report.hosted_consent_before_start = $true
