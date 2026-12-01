@@ -2,8 +2,11 @@ import { t } from './locale.mjs';
 import { byteLength, compareCounters } from './protocol.mjs';
 import { redact } from './presentation.mjs';
 
-const messageOwner = row => row.source?.recipient_agent_id ?? row.source?.agent_id
-  ?? (typeof row.metadata?.target === 'string' ? row.metadata.target : row.metadata?.target?.agent_id) ?? 'main';
+const messageOwner = row => {
+  const owner = row.source?.recipient_agent_id ?? row.source?.agent_id
+    ?? (typeof row.metadata?.target === 'string' ? row.metadata.target : row.metadata?.target?.agent_id) ?? 'main';
+  return owner === 'next' ? 'main' : owner;
+};
 
 export class Timeline {
   constructor({ limit = 300, maxBytes = 768 * 1024 } = {}) {
@@ -18,7 +21,7 @@ export class Timeline {
     if (existing >= 0) {
       const previous = this.rows[existing];
       if (previous.sequence && !safe.sequence) {
-        safe = { ...previous, queueStatus: safe.status };
+        safe = { ...previous, status: safe.status, queueStatus: safe.status };
       } else if (previous.sequence) {
         safe = { ...safe, id: previous.id, sequence: previous.sequence };
       }

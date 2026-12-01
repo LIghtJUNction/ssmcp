@@ -39,3 +39,14 @@ test('queue and native input share a logical row without merging different recip
   timeline.put({ id: 'event:g:5', generation: 'g', sequence: '5', messageId: 'message_1', inputSide: true, source: { kind: 'thread', agent_id: 'agent_b' }, text: 'other' });
   assert.equal(timeline.rows.length, 2);
 });
+test('default-target queue record merges with its native input row by message id, not text', () => {
+  const timeline = new Timeline();
+  const queue = (id, status) => ({ id: `queue:g:${id}`, generation: 'g', messageId: id, inputSide: true, source: { kind: 'local_queue' }, metadata: { target: 'next' }, status, text: 'hi' });
+  const event = (sequence, id) => ({ id: `event:g:${sequence}`, generation: 'g', sequence, messageId: id, inputSide: true, source: { kind: 'local_human' }, text: 'hi' });
+  timeline.put(event('1', 'm1')); timeline.put(queue('m1', 'sending'));
+  assert.equal(timeline.rows.length, 1); assert.equal(timeline.rows[0].status, 'sending');
+  timeline.put(queue('m1', 'delivered'));
+  assert.equal(timeline.rows.length, 1); assert.equal(timeline.rows[0].status, 'delivered');
+  timeline.put(queue('m2', 'sending')); timeline.put(event('2', 'm2'));
+  assert.equal(timeline.rows.length, 2);
+});
