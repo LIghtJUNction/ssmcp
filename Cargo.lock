@@ -326,7 +326,7 @@ dependencies = [
  "cap-primitives",
  "cap-std",
  "io-lifetimes 3.0.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -343,7 +343,7 @@ dependencies = [
  "maybe-owned",
  "rustix",
  "rustix-linux-procfs",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "winx",
 ]
 
@@ -828,7 +828,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2283,7 +2283,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2349,7 +2349,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2744,7 +2744,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3556,7 +3556,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4063,7 +4063,7 @@ dependencies = [
  "memchr",
  "nix 0.31.4",
  "typed-path",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
 ]
 
@@ -4100,8 +4100,8 @@ dependencies = [
 
 [[package]]
 name = "zrun"
-version = "0.1.0-p0.15"
-source = "git+https://github.com/LIghtJUNction/zrun.git#45a13ddea8e3a2b0bc139355fe32db97ce3f69d3"
+version = "0.1.0-p0.16"
+source = "git+https://github.com/LIghtJUNction/zrun.git#100ef1cd82f4ba5d0ae41ca130ce6c1bcf286c48"
 dependencies = [
  "libc",
  "zrun-executor",
@@ -4113,8 +4113,8 @@ dependencies = [
 
 [[package]]
 name = "zrun-executor"
-version = "0.1.0-p0.15"
-source = "git+https://github.com/LIghtJUNction/zrun.git#45a13ddea8e3a2b0bc139355fe32db97ce3f69d3"
+version = "0.1.0-p0.16"
+source = "git+https://github.com/LIghtJUNction/zrun.git#100ef1cd82f4ba5d0ae41ca130ce6c1bcf286c48"
 dependencies = [
  "zrun-io",
  "zrun-task",
@@ -4123,8 +4123,8 @@ dependencies = [
 
 [[package]]
 name = "zrun-io"
-version = "0.1.0-p0.15"
-source = "git+https://github.com/LIghtJUNction/zrun.git#45a13ddea8e3a2b0bc139355fe32db97ce3f69d3"
+version = "0.1.0-p0.16"
+source = "git+https://github.com/LIghtJUNction/zrun.git#100ef1cd82f4ba5d0ae41ca130ce6c1bcf286c48"
 dependencies = [
  "libc",
  "mio",
@@ -4132,18 +4132,18 @@ dependencies = [
 
 [[package]]
 name = "zrun-sync"
-version = "0.1.0-p0.15"
-source = "git+https://github.com/LIghtJUNction/zrun.git#45a13ddea8e3a2b0bc139355fe32db97ce3f69d3"
+version = "0.1.0-p0.16"
+source = "git+https://github.com/LIghtJUNction/zrun.git#100ef1cd82f4ba5d0ae41ca130ce6c1bcf286c48"
 
 [[package]]
 name = "zrun-task"
-version = "0.1.0-p0.15"
-source = "git+https://github.com/LIghtJUNction/zrun.git#45a13ddea8e3a2b0bc139355fe32db97ce3f69d3"
+version = "0.1.0-p0.16"
+source = "git+https://github.com/LIghtJUNction/zrun.git#100ef1cd82f4ba5d0ae41ca130ce6c1bcf286c48"
 
 [[package]]
 name = "zrun-time"
-version = "0.1.0-p0.15"
-source = "git+https://github.com/LIghtJUNction/zrun.git#45a13ddea8e3a2b0bc139355fe32db97ce3f69d3"
+version = "0.1.0-p0.16"
+source = "git+https://github.com/LIghtJUNction/zrun.git#100ef1cd82f4ba5d0ae41ca130ce6c1bcf286c48"
 
 [[package]]
 name = "zsys"

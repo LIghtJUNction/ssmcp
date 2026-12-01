@@ -264,7 +264,7 @@ webauthn-rs = { version = "=0.6.2", default-features = false, features = ["condi
 time = { version = "=0.3.55", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-zrun = { version = "=0.1.0-p0.15", git = "https://github.com/LIghtJUNction/zrun.git", features = ["process"] }
+zrun = { git = "https://github.com/LIghtJUNction/zrun.git", features = ["process"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 portable-pty = "=0.9.0"
