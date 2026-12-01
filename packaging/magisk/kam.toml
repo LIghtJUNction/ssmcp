@@ -1,8 +1,8 @@
 [prop]
 id = "ssmcp"
 name = "SSMCP"
-version = "v0.10.62"
-versionCode = 1062
+version = "v0.10.63"
+versionCode = 1063
 author = "LIghtJUNction"
 description = "SSMCP session console for Android"
 
