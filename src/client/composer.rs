@@ -787,13 +787,7 @@ impl Composer {
         let last = (first + visible_height).min(wrapped.len());
         let mut lines = Vec::with_capacity(last - first + hint_count);
         for (index, body) in wrapped[first..last].iter().enumerate() {
-            let prompt = match (prefix_width, index) {
-                (2, 0) => "❯ ",
-                (1, 0) => "❯",
-                (2, _) => "  ",
-                (1, _) => " ",
-                _ => "",
-            };
+            let prompt = prompt_prefix(width, index == 0);
             let (body, tone) = if self.text.is_empty() {
                 ("Message the agent", "muted")
             } else {
@@ -815,9 +809,15 @@ impl Composer {
             if command.reference {
                 reference_rows.push((lines.len() as u16, command.name.to_owned()));
             }
+            let prefix = match (prefix_width, index == selected) {
+                (4, true) => "  › ",
+                (4, false) => "    ",
+                (_, true) => "› ",
+                (_, false) => "  ",
+            };
             lines.push(paint_row(
                 &[
-                    (if index == selected { "› " } else { "  " }, "accent"),
+                    (prefix, "accent"),
                     (command.name, "accent"),
                     ("  ", "muted"),
                     (command.description, "muted"),
@@ -925,7 +925,9 @@ fn safe_char(ch: char) -> char {
 }
 
 fn editor_columns(width: usize) -> (usize, usize) {
-    let prefix_width = if width >= 4 {
+    let prefix_width = if width >= 40 {
+        4
+    } else if width >= 4 {
         2
     } else if width == 3 {
         1
@@ -934,6 +936,18 @@ fn editor_columns(width: usize) -> (usize, usize) {
     };
     // Leave a trailing cursor cell instead of depending on terminal autowrap.
     (prefix_width, width.saturating_sub(prefix_width + 1).max(1))
+}
+
+pub(super) fn prompt_prefix(width: usize, first: bool) -> &'static str {
+    match (editor_columns(width).0, first) {
+        (4, true) => "  ❯ ",
+        (4, false) => "    ",
+        (2, true) => "❯ ",
+        (2, false) => "  ",
+        (1, true) => "❯",
+        (1, false) => " ",
+        _ => "",
+    }
 }
 
 fn paint_row(parts: &[(&str, &str)], width: usize, ui: &Ui) -> String {
@@ -1065,6 +1079,63 @@ mod tests {
     }
 
     #[test]
+    fn wide_editor_inset_keeps_unicode_wrapping_and_cursor_in_sync() {
+        let ui = Ui {
+            color: false,
+            ..Ui::default()
+        };
+        let mut draft = Composer::default();
+        let text = format!("{}界ab", "x".repeat(32));
+        draft.set_text(&text);
+
+        // Resizing across the inset threshold changes wrapping, never the draft.
+        for (width, expected_rows, expected_cursor) in
+            [(39, 1, (0, 38)), (40, 2, (1, 5)), (41, 1, (0, 40))]
+        {
+            let rendered = draft.rows(width, 4, &ui, false);
+            assert_eq!(rendered.lines.len(), expected_rows);
+            assert_eq!(
+                (rendered.cursor_row, rendered.cursor_col),
+                expected_cursor,
+                "width {width}"
+            );
+            assert!(
+                rendered
+                    .lines
+                    .iter()
+                    .all(|line| line.width() == usize::from(width))
+            );
+            assert_eq!(draft.cursor(), text.len());
+            assert_eq!(draft.text(), text);
+        }
+
+        let rendered = draft.rows(40, 4, &ui, false);
+        assert_eq!(
+            rendered.lines[0].trim_end(),
+            format!("  ❯ {}界a", "x".repeat(32))
+        );
+        assert_eq!(rendered.lines[1].trim_end(), "    b");
+        assert!(draft.up(40));
+        assert_eq!(draft.cursor(), 1);
+        let rendered = draft.rows(40, 4, &ui, false);
+        assert_eq!((rendered.cursor_row, rendered.cursor_col), (0, 5));
+        assert!(draft.down(40));
+        assert_eq!(draft.cursor(), text.len());
+        let rendered = draft.rows(40, 4, &ui, false);
+        assert_eq!((rendered.cursor_row, rendered.cursor_col), (1, 5));
+
+        // Crossing the soft wrap and a wide glyph uses display cells, not bytes.
+        for (offset, expected_cursor) in [(36, (1, 4)), (35, (0, 38)), (32, (0, 36))] {
+            assert!(draft.left());
+            assert_eq!(draft.cursor(), offset);
+            assert!(text.is_char_boundary(draft.cursor()));
+            let rendered = draft.rows(40, 4, &ui, false);
+            assert_eq!((rendered.cursor_row, rendered.cursor_col), expected_cursor);
+        }
+        assert_eq!(draft.text(), text);
+    }
+
+    #[test]
     fn vertical_movement_matches_rendered_unicode_tabs_and_narrow_rows() {
         let ui = Ui {
             color: false,
@@ -1088,7 +1159,7 @@ mod tests {
         assert_eq!(draft.cursor(), draft.text().len());
 
         let text = "\t界\u{301}x\n\u{301}ab";
-        for width in [1, 2, 3, 4, 7, 12] {
+        for width in [1, 2, 3, 4, 7, 12, 39, 40, 80] {
             draft.set_text(text);
             let mut row = draft.rows(width, 100, &ui, true).cursor_row;
             while draft.up(width) {
@@ -1284,7 +1355,7 @@ mod tests {
         let rendered = draft.rows(60, 4, &ui, true);
         assert_eq!(rendered.lines.len(), 3);
         assert!(rendered.lines[1].contains("/reload"));
-        assert_eq!(rendered.cursor_col, 5);
+        assert_eq!(rendered.cursor_col, 7);
         draft.set_text("/plugin");
         assert_eq!(draft.selected_suggestion().unwrap().name, "/plugin");
         for (prefix, command) in [("/ver", "/version"), ("/abo", "/about")] {

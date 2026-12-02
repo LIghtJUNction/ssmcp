@@ -255,12 +255,17 @@ async fn tracked_exec_counts_child_and_workspace_writes_and_isolates_notices() {
         Source::default(),
     ] {
         assert!(
-            status(unauthorized)
+            status(unauthorized.clone())
                 .await
                 .unwrap()
                 .get("artifacts")
                 .is_none()
         );
+        let read = shell
+            .call_scoped("ssmcp.exec.read", json!({"job_id":id}), unauthorized)
+            .await
+            .unwrap();
+        assert!(read["snapshot"].get("artifacts").is_none());
     }
     assert!(
         shell

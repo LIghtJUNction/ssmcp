@@ -1289,23 +1289,31 @@ impl Shell {
                     );
                 }
                 wait_output(&job, args.stdout_cursor, args.stderr_cursor, args.wait_ms).await?;
-                // Archive reads can touch disk. Keep their atomic output/status
-                // snapshot on a blocking worker without holding a guard across await.
-                tokio::task::spawn_blocking(move || -> Result<Value, String> {
+                // Live and archived output are both bounded memory reads. Keep
+                // bytes, cursors, and status in one snapshot without a worker hop.
+                let result = {
                     let state = job.state();
                     let (out, on, ot) = state.stdout.read(args.stdout_cursor, args.max_bytes)?;
                     let (err, en, et) = state.stderr.read(args.stderr_cursor, args.max_bytes)?;
-                    let mut result = json!({"job_id":job.id,"snapshot":job.snapshot_locked(&state),"running":state.running,
+                    json!({"job_id":job.id,"snapshot":job.snapshot_locked(&state),"running":state.running,
                         "exit_code":state.exit_code,"stdout":String::from_utf8_lossy(&out),"stderr":String::from_utf8_lossy(&err),
                         "stdout_base64":STANDARD.encode(&out),"stderr_base64":STANDARD.encode(&err),
                         "stdout_cursor":on,"stderr_cursor":en,"stdout_truncated":ot,"stderr_truncated":et,
-                        "stdout_eof":state.stdout.eof && on==state.stdout.end,"stderr_eof":state.stderr.eof && en==state.stderr.end});
-                    drop(state);
-                    job.add_artifact_result(&mut result["snapshot"], &creator);
-                    Ok(result)
-                })
-                .await
-                .map_err(|error| format!("could not read command output: {error}"))?
+                        "stdout_eof":state.stdout.eof && on==state.stdout.end,"stderr_eof":state.stderr.eof && en==state.stderr.end})
+                };
+                // Task artifact sampling performs filesystem I/O. Its ownership
+                // check and blocking isolation are independent of output storage.
+                #[cfg(target_os = "linux")]
+                if job.artifacts.is_some() && same_artifact_owner(&job.creator, &creator) {
+                    return tokio::task::spawn_blocking(move || {
+                        let mut result = result;
+                        job.add_artifact_result(&mut result["snapshot"], &creator);
+                        result
+                    })
+                    .await
+                    .map_err(|error| format!("could not read command output: {error}"));
+                }
+                Ok(result)
             }
             "ssmcp.exec.resize" => {
                 #[derive(Deserialize)]
@@ -2855,6 +2863,77 @@ mod tests {
         assert_eq!(registry.jobs.len(), MAX_RETAINED);
         assert!(jobs.iter().all(|job| registry.jobs.contains_key(&job.id)));
         assert_eq!(shell.slots.available_permits(), MAX_JOBS);
+    }
+
+    #[test]
+    fn memory_output_reads_progress_with_a_busy_blocking_pool() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let shell =
+                Shell::with_workspace(std::env::current_dir().unwrap(), isolated_output()).unwrap();
+            let payloads = [
+                vec![0, 255, b'\n', b'x'],
+                (0..8193).map(|i| (i % 251) as u8).collect(),
+            ];
+            let mut jobs = Vec::new();
+            for payload in payloads {
+                let job = completed_job(&shell.output);
+                {
+                    let mut state = job.state();
+                    state.stdout = Output::new(&shell.output, format!("job:{}:stdout", job.id));
+                    state.stdout.append(&payload);
+                    state.stdout.finish(None);
+                    assert_eq!(
+                        state.stdout.capture.is_spilled(),
+                        payload.len() > COMPLETED_INLINE_BYTES
+                    );
+                    state.stderr = Output::new(&shell.output, format!("job:{}:stderr", job.id));
+                    state.stderr.append(b"stderr");
+                    state.stderr.finish(None);
+                }
+                shell.registry().jobs.insert(job.id.clone(), job.clone());
+                jobs.push((job, payload));
+            }
+            let (ready, started) = tokio::sync::oneshot::channel();
+            let (release, parked) = std::sync::mpsc::channel::<()>();
+            let busy = tokio::task::spawn_blocking(move || {
+                let _ = ready.send(());
+                let _ = parked.recv_timeout(Duration::from_secs(10));
+            });
+            started.await.unwrap();
+            let pages = timeout(
+                Duration::from_secs(2),
+                futures_util::future::join_all(jobs.iter().map(|(job, _)| {
+                    shell.call(
+                        "ssmcp.exec.read",
+                        json!({"job_id":job.id,"stdout_cursor":1}),
+                    )
+                })),
+            )
+            .await;
+            // Release the worker even when a regression leaves reads queued behind it.
+            let _ = release.send(());
+            busy.await.unwrap();
+            shell.shutdown().await;
+            let pages = pages.expect("memory output reads must not queue behind blocking work");
+            for ((job, payload), page) in jobs.iter().zip(pages) {
+                let page = page.unwrap();
+                assert_eq!(page["job_id"], job.id);
+                assert_eq!(page["stdout_base64"], STANDARD.encode(&payload[1..]));
+                assert_eq!(page["stdout_cursor"], payload.len() as u64);
+                assert_eq!(page["stdout_truncated"], false);
+                assert_eq!(page["stdout_eof"], true);
+                assert_eq!(page["stderr"], "stderr");
+                assert_eq!(page["stderr_cursor"], 6);
+                assert_eq!(page["stderr_eof"], true);
+                assert_eq!(page["running"], false);
+                assert_eq!(page["snapshot"]["exit_code"], 0);
+            }
+        });
     }
 
     #[tokio::test]
