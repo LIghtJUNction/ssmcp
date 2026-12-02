@@ -49,7 +49,8 @@ def input_text(snapshot):
 
 
 def editing_queue(snapshot, recipient):
-    title = left_rows(snapshot)[-5].partition("─")[0].strip()
+    # The right-aligned elapsed timer is separated from the title by whitespace.
+    title = re.split(r"(?:─+|\s{2,})", left_rows(snapshot)[-5].strip(), maxsplit=1)[0].strip()
     return title == f"Edit queue · Enter sends · {recipient}"
 
 
