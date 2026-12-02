@@ -21,8 +21,8 @@ enum Mode {
     Warm,
 }
 
-fn arguments(mode: Mode) -> Value {
-    let mut args = json!({"mode":"pipes","stdin":"null","command":["/bin/sh","-c",SCRIPT]});
+fn arguments(mode: Mode, script: &str) -> Value {
+    let mut args = json!({"mode":"pipes","stdin":"null","command":["/bin/sh","-c",script]});
     if !matches!(mode, Mode::Independent) {
         let ttl = if matches!(mode, Mode::Warm) {
             60_000
@@ -38,6 +38,7 @@ struct Response {
     id: String,
     reuse: Option<String>,
     latency: Duration,
+    read_latency: Duration,
 }
 
 async fn execute(shell: &Shell, args: Value, owner: Source) -> Response {
@@ -57,10 +58,12 @@ async fn execute(shell: &Shell, args: Value, owner: Source) -> Response {
         .unwrap();
     assert_eq!(wait["exit_code"], 0, "{wait}");
     assert_eq!(wait["running"], false);
+    let read_begin = Instant::now();
     let read = shell
         .call_scoped("ssmcp.exec.read", json!({"job_id":id}), owner)
         .await
         .unwrap();
+    let read_latency = read_begin.elapsed();
     let latency = begin.elapsed();
     assert_eq!(read["job_id"], id);
     assert_eq!(read["exit_code"], 0);
@@ -74,6 +77,7 @@ async fn execute(shell: &Shell, args: Value, owner: Source) -> Response {
         id,
         reuse: start["reuse"]["status"].as_str().map(str::to_owned),
         latency,
+        read_latency,
     }
 }
 
@@ -107,9 +111,9 @@ async fn started_jobs(shell: &Shell, owner: &Source, cursor: &mut u64) -> HashSe
     }
 }
 
-async fn measure(mode: Mode, count: usize) {
+async fn measure(mode: Mode, count: usize, concurrency: usize, script: &str) {
     let shell = Shell::new();
-    let args = arguments(mode);
+    let args = arguments(mode, script);
     let owner = source('a', "42", 81, 1);
     let mut cursor = 0;
     let warm_id = if matches!(mode, Mode::Warm) {
@@ -128,9 +132,10 @@ async fn measure(mode: Mode, count: usize) {
     let mut physical = HashSet::new();
     let (mut joined, mut cached) = (0, 0);
     let mut latencies = Vec::with_capacity(count);
+    let mut read_latencies = Vec::with_capacity(count);
     let mut elapsed = Duration::ZERO;
-    for base in (0..count).step_by(CONCURRENCY) {
-        let wave = CONCURRENCY.min(count - base);
+    for base in (0..count).step_by(concurrency) {
+        let wave = concurrency.min(count - base);
         let barrier = Arc::new(Barrier::new(wave + 1));
         let mut tasks = JoinSet::new();
         for index in base..base + wave {
@@ -159,6 +164,7 @@ async fn measure(mode: Mode, count: usize) {
             }
             ids.insert(response.id);
             latencies.push(response.latency.as_micros());
+            read_latencies.push(response.read_latency.as_micros());
         }
         for id in started_jobs(&shell, &owner, &mut cursor).await {
             assert!(physical.insert(id));
@@ -173,7 +179,7 @@ async fn measure(mode: Mode, count: usize) {
             assert_eq!(ids, physical);
             assert!(joined > 0);
             assert_eq!(joined + physical.len(), count);
-            assert!(physical.len() >= count.div_ceil(CONCURRENCY));
+            assert!(physical.len() >= count.div_ceil(concurrency));
         }
         Mode::Warm => {
             assert_eq!(ids, HashSet::from([warm_id.unwrap()]));
@@ -183,15 +189,18 @@ async fn measure(mode: Mode, count: usize) {
     }
     assert_eq!(latencies.len(), count);
     latencies.sort_unstable();
-    let percentile = |p: usize| latencies[(p * count).div_ceil(100) - 1];
+    read_latencies.sort_unstable();
+    let percentile = |values: &[u128], p: usize| values[(p * count).div_ceil(100) - 1];
     println!(
         "{}",
         json!({
-            "benchmark":"ssmcp_native_exec","mode":format!("{mode:?}"),"concurrency":CONCURRENCY,
+            "benchmark":"ssmcp_native_exec","mode":format!("{mode:?}"),"concurrency":concurrency,"script":script,
             "requests":count,"verified_successes":latencies.len(),"unique_job_ids":ids.len(),
             "measured_physical_starts":physical.len(),"priming_starts":usize::from(matches!(mode,Mode::Warm)),
             "joined":joined,"cached":cached,"active_elapsed_ms":elapsed.as_secs_f64()*1000.0,
-            "requests_per_second":count as f64/elapsed.as_secs_f64(),"p50_us":percentile(50),"p95_us":percentile(95)
+            "requests_per_second":count as f64/elapsed.as_secs_f64(),
+            "p50_us":percentile(&latencies,50),"p95_us":percentile(&latencies,95),
+            "read_p50_us":percentile(&read_latencies,50),"read_p95_us":percentile(&read_latencies,95)
         })
     );
     shell.shutdown().await;
@@ -202,7 +211,18 @@ async fn measure(mode: Mode, count: usize) {
 async fn native_exec_throughput() {
     for count in [100, 1000] {
         for mode in [Mode::Independent, Mode::InFlight, Mode::Warm] {
-            measure(mode, count).await;
+            measure(mode, count, CONCURRENCY, SCRIPT).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "opt-in short-command throughput benchmark (real independent subprocesses)"]
+async fn native_exec_short_commands_throughput() {
+    const SHORT_SCRIPT: &str = "printf 'native-out' && printf 'native-err' >&2";
+    for concurrency in [1, 16, super::MAX_JOBS] {
+        for count in [100, 1000] {
+            measure(Mode::Independent, count, concurrency, SHORT_SCRIPT).await;
         }
     }
 }

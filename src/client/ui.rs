@@ -71,11 +71,11 @@ impl Theme {
                 "38;2;129;201;149",
                 "38;2;253;214;99",
                 "38;2;138;180;248",
-                "38;2;120;217;236",
+                "38;2;138;180;248",
                 "38;2;197;138;249",
                 "38;2;154;160;166",
                 "38;2;232;234;237",
-                "48;2;24;24;22",
+                "48;2;20;20;20",
                 "1;38;2;232;234;237",
             ],
             Self::Minimal => ["31", "32", "33", "34", "36", "35", "90", "39", "49", "1;39"],
@@ -390,7 +390,7 @@ impl Ui {
             return self.background();
         }
         match self.theme {
-            Theme::Dark => "48;2;44;46;50",
+            Theme::Dark => "48;2;29;29;29",
             Theme::CodexDark => "48;2;41;44;50",
             Theme::Nord => "48;2;59;66;82",
             Theme::Solarized => "48;2;7;54;66",
@@ -546,7 +546,7 @@ mod tests {
             .unwrap();
         assert_eq!(terminal.background(), "49");
         assert_eq!(terminal.color("foreground"), "39");
-        assert_eq!(Ui::default().background(), "48;2;24;24;22");
+        assert_eq!(Ui::default().background(), "48;2;20;20;20");
     }
 
     #[test]

@@ -363,11 +363,20 @@ impl EventLog {
         {
             event["ssmcp_output_text"] = json!(String::from_utf8_lossy(&bytes));
         }
-        let encoded = event.to_string();
+        let mut encoded = event.to_string();
         drop(event);
         if let Some(capture) = archive.as_mut() {
-            let _ = capture.push(encoded.as_bytes());
-            let _ = capture.push(b"\n");
+            if capture.is_spilled() {
+                // Append each archived JSONL record with one store update.
+                encoded.push('\n');
+                let _ = capture.push(encoded.as_bytes());
+                let _ = encoded.pop();
+            } else {
+                // Preserve the prefix when only the newline triggers a spill
+                // and allocating the archive fails after retaining the event.
+                let _ = capture.push(encoded.as_bytes());
+                let _ = capture.push(b"\n");
+            }
         }
         let artifact = archive.as_ref().and_then(|capture| capture.metadata());
 
@@ -652,6 +661,14 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(recovered, values);
+        let expected: String = values.iter().map(|value| format!("{value}\n")).collect();
+        assert_eq!(archived, expected);
+        assert_eq!(page["artifact"]["bytes"], expected.len() as u64);
+        assert_eq!(page["artifact"]["observed_bytes"], expected.len() as u64);
+        for (_, event, bytes) in &log.buffer.lock().unwrap().entries {
+            assert!(!event.get().ends_with('\n'));
+            assert_eq!(*bytes, event.get().len());
+        }
     }
 
     #[tokio::test]

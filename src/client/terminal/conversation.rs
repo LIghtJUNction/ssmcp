@@ -3,7 +3,11 @@
 mod update_notice_tests;
 
 use super::*;
-use crate::client::{attachments, composer::Composer, references, steering};
+use crate::client::{
+    attachments,
+    composer::{Composer, prompt_prefix},
+    references, steering,
+};
 use serde_json::{Value, json};
 use steering::receipt::Receipt;
 mod access;
@@ -3348,15 +3352,19 @@ impl State {
             g.left,
             g.input_rows,
         );
+        let empty_prefix = prompt_prefix(usize::from(g.left), true);
         if self.conversation.view == View::Questions && input.is_empty() && !prompt.lines.is_empty()
         {
-            prompt.lines[0] =
-                self.chat_input_line(&format!("❯ {}", self.question_input_hint()), g.left);
+            prompt.lines[0] = self.chat_input_line(
+                &format!("{empty_prefix}{}", self.question_input_hint()),
+                g.left,
+            );
         } else if self.conversation.native_recipient.is_some()
             && input.is_empty()
             && !prompt.lines.is_empty()
         {
-            prompt.lines[0] = self.chat_input_line("❯ Message text · Enter sends", g.left);
+            prompt.lines[0] =
+                self.chat_input_line(&format!("{empty_prefix}Message text · Enter sends"), g.left);
         }
         self.conversation.reference_stamp = Some(reference_stamp);
         self.conversation.reference_rows = std::mem::take(&mut prompt.references)
@@ -3598,7 +3606,7 @@ impl State {
                 } else {
                     String::new()
                 };
-                let gap = "─".repeat(available.saturating_sub(detail.width()));
+                let gap = " ".repeat(available.saturating_sub(detail.width()));
                 self.chat_line(
                     &format!("  {title}{gap}{detail}  "),
                     PanelTone::Muted,
