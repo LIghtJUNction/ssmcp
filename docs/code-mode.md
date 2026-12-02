@@ -179,6 +179,19 @@ await tools.search(clientId,{query,name_prefix,limit:20,include_schemas:false,cu
 
 `exec.start(clientId,{command:[...]})` starts background work. `exec.status/read/write/wait/cancel/forget(clientId,{job_id,...options})` manage it; `(clientId,jobId,options)` also works. `exec.list(clientId)` lists jobs. `exec.wait` defaults to 1000 ms; explicit native `wait/read` observation windows accept up to 55000 ms when the selected client advertises them. Preserve job IDs and output cursors across calls. Observation expiry never cancels or resubmits a command.
 
+#### Bounded job lists
+
+First discover `ssmcp.exec.list` with `await tools.search(clientId,{query:"ssmcp.exec.list",include_schemas:true})` and inspect the live schema. Use the native query below only when that client advertises `limit` and `compact`. The current `exec.list(clientId)` helper does not forward a second argument; pass options through the native call:
+
+```js
+const result = await call(clientId, "ssmcp.exec.list", {limit: 8, compact: true});
+print(result);
+```
+
+Inspect `isError` before reading `structuredContent`. An explicit `limit` selects matching jobs by actual start time, newest first. `compact:true` omits the command arguments and output metadata and sets `command_omitted:true`; use `exec.status` on a candidate job to confirm its full command. Option-bearing replies add `matched` (retained jobs matching the filter before the limit), `returned` (included jobs), and `has_more` (matching jobs were omitted). If more candidates are needed, increase `limit` within the live schema's bounds.
+
+When recovering a lost start reply, leave `running_only` omitted or false: a short command may already have completed. A compact row or an empty bounded result cannot establish which command ran. Confirm the original job before acting on it; an ambiguous or missing match remains `unknown` and must not be replayed.
+
 #### Batch independent checks
 
 `clientId` below is the live ID already selected from `list`; its working directory is the Git worktree being inspected. These six read-only checks use four workers and bounded output. Git's optional index refresh and pager are disabled for this inspection.
@@ -223,7 +236,7 @@ return results.map((result, index) => {
 });
 ```
 
-`fulfilled` means the helper returned a result. Inspect `running`, `exit_code`, `state`, `timed_out`, `cancelled` and `error` before deciding whether a check succeeded. A rejected item with `not_started: true` was not launched; a rejected item without that flag may have started. Recover its returned `job_id`, or inspect `exec.list` when the start reply was lost, before retrying.
+`fulfilled` means the helper returned a result. Inspect `running`, `exit_code`, `state`, `timed_out`, `cancelled` and `error` before deciding whether a check succeeded. A rejected item with `not_started: true` was not launched; a rejected item without that flag may have started. Recover its returned `job_id`, or follow [bounded job-list recovery](#bounded-job-lists) when the start reply was lost. An unresolved outcome remains `unknown`; do not resubmit it.
 
 The stream summaries retain each returned byte cursor, page EOF and truncation flag. `capture` preserves the native stream metadata, including capture errors and the retained artifact's completeness when available. The bounded `preview` is only the current output page. When `eof` is false, continue with `exec.read` using both returned cursors. If a stream was truncated and `capture.artifact` is available, read its ID with `outputs.read` to read retained bytes and follow `next_offset`. Check artifact `complete` and capture `error` before calling the log complete; missing captures and capture errors remain incomplete evidence.
 
@@ -234,7 +247,7 @@ Keep discovery, command observation and any follow-up reads within the current c
 If an SSMCP request fails while a client may be reloading, make up to three further idempotent attempts after that initial transient failure before reporting the connection as unavailable. Keep a short bounded backoff between attempts, preserve each error, and keep the user informed. A retry is a recovery attempt, not permission to repeat an operation with unknown effects.
 
 - A read-only lookup or a request explicitly rejected before execution can be retried. For a stale client ID, refresh `list` and verify the same authorized task, workspace and host before selecting its replacement; a similar display name alone is insufficient.
-- A timeout after submission can leave native work running. Keep the returned job ID, stream cursors and artifact IDs. Inspect that original job or the operation's receipt before submitting another mutation. If the start reply was lost, use the existing job inventory to resolve its outcome.
+- A timeout after submission can leave native work running. Keep the returned job ID, stream cursors and artifact IDs. Inspect that original job or the operation's receipt before submitting another mutation. If the start reply was lost, follow [bounded job-list recovery](#bounded-job-lists), including jobs that have already completed.
 - Reuse the original idempotency key or request ID when that operation supports one. Never generate a new identity merely to bypass a recorded decision.
 - When a write has neither a reusable idempotency identity nor a verifiable outcome, preserve its status as unknown and wait for inspection. Do not label an unobserved execution as failed or silently repeat it. Authorization and schema errors still require the correct authorized request; retrying does not override them.
 
