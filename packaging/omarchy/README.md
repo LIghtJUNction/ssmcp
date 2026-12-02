@@ -24,4 +24,6 @@ Left-click to show or collapse the terminal. The first open starts the configure
 
 The number in the bar counts native tool calls admitted by that session over the last 10 minutes, including the initial authorized capability probe and calls whose execution returned an error. Tool listings, relay maintenance frames, and unauthorized calls are excluded. A dash indicates that the widget has no session statistics yet.
 
-The widget uses its dedicated CLI install if available, then searches `PATH`. A CLI built before widget support can open a terminal but cannot publish its count. To remove the widget from the bar, first close the session, then run `omarchy plugin disable io.github.lightjunction.ssmcp`.
+The widget requires SSMCP 0.10.61 or newer. It checks its dedicated CLI directory first, then looks for a compatible CLI on Omarchy Shell's `PATH`. You can also install the published CLI into the dedicated directory using the [release installer](../../docs/releases.md#使用安装脚本安装或更新) with `--dir "${XDG_DATA_HOME:-$HOME/.local/share}/ssmcp-omarchy/bin"`.
+
+To remove the widget from the bar, first close the session, then run `omarchy plugin disable io.github.lightjunction.ssmcp`.
