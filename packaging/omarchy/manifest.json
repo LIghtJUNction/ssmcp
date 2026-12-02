@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.lightjunction.ssmcp",
   "name": "SSMCP",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "LIghtJUNction",
   "license": "MIT",
   "description": "Open an SSMCP terminal and see its recent tool calls.",
