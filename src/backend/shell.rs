@@ -290,6 +290,30 @@ impl Job {
     fn snapshot(&self) -> Value {
         self.snapshot_locked(&self.state())
     }
+    fn summary_locked(&self, state: &State) -> Value {
+        let through = state.finished.unwrap_or_else(Instant::now).into_std();
+        let status = if state.running {
+            "running"
+        } else if state.cancelled {
+            "cancelled"
+        } else if state.timed_out {
+            "timed_out"
+        } else if state.error.is_some() {
+            "failed"
+        } else if state.exit_code.is_some() || state.exit_signal.is_some() {
+            // Match exec's process-completion label; retain the actual exit result.
+            "completed"
+        } else {
+            "unknown"
+        };
+        json!({"job_id":self.id,"id":self.id,"pid":self.pid,
+            "pid_role":if self.terminal.is_some() {"command"} else {PID_ROLE},
+            "title":self.title,"cwd":self.cwd,"state":status,
+            "running":state.running,"exit_code":state.exit_code,"exit_signal":state.exit_signal,
+            "cancelled":state.cancelled,"timed_out":state.timed_out,"error":state.error,
+            "duration_ms":self.timing.elapsed_ms(through),"timeout_ms":self.timing.timeout_ms(),
+            "mode":if self.terminal.is_some() {"pty"} else {"pipes"},"command_omitted":true})
+    }
     #[cfg(target_os = "linux")]
     fn add_artifact_result(&self, result: &mut Value, caller: &crate::runtime::call_scope::Source) {
         if let Some(artifacts) = &self.artifacts
@@ -1117,8 +1141,10 @@ impl Shell {
             ),
             tool(
                 "ssmcp.exec.list",
-                "List running and recently completed jobs, their commands, elapsed time and exit codes. Keeps the latest 128 jobs; running jobs are never evicted.",
-                json!({}),
+                "List running and recently completed jobs. With no options, returns full snapshots in job_id order. An explicit limit selects the most recently started matching jobs, newest first. Compact records omit commands and output metadata; use exec.status for full details. Option requests also report matched, returned and has_more. Keeps the latest 128 jobs; running jobs are never evicted.",
+                json!({"limit":{"type":"integer","minimum":1,"maximum":MAX_RETAINED,"description":"Return at most this many matching jobs, ordered by actual start time, newest first. Omit to retain all matching jobs in job_id order."},
+                    "running_only":{"type":"boolean","default":false,"description":"Filter to jobs observed running before applying limit. Leave false when recovering a start receipt: a short command may already have completed."},
+                    "compact":{"type":"boolean","default":false,"description":"Return identity, title, cwd, execution state and exit information without argv or output metadata. command_omitted is true; unknown means no final result was observed."}}),
                 &[],
                 true,
             ),
@@ -1188,6 +1214,62 @@ impl Shell {
             ),
         ]
     }
+    fn list(&self, args: Value) -> Result<Value, String> {
+        if !args.is_object() {
+            return Err("invalid execution arguments: expected an object".into());
+        }
+        let has_options = args.as_object().is_some_and(|args| !args.is_empty());
+        // Option<T> accepts null, but the advertised optional limit must be an integer.
+        if args.get("limit").is_some_and(Value::is_null) {
+            return Err(format!("limit must be 1..={MAX_RETAINED}"));
+        }
+        let args: ListOptions = parse(args)?;
+        if args
+            .limit
+            .is_some_and(|limit| limit == 0 || limit > MAX_RETAINED)
+        {
+            return Err(format!("limit must be 1..={MAX_RETAINED}"));
+        }
+        let mut jobs: Vec<_> = self.registry().jobs.values().cloned().collect();
+        if args.limit.is_some() {
+            jobs.sort_unstable_by(|a, b| {
+                b.timing
+                    .started
+                    .cmp(&a.timing.started)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        } else {
+            jobs.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        }
+        let mut values = Vec::new();
+        let mut matched = 0;
+        for job in jobs {
+            let state = job.state();
+            if args.running_only && !state.running {
+                continue;
+            }
+            matched += 1;
+            if args.limit.is_some_and(|limit| values.len() >= limit) {
+                continue;
+            }
+            // Filtering and projection share one state lock. Unselected jobs never
+            // copy argv, and compact records never construct a full snapshot.
+            values.push(if args.compact {
+                job.summary_locked(&state)
+            } else {
+                job.snapshot_locked(&state)
+            });
+        }
+        let returned = values.len();
+        let mut result = json!({"jobs":values,"max_running":MAX_JOBS,"max_retained":MAX_RETAINED});
+        if has_options {
+            result["matched"] = json!(matched);
+            result["returned"] = json!(returned);
+            result["has_more"] = json!(matched > returned);
+        }
+        Ok(result)
+    }
+
     pub(crate) fn overview_jobs(&self) -> Value {
         let mut jobs: Vec<_> = self.registry().jobs.values().cloned().collect();
         let retained = jobs.len();
@@ -1238,13 +1320,7 @@ impl Shell {
         match name {
             "ssmcp.exec.start" => self.start(args, creator).await,
             "ssmcp.exec.write" => self.write_input(args).await,
-            "ssmcp.exec.list" => {
-                empty(args)?;
-                let jobs: Vec<_> = self.registry().jobs.values().cloned().collect();
-                let mut values: Vec<_> = jobs.iter().map(|job| job.snapshot()).collect();
-                values.sort_by(|a, b| a["job_id"].as_str().cmp(&b["job_id"].as_str()));
-                Ok(json!({"jobs":values,"max_running":MAX_JOBS,"max_retained":MAX_RETAINED}))
-            }
+            "ssmcp.exec.list" => self.list(args),
             "ssmcp.exec.status" => {
                 let args: Id = parse(args)?;
                 self.job(&args.job_id)?.result_snapshot(creator).await
@@ -2423,6 +2499,15 @@ struct Id {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ListOptions {
+    limit: Option<usize>,
+    #[serde(default)]
+    running_only: bool,
+    #[serde(default)]
+    compact: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
     job_id: String,
     data: Option<String>,
@@ -2522,6 +2607,236 @@ mod tests {
             #[cfg(target_os = "linux")]
             temporary_artifacts: false,
         })
+    }
+
+    #[tokio::test]
+    async fn compact_job_list_bounds_long_argv_and_preserves_full_status() {
+        let shell = Shell::new();
+        let marker = "SSMCP_LIST_LONG_ARGV_MARKER";
+        let argument = format!("{marker}{}", "x".repeat(4096 - marker.len()));
+        let mut command = vec!["python3".to_owned(), "-c".to_owned(), "pass".to_owned()];
+        command.extend((0..8).map(|_| argument.clone()));
+        let started = Instant::now().into_std();
+        let mut jobs = Vec::new();
+        for index in 0..20 {
+            let mut job = completed_job(&shell.output);
+            let record = Arc::get_mut(&mut job).unwrap();
+            record.command = command.clone();
+            record.title = Some(format!("恢复 {index:02} {}", "界".repeat(150)));
+            record.cwd = PathBuf::from("fixture-workspace");
+            record.timing = ExecutionTiming::new(started + Duration::from_nanos(index), 0);
+            shell.registry().jobs.insert(job.id.clone(), job.clone());
+            jobs.push(job);
+        }
+        let legacy = shell.call("ssmcp.exec.list", json!({})).await.unwrap();
+        assert_eq!(legacy.as_object().unwrap().len(), 3);
+        assert_eq!(legacy["jobs"].as_array().unwrap().len(), jobs.len());
+        assert_eq!(legacy["max_running"], MAX_JOBS);
+        assert_eq!(legacy["max_retained"], MAX_RETAINED);
+        assert!(serde_json::to_vec(&legacy).unwrap().len() > 600_000);
+        let compact = shell
+            .call("ssmcp.exec.list", json!({"limit":3,"compact":true}))
+            .await
+            .unwrap();
+        assert_eq!(compact["matched"], 20);
+        assert_eq!(compact["returned"], 3);
+        assert_eq!(compact["has_more"], true);
+        let encoded = serde_json::to_vec(&compact).unwrap();
+        assert!(encoded.len() < 8 * 1024);
+        assert!(
+            !String::from_utf8(encoded)
+                .unwrap()
+                .contains("SSMCP_LIST_LONG_ARGV_MARKER")
+        );
+        for (row, job) in compact["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(jobs.iter().rev())
+        {
+            assert_eq!(row["job_id"], job.id);
+            assert_eq!(row["command_omitted"], true);
+            for omitted in ["command", "stdin", "stdout", "stderr"] {
+                assert!(row.get(omitted).is_none());
+            }
+            let full = shell
+                .call("ssmcp.exec.status", json!({"job_id":job.id}))
+                .await
+                .unwrap();
+            assert_eq!(full["command"], json!(command));
+            for field in [
+                "title",
+                "cwd",
+                "state",
+                "running",
+                "exit_code",
+                "exit_signal",
+                "cancelled",
+                "timed_out",
+                "error",
+                "duration_ms",
+                "timeout_ms",
+                "mode",
+                "pid_role",
+            ] {
+                assert_eq!(row[field], full[field], "{field}");
+            }
+        }
+        // Listing neither consumes output nor changes registry entries or running slots.
+        assert_eq!(
+            shell.call("ssmcp.exec.list", json!({})).await.unwrap(),
+            legacy
+        );
+        assert_eq!(shell.slots.available_permits(), MAX_JOBS);
+    }
+
+    #[tokio::test]
+    async fn job_list_limits_by_start_time_and_filters_running_jobs_first() {
+        let shell = Shell::new();
+        let started = Instant::now().into_std();
+        for (id, offset, running) in [
+            ("fixture-e", 0, true),
+            ("fixture-f", 1, true),
+            ("fixture-10", 2, false),
+        ] {
+            let mut job = completed_job(&shell.output);
+            let record = Arc::get_mut(&mut job).unwrap();
+            record.id = id.into();
+            record.timing = ExecutionTiming::new(started + Duration::from_nanos(offset), 0);
+            if running {
+                let state = record.state.get_mut().unwrap();
+                state.running = true;
+                state.exit_code = None;
+                state.finished = None;
+            }
+            shell.registry().jobs.insert(job.id.clone(), job);
+        }
+        let legacy = shell.call("ssmcp.exec.list", json!({})).await.unwrap();
+        let ids: Vec<_> = legacy["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["job_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["fixture-10", "fixture-e", "fixture-f"]);
+        let latest = shell
+            .call("ssmcp.exec.list", json!({"limit":1}))
+            .await
+            .unwrap();
+        assert_eq!(latest["jobs"][0]["job_id"], "fixture-10");
+        assert!(latest["jobs"][0]["command"].is_array());
+        assert_eq!(latest["matched"], 3);
+        assert_eq!(latest["has_more"], true);
+        let running = shell
+            .call(
+                "ssmcp.exec.list",
+                json!({"limit":1,"running_only":true,"compact":true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(running["jobs"][0]["job_id"], "fixture-f");
+        assert_eq!(running["jobs"][0]["state"], "running");
+        assert_eq!(running["jobs"][0]["running"], true);
+        assert!(running["jobs"][0]["exit_code"].is_null());
+        assert_eq!(running["matched"], 2);
+        assert_eq!(running["returned"], 1);
+        assert_eq!(running["has_more"], true);
+        let all_running = shell
+            .call(
+                "ssmcp.exec.list",
+                json!({"running_only":true,"compact":true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(all_running["matched"], 2);
+        assert_eq!(all_running["returned"], 2);
+        assert_eq!(all_running["has_more"], false);
+        assert_eq!(shell.registry().jobs.len(), 3);
+        assert_eq!(shell.slots.available_permits(), MAX_JOBS);
+    }
+
+    #[tokio::test]
+    async fn compact_job_list_preserves_exit_evidence_and_unknown_results() {
+        let shell = Shell::new();
+        let job = completed_job(&shell.output);
+        shell.registry().jobs.insert(job.id.clone(), job.clone());
+        let duration = job.snapshot()["duration_ms"].clone();
+        for (code, signal, error, cancelled, timed_out, expected) in [
+            (None, None, None, false, false, "unknown"),
+            (Some(0), None, None, false, false, "completed"),
+            (Some(7), None, None, false, false, "completed"),
+            (None, Some(15), None, false, false, "completed"),
+            (None, None, Some("wait failed"), false, false, "failed"),
+            (None, None, None, true, false, "cancelled"),
+            (None, None, None, false, true, "timed_out"),
+        ] {
+            {
+                let mut state = job.state();
+                state.exit_code = code;
+                state.exit_signal = signal;
+                state.error = error.map(str::to_owned);
+                state.cancelled = cancelled;
+                state.timed_out = timed_out;
+            }
+            let listed = shell
+                .call("ssmcp.exec.list", json!({"compact":true}))
+                .await
+                .unwrap();
+            let row = &listed["jobs"][0];
+            assert_eq!(row["state"], expected);
+            assert_eq!(row["exit_code"], json!(code));
+            assert_eq!(row["exit_signal"], json!(signal));
+            assert_eq!(row["error"], json!(error));
+            assert_eq!(row["cancelled"], cancelled);
+            assert_eq!(row["timed_out"], timed_out);
+            assert_eq!(row["duration_ms"], duration);
+        }
+    }
+
+    #[tokio::test]
+    async fn job_list_rejects_invalid_options_without_mutation() {
+        let shell = Shell::new();
+        let job = completed_job(&shell.output);
+        shell.registry().jobs.insert(job.id.clone(), job);
+        let before = shell.call("ssmcp.exec.list", json!({})).await.unwrap();
+        for args in [
+            json!({"limit":0}),
+            json!({"limit":MAX_RETAINED + 1}),
+            json!({"limit":-1}),
+            json!({"limit":1.5}),
+            json!({"limit":"1"}),
+            json!({"limit":null}),
+            json!({"running_only":1}),
+            json!({"running_only":null}),
+            json!({"compact":"true"}),
+            json!({"compact":null}),
+            json!({"unexpected":true}),
+            json!(null),
+            json!([]),
+            json!([1, false, true]),
+            json!([null, false, true]),
+        ] {
+            assert!(
+                shell.call("ssmcp.exec.list", args.clone()).await.is_err(),
+                "{args}"
+            );
+        }
+        let all = shell
+            .call(
+                "ssmcp.exec.list",
+                json!({"limit":MAX_RETAINED,"running_only":false,"compact":false}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(all["jobs"], before["jobs"]);
+        assert_eq!(all["matched"], 1);
+        assert_eq!(all["returned"], 1);
+        assert_eq!(all["has_more"], false);
+        assert_eq!(
+            shell.call("ssmcp.exec.list", json!({})).await.unwrap(),
+            before
+        );
+        assert_eq!(shell.slots.available_permits(), MAX_JOBS);
     }
 
     #[test]
