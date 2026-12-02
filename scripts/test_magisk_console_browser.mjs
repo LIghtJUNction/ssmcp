@@ -129,8 +129,9 @@ try {
   for (const theme of ['light', 'dark']) {
     await onboarding.emulateMedia({colorScheme:theme});
     const ink = await onboarding.locator('html').evaluate(el => getComputedStyle(el).color);
-    assert.equal(ink, theme === 'light' ? 'rgb(25, 25, 25)' : 'rgb(240, 240, 240)');
-    assert.equal(await onboarding.locator('#root').evaluate(el => getComputedStyle(el).accentColor), ink);
+    assert.equal(ink, theme === 'light' ? 'rgb(32, 33, 36)' : 'rgb(232, 234, 237)');
+    assert.equal(await onboarding.locator('#root').evaluate(el => getComputedStyle(el).accentColor),
+      theme === 'light' ? 'rgb(26, 115, 232)' : 'rgb(138, 180, 248)');
     if (process.env.WEB_TEST_EVIDENCE) await onboarding.screenshot({path:resolve(process.env.WEB_TEST_EVIDENCE, 'magisk-onboarding-' + theme + '.png')});
   }
   await onboarding.emulateMedia({colorScheme:'light'});

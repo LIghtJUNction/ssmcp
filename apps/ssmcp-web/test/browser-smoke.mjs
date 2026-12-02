@@ -429,11 +429,11 @@ try {
         style('#observation-status .good').backgroundColor, style('#launch-terms').accentColor,
         getComputedStyle(document.body, '::selection').backgroundColor];
     });
-    assert.equal(paint[0], theme === 'light' ? 'rgb(250, 250, 250)' : 'rgb(18, 18, 18)');
-    for (const color of paint) {
-      const channels = color.match(/\d+/g)?.map(Number);
-      assert.ok(channels?.length === 3 && channels.every(channel => channel === channels[0]), color);
-    }
+    const [background, accent, tint] = theme === 'light'
+      ? ['rgb(248, 249, 250)', 'rgb(26, 115, 232)', 'rgb(232, 240, 254)']
+      : ['rgb(20, 20, 20)', 'rgb(138, 180, 248)', 'rgb(37, 53, 77)'];
+    assert.deepEqual(paint, [background, accent, accent, tint, accent, accent, tint],
+      `${theme} theme must reach the canvas, focus ring, action, selection, status and checkbox`);
     if (process.env.WEB_TEST_EVIDENCE) await page.screenshot({path:join(process.env.WEB_TEST_EVIDENCE, 'slash-' + theme + '-mobile.png')});
   }
   await page.emulateMedia({colorScheme:'light'});

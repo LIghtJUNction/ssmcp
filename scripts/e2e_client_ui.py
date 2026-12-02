@@ -299,7 +299,7 @@ def main():
                       f"{name} layout shows an open command group and compact children")
             check(not shot["hide_cursor"] and shot["cursor"][0] >= rows - 4,
                   f"{name} cursor belongs to the bottom composer")
-            expected_background = [255, 255, 255] if theme == "light" else [24, 24, 22]
+            expected_background = [255, 255, 255] if theme == "light" else [20, 20, 20]
             check(shot["cells"][0][0]["background"] == expected_background,
                   f"{name} theme supplies the actual terminal background")
 

@@ -1,7 +1,51 @@
-:root { color-scheme: light dark; font: 17px/1.75 system-ui, sans-serif; }
-main { max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem 2rem; }
-h1 { margin-bottom: 0; line-height: 1.2; }
-h2 { font-size: 1.22rem; margin-bottom: 0; }
-p { margin-top: .45rem; overflow-wrap: anywhere; }
-.date { opacity: .75; }
-nav { border-top: 1px solid GrayText; margin-top: 2rem; padding-top: 1rem; display: flex; flex-wrap: wrap; gap: 1rem; }
+:root {
+  color-scheme: light dark;
+  font: 16px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Noto Sans CJK SC", sans-serif;
+  font-synthesis: none;
+  color: var(--ink);
+  background: var(--bg);
+  --bg: #f8f9fa;
+  --surface: #fff;
+  --surface-subtle: #f1f3f4;
+  --ink: #202124;
+  --muted: #5f6368;
+  --line: #dadce0;
+  --accent: #1a73e8;
+  --accent-text: #185abc;
+  --accent-hover: #1765cc;
+  --accent-soft: #e8f0fe;
+  --on-accent: #fff;
+  --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 0; }
+main { width: min(760px, calc(100% - 48px)); margin: 64px auto; padding: 40px; border-radius: 12px; background: var(--surface); }
+h1 { margin: 0 0 12px; font-size: clamp(30px, 4vw, 40px); line-height: 1.3; letter-spacing: -.035em; font-weight: 600; overflow-wrap: anywhere; }
+h2 { font-size: 21px; margin: 32px 0 12px; line-height: 1.45; font-weight: 600; }
+p { margin: 12px 0; overflow-wrap: anywhere; }
+a { color: var(--accent-text); text-underline-offset: 4px; touch-action: manipulation; }
+a:hover { color: var(--accent-hover); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+::selection { color: var(--ink); background: var(--accent-soft); }
+code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+.date { color: var(--muted); font-size: 14px; }
+nav { border-top: 1px solid var(--line); margin-top: 36px; padding-top: 16px; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+nav a { display: inline-flex; align-items: center; min-height: 44px; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141414;
+    --surface: #1d1d1d;
+    --surface-subtle: #252629;
+    --ink: #e8eaed;
+    --muted: #a8adb4;
+    --line: #303136;
+    --accent: #8ab4f8;
+    --accent-text: #8ab4f8;
+    --accent-hover: #aecbfa;
+    --accent-soft: #25354d;
+    --on-accent: #141414;
+  }
+}
+@media (max-width: 600px) {
+  main { width: calc(100% - 32px); margin-block: 24px; padding: 28px 24px; }
+}
