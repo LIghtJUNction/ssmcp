@@ -239,7 +239,7 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["raw_value"] }
 serde_urlencoded = "=0.7.1"
-sha2 = { version = "=0.11.2", default-features = false, features = ["alloc"] }
+sha2 = { version = "=0.11.3", default-features = false, features = ["alloc"] }
 subtle = "=2.6.1"
 toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
 toml_edit = { version = "=0.25.21", default-features = false, features = ["parse", "display"] }
