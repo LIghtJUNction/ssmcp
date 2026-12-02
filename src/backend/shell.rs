@@ -290,15 +290,13 @@ impl Job {
     fn snapshot(&self) -> Value {
         self.snapshot_locked(&self.state())
     }
+    #[cfg(target_os = "linux")]
     fn add_artifact_result(&self, result: &mut Value, caller: &crate::runtime::call_scope::Source) {
-        #[cfg(target_os = "linux")]
         if let Some(artifacts) = &self.artifacts
             && same_artifact_owner(&self.creator, caller)
         {
             result["artifacts"] = artifacts.lock().unwrap_or_else(|e| e.into_inner()).sample();
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (result, caller);
     }
 
     async fn result_snapshot(
