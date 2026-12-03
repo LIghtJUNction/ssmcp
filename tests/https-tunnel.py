@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -89,17 +90,76 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
 
 
-def verify_mount(port, mount, payload_size=0):
+def verify_mount(port, mount, payload_size=0, upstream_path="/upstream", authorize=True):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
     try:
         body = json.dumps({"method": "initialize", "id": 1, "payload": "x" * payload_size})
-        connection.request("POST", f"{mount}?a=%2F", body, {
-            "Authorization": "Bearer upstream-token",
-        })
+        headers = {"Authorization": "Bearer upstream-token"} if authorize else {}
+        connection.request("POST", f"{mount}?a=%2F", body, headers)
         with connection.getresponse() as response:
             assert response.status == 200, response.status
             assert response.headers["Mcp-Session-Id"] == "session"
-            assert json.load(response) == {"id": 1, "path": "/upstream?a=%2F"}
+            assert json.load(response) == {"id": 1, "path": f"{upstream_path}?a=%2F"}
+    finally:
+        connection.close()
+
+
+def verify_stdio(port, started, unused):
+    assert not started.exists()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+
+    def post(method, request_id=None):
+        request = {"jsonrpc": "2.0", "method": method}
+        if request_id is not None:
+            request["id"] = request_id
+        connection.request("POST", "/mcp/stdio", json.dumps(request), headers)
+        return connection.getresponse()
+
+    try:
+        connection.request("GET", "/codex/unused")
+        with connection.getresponse() as response:
+            assert response.status == 404
+        with post("tools/list", 1) as response:
+            assert response.status == 400
+        assert not started.exists()
+        with post("initialize", 2) as response:
+            assert response.status == 200, response.status
+            headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
+            assert json.load(response)["result"]["serverInfo"]["name"] == "notes"
+        assert started.exists()
+        with post("notifications/initialized") as response:
+            assert response.status == 202
+        with post("tools/list", "list") as response:
+            assert json.load(response)["result"]["tools"][0]["name"] == "read_note"
+        events = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
+        try:
+            events.request("GET", "/mcp/stdio", headers={
+                "Accept": "text/event-stream",
+                "Mcp-Session-Id": headers["Mcp-Session-Id"],
+            })
+            with events.getresponse() as stream:
+                assert stream.status == 200
+                with post("tools/call", 3) as response:
+                    assert json.load(response)["result"]["content"][0]["text"] == "stdio note"
+                assert b"notifications/message" in stream.readline()
+        finally:
+            events.close()
+        connection.request("DELETE", "/mcp/stdio", headers=headers)
+        with connection.getresponse() as response:
+            assert response.status == 204
+        with post("tools/list", 4) as response:
+            assert response.status == 404
+        pid = int(started.read_text())
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            assert time.monotonic() < deadline, "stdio process survived session deletion"
+            time.sleep(0.02)
+        assert not unused.exists()
     finally:
         connection.close()
 
@@ -142,25 +202,83 @@ token_env = "BOB_TOKEN"
 """)
         config = scratch / "client.toml"
         ca_file = json.dumps(cert.name)
-        mounts = f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"'
+        started = scratch / "stdio-started"
+        unused = scratch / "unused-started"
+        program = scratch / "stdio-server.py"
+        program.write_text('''
+import json
+import os
+from pathlib import Path
+import sys
+
+Path(sys.argv[1]).write_text(str(os.getpid()))
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    if request["method"] == "initialize":
+        result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "notes", "version": "1"}, "capabilities": {"tools": {}}}
+    elif request["method"] == "tools/list":
+        result = {"tools": [{"name": "read_note", "inputSchema": {"type": "object"}}]}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": "reading"}}), flush=True)
+        result = {"content": [{"type": "text", "text": "stdio note"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+''')
+        (scratch / "codex.toml").write_text(f"""
+[mcp_servers.codex]
+url = "http://localhost:{upstream.server_port}/codex"
+bearer_token_env_var = "MCP_UPSTREAM_TOKEN"
+[mcp_servers.shared]
+url = "http://localhost:{upstream.server_port}/overridden"
+[mcp_servers.stdio]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(program.name)}, {json.dumps(started.name)}]
+[mcp_servers.unused]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(program.name)}, {json.dumps(unused.name)}]
+""")
+        (scratch / ".mcp.json").write_text(json.dumps({"mcpServers": {
+            "shared": {
+                "type": "http",
+                "url": "${UPSTREAM_HTTP:-http://127.0.0.1:%d}/claude" % upstream.server_port,
+                "headers": {"Authorization": "Bearer ${MCP_UPSTREAM_TOKEN}"},
+            },
+        }}))
         config.write_text(f"""
+[[imports]]
+path = "codex.toml"
+prefix = "/codex"
+[[imports]]
+path = ".mcp.json"
+prefix = "/cc"
+[resources."/local/notes"]
+url = "http://127.0.0.1:{upstream.server_port}/upstream"
+[resources."/local/bob-notes"]
+url = "http://127.0.0.1:{upstream.server_port}/bob-notes"
+[mounts]
+"/notes" = "/local/notes"
+"/mcp/codex" = "/codex/codex"
+"/mcp/shared" = "/cc/shared"
+"/mcp/stdio" = "/codex/stdio"
 [hosts."alice@localhost"]
 alias = "dev"
 port = {alice_port}
 server_port = {tls_port}
 token_env = "ALICE_TOKEN"
 ca_file = {ca_file}
-[hosts."alice@localhost".mounts]
-{mounts}
 [hosts."bob@localhost"]
 port = {bob_port}
 server_port = {tls_port}
 token_env = "BOB_TOKEN"
 ca_file = {ca_file}
 [hosts."bob@localhost".mounts]
-{mounts.replace("/notes", "/search")}
+"/search" = "/local/notes"
+"/notes" = "/local/bob-notes"
 """)
-        env = dict(os.environ, ALICE_TOKEN=ALICE, BOB_TOKEN=BOB, PATH="")
+        env = dict(os.environ, ALICE_TOKEN=ALICE, BOB_TOKEN=BOB,
+                   MCP_UPSTREAM_TOKEN="upstream-token", PATH="")
+        env.pop("UPSTREAM_HTTP", None)
         def denied(args, settings, message):
             report = subprocess.run(
                 [client, *args], env=settings,
@@ -173,6 +291,12 @@ ca_file = {ca_file}
         legacy = scratch / "legacy.toml"
         legacy.write_text(config.read_text() + "\n[local]\nport = 8080\n")
         denied(["-F", legacy, "dev"], env, "unknown field")
+        inline = scratch / "inline.toml"
+        inline.write_text(config.read_text().replace(
+            '"/notes" = "/local/notes"',
+            f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"',
+        ))
+        denied(["-F", inline, "dev"], env, "must reference a resource path")
 
         missing_daemon = scratch / "client-only"
         missing_daemon.mkdir()
@@ -203,11 +327,16 @@ ca_file = {ca_file}
                     ]
                     for call in calls:
                         call.result()
+                verify_mount(alice_port, "/mcp/codex", upstream_path="/codex", authorize=False)
+                verify_mount(alice_port, "/mcp/shared", upstream_path="/claude", authorize=False)
+                verify_stdio(alice_port, started, unused)
                 denied(["-F", config, "alice@localhost"], env, "HTTP 409")
                 with running([client, "-F", config, "bob@localhost"], env):
                     verify_mount(bob_port, "/search")
-                    wrong = http.client.HTTPConnection("127.0.0.1", bob_port, timeout=7)
-                    wrong.request("GET", "/notes")
+                    verify_mount(bob_port, "/notes", upstream_path="/bob-notes")
+                    verify_mount(alice_port, "/notes")
+                    wrong = http.client.HTTPConnection("127.0.0.1", alice_port, timeout=7)
+                    wrong.request("GET", "/search")
                     with wrong.getresponse() as response:
                         assert response.status == 404
                     wrong.close()
@@ -231,7 +360,7 @@ ca_file = {ca_file}
                 verify_mount(alice_port, "/notes")
         upstream.shutdown()
         thread.join()
-    print("PASS required destination, uniform localhost HTTPS forwarding, TLS validation, account isolation, and streaming")
+    print("PASS explicit resource mounts, Codex/Claude Code imports, lazy stdio, TLS, and streaming")
 
 
 if __name__ == "__main__":

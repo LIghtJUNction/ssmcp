@@ -16,21 +16,56 @@ cargo install --path . --locked
 配置文件默认是 `~/.config/ssmcp/config.toml`。设置了 `XDG_CONFIG_HOME` 时，使用该目录下的 `ssmcp/config.toml`。也可以用 `ssmcp -F FILE` 指定文件。
 
 ```toml
-[hosts."alice@localhost"]
-alias = "dev"
-server_port = 8443
-port = 8080
-token_env = "SSMCP_ALICE_TOKEN"
+# 可选：取消注释，登记 Codex 或 Claude Code 配置中的资源。
+# [[imports]]
+# path = "~/.codex/config.toml"
+# prefix = "/codex"
+#
+# [[imports]]
+# path = "~/projects/demo/.mcp.json"
+# prefix = "/cc"
 
-[hosts."alice@localhost".mounts]
-"/mcp/notes" = "http://127.0.0.1:4100/mcp"
+# 定义本机的 HTTP MCP 服务，资源名为 /local/notes。
+[resources."/local/notes"]
+url = "http://127.0.0.1:4100/mcp"
+
+# 也可以定义 stdio 服务，首次 MCP 初始化才会启动进程。
+# [resources."/local/tools"]
+# command = "python3"
+# args = ["notes_server.py"]
+# cwd = "./tools"
+
+# 所有目标共用的挂载。左边是访问路径，右边是要挂载的资源名。
+[mounts]
+"/mcp/notes" = "/local/notes"
+# "/mcp/search" = "/cc/search"
+
+[hosts."alice@localhost"]
+# 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
+alias = "dev"
+# 目标 ssmcpd 接收 HTTPS 隧道的端口。
+server_port = 8443
+# 目标主机提供 MCP 挂载的端口，与服务端的 [users.alice].port 一致。
+port = 8080
+# 令牌所在的环境变量名，两端使用同一个令牌值。
+token_env = "SSMCP_ALICE_TOKEN"
+# 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
+# ca_file = "certs/dev-ca.pem"
+
+# 可选，只对这个主机追加挂载，或用同名路径覆盖全局挂载。
+# [hosts."alice@localhost".mounts]
+# "/mcp/notes" = "/codex/notes"
 ```
 
 同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
 
 连接期间，目标主机上的 MCP 客户端访问 `http://127.0.0.1:8080/mcp/notes`。
 
-每条挂载把一个精确路径映射到本地 Streamable HTTP 端点。请求、鉴权头和流式响应会传给对应的服务。
+导入和定义只登记资源。比如 Codex 中叫 `notes` 的服务，使用前缀 `/codex` 后，资源名是 `/codex/notes`。在 `[mounts]` 或主机的 `mounts` 里引用它，才会提供相应的 MCP 访问路径。
+
+导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。主机自己的挂载覆盖同路径的全局挂载。
+
+回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或发布端进程退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
 
 ## 运行服务器
 
@@ -38,12 +73,16 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 ```toml
 [server]
+# HTTPS 隧道监听地址和端口。
 listen = "0.0.0.0:8443"
+# TLS 证书链和私钥的 PEM 文件路径。
 cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
 
 [users.alice]
+# 该用户的挂载入口，监听 127.0.0.1:8080。
 port = 8080
+# 从这个环境变量读取与客户端相同的令牌值。
 token_env = "SSMCP_ALICE_TOKEN"
 ```
 

@@ -1,5 +1,8 @@
-use axum::http::Uri;
+mod imports;
+
+use axum::http::{HeaderMap, Uri};
 use serde::Deserialize;
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
@@ -12,6 +15,16 @@ use crate::Result;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
+    #[serde(default)]
+    imports: Vec<imports::Import>,
+    #[serde(skip)]
+    catalog: imports::Catalog,
+    #[serde(skip)]
+    base: PathBuf,
+    #[serde(default)]
+    resources: BTreeMap<String, Value>,
+    #[serde(default)]
+    mounts: MountConfig,
     #[serde(default)]
     hosts: BTreeMap<String, Host>,
 }
@@ -26,11 +39,24 @@ pub(crate) struct Host {
     pub(crate) server_port: u16,
     pub(crate) ca_file: Option<PathBuf>,
     pub(crate) port: u16,
-    #[serde(deserialize_with = "deserialize_mounts")]
-    pub(crate) mounts: Mounts,
+    #[serde(default)]
+    mounts: MountConfig,
 }
 
-pub(crate) type Mounts = BTreeMap<String, Uri>;
+type MountConfig = BTreeMap<String, String>;
+pub(crate) type Mounts = BTreeMap<String, Mount>;
+
+pub(crate) enum Mount {
+    Http { uri: Uri, headers: HeaderMap },
+    Stdio(Stdio),
+}
+
+pub(crate) struct Stdio {
+    pub(crate) command: std::ffi::OsString,
+    pub(crate) args: Vec<String>,
+    pub(crate) env: BTreeMap<String, String>,
+    pub(crate) cwd: PathBuf,
+}
 
 pub(crate) fn valid_name(name: &str) -> bool {
     name.as_bytes()
@@ -68,50 +94,57 @@ fn valid_mount(path: &str) -> bool {
         })
 }
 
-fn validate_mounts(section: &str, port: u16, mounts: &Mounts) -> Result<()> {
-    if port == 0 || mounts.is_empty() {
-        return Err(format!("{section} needs a nonzero port and at least one mount").into());
-    }
-    for (path, upstream) in mounts {
+fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
+    for (path, resource) in mounts {
         if !valid_mount(path) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
         }
-        let loopback = upstream.authority().is_some_and(|authority| {
-            !authority.as_str().contains('@')
-                && matches!(authority.host(), "127.0.0.1" | "[::1]")
-                && (authority.as_str() == authority.host()
-                    || authority.port_u16().is_some_and(|port| port != 0))
-        });
-        if upstream.scheme_str() != Some("http") || !loopback || upstream.query().is_some() {
-            return Err(format!(
-                "{section} mount {path:?} needs a loopback HTTP URL without a query"
-            )
-            .into());
+        if !valid_mount(resource) {
+            return Err(format!("{section} mount {path:?} must reference a resource path").into());
         }
     }
     Ok(())
+}
+
+fn valid_upstream(uri: &Uri) -> bool {
+    let loopback = uri.authority().is_some_and(|authority| {
+        !authority.as_str().contains('@')
+            && matches!(authority.host(), "127.0.0.1" | "[::1]")
+            && (authority.as_str() == authority.host()
+                || authority.port_u16().is_some_and(|port| port != 0))
+    });
+    uri.scheme_str() == Some("http") && loopback && uri.query().is_none()
 }
 
 impl Config {
     pub(crate) fn load(path: &Path) -> Result<Self> {
         let contents =
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        // Parse the URL explicitly so the configuration does not depend on an HTTP
-        // client's serialization format.
         let mut config: Self =
             toml::from_str(&contents).map_err(|error| format!("{}: {error}", path.display()))?;
-        if let Some(base) = path.parent() {
-            for host in config.hosts.values_mut() {
-                if let Some(ca) = &mut host.ca_file {
-                    *ca = base.join(&*ca);
-                }
+        let parent = path.parent().unwrap_or_else(|| Path::new(""));
+        config.base = if parent.is_absolute() {
+            parent.to_owned()
+        } else {
+            env::current_dir()?.join(parent)
+        };
+        for host in config.hosts.values_mut() {
+            if let Some(ca) = &mut host.ca_file {
+                *ca = config.base.join(&*ca);
             }
         }
+        config.catalog = imports::load(&config.base, &config.imports)?;
         config.validate()?;
         Ok(config)
     }
 
     fn validate(&self) -> Result<()> {
+        validate_mounts("[mounts]", &self.mounts)?;
+        for resource in self.resources.keys() {
+            if !valid_mount(resource) {
+                return Err(format!("invalid resource path {resource:?}").into());
+            }
+        }
         let mut aliases = BTreeSet::new();
         for (destination, host) in &self.hosts {
             if !valid_destination(destination) {
@@ -125,9 +158,33 @@ impl Config {
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());
             }
-            validate_mounts(destination, host.port, &host.mounts)?;
+            if host.port == 0 {
+                return Err(format!("{destination} needs a nonzero port").into());
+            }
+            if self.mounts.is_empty() && host.mounts.is_empty() {
+                return Err(format!("{destination} needs at least one mount").into());
+            }
+            validate_mounts(destination, &host.mounts)?;
         }
         Ok(())
+    }
+
+    /// Resolve the selected host's effective routes and only their referenced resources.
+    pub(crate) fn mounts_for(&self, host: &Host) -> Result<Mounts> {
+        let mut mounts = self.mounts.clone();
+        mounts.extend(host.mounts.clone());
+        mounts
+            .into_iter()
+            .map(|(path, resource)| {
+                let mount = if let Some(service) = self.resources.get(&resource) {
+                    imports::read_mount(service, &self.base)
+                } else {
+                    imports::resolve(&self.catalog, &resource)
+                }
+                .map_err(|error| format!("mount {path:?} references {resource:?}: {error}"))?;
+                Ok((path, mount))
+            })
+            .collect()
     }
 
     pub(crate) fn host(&self, target: &str) -> Result<(&str, &Host)> {
@@ -147,33 +204,26 @@ pub(crate) fn default_path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path).join("ssmcp/config.toml"));
     }
-    let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .filter(|path| !path.is_empty())
-        .ok_or("cannot determine the config directory; use -F FILE")?;
-    Ok(PathBuf::from(home).join(".config/ssmcp/config.toml"))
+    let home = home_dir().ok_or("cannot determine the config directory; use -F FILE")?;
+    Ok(home.join(".config/ssmcp/config.toml"))
 }
 
-fn deserialize_mounts<'de, D>(deserializer: D) -> std::result::Result<Mounts, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    BTreeMap::<String, String>::deserialize(deserializer)?
-        .into_iter()
-        .map(|(path, upstream)| {
-            if upstream.contains('#') {
-                return Err(serde::de::Error::custom(format!(
-                    "mount {path:?} URL has a fragment"
-                )));
-            }
-            let uri = upstream.parse().map_err(serde::de::Error::custom)?;
-            Ok((path, uri))
-        })
-        .collect()
+fn home_dir() -> Option<PathBuf> {
+    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Config;
+    use super::{Config, Mount};
+
+    fn url(mount: &Mount) -> &str {
+        match mount {
+            Mount::Http { uri, .. } => uri.path(),
+            Mount::Stdio(_) => panic!("expected an HTTP mount"),
+        }
+    }
 
     #[test]
     fn alias_and_destination_resolve_to_the_same_mounts() {
@@ -183,7 +233,9 @@ mod tests {
 alias = "dev"
 port = 8080
 [hosts."alice@server".mounts]
-"/mcp/notes" = "http://127.0.0.1:4100/mcp"
+"/mcp/notes" = "/notes"
+[resources."/notes"]
+url = "http://127.0.0.1:4100/mcp"
 "#,
         )
         .unwrap();
@@ -196,18 +248,58 @@ port = 8080
     }
 
     #[test]
+    fn each_host_inherits_shared_mounts_and_can_override_them() {
+        let config: Config = toml::from_str(
+            r#"
+[resources."/local-notes"]
+url = "http://127.0.0.1:4100/local"
+[resources."/remote-notes"]
+url = "http://127.0.0.1:4100/remote"
+[resources."/shared"]
+url = "http://127.0.0.1:4200/shared"
+
+[mounts]
+"/notes" = "/local-notes"
+"/shared" = "/shared"
+
+[hosts."alice@local"]
+port = 8080
+
+[hosts."alice@remote"]
+port = 8080
+[hosts."alice@remote".mounts]
+"/notes" = "/remote-notes"
+"/remote" = "/remote-notes"
+"#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        let (_, local) = config.host("alice@local").unwrap();
+        let (_, remote) = config.host("alice@remote").unwrap();
+        let local = config.mounts_for(local).unwrap();
+        let remote = config.mounts_for(remote).unwrap();
+        assert_eq!(url(&local["/notes"]), "/local");
+        assert_eq!(url(&remote["/notes"]), "/remote");
+        assert_eq!(url(&remote["/shared"]), url(&local["/shared"]));
+        assert_eq!(url(&remote["/remote"]), "/remote");
+        assert!(!local.contains_key("/remote"));
+    }
+
+    #[test]
     fn ambiguous_aliases_and_nonlocal_upstreams_are_rejected() {
         let input = r#"
 [hosts."alice@server"]
 alias = "dev"
 port = 8080
 [hosts."alice@server".mounts]
-"/mcp" = "http://127.0.0.1:4100/mcp"
+"/mcp" = "/notes"
 [hosts."bob@server"]
 alias = "dev"
 port = 9090
 [hosts."bob@server".mounts]
-"/mcp" = "http://127.0.0.1:4200/mcp"
+"/mcp" = "/notes"
+[resources."/notes"]
+url = "http://127.0.0.1:4100/mcp"
 "#;
         let duplicate: Config = toml::from_str(input).unwrap();
         assert!(
@@ -220,12 +312,10 @@ port = 9090
 
         let external = input.replace("127.0.0.1:4100", "10.0.0.1:4100");
         let external: Config = toml::from_str(&external).unwrap();
-        assert!(
-            external
-                .validate()
-                .unwrap_err()
-                .to_string()
-                .contains("loopback")
-        );
+        let (_, host) = external.host("alice@server").unwrap();
+        let Err(error) = external.mounts_for(host) else {
+            panic!("expected a non-loopback resource to be rejected");
+        };
+        assert!(error.to_string().contains("loopback"));
     }
 }

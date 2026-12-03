@@ -16,21 +16,56 @@ cargo install --path . --locked
 Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
 
 ```toml
-[hosts."alice@localhost"]
-alias = "dev"
-server_port = 8443
-port = 8080
-token_env = "SSMCP_ALICE_TOKEN"
+# Optional: uncomment to register resources from Codex and Claude Code.
+# [[imports]]
+# path = "~/.codex/config.toml"
+# prefix = "/codex"
+#
+# [[imports]]
+# path = "~/projects/demo/.mcp.json"
+# prefix = "/cc"
 
-[hosts."alice@localhost".mounts]
-"/mcp/notes" = "http://127.0.0.1:4100/mcp"
+# Define a loopback HTTP MCP server named /local/notes.
+[resources."/local/notes"]
+url = "http://127.0.0.1:4100/mcp"
+
+# A stdio server starts when an MCP client initializes a session.
+# [resources."/local/tools"]
+# command = "python3"
+# args = ["notes_server.py"]
+# cwd = "./tools"
+
+# Shared mounts map an exposed path to a resource name.
+[mounts]
+"/mcp/notes" = "/local/notes"
+# "/mcp/search" = "/cc/search"
+
+[hosts."alice@localhost"]
+# Command alias: ssmcp dev selects this profile.
+alias = "dev"
+# HTTPS tunnel port on the receiving ssmcpd.
+server_port = 8443
+# MCP mount port on the destination; match the server's [users.alice].port.
+port = 8080
+# Environment variable with the token shared by the two ends.
+token_env = "SSMCP_ALICE_TOKEN"
+# For a private CA, use a PEM file relative to this config file.
+# ca_file = "certs/dev-ca.pem"
+
+# Optional host routes. Matching paths override shared routes for this host.
+# [hosts."alice@localhost".mounts]
+# "/mcp/notes" = "/codex/notes"
 ```
 
 Connect to the same machine with `ssmcp alice@localhost` or its alias `ssmcp dev`. To connect to another machine, change `localhost` in both the profile and the command. Every destination uses HTTPS and authenticates against the receiving `ssmcpd`.
 
 During the connection an MCP client on the destination can use `http://127.0.0.1:8080/mcp/notes`.
 
-Each mount maps one exact path to a loopback Streamable HTTP endpoint. Requests, authorization headers and streaming responses pass through to that service.
+Imports and definitions register resources. For example, a server called `notes` imported with the `/codex` prefix becomes `/codex/notes`. Reference a resource from `[mounts]` or a host's `mounts` to expose it.
+
+Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. A host's mounts take precedence over shared mounts at the same path.
+
+Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or the publishing daemon stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
 
 ## Run the server
 
@@ -38,12 +73,16 @@ The source install above provides both `ssmcp` and `ssmcpd`. On the destination 
 
 ```toml
 [server]
+# Listen for HTTPS tunnels on this address and port.
 listen = "0.0.0.0:8443"
+# PEM files for the TLS certificate chain and private key.
 cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
 
 [users.alice]
+# Serve this user's mounts on 127.0.0.1:8080.
 port = 8080
+# Read the same token value as the client from this environment variable.
 token_env = "SSMCP_ALICE_TOKEN"
 ```
 
