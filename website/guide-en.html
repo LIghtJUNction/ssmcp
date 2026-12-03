@@ -1,0 +1,51 @@
+  <h1>SSMCP user guide</h1>
+  <p class="intro">Connect to the hosted relay or run your own receiver and publish MCP services from your machine.</p>
+  <nav class="sections" aria-label="Guide sections">
+    <a href="#hosted">Hosted relay</a>
+    <a href="#self-hosted">Self-host</a>
+    <a href="#help">Troubleshooting</a>
+  </nav>
+  <section id="hosted">
+    <h2 id="start">Use ssmcp.lmm.best</h2>
+    <p>The hosted relay runs <code>$version</code>. Sign in to the <a href="/#account">account portal</a> to find your username, then install the matching client on the computer you want to connect. These commands use a separate directory and put it first on the current shell’s path.</p>
+    <h3>Linux and macOS</h3>
+    <pre><code>$install_unix</code></pre>
+    <h3>Windows PowerShell</h3>
+    <pre><code>$install_windows</code></pre>
+    <p id="devices">In your project directory, run the following command with the username from the portal. Keep the terminal open while connected.</p>
+    <pre><code>ssmcp alice@ssmcp.lmm.best</code></pre>
+    <p id="tools">Add <code>https://ssmcp.lmm.best/mcp</code> to your MCP client and authorize it. Use <code>list</code> to refresh online devices and <code>code_mode</code> to use the selected device’s tools.</p>
+    <p id="basics">Include the target device, working directory and desired outcome in your request. Verify the authorized account and scope before running commands or changing files.</p>
+  </section>
+  <section id="self-hosted">
+    <h2>Run a receiver and publish local MCP services</h2>
+    <p>The direct publisher uses the <a href="https://github.com/LIghtJUNction/ssmcp">current source</a>. The resources run on the machine where you run <code>ssmcp</code>. The <code>host</code> in <code>user@host</code> selects the receiving <code>ssmcpd</code>, whether it is remote or on <code>localhost</code>.</p>
+    <h3>Install the receiver</h3>
+    <p>On the receiving machine, build from the source checkout and install the systemd unit.</p>
+    <pre><code>$build</code></pre>
+    <p>Create the signing key and write the receiving configuration to <code>/etc/ssmcpd/tunnel.toml</code>.</p>
+    <pre><code>$prepare_receiver
+$signing_key</code></pre>
+    <pre><code>$config</code></pre>
+    <p>Put the certificate chain and key in the configured paths. Use a certificate that matches the receiving hostname. After starting the service, follow its logs with <code>journalctl -u ssmcpd.service -f</code>.</p>
+    <pre><code>$systemd</code></pre>
+    <h3>Publish a local resource</h3>
+    <p>Issue a token on your receiver or configure <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.md#sign-in-with-github">GitHub OAuth</a> for browser sign-in.</p>
+    <pre><code>$token</code></pre>
+    <p>On the machine running the MCP service, install <code>ssmcp</code> from the current source. Write <code>~/.config/ssmcp/config.toml</code> using your real host and local port.</p>
+    <pre><code>$mounts</code></pre>
+    <p>Set the token environment variable named in the profile and run the client from that shell.</p>
+    <pre><code>ssmcp alice@mcp.example.com</code></pre>
+    <p>While publishing, connect your MCP client to <code>https://mcp.example.com/mcp/notes</code> with the account’s Bearer token. Each account sees its own mounts at that URL. See the <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.md">configuration reference</a> for imports, stdio, and aliases.</p>
+  </section>
+  <section id="help">
+    <h2>Troubleshooting</h2>
+    <dl>
+      <dt>The client cannot connect to a local ssmcpd</dt>
+      <dd>This is the behavior of the <code>v0.12.0</code> binaries. For direct publication, build the current source as described above.</dd>
+      <dt>The hosted site returns 404 during a direct publish</dt>
+      <dd>Use the hosted flow above for ssmcp.lmm.best. Publish direct mounts to your own receiving daemon.</dd>
+      <dt>The shell runs a different ssmcp version</dt>
+      <dd>Run <code>type -a ssmcp</code> to check command resolution. The hosted client’s install directory is separate from your self-hosted client.</dd>
+    </dl>
+  </section>
