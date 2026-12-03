@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "ssmcp"
-version = "0.12.3"
+version = "0.12.4"
 dependencies = [
  "axum",
  "data-encoding",
