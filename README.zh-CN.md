@@ -67,7 +67,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
 # ca_file = "certs/dev-ca.pem"
 
-# 可选，只对这个主机追加挂载，或用同名路径覆盖全局挂载。
+# 可选，只对这个主机追加挂载，与全局 [mounts] 共用路径。
 # [hosts."alice@localhost".mounts]
 # "/notes" = "resource:/codex/notes"
 ```
@@ -86,7 +86,7 @@ laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skil
 
 导入和定义只登记资源。比如 Codex 中叫 `notes` 的服务，使用前缀 `/codex` 后，资源名是 `/codex/notes`。在 `[mounts]` 或主机的 `mounts` 里引用它，才会提供相应的 MCP 访问路径。
 
-导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。主机自己的挂载覆盖同路径的全局挂载。
+导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。同一目标下，配置中首先声明的挂载占用路径。后续重复挂载会被跳过，日志会列出双方来源。路径末尾有无斜杠视为同一路径。
 
 回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或 `ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
 
@@ -94,7 +94,7 @@ laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skil
 
 挂载路径的最后一段以 `$` 开头时，右边填写发布端的技能目录。支持绝对路径、相对配置文件的路径，以及以发布账号家目录为基准的 `~/` 路径。`read` 工具默认读取 `SKILL.md`，也可以通过相对 `path` 读取目录中的其他文本文件。
 
-最后一段以 `$$` 开头时，挂载的是一个 Meta 目录。发布端启动时，自动将含有 `SKILL.md` 的非隐藏直属子目录按目录名挂载。同一路径上的手动挂载优先。
+最后一段以 `$$` 开头时，挂载的是一个 Meta 目录。发布端启动时，自动将含有 `SKILL.md` 的非隐藏直属子目录按目录名挂载。发现的技能按批量挂载声明的位置占用各自路径。
 
 ## 用 Meta MCP 浏览挂载
 
@@ -120,6 +120,10 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 | `call <工具名> [JSON 对象]` | 调用当前选中的 MCP 工具。 |
 
 例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
+
+用 `enter /bash` 进入一层并保留当前目录与选择，再用 `exit` 返回。 `exec /bash` 会替换当前层的选择。
+
+如果客户端每次调用都创建一个新的 MCP 会话，可用 `exec` 或 `enter` 返回的 `context` 续接。例如执行 `enter /bash` 后，运行 `resume <context> call bash {"args":["-c","printf hello"]}`，最后用 `resume <context> exit` 返回。上下文限同一端点使用，空闲五分钟后过期。
 
 可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
 

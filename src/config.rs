@@ -59,8 +59,33 @@ const DEFAULT_HOST: Host = Host {
     mounts: BTreeMap::new(),
 };
 
-type MountConfig = BTreeMap<String, String>;
+type MountConfig = BTreeMap<String, toml::Spanned<String>>;
 pub(crate) type Mounts = BTreeMap<String, Mount>;
+
+#[derive(Default)]
+pub(crate) struct MountPlan {
+    pub(crate) routes: Mounts,
+    pub(crate) conflicts: Vec<String>,
+    origins: BTreeMap<String, String>,
+}
+
+impl MountPlan {
+    fn claim(&mut self, path: &str, source: String) -> bool {
+        match self.origins.entry(path.to_owned()) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(source);
+                true
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => {
+                self.conflicts.push(format!(
+                    "mount path {path:?} is already occupied by {}. Skipping {source}. Use a different mount path.",
+                    entry.get(),
+                ));
+                false
+            }
+        }
+    }
+}
 
 pub(crate) enum Mount {
     Meta,
@@ -171,18 +196,16 @@ fn discover_skills(directory: &Path) -> Result<Vec<(String, PathBuf)>> {
             skills.push((name, path));
         }
     }
+    skills.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     Ok(skills)
 }
 
 fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
-    let mut paths = BTreeSet::new();
     for (path, resource) in mounts {
         let canonical = canonical_mount(path);
+        let resource = resource.get_ref();
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
-        }
-        if !paths.insert(canonical) {
-            return Err(format!("{section} defines the mount {canonical:?} twice").into());
         }
         if skill_mount(canonical) {
             if resource.trim().is_empty() || resource.contains('\0') {
@@ -294,72 +317,51 @@ impl Config {
             .ok_or_else(|| "set target in the [background] table to run the service".into())
     }
 
-    /// Resolve the selected host's effective routes and only their referenced resources.
-    pub(crate) fn mounts_for(&self, host: &Host) -> Result<Mounts> {
-        let mounts: BTreeMap<_, _> = self
+    /// Resolve the selected host's mounts in configuration order.
+    pub(crate) fn mounts_for(&self, destination: &str, host: &Host) -> Result<MountPlan> {
+        let host_section = format!("[hosts.{destination:?}.mounts]");
+        let mut mounts: Vec<_> = self
             .mounts
             .iter()
-            .chain(&host.mounts)
-            .map(|(path, target)| (canonical_mount(path), target))
+            .map(|(path, value)| ("[mounts]", path, value))
+            .chain(
+                host.mounts
+                    .iter()
+                    .map(|(path, value)| (host_section.as_str(), path, value)),
+            )
             .collect();
-        let mut collections = Vec::new();
-        let mut routes = mounts
-            .into_iter()
-            .map(|(path, reference)| {
-                if skill_mount(path) {
-                    let directory = skill_directory(&self.base, reference)?;
-                    if skill_collection(path) {
-                        collections.push((path, directory));
-                        return Ok((path.to_owned(), Mount::Skills));
-                    }
-                    return Ok((path.to_owned(), Mount::Skill(directory)));
-                }
-                if reference == "meta" {
-                    return Ok((path.to_owned(), Mount::Meta));
-                }
-                if let Some(program) = reference.strip_prefix('!') {
-                    let program = Path::new(program);
-                    let program = if program
-                        .parent()
-                        .is_some_and(|parent| !parent.as_os_str().is_empty())
-                    {
-                        self.base.join(program)
-                    } else {
-                        program.to_owned()
-                    };
-                    return Ok((
-                        path.to_owned(),
-                        Mount::Cli {
-                            program,
-                            cwd: self.base.clone(),
-                        },
-                    ));
-                }
-                let resource = resource_path(reference);
-                let service = if let Some(service) = self.resources.get(resource) {
-                    imports::read_mount(service, &self.base)
-                } else {
-                    imports::resolve(&self.catalog, resource)
-                }
-                .map_err(|error| format!("mount {path:?} references {resource:?}: {error}"))?;
-                Ok((path.to_owned(), service))
-            })
-            .collect::<Result<Mounts>>()?;
-        for (prefix, directory) in collections {
-            let skills = discover_skills(&directory).map_err(|error| {
-                format!(
-                    "mount {prefix:?} cannot scan {}: {error}",
-                    directory.display()
-                )
-            })?;
-            for (name, path) in skills {
-                routes
-                    .entry(format!("{prefix}/{name}"))
-                    .or_insert(Mount::Skill(path));
+        mounts.sort_unstable_by_key(|(_, _, value)| value.span().start);
+
+        let mut plan = MountPlan::default();
+        for (section, configured_path, reference) in mounts {
+            let path = canonical_mount(configured_path);
+            let reference = reference.get_ref();
+            let source = format!("{section} {configured_path:?} = {reference:?}");
+            if !plan.claim(path, source.clone()) {
+                continue;
             }
+            let mount = self.resolve_mount(path, reference)?;
+            if matches!(mount, Mount::Skills) {
+                let directory = skill_directory(&self.base, reference)?;
+                let skills = discover_skills(&directory).map_err(|error| {
+                    format!(
+                        "mount {path:?} cannot scan {}: {error}",
+                        directory.display()
+                    )
+                })?;
+                for (name, skill) in skills {
+                    let child = format!("{path}/{name}");
+                    let generated = format!("{source} (discovered skill {})", skill.display());
+                    if plan.claim(&child, generated) {
+                        plan.routes.insert(child, Mount::Skill(skill));
+                    }
+                }
+            }
+            plan.routes.insert(path.to_owned(), mount);
         }
+
         let mut directories = BTreeSet::from(["/".to_owned()]);
-        for path in routes.keys() {
+        for path in plan.routes.keys() {
             directories.extend(
                 path.match_indices('/')
                     .skip(1)
@@ -367,9 +369,43 @@ impl Config {
             );
         }
         for directory in directories {
-            routes.entry(directory).or_insert(Mount::Meta);
+            plan.routes.entry(directory).or_insert(Mount::Meta);
         }
-        Ok(routes)
+        Ok(plan)
+    }
+
+    fn resolve_mount(&self, path: &str, reference: &str) -> Result<Mount> {
+        if skill_collection(path) {
+            return Ok(Mount::Skills);
+        }
+        if skill_mount(path) {
+            return skill_directory(&self.base, reference).map(Mount::Skill);
+        }
+        if reference == "meta" {
+            return Ok(Mount::Meta);
+        }
+        if let Some(program) = reference.strip_prefix('!') {
+            let program = Path::new(program);
+            let program = if program
+                .parent()
+                .is_some_and(|parent| !parent.as_os_str().is_empty())
+            {
+                self.base.join(program)
+            } else {
+                program.to_owned()
+            };
+            return Ok(Mount::Cli {
+                program,
+                cwd: self.base.clone(),
+            });
+        }
+        let resource = resource_path(reference);
+        let service = if let Some(service) = self.resources.get(resource) {
+            imports::read_mount(service, &self.base)
+        } else {
+            imports::resolve(&self.catalog, resource)
+        };
+        service.map_err(|error| format!("mount {path:?} references {resource:?}: {error}").into())
     }
 
     fn find_host(&self, target: &str) -> Option<(&str, &Host)> {
@@ -459,7 +495,7 @@ url = "http://127.0.0.1:4100/mcp"
     }
 
     #[test]
-    fn each_host_inherits_shared_mounts_and_can_override_them() {
+    fn each_host_inherits_shared_mounts_and_keeps_the_first_claim() {
         let config: Config = toml::from_str(
             r#"
 [resources."/local-notes"]
@@ -489,16 +525,46 @@ url = "http://127.0.0.1:4200/shared"
         assert_eq!(destination, "alice@unconfigured");
         assert_eq!(direct.server_port, 443);
         assert!(direct.token_env.is_none());
-        let direct = config.mounts_for(direct).unwrap();
+        let direct = config.mounts_for(destination, direct).unwrap().routes;
         assert_eq!(url(&direct["/notes"]), "/local");
         assert!(!direct.contains_key("/remote"));
-        let local = config.mounts_for(local).unwrap();
-        let remote = config.mounts_for(remote).unwrap();
+        let local = config.mounts_for("alice@local", local).unwrap().routes;
+        let plan = config.mounts_for("alice@remote", remote).unwrap();
+        assert_eq!(plan.conflicts.len(), 1);
+        assert!(plan.conflicts[0].contains(r#"[mounts] "/notes" = "/local-notes""#));
+        assert!(
+            plan.conflicts[0]
+                .contains(r#"[hosts."alice@remote".mounts] "/notes" = "resource:/remote-notes""#)
+        );
+        let remote = plan.routes;
         assert_eq!(url(&local["/notes"]), "/local");
-        assert_eq!(url(&remote["/notes"]), "/remote");
+        assert_eq!(url(&remote["/notes"]), "/local");
         assert_eq!(url(&remote["/shared"]), url(&local["/shared"]));
         assert_eq!(url(&remote["/remote"]), "/remote");
         assert!(!local.contains_key("/remote"));
+    }
+
+    #[test]
+    fn canonical_paths_use_source_order() {
+        let config: Config = toml::from_str(
+            r#"
+[hosts."alice@server".mounts]
+"/notes/" = "meta"
+[mounts]
+"/notes" = "!printf"
+[hosts."bob@server".mounts]
+"/notes/" = "!ignored"
+"#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        let (name, host) = config.host("alice@server").unwrap();
+        let plan = config.mounts_for(name, host).unwrap();
+        assert!(matches!(plan.routes["/notes"], Mount::Meta));
+        assert!(plan.conflicts[0].contains(r#""/notes/" = "meta""#));
+        let (name, host) = config.host("bob@server").unwrap();
+        let plan = config.mounts_for(name, host).unwrap();
+        assert!(matches!(plan.routes["/notes"], Mount::Cli { .. }));
     }
 
     #[test]
@@ -527,7 +593,7 @@ url = "http://127.0.0.1:4100/mcp"
         let external = input.replace("127.0.0.1:4100", "10.0.0.1:4100");
         let external: Config = toml::from_str(&external).unwrap();
         let (_, host) = external.host("alice@server").unwrap();
-        let Err(error) = external.mounts_for(host) else {
+        let Err(error) = external.mounts_for("alice@server", host) else {
             panic!("expected a non-loopback resource to be rejected");
         };
         assert!(error.to_string().contains("loopback"));
