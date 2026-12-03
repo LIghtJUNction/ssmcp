@@ -158,7 +158,7 @@ Alice 把令牌交给发布端和 MCP 客户端，就可以发布和使用自己
 ## MCP 资源
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) 是社区维护的 MCP 服务目录，可以从中找到适合在本机运行并通过 SSMCP 发布的服务。
-- [SSHarness](https://github.com/LIghtJUNction/ssharness) 是独立的本地 MCP 服务，提供终端会话、命令任务和开发工具。在需要共享的工作目录中启动后，它监听本机回环地址，并用一次性连接码授权直连的 MCP 客户端。SSMCP 可以挂载并转发它的 MCP 端点。
+- [SSHarness](https://github.com/LIghtJUNction/ssharness) 提供本地终端会话的 MCP 服务。将它的回环地址注册为 Streamable HTTP 资源，用 `bearer_token_env_var` 指定本地令牌，再通过主机的挂载表发布。[SSHarness 配置示例](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
 
 ## 开发验证
 
