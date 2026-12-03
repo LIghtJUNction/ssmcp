@@ -29,9 +29,11 @@ pub(super) struct Meter {
 }
 
 #[derive(Serialize)]
-struct Usage {
+struct Usage<'a> {
     uploaded: bool,
     bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<&'a str>,
 }
 
 impl Meter {
@@ -54,8 +56,39 @@ impl Meter {
         uploaded: bool,
         bytes: usize,
     ) -> std::result::Result<(), StatusCode> {
-        let json = serde_json::to_vec(&Usage { uploaded, bytes })
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        self.submit(
+            bearer,
+            Usage {
+                uploaded,
+                bytes,
+                username: None,
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn authorize_name(
+        &self,
+        bearer: &HeaderValue,
+        username: &str,
+    ) -> std::result::Result<(), StatusCode> {
+        self.submit(
+            bearer,
+            Usage {
+                uploaded: true,
+                bytes: 0,
+                username: Some(username),
+            },
+        )
+        .await
+    }
+
+    async fn submit(
+        &self,
+        bearer: &HeaderValue,
+        usage: Usage<'_>,
+    ) -> std::result::Result<(), StatusCode> {
+        let json = serde_json::to_vec(&usage).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let request = Request::post(self.endpoint.clone())
             .header(header::AUTHORIZATION, bearer)
             .header(header::CONTENT_TYPE, "application/json")

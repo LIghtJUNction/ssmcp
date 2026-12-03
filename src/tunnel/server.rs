@@ -193,14 +193,7 @@ impl Relay {
     async fn route(&self, mut request: Request, permit: Arc<OwnedSemaphorePermit>) -> Response {
         let path = request.uri().path();
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
-            if let Some(meter) = &self.meter
-                && let Some(bearer) = request.headers().get(header::AUTHORIZATION)
-                && self.credentials.bearer(request.headers()).is_some()
-                && let Err(status) = meter.reserve(bearer, true, 0).await
-            {
-                return status.into_response();
-            }
-            return self.upgrade(&mut request, username, permit);
+            return self.upgrade(&mut request, &username, permit).await;
         }
         if path == "/healthz" && request.method() == Method::GET {
             return "ok\n".into_response();
@@ -256,10 +249,10 @@ impl Relay {
         self.forward(&key, request, billing).await
     }
 
-    fn upgrade(
+    async fn upgrade(
         &self,
         request: &mut Request,
-        username: String,
+        username: &str,
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
         let Some(identity) = self.credentials.bearer(request.headers()) else {
@@ -267,11 +260,23 @@ impl Relay {
         };
         if request.headers().contains_key(header::ORIGIN)
             || request.uri().query().is_some()
-            || identity.name() != username
+            || !crate::config::valid_name(username)
+            || username.len() > 64
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        let key = identity.key();
+        let key = identity.key().into_owned();
+        if let Some(meter) = &self.meter {
+            let bearer = request
+                .headers()
+                .get(header::AUTHORIZATION)
+                .expect("verified bearer");
+            if let Err(status) = meter.authorize_name(bearer, username).await {
+                return status.into_response();
+            }
+        } else if identity.name() != username {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
         let Ok(reply) = create_response_with_body(request, Body::empty) else {
             return StatusCode::BAD_REQUEST.into_response();
         };
@@ -286,12 +291,12 @@ impl Relay {
         }
         let account = {
             let mut accounts = self.accounts.lock().expect("accounts poisoned");
-            if let Some(account) = accounts.get(key.as_ref()).and_then(Weak::upgrade) {
+            if let Some(account) = accounts.get(&key).and_then(Weak::upgrade) {
                 account
             } else {
                 accounts.retain(|_, account| account.strong_count() > 0);
                 let account = Arc::new(Account::default());
-                accounts.insert(key.into_owned(), Arc::downgrade(&account));
+                accounts.insert(key, Arc::downgrade(&account));
                 account
             }
         };

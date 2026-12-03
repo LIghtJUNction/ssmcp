@@ -45,6 +45,8 @@ state_dir = "/var/lib/meter"
 session_key_env = "METER_SESSION_KEY"
 receiver_key_env = "SSMCP_TOKEN_KEY"
 metering_key_env = "METER_INTERNAL_KEY"
+# 填写管理员的 GitHub 数字 ID。
+admin_github_ids = []
 
 [oauth.github]
 client_id = "YOUR_CLIENT_ID"
@@ -100,7 +102,9 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-用户在 `/account` 用 GitHub 登录并领取令牌，账号为 `github-<数字 ID>`。在发布端的 TOML 中使用该账号和域名，按配置把令牌设置为环境变量，然后运行 `ssmcp github-12345678@mcp.example.com`。MCP 客户端用同一个 Bearer 令牌访问 `https://mcp.example.com/mcp` 或选定的挂载路径。
+用户在 `/account` 用 GitHub 登录并领取令牌。初始连接名是 `github-<数字 ID>`，也可以在「个人设置」改名并设置个人欢迎词。使用账号页显示的连接名配置发布端。MCP 客户端用同一个 Bearer 令牌访问 `https://mcp.example.com/mcp` 或选定的挂载路径。改名后，原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
+
+在 `admin_github_ids` 配置的管理员登录后，可进入 `/account/admin` 查看用户、封禁或解封、调整当月剩余额度以及发布服务器公告。个人欢迎词仅对账号本人展示。
 
 ## 开通收费与迁移旧账本
 
