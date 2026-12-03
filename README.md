@@ -2,10 +2,10 @@
 
 SSMCP is a command-line-only MCP mount and forwarding tool. It ships two standalone foreground processes.
 
-- `ssmcp` mounts local MCP services at HTTP paths and can forward them to a server.
-- `ssmcpd` accepts HTTPS tunnels and serves the mounted endpoints on server loopback.
+- `ssmcp` is the CLI. It starts the adjacent `ssmcpd` executable and connects to it through a private pipe.
+- `ssmcpd` owns all listeners, mounts, and HTTPS tunnels. It can also run independently on the receiving server.
 
-Run either process from a terminal or a supervisor. The project ships no GUI, browser portal, or desktop or mobile app.
+You need both executables on the machine that runs `ssmcp`. Keep them in the same directory. The local daemon serves for the lifetime of the CLI invocation. The project ships no GUI, browser portal, or desktop or mobile app.
 
 English · [简体中文](README.zh-CN.md)
 
@@ -33,8 +33,8 @@ token_env = "SSMCP_ALICE_TOKEN"
 "/mcp/notes" = "http://127.0.0.1:4100/mcp"
 ```
 
-- `ssmcp` serves the `[local]` mounts on this machine.
-- `ssmcp alice@server.example` and `ssmcp dev` connect to the same remote profile. During the connection an MCP client on the server can use `http://127.0.0.1:8080/mcp/notes`.
+- `ssmcp` starts the local daemon, which serves the `[local]` mounts on this machine.
+- `ssmcp alice@server.example` and `ssmcp dev` both configure the local daemon to connect to the same remote profile. During the connection an MCP client on the server can use `http://127.0.0.1:8080/mcp/notes`.
 
 Each mount maps one exact path to a loopback Streamable HTTP endpoint. Requests, authorization headers and streaming responses pass through to that service.
 

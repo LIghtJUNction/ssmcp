@@ -7,6 +7,8 @@ mod tunnel;
 pub mod client;
 pub mod daemon;
 
+const LOCAL_PROTOCOL: &[u8] = b"ssmcp-local-v1\n";
+
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;
 

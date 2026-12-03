@@ -2,10 +2,10 @@
 
 SSMCP 是纯命令行的 MCP 挂载和转发工具，只提供两个可独立运行的前台进程。
 
-- `ssmcp` 把本机 MCP 服务挂载到指定 HTTP 路径，也可以通过 HTTPS 转发到服务器。
-- `ssmcpd` 接收 HTTPS 隧道，在服务器的回环地址上提供挂载端点。
+- `ssmcp` 是命令行入口，启动同目录的 `ssmcpd`，再通过私有管道连接它。
+- `ssmcpd` 处理所有监听、MCP 挂载和 HTTPS 隧道，也可在接收端服务器上独立运行。
 
-从终端或进程管理器启动即可。项目不提供 GUI、Web 门户、桌面或移动应用。
+运行 `ssmcp` 的机器需要把两个可执行文件放在同一目录。本机 daemon 随当前命令启动和退出。项目不提供 GUI、Web 门户、桌面或移动应用。
 
 [English](README.md) · 简体中文
 
@@ -33,8 +33,8 @@ token_env = "SSMCP_ALICE_TOKEN"
 "/mcp/notes" = "http://127.0.0.1:4100/mcp"
 ```
 
-- `ssmcp` 在本机提供 `[local]` 的挂载。
-- `ssmcp alice@server.example` 和 `ssmcp dev` 使用同一组远端挂载。连接期间，服务器上的 MCP 客户端访问 `http://127.0.0.1:8080/mcp/notes`。
+- `ssmcp` 启动本机 daemon，由它提供 `[local]` 的挂载。
+- `ssmcp alice@server.example` 和 `ssmcp dev` 都让本机 daemon 按同一份远端配置建立连接。连接期间，服务器上的 MCP 客户端访问 `http://127.0.0.1:8080/mcp/notes`。
 
 每条挂载把一个精确路径映射到本地 Streamable HTTP 端点。请求、鉴权头和流式响应会传给对应的服务。
 

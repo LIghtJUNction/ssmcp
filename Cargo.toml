@@ -16,7 +16,7 @@ name = "ssmcp_forward"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
 serde = { version = "1.0.229", features = ["derive"] }
-tokio = { version = "1.54.1", features = ["rt", "macros", "net", "io-util", "signal", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "io-util", "process", "signal", "sync", "time"] }
 toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 ring = "0.17.14"
