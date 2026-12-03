@@ -72,14 +72,19 @@
   "mountKind.resource": "已登记的 MCP",
   "mountKind.http": "HTTP MCP",
   "mountKind.stdio": "Stdio MCP",
-  "mountKind.cli": "CLI → MCP",
-  "mountKind.skill": "Skill",
-  "mountKind.skills": "Skills",
+  "mountKind.cli": "命令 → MCP",
+  "mountKind.skill": "技能",
+  "mountKind.skills": "技能集合",
   "mountKind.folder": "文件夹",
   "mountSource.resource": "/codex/notes",
   "mountSource.http": "http://127.0.0.1:4100/mcp",
   "mountSource.stdio": "程序名或路径",
   "mountSource.cli": "可执行文件名或路径",
   "mountSource.skill": "包含 SKILL.md 的目录",
-  "mountSource.skills": "技能集合目录"
+  "mountSource.skills": "技能集合目录",
+  "mountChoose": "选择",
+  "mountChooseFolder": "选择技能目录",
+  "mountChooseProgram": "选择可执行文件",
+  "mountRemovePrompt": "移除挂载 %1？",
+  "mountTextEditor": "编辑 TOML"
 }
