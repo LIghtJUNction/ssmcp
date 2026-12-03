@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "ssmcp"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "axum",
  "futures-util",
