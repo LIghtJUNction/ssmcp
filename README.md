@@ -158,7 +158,7 @@ The tunnel uses WebSocket over TLS. The publisher validates the certificate and 
 ## MCP resources
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) is a community-maintained directory for finding MCP servers to run and publish with SSMCP.
-- [SSHarness](https://github.com/LIghtJUNction/ssharness) is a standalone local MCP server for terminal sessions, command jobs, and development tools. Run it in the workspace you want to expose. It listens on loopback and uses a one-time connection code to authorize direct MCP clients. SSMCP can mount and forward its MCP endpoint.
+- [SSHarness](https://github.com/LIghtJUNction/ssharness) is a local MCP service for terminal sessions. Mount its loopback endpoint as a Streamable HTTP resource and use `bearer_token_env_var` for its local token. [SSHarness publishing example](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
 
 ## Development
 
