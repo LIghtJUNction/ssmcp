@@ -5,7 +5,7 @@ SSMCP mounts and forwards MCP services. It ships two independent commands.
 - `ssmcp` reads local resources and publishes them directly to the selected host over HTTPS.
 - `ssmcpd` runs on the receiving host, where it verifies bearer tokens and forwards requests to mounted MCP endpoints.
 
-**Meter** is the separate account and billing project. It handles GitHub sign-in, token issuance, Waffo orders, and traffic quotas. Run `ssmcpd` on its own for self-hosting, or connect it to Meter for commercial deployments. [Commercial deployment guide](docs/commercial.md)
+**Meter** is the separate account and billing project. It handles GitHub sign-in, OAuth authorization, Waffo orders, and traffic quotas. Run `ssmcpd` on its own for self-hosting, or connect it to Meter for commercial deployments. [Commercial deployment guide](docs/commercial.md)
 
 English · [简体中文](README.zh-CN.md)
 
@@ -102,6 +102,24 @@ The only MCP tool is `shell`. Pass one command as its `command` argument.
 
 For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
 
+## Sign in with OAuth
+
+On a [Meter-enabled deployment](docs/commercial.md), use the connection name shown on your account page in `[hosts."user@mcp.example.com"]` and omit `token_env`. If the alias is `work`, authorize the publisher once and start publishing:
+
+```sh
+ssmcp login work
+ssmcp work
+```
+
+In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
+
+```sh
+codex mcp add notes --url https://mcp.example.com/mcp/notes
+codex mcp login notes
+```
+
+A user systemd service uses the same saved authorization when it runs under the user who ran `ssmcp login`. A standalone receiver uses the manually issued credential shown below.
+
 ## Background publishing
 
 The Arch `ssmcp` and `ssmcp-bin` packages install system and user variants of `ssmcp.service`, plus the receiver unit `ssmcpd.service`. To install the units from source, run `sudo make install-systemd`.
@@ -183,7 +201,7 @@ The tunnel uses WebSocket over TLS. The publisher validates the certificate and 
 ## MCP resources
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) is a community-maintained directory for finding MCP servers to run and publish with SSMCP.
-- [SSHarness](https://github.com/LIghtJUNction/ssharness) is a local MCP service for terminal sessions. Mount its loopback endpoint as a Streamable HTTP resource and use `bearer_token_env_var` for its local token. [SSHarness publishing example](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
+- [SSHarness](https://github.com/LIghtJUNction/ssharness) is a local MCP service for terminal sessions. Mount its loopback endpoint as a Streamable HTTP resource and point `bearer_token_file` at its private credential file. [SSHarness publishing example](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
 
 ## Development
 

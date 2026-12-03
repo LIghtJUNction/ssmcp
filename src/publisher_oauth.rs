@@ -113,16 +113,24 @@ impl Session {
         body: Option<(&str, String)>,
     ) -> Result<T> {
         let bytes = timeout(Duration::from_secs(12), async {
-            let host = url.host_str().ok_or("missing OAuth host")?.trim_matches(['[', ']']);
+            let host = url
+                .host_str()
+                .ok_or("missing OAuth host")?
+                .trim_matches(['[', ']']);
             let port = url.port_or_known_default().ok_or("missing OAuth port")?;
             let stream = TcpStream::connect((host, port)).await?;
             let tls = TlsConnector::from(self.tls.clone());
-            let stream = tls.connect(ServerName::try_from(host.to_owned())?, stream).await?;
+            let stream = tls
+                .connect(ServerName::try_from(host.to_owned())?, stream)
+                .await?;
             let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
             let mut request = Request::builder()
                 .method(method)
                 .uri(&url[Position::BeforePath..Position::AfterQuery])
-                .header(header::HOST, &url[Position::BeforeHost..Position::AfterPort])
+                .header(
+                    header::HOST,
+                    &url[Position::BeforeHost..Position::AfterPort],
+                )
                 .header(header::ACCEPT, "application/json")
                 .header(header::CONNECTION, "close");
             let body = match body {
@@ -136,19 +144,23 @@ impl Session {
             let exchange = async {
                 let response = sender.send_request(request).await?;
                 if !response.status().is_success() {
-                    return Err(format!("OAuth endpoint returned HTTP {}", response.status()).into());
+                    return Err(
+                        format!("OAuth endpoint returned HTTP {}", response.status()).into(),
+                    );
                 }
                 Result::Ok(to_bytes(Body::new(response.into_body()), 64 * 1024).await?)
             };
+            tokio::pin!(exchange);
             tokio::select! {
                 biased;
-                result = exchange => result,
+                result = &mut exchange => result,
                 result = connection => match result {
-                    Ok(()) => Err("OAuth endpoint closed before sending a complete response".into()),
+                    Ok(()) => exchange.await,
                     Err(error) => Err(error.into()),
                 },
             }
-        }).await??;
+        })
+        .await??;
         Ok(serde_json::from_slice(&bytes)?)
     }
 

@@ -2,14 +2,15 @@
 
 import argparse
 import base64
+import hashlib
 import hmac
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import http.client
 import http.server
-import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -20,6 +21,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import urlopen
 
 
 @contextlib.contextmanager
@@ -513,11 +515,233 @@ def verify_mcp_oauth(connect, local, origin, web):
     refreshed.close()
 
 
+def verify_oauth(meter, client, daemon, scratch, cert, key, upstream_port, codex):
+    meter_port, receiver_port, port = reserve_ports(3)
+    origin = f"https://localhost:{port}"
+    env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex(),
+               METER_SESSION_KEY=os.urandom(32).hex(), METER_INTERNAL_KEY=os.urandom(32).hex(),
+               METER_GITHUB_SECRET="fixture")
+    settings = scratch / "oauth-meter.toml"
+    settings.write_text(f"""
+listen = "127.0.0.1:{meter_port}"
+public_url = "{origin}"
+state_dir = "{scratch / 'oauth-meter'}"
+session_key_env = "METER_SESSION_KEY"
+receiver_key_env = "SSMCP_TOKEN_KEY"
+metering_key_env = "METER_INTERNAL_KEY"
+[oauth.github]
+client_id = "fixture"
+client_secret_env = "METER_GITHUB_SECRET"
+redirect_uri = "{origin}/oauth/callback/github"
+""")
+    receiver = scratch / "oauth-receiver.toml"
+    receiver.write_text(f"""
+[server]
+listen = "127.0.0.1:{receiver_port}"
+cert = "{cert}"
+key = "{key}"
+token_key_env = "SSMCP_TOKEN_KEY"
+[meter]
+listen = "127.0.0.1:{meter_port}"
+key_env = "METER_INTERNAL_KEY"
+public_url = "{origin}"
+""")
+    proxy = scratch / "oauth-nginx.conf"
+    temp_paths = "\n".join(f"{name}_temp_path {scratch / name};"
+                           for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+    proxy.write_text(f"""
+pid {scratch / "nginx.pid"};
+error_log stderr;
+events {{}}
+http {{
+    access_log off;
+    {temp_paths}
+    map $http_upgrade $upgrade {{ default upgrade; '' close; }}
+    server {{
+        listen 127.0.0.1:{port} ssl;
+        ssl_certificate {cert};
+        ssl_certificate_key {key};
+        location ~ ^/(mcp(?:/|$)|tunnel/) {{
+            proxy_pass https://127.0.0.1:{receiver_port};
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $upgrade;
+            proxy_buffering off;
+        }}
+        location / {{ proxy_pass http://127.0.0.1:{meter_port}; }}
+    }}
+}}
+""")
+    secret = scratch / "upstream.token"
+    secret.touch(mode=0o600)
+    secret.write_text("upstream-token\n")
+    config = scratch / "oauth-publisher.toml"
+    config.write_text(f"""
+[hosts."github-123@localhost"]
+alias = "work"
+server_port = {port}
+ca_file = "{cert}"
+[hosts."github-123@localhost".mounts]
+"/notes" = "resource:/local/notes"
+[resources."/local/notes"]
+url = "http://127.0.0.1:{upstream_port}/upstream"
+bearer_token_file = "{secret.name}"
+""")
+    state = scratch / "oauth-state"
+    state.mkdir(mode=0o700)
+    publisher_env = dict(os.environ, PATH="", XDG_STATE_HOME=str(state))
+    tls = ssl.create_default_context(cafile=cert)
+
+    def connect():
+        return http.client.HTTPSConnection("localhost", port, timeout=5, context=tls)
+
+    def request(method, target, body=None, headers=None):
+        with contextlib.closing(connect()) as conn:
+            conn.request(method, target, body, headers or {})
+            with conn.getresponse() as response:
+                return response.status, response.headers, response.read()
+
+    def form(path, fields, headers=None):
+        return request("POST", path, urlencode(fields),
+                       dict(headers or {}, **{"Content-Type": "application/x-www-form-urlencoded"}))
+
+    def encode(data):
+        return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+    def consent(url, user=123):
+        # Start from an existing GitHub web session. Live GitHub is outside this test.
+        payload = f"gh-web1.github-{user}.{int(time.time()) + 600}"
+        tag = encode(hmac.digest(env["METER_SESSION_KEY"].encode(), payload.encode(), "sha256"))
+        session = f"__Host-meter={payload}.{tag}"
+        assert url.startswith(origin + "/oauth/authorize?")
+        status, headers, _ = request("GET", url.removeprefix(origin), headers={"Cookie": session})
+        assert (status, headers["Location"]) == (303, "/oauth/consent")
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        browser = {"Cookie": session + "; " + cookie, "Origin": origin}
+        status, _, page = request("GET", "/oauth/consent", headers=browser)
+        assert status == 200
+        flow = re.search(rb'name=flow value="([^"]+)"', page)[1].decode()
+        status, headers, _ = form("/oauth/consent", {"flow": flow}, browser)
+        if status == 403:
+            return None
+        assert status == 303, status
+        return headers["Location"]
+
+    nginx = shutil.which("nginx")
+    assert nginx, "--oauth requires nginx"
+    with contextlib.ExitStack() as stack:
+        for command, frontend, settings_env in [
+            ([meter, settings], meter_port, env),
+            ([daemon, "-F", receiver], receiver_port, env),
+            ([nginx, "-p", scratch, "-c", proxy, "-g", "daemon off;"], port, os.environ),
+        ]:
+            process, _ = stack.enter_context(running(command, settings_env))
+            wait_for_listener(process, frontend)
+        with subprocess.Popen([client, "-F", config, "login", "work"], env=publisher_env,
+                              stderr=subprocess.PIPE, text=True) as login:
+            try:
+                line = login.stderr.readline()
+                assert "Authorize" in line, line
+                with urlopen(consent(login.stderr.readline().strip()), timeout=5) as response:
+                    assert response.status == 200
+                assert login.wait(timeout=5) == 0, login.stderr.read()
+            finally:
+                if login.poll() is None:
+                    login.kill()
+
+        cache, = state.glob("ssmcp/oauth/*.json")
+        saved = json.loads(cache.read_text())
+        saved["expires"] = 0
+        cache.write_text(json.dumps(saved))
+        publisher, _ = stack.enter_context(running([client, "-F", config, "work"], publisher_env))
+
+        mount = "/mcp/notes"
+        status, headers, _ = request("GET", mount)
+        metadata = f"/.well-known/oauth-protected-resource{mount}"
+        assert (status, headers["WWW-Authenticate"]) == (
+            401, f'Bearer resource_metadata="{origin}{metadata}", scope="mcp"')
+        status, _, data = request("GET", metadata)
+        assert status == 200 and json.loads(data)["resource"] == origin + mount
+        status, _, data = request("GET", "/.well-known/oauth-authorization-server")
+        assert status == 200 and json.loads(data)["issuer"] == origin
+
+        if codex:
+            codex_home = scratch / "codex-oauth"
+            codex_home.mkdir(mode=0o700)
+            codex_env = dict(os.environ, CODEX_HOME=str(codex_home), SSL_CERT_FILE=str(cert))
+            (codex_home / "config.toml").write_text(
+                f'mcp_oauth_credentials_store = "file"\n[mcp_servers.fixture]\nurl = "{origin}{mount}"\n')
+            with subprocess.Popen([codex, "mcp", "login", "fixture", "--no-browser"],
+                                  env=codex_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True) as login:
+                try:
+                    transcript = []
+                    for line in login.stdout:
+                        transcript.append(line)
+                        if line.strip().startswith(origin + "/oauth/authorize?"):
+                            callback = consent(line.strip())
+                            login.stdin.write(callback + "\n")
+                            login.stdin.flush()
+                            break
+                    output, _ = login.communicate(timeout=10)
+                    assert login.returncode == 0, "".join(transcript) + output
+                finally:
+                    if login.poll() is None:
+                        login.kill()
+
+        redirect = "http://127.0.0.1:12345/callback"
+        status, _, data = request("POST", "/oauth/register",
+                                  json.dumps({"client_name": "Fixture MCP client", "redirect_uris": [redirect]}),
+                                  {"Content-Type": "application/json"})
+        assert status == 201
+        client_id = json.loads(data)["client_id"]
+        verifier = encode(os.urandom(32))
+        params = {"client_id": client_id, "response_type": "code", "redirect_uri": redirect,
+                  "state": "fixture", "code_challenge": encode(hashlib.sha256(verifier.encode()).digest()),
+                  "code_challenge_method": "S256", "resource": origin + "/tunnel/github-123",
+                  "scope": "publish"}
+        assert consent(origin + "/oauth/authorize?" + urlencode(params), user=789) is None
+        params.update(resource=origin + mount, scope="mcp")
+        callback = consent(origin + "/oauth/authorize?" + urlencode(params))
+        code = parse_qs(urlsplit(callback).query)
+        assert code["state"] == ["fixture"]
+
+        def token(fields, expected):
+            status, _, data = form("/oauth/token", dict(fields, client_id=client_id, resource=origin + mount))
+            assert status == expected
+            return json.loads(data)
+
+        fields = {"grant_type": "authorization_code", "code": code["code"][0], "redirect_uri": redirect}
+        token(dict(fields, code_verifier="a" * 43), 400)
+        grant = token(dict(fields, code_verifier=verifier), 200)
+        token(dict(fields, code_verifier=verifier), 400)
+        fields = {"grant_type": "refresh_token", "refresh_token": grant["refresh_token"]}
+        credential = token(fields, 200)["access_token"]
+        token(fields, 400)
+        assert request("GET", "/mcp", headers={"Authorization": f"Bearer {credential}"})[0] == 401
+        for _ in range(50):
+            result = request("POST", mount, json.dumps({"method": "initialize", "id": 1}),
+                             headers={"Authorization": f"Bearer {credential}"})
+            if result[0] == 200:
+                break
+            assert result[0] == 503 and publisher.poll() is None, result[0]
+            time.sleep(0.05)
+        verify_mount(connect, credential, mount)
+        saved = json.loads(cache.read_text())
+        assert saved["expires"] > int(time.time())
+        assert request("GET", mount, headers={"Authorization": f"Bearer {saved['access_token']}"})[0] == 401
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--meter", type=Path)
+    parser.add_argument("--oauth", action="store_true", help="test OAuth through nginx (requires --meter)")
+    parser.add_argument("--codex", type=Path, help="also test the Codex OAuth client")
     args = parser.parse_args()
+    if args.oauth and not args.meter:
+        parser.error("--oauth requires --meter")
     client = args.bin_dir.resolve() / "ssmcp"
     daemon = args.bin_dir.resolve() / "ssmcpd"
     temporary = Path(".ssmcp/tmp")
@@ -788,6 +1012,8 @@ ca_file = {ca_file}
                 verify_mount(connect, alice, "/mcp/notes")
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
+        if args.oauth:
+            verify_oauth(args.meter.resolve(), client, daemon, scratch.resolve(), cert.resolve(), key.resolve(), upstream.server_port, args.codex)
         upstream.shutdown()
         thread.join()
     print("PASS HTTPS publication, account isolation, imports, streaming, Meta shell, and initialization without a publisher")

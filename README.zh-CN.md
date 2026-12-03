@@ -5,7 +5,7 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 - `ssmcp` 读取本机资源，并直接通过 HTTPS 发布到目标机器。
 - `ssmcpd` 在接收端独立运行，验证发布端和 MCP 客户端的令牌，接收挂载并转发请求。
 
-独立项目 **Meter** 负责 GitHub 登录、账号、令牌、Waffo 订单与流量计费。个人或团队可单独运行 `ssmcpd`，商业部署可让它通过本机接口向 Meter 申请流量额度。 [商业部署指南](docs/commercial.md)
+独立项目 **Meter** 负责 GitHub 登录、账号、OAuth 授权、Waffo 订单与流量计费。个人或团队可单独运行 `ssmcpd`，商业部署可让它通过本机接口向 Meter 申请流量额度。 [商业部署指南](docs/commercial.md)
 
 [English](README.md) · 简体中文
 
@@ -102,6 +102,24 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
 
+## 使用 OAuth 登录
+
+如果接收端已[接入 Meter](docs/commercial.md)，使用账号页显示的连接名配置 `[hosts."user@mcp.example.com"]`，省略 `token_env`。假设别名为 `work`，先授权，再发布：
+
+```sh
+ssmcp login work
+ssmcp work
+```
+
+远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
+
+```sh
+codex mcp add notes --url https://mcp.example.com/mcp/notes
+codex mcp login notes
+```
+
+使用 systemd 用户服务时，用运行该服务的系统用户执行 `ssmcp login`，后台服务就能读取同一份授权。独立运行的接收端使用下文的手动签发方式。
+
 ## 后台发布
 
 Linux 用 systemd 管理发布端。AUR 的 `ssmcp` 和 `ssmcp-bin` 都包含系统级、用户级的 `ssmcp.service`，以及接收端的 `ssmcpd.service`。源码安装可用 `sudo make install-systemd`。
@@ -183,7 +201,7 @@ Alice 把令牌交给发布端和 MCP 客户端，就可以发布和使用自己
 ## MCP 资源
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) 是社区维护的 MCP 服务目录，可以从中找到适合在本机运行并通过 SSMCP 发布的服务。
-- [SSHarness](https://github.com/LIghtJUNction/ssharness) 提供本地终端会话的 MCP 服务。将它的回环地址注册为 Streamable HTTP 资源，用 `bearer_token_env_var` 指定本地令牌，再通过主机的挂载表发布。[SSHarness 配置示例](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
+- [SSHarness](https://github.com/LIghtJUNction/ssharness) 提供本地终端会话的 MCP 服务。将它的回环地址注册为 Streamable HTTP 资源，用 `bearer_token_file` 指向它的私有凭据文件，再通过主机的挂载表发布。[SSHarness 配置示例](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
 
 ## 开发验证
 

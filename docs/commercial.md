@@ -1,8 +1,8 @@
 # SSMCP 商业部署
 
-`ssmcp` 发布本机的 MCP 服务。`ssmcpd` 验证令牌、维护挂载并转发 MCP 流量。**Meter** 是独立项目，负责 GitHub 登录、账号、令牌、Waffo 订单和自然月流量额度。两个服务可以通过同一个 HTTPS 域名对外提供服务。
+`ssmcp` 发布本机的 MCP 服务。`ssmcpd` 验证令牌、维护挂载并转发 MCP 流量。**Meter** 是独立项目，负责 GitHub 登录、账号、OAuth 授权、Waffo 订单和自然月流量额度。两个服务可以通过同一个 HTTPS 域名对外提供服务。
 
-本指南适用于支持 `[meter]` 配置的 `ssmcpd`。v0.12.1 只能用于独立转发。从支持该配置的 SSMCP 源码构建接收端，并从项目提供方取得独立的 Meter 源码或构建产物。
+本指南使用支持 OAuth 的 `ssmcp`、`ssmcpd` 和 Meter。三者均需更新到包含本流程的版本。
 
 ## 服务配置
 
@@ -34,6 +34,7 @@ token_key_env = "SSMCP_TOKEN_KEY"
 [meter]
 listen = "127.0.0.1:18444"
 key_env = "METER_INTERNAL_KEY"
+# 和 Meter 的 public_url 完全一致。
 public_url = "https://mcp.example.com"
 ```
 
@@ -63,7 +64,7 @@ environment = "test"
 
 ## HTTPS 入口
 
-下列 Nginx 片段放入已配置公网 TLS 的 `server` 中。`map` 放在 `http` 层。只有 MCP 和 WebSocket 发布路径进入接收端，其他公网路径由 Meter 处理。内网扣量接口只通过本机监听访问。
+下列 Nginx 片段放入已配置公网 TLS 的 `server` 中。`map` 放在 `http` 层。只有 MCP 和 WebSocket 发布路径进入接收端，其他公网路径由 Meter 处理，包括 `/.well-known/` 下的 OAuth 发现端点和 `/oauth/` 下的授权端点。内网扣量接口只通过本机监听访问。
 
 ```nginx
 map $http_upgrade $ssmcp_upgrade {
@@ -103,9 +104,14 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-启用 MCP OAuth 时，将接收端的 `meter.public_url` 与 Meter 的 `public_url` 设置为同一个 HTTPS 站点地址，并让 `/.well-known/oauth-*` 和 `/oauth/*` 路由到 Meter。支持 OAuth 的客户端连接 `https://mcp.example.com/mcp` 后，会进入 GitHub 登录和授权页面。账号没有发布端在线时也可以授权并打开空的 Meta MCP。
+用户在 `/account` 用 GitHub 登录，查看连接名。默认是 `github-<数字 ID>`，可以在「个人设置」改名。用此名称配置 `[hosts."github-123@mcp.example.com"]`，省略 `token_env`。假设别名是 `work`，运行 `ssmcp login work` 完成浏览器授权，再执行 `ssmcp work` 发布。改名后原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
 
-用户也可以在 `/account` 用 GitHub 登录并领取手动 Bearer 令牌。初始连接名是 `github-<数字 ID>`，也可以在「个人设置」改名并设置个人欢迎词。使用账号页显示的连接名配置发布端。改名后，原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
+在 Codex 中添加账号的 MCP 根目录，再用同一个 GitHub 账号授权。发布端离线时，仍可登录并打开空的 Meta MCP。也可以用某一个挂载地址，例如 `https://mcp.example.com/mcp/notes`。
+
+```sh
+codex mcp add hosted --url https://mcp.example.com/mcp
+codex mcp login hosted
+```
 
 在 `admin_github_ids` 配置的管理员登录后，可进入 `/account/admin` 查看用户、封禁或解封、调整当月剩余额度以及发布服务器公告。个人欢迎词仅对账号本人展示。
 
