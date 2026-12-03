@@ -1,11 +1,11 @@
 # SSMCP
 
-SSMCP 是纯命令行的 MCP 挂载和转发工具，只提供两个可独立运行的前台进程。
+SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
-- `ssmcp` 是命令行入口，启动同目录的 `ssmcpd`，再通过私有管道连接它。
-- `ssmcpd` 处理所有监听、MCP 挂载和 HTTPS 隧道，也可在接收端服务器上独立运行。
+- `ssmcp` 是命令行客户端，向本机 daemon 请求发布会话。
+- `ssmcpd publish` 运行本机发布 daemon。接收端运行 `ssmcpd`，通过 HTTPS 提供账号首页和 MCP。
 
-运行 `ssmcp` 的机器需要把两个可执行文件放在同一目录。本机 daemon 随当前命令启动和退出。发布端保持纯命令行。接收端的 `ssmcpd` 提供账号首页。
+用自己的账号独立启动本机发布 daemon。Linux 和 macOS 使用当前用户的 Unix socket，Windows 使用本机命名管道。CLI 会话退出后，daemon 继续运行。
 
 [English](README.md) · 简体中文
 
@@ -47,7 +47,7 @@ url = "http://127.0.0.1:4100/mcp"
 alias = "dev"
 # 目标 ssmcpd 的 HTTPS 端口，省略时用 443。
 server_port = 8443
-# Alice 的账号令牌所在的环境变量。
+# 本机发布 daemon 中存放 Alice 账号令牌的环境变量。
 token_env = "SSMCP_ALICE_TOKEN"
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
 # ca_file = "certs/dev-ca.pem"
@@ -57,9 +57,15 @@ token_env = "SSMCP_ALICE_TOKEN"
 # "/notes" = "resource:/codex/notes"
 ```
 
-同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
+在单独的终端或用户服务中启动本机发布 daemon。把 `SSMCP_ALICE_TOKEN` 和导入资源需要的环境变量设在 daemon 的运行环境里。
 
-发布端在线时，MCP 客户端连接 `https://localhost:8443/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost:8443/` 可以查看自己的挂载目录。
+```sh
+ssmcpd publish
+```
+
+在另一个终端，同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
+
+发布会话在线时，MCP 客户端连接 `https://localhost:8443/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost:8443/` 可以查看自己的挂载目录。
 
 连接成功后会显示发布机器的 hostname、本机资源和接收地址。
 
@@ -96,7 +102,7 @@ token_key_env = "SSMCP_TOKEN_KEY"
 ssmcpd token alice
 ```
 
-这条命令签发一个有效期为 30 天的 Alice 账号令牌。Alice 可以用它登录首页、配置 MCP 客户端的 Bearer 凭据，也可以将它放入发布端的 `SSMCP_ALICE_TOKEN` 环境变量。所有账号共用同一份服务端配置和一个 HTTPS 端口。登录后，`/mcp` 就是各自的 MCP 根。
+这条命令签发一个有效期为 30 天的 Alice 账号令牌。Alice 可以用它登录首页、配置 MCP 客户端的 Bearer 凭据，也可以将它放入发布 daemon 的 `SSMCP_ALICE_TOKEN` 环境变量。所有账号共用同一份服务端配置和一个 HTTPS 端口。登录后，`/mcp` 就是各自的 MCP 根。
 
 连接使用 TLS 上的 WebSocket。发布端校验目标主机的证书和主机名，包括 `localhost`。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。
 
