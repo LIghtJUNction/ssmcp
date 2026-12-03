@@ -1,7 +1,6 @@
 mod publish;
 
 use std::{
-    collections::BTreeMap,
     env,
     ffi::OsString,
     fs,
@@ -14,7 +13,7 @@ use serde::Deserialize;
 
 use crate::{
     LOCAL_PROTOCOL, PUBLISH_COMMAND, Result, shutdown,
-    tunnel::{AccountConfig, Server},
+    tunnel::{Credentials, Server},
 };
 
 const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
@@ -23,7 +22,6 @@ const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
 #[serde(deny_unknown_fields)]
 struct Config {
     server: Listener,
-    users: BTreeMap<String, AccountConfig>,
 }
 
 #[derive(Deserialize)]
@@ -32,9 +30,10 @@ struct Listener {
     listen: SocketAddr,
     cert: PathBuf,
     key: PathBuf,
+    token_key_env: String,
 }
 
-/// Start the HTTPS tunnel listener and the account-specific loopback mounts.
+/// Serve the account homepage, MCP endpoints, and tunnels from one HTTPS listener.
 pub async fn run() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == PUBLISH_COMMAND) {
@@ -42,12 +41,16 @@ pub async fn run() -> Result<()> {
         return serve_publisher(args.collect()).await;
     }
     let args: Vec<_> = args.collect();
-    let path = match args.as_slice() {
-        [] => PathBuf::from(DEFAULT_CONFIG),
-        [flag, path] if flag == "-F" => PathBuf::from(path),
+    let (path, command) = match args.as_slice() {
+        [flag, path, rest @ ..] if flag == "-F" => (PathBuf::from(path), rest),
+        args => (PathBuf::from(DEFAULT_CONFIG), args),
+    };
+    let issue = match command {
+        [] => None,
+        [verb, username] if verb == "token" => Some(username),
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE]\n\nReceive MCP tunnels over HTTPS. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE] [token USER]\n\nServe MCP over HTTPS or issue an account token. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }
@@ -55,11 +58,19 @@ pub async fn run() -> Result<()> {
             println!("ssmcpd {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        _ => return Err("usage: ssmcpd [-F FILE]".into()),
+        _ => return Err("usage: ssmcpd [-F FILE] [token USER]".into()),
     };
     let data = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let config: Config =
         toml::from_str(&data).map_err(|error| format!("{}: {error}", path.display()))?;
+    let credentials = Credentials::load(&config.server.token_key_env)?;
+    if let Some(username) = issue {
+        println!(
+            "{}",
+            credentials.issue(username.to_str().ok_or("account name must be UTF-8")?)?
+        );
+        return Ok(());
+    }
     let base = path
         .parent()
         .ok_or("config file needs a parent directory")?;
@@ -67,7 +78,7 @@ pub async fn run() -> Result<()> {
         config.server.listen,
         &base.join(config.server.cert),
         &base.join(config.server.key),
-        config.users,
+        credentials,
     )?;
     tokio::select! {
         result = server.run() => result,

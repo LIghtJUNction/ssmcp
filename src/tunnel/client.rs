@@ -1,12 +1,13 @@
-use crate::{Result, config::Host};
+use crate::{Result, config::Host, proxy::Proxy};
 use axum::http::{HeaderValue, Request, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
     ClientConfig, RootCertStore,
     pki_types::{CertificateDer, pem::PemObject},
 };
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::{
+    io::duplex,
     net::TcpStream,
     task::JoinSet,
     time::{Instant, interval_at, sleep, timeout},
@@ -17,7 +18,7 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PORT_HEADER, SESSION_HEADER, START,
+    CHUNK_SIZE, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, SESSION_HEADER, START,
     bridge, token, websocket_config,
 };
 
@@ -30,13 +31,12 @@ pub(crate) struct Client {
     url: Arc<str>,
     authorization: HeaderValue,
     tls: Arc<ClientConfig>,
-    local: SocketAddr,
-    remote_port: HeaderValue,
+    proxy: Arc<Proxy>,
     session: HeaderValue,
 }
 
 impl Client {
-    pub(crate) fn new(destination: &str, config: &Host, local: SocketAddr) -> Result<Self> {
+    pub(crate) fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
         let name = config
             .token_env
@@ -67,8 +67,7 @@ impl Client {
             url: format!("wss://{hostname}:{}/tunnel/{username}", config.server_port).into(),
             authorization,
             tls: Arc::new(tls),
-            local,
-            remote_port: HeaderValue::from(config.port),
+            proxy,
             session: HeaderValue::from_str(&session)?,
         })
     }
@@ -82,7 +81,7 @@ impl Client {
             .headers_mut()
             .insert(SESSION_HEADER, self.session.clone());
         // Avoid reporting peer-provided response bodies or headers in diagnostics.
-        let (channel, reply) = timeout(
+        let (channel, _) = timeout(
             IO_TIMEOUT,
             connect_async_tls_with_config(
                 request,
@@ -98,9 +97,6 @@ impl Client {
             }
             other => other.to_string(),
         })?;
-        if reply.headers().get(PORT_HEADER) != Some(&self.remote_port) {
-            return Err("configured mount port differs from the server's account port".into());
-        }
         Ok(channel)
     }
 
@@ -120,10 +116,17 @@ impl Client {
                     match result? {
                         Ok(socket) => {
                             if active.len() < MAX_CONNECTIONS {
-                                let local = self.local;
+                                let proxy = self.proxy.clone();
                                 active.spawn(async move {
-                                    let tcp = TcpStream::connect(local).await?;
-                                    bridge(socket, tcp).await
+                                    let (local, tunnel) = duplex(CHUNK_SIZE);
+                                    tokio::select! {
+                                        result = bridge(socket, tunnel) => result,
+                                        result = async {
+                                            proxy.serve(local).await?;
+                                            // Let the bridge drain the HTTP response after the connection closes.
+                                            std::future::pending().await
+                                        } => result,
+                                    }
                                 });
                             }
                             waiting.spawn(self.clone().connect_and_wait(false));

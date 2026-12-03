@@ -10,14 +10,12 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-
-ALICE = "a" * 40
-BOB = "b" * 40
 
 
 @contextlib.contextmanager
@@ -90,11 +88,24 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
 
 
-def verify_mount(port, mount, payload_size=0, upstream_path="/upstream", authorize=True):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
+def wait_for_publisher(connect, process, token):
+    deadline = time.monotonic() + 5
+    while process.poll() is None and time.monotonic() < deadline:
+        with contextlib.closing(connect()) as connection:
+            connection.request("GET", "/mcp/unknown", headers={"Authorization": f"Bearer {token}"})
+            with connection.getresponse() as response:
+                if response.status == 404:
+                    return
+                assert response.status == 503, response.status
+        time.sleep(0.03)
+    raise AssertionError("publisher unavailable")
+
+
+def verify_mount(connect, token, mount, payload_size=0, upstream_path="/upstream"):
+    connection = connect()
     try:
         body = json.dumps({"method": "initialize", "id": 1, "payload": "x" * payload_size})
-        headers = {"Authorization": "Bearer upstream-token"} if authorize else {}
+        headers = {"Authorization": f"Bearer {token}"}
         connection.request("POST", f"{mount}?a=%2F", body, headers)
         with connection.getresponse() as response:
             assert response.status == 200, response.status
@@ -104,10 +115,14 @@ def verify_mount(port, mount, payload_size=0, upstream_path="/upstream", authori
         connection.close()
 
 
-def verify_stdio(port, started, unused):
+def verify_stdio(connect, token, started, unused):
     assert not started.exists()
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
-    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    connection = connect()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
 
     def post(method, request_id=None):
         request = {"jsonrpc": "2.0", "method": method}
@@ -117,7 +132,7 @@ def verify_stdio(port, started, unused):
         return connection.getresponse()
 
     try:
-        connection.request("GET", "/codex/unused")
+        connection.request("GET", "/mcp/codex/unused", headers=headers)
         with connection.getresponse() as response:
             assert response.status == 404
         with post("tools/list", 1) as response:
@@ -132,10 +147,11 @@ def verify_stdio(port, started, unused):
             assert response.status == 202
         with post("tools/list", "list") as response:
             assert json.load(response)["result"]["tools"][0]["name"] == "read_note"
-        events = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
+        events = connect()
         try:
             events.request("GET", "/mcp/stdio", headers={
                 "Accept": "text/event-stream",
+                "Authorization": f"Bearer {token}",
                 "Mcp-Session-Id": headers["Mcp-Session-Id"],
             })
             with events.getresponse() as stream:
@@ -186,19 +202,19 @@ def main():
             "-addext", "basicConstraints=critical,CA:FALSE",
             "-keyout", key, "-out", cert,
         ], check=True, capture_output=True)
-        tls_port, alice_port, bob_port = reserve_ports(3)
+        tls_port, = reserve_ports(1)
+        tls = ssl.create_default_context(cafile=cert)
+
+        def connect():
+            return http.client.HTTPSConnection("localhost", tls_port, timeout=7, context=tls)
+
         server = scratch / "server.toml"
         server.write_text(f"""
 [server]
 listen = "127.0.0.1:{tls_port}"
 cert = "cert.pem"
 key = "key.pem"
-[users.alice]
-port = {alice_port}
-token_env = "ALICE_TOKEN"
-[users.bob]
-port = {bob_port}
-token_env = "BOB_TOKEN"
+token_key_env = "SSMCP_TOKEN_KEY"
 """)
         config = scratch / "client.toml"
         ca_file = json.dumps(cert.name)
@@ -254,21 +270,22 @@ path = ".mcp.json"
 prefix = "/cc"
 [resources."/local/notes"]
 url = "http://127.0.0.1:{upstream.server_port}/upstream"
+headers = {{ Authorization = "Bearer upstream-token" }}
 [resources."/local/bob-notes"]
 url = "http://127.0.0.1:{upstream.server_port}/bob-notes"
+headers = {{ Authorization = "Bearer upstream-token" }}
 [mounts]
+"/" = "/local/notes"
 "/notes" = "/local/notes"
-"/mcp/codex" = "/codex/codex"
-"/mcp/shared" = "/cc/shared"
-"/mcp/stdio" = "/codex/stdio"
+"/codex" = "/codex/codex"
+"/shared" = "/cc/shared"
+"/stdio" = "/codex/stdio"
 [hosts."alice@localhost"]
 alias = "dev"
-port = {alice_port}
 server_port = {tls_port}
 token_env = "ALICE_TOKEN"
 ca_file = {ca_file}
 [hosts."bob@localhost"]
-port = {bob_port}
 server_port = {tls_port}
 token_env = "BOB_TOKEN"
 ca_file = {ca_file}
@@ -276,8 +293,17 @@ ca_file = {ca_file}
 "/search" = "/local/notes"
 "/notes" = "/local/bob-notes"
 """)
-        env = dict(os.environ, ALICE_TOKEN=ALICE, BOB_TOKEN=BOB,
+        server_env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex())
+
+        def issue(username):
+            return subprocess.check_output(
+                [daemon, "-F", server, "token", username], env=server_env, text=True,
+            ).strip()
+
+        alice, bob = issue("alice"), issue("bob")
+        env = dict(os.environ, ALICE_TOKEN=alice, BOB_TOKEN=bob,
                    MCP_UPSTREAM_TOKEN="upstream-token", PATH="")
+        env.pop("SSMCP_TOKEN_KEY", None)
         env.pop("UPSTREAM_HTTP", None)
         def denied(args, settings, message):
             report = subprocess.run(
@@ -308,10 +334,10 @@ ca_file = {ca_file}
         assert rejected.returncode != 0 and "cannot start local ssmcpd" in rejected.stderr
         denied(["-F", config, "dev"], env, "Connection refused")
 
-        with running([daemon, "-F", server], env) as process:
+        with running([daemon, "-F", server], server_env) as process:
             wait_for_listener(process, tls_port)
 
-            denied(["-F", config, "dev"], dict(env, ALICE_TOKEN=BOB), "HTTP 401")
+            denied(["-F", config, "dev"], dict(env, ALICE_TOKEN=bob), "HTTP 401")
             untrusted = scratch / "untrusted.toml"
             untrusted.write_text(config.read_text().replace(f"ca_file = {ca_file}\n", ""))
             denied(["-F", untrusted, "dev"], env, "certificate")
@@ -320,47 +346,85 @@ ca_file = {ca_file}
             denied(["-F", wrong_name, "dev"], env, "certificate")
 
             with running([client, "-F", config, "dev"], env) as publisher:
+                wait_for_publisher(connect, publisher, alice)
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [
-                        requests.submit(verify_mount, alice_port, "/notes", 64 * 1024)
+                        requests.submit(verify_mount, connect, alice, "/mcp/notes", 64 * 1024)
                         for _ in range(6)
                     ]
                     for call in calls:
                         call.result()
-                verify_mount(alice_port, "/mcp/codex", upstream_path="/codex", authorize=False)
-                verify_mount(alice_port, "/mcp/shared", upstream_path="/claude", authorize=False)
-                verify_stdio(alice_port, started, unused)
+                verify_mount(connect, alice, "/mcp")
+                verify_mount(connect, alice, "/mcp/codex", upstream_path="/codex")
+                verify_mount(connect, alice, "/mcp/shared", upstream_path="/claude")
+                verify_stdio(connect, alice, started, unused)
                 denied(["-F", config, "alice@localhost"], env, "HTTP 409")
-                with running([client, "-F", config, "bob@localhost"], env):
-                    verify_mount(bob_port, "/search")
-                    verify_mount(bob_port, "/notes", upstream_path="/bob-notes")
-                    verify_mount(alice_port, "/notes")
-                    wrong = http.client.HTTPConnection("127.0.0.1", alice_port, timeout=7)
-                    wrong.request("GET", "/search")
-                    with wrong.getresponse() as response:
-                        assert response.status == 404
-                    wrong.close()
 
-                    stream = http.client.HTTPConnection("127.0.0.1", alice_port, timeout=7)
-                    stream.request("GET", "/notes", headers={"Mcp-Session-Id": "session"})
-                    with stream.getresponse() as response:
-                        assert response.status == 200
-                        assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
-                        upstream.first_event.set()
-                        assert response.read() == b""
-                    stream.close()
+                def request(method, path, *, headers=None, body=None):
+                    with contextlib.closing(connect()) as connection:
+                        connection.request(method, path, headers=headers or {}, body=body)
+                        with connection.getresponse() as response:
+                            return response.status, response.headers, response.read()
+
+                def bearer(token):
+                    return {"Authorization": f"Bearer {token}"}
+
+                def login(token):
+                    status, headers, _ = request(
+                        "POST", "/login",
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Origin": f"https://localhost:{tls_port}",
+                        },
+                        body=f"token={token}",
+                    )
+                    assert status == 303 and headers["Location"] == "/"
+                    assert "HttpOnly" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
+                    return {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+
+                assert b"Sign in" in request("GET", "/")[2]
+                assert request("GET", "/mcp/notes")[0] == 401
+                assert request("GET", "/mcp/notes", headers=bearer("invalid-token"))[0] == 401
+                assert request("GET", "/mcp/mcp/notes", headers=bearer(alice))[0] == 404
+                assert request("GET", "/notes", headers=bearer(alice))[0] == 404
+                assert request("GET", "/mcp/notes", headers={
+                    **bearer(alice), "Origin": "https://foreign.test",
+                })[0] == 403
+
+                with running([client, "-F", config, "bob@localhost"], env) as bob_publisher:
+                    wait_for_publisher(connect, bob_publisher, bob)
+                    verify_mount(connect, bob, "/mcp/search")
+                    verify_mount(connect, bob, "/mcp/notes", upstream_path="/bob-notes")
+                    verify_mount(connect, alice, "/mcp/notes")
+                    assert request("GET", "/mcp/search", headers=bearer(alice))[0] == 404
+                    alice_web, bob_web = login(alice), login(bob)
+                    alice_home = request("GET", "/", headers=alice_web)[2]
+                    bob_home = request("GET", "/", headers=bob_web)[2]
+                    assert b"<strong>alice</strong>" in alice_home and b"/mcp/notes" in alice_home
+                    assert b"/mcp/search" not in alice_home
+                    assert b"<strong>bob</strong>" in bob_home and b"/mcp/search" in bob_home
+                    assert request("GET", "/mcp/notes", headers=alice_web)[0] == 401
+                    status, headers, _ = request("POST", "/logout", headers=alice_web)
+                    assert status == 303 and "Max-Age=0" in headers["Set-Cookie"]
+
+                    with contextlib.closing(connect()) as stream:
+                        stream.request("GET", "/mcp/notes", headers={
+                            **bearer(alice), "Mcp-Session-Id": "session",
+                        })
+                        with stream.getresponse() as response:
+                            assert response.status == 200
+                            assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
+                            upstream.first_event.set()
+                            assert response.read() == b""
                 publisher.kill()
                 publisher.wait(timeout=5)
-            offline = http.client.HTTPConnection("127.0.0.1", alice_port, timeout=7)
-            offline.request("GET", "/notes")
-            with offline.getresponse() as response:
-                assert response.status == 503
-            offline.close()
-            with running([client, "-F", config, "alice@localhost"], env):
-                verify_mount(alice_port, "/notes")
+            assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
+            with running([client, "-F", config, "alice@localhost"], env) as publisher:
+                wait_for_publisher(connect, publisher, alice)
+                verify_mount(connect, alice, "/mcp/notes")
         upstream.shutdown()
         thread.join()
-    print("PASS explicit resource mounts, Codex/Claude Code imports, lazy stdio, TLS, and streaming")
+    print("PASS single HTTPS port, account isolation, homepage, imports, stdio, and streaming")
 
 
 if __name__ == "__main__":

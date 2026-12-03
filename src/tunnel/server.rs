@@ -1,55 +1,50 @@
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::{
+    body::Body,
+    extract::Request,
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, Version, header},
+    response::{IntoResponse, Response},
+};
 use futures_util::{SinkExt, StreamExt};
-use ring::digest::{self, Digest, SHA256};
+use hyper::{client, server, service::service_fn, upgrade};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::{
     ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
-use serde::Deserialize;
 use std::{
     collections::BTreeMap,
-    net::{Ipv4Addr, SocketAddr},
+    convert::Infallible,
+    net::SocketAddr,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use subtle::ConstantTimeEq;
 use tokio::{
-    io::AsyncWriteExt,
-    net::{TcpListener, TcpStream},
-    sync::{Notify, Semaphore, oneshot},
+    io::{DuplexStream, duplex},
+    net::TcpListener,
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot},
     task::JoinSet,
     time::timeout,
 };
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::{
-    accept_hdr_async_with_config,
-    tungstenite::{
-        Message,
-        handshake::server::{ErrorResponse, Request, Response},
-    },
+    WebSocketStream,
+    tungstenite::{Message, handshake::server::create_response_with_body, protocol::Role},
 };
 
 use super::{
-    IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PORT_HEADER, SESSION_HEADER, START, bridge, token,
-    websocket_config,
+    CHUNK_SIZE, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER,
+    START, auth::Credentials, bridge, portal, websocket_config,
 };
-use crate::{Result, config::valid_name};
+use crate::{Result, config::valid_mount, proxy::strip_hop_headers};
 
+const MAX_HTTPS_CONNECTIONS: usize = 4096;
 const MAX_IDLE_PER_USER: usize = 8;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AccountConfig {
-    pub(crate) port: u16,
-    pub(crate) token_env: String,
-}
-
+#[derive(Default)]
 struct Account {
-    port: u16,
-    digest: Digest,
-    idle: Mutex<Vec<oneshot::Sender<TcpStream>>>,
+    idle: Mutex<Vec<oneshot::Sender<DuplexStream>>>,
     available: Notify,
     owner: Mutex<Option<(HeaderValue, usize)>>,
 }
@@ -79,7 +74,7 @@ impl Account {
         Some(Lease(self.clone()))
     }
 
-    fn park(&self) -> Result<oneshot::Receiver<TcpStream>> {
+    fn park(&self) -> Result<oneshot::Receiver<DuplexStream>> {
         let (send, receive) = oneshot::channel();
         let mut idle = self.idle.lock().expect("idle tunnel pool poisoned");
         idle.retain(|sender| !sender.is_closed());
@@ -91,31 +86,34 @@ impl Account {
         Ok(receive)
     }
 
-    async fn give(&self, mut stream: TcpStream) {
+    async fn give(&self, mut stream: DuplexStream) -> bool {
         let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
         loop {
             let next = self.idle.lock().expect("idle tunnel pool poisoned").pop();
             if let Some(next) = next {
                 match next.send(stream) {
-                    Ok(()) => return,
+                    Ok(()) => return true,
                     Err(returned) => stream = returned,
                 }
             } else if tokio::time::timeout_at(deadline, self.available.notified())
                 .await
                 .is_err()
             {
-                let unavailable = b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
-                let _ = timeout(IO_TIMEOUT, stream.write_all(unavailable)).await;
-                return;
+                return false;
             }
         }
     }
 }
 
+pub(super) struct Relay {
+    pub(super) credentials: Credentials,
+    accounts: Mutex<BTreeMap<String, Weak<Account>>>,
+}
+
 pub(crate) struct Server {
     address: SocketAddr,
     tls: TlsAcceptor,
-    accounts: Arc<BTreeMap<String, Arc<Account>>>,
+    relay: Arc<Relay>,
 }
 
 impl Server {
@@ -123,38 +121,8 @@ impl Server {
         address: SocketAddr,
         cert: &Path,
         key: &Path,
-        users: BTreeMap<String, AccountConfig>,
+        credentials: Credentials,
     ) -> Result<Self> {
-        if users.is_empty() {
-            return Err("configure at least one tunnel user".into());
-        }
-
-        let mut accounts = BTreeMap::new();
-        let mut ports = std::collections::BTreeSet::new();
-        let mut tokens = Vec::<Digest>::new();
-        for (name, user) in users {
-            if !valid_name(&name) || user.port == 0 || !ports.insert(user.port) {
-                return Err(
-                    format!("invalid tunnel user or duplicate/invalid port for {name:?}").into(),
-                );
-            }
-            let digest = digest::digest(&SHA256, token(&user.token_env)?.as_bytes());
-            if tokens.iter().any(|old| old.as_ref() == digest.as_ref()) {
-                return Err("each tunnel user must have a separate token".into());
-            }
-            tokens.push(digest);
-            accounts.insert(
-                name,
-                Arc::new(Account {
-                    port: user.port,
-                    digest,
-                    idle: Mutex::new(Vec::new()),
-                    available: Notify::new(),
-                    owner: Mutex::new(None),
-                }),
-            );
-        }
-
         let certs =
             CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(key)?;
@@ -166,99 +134,226 @@ impl Server {
         Ok(Self {
             address,
             tls: TlsAcceptor::from(Arc::new(tls)),
-            accounts: Arc::new(accounts),
+            relay: Arc::new(Relay {
+                credentials,
+                accounts: Mutex::new(BTreeMap::new()),
+            }),
         })
     }
 
     pub(crate) async fn run(self) -> Result<()> {
-        // Bind every socket before accepting traffic, so partial configuration never goes live.
-        let tunnel = TcpListener::bind(self.address).await?;
-        let mut mounts = Vec::new();
-        for (name, account) in self.accounts.iter() {
-            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, account.port));
-            let listener = TcpListener::bind(addr)
-                .await
-                .map_err(|error| format!("{name} mount {addr}: {error}"))?;
-            mounts.push((name, account, listener));
-        }
-        eprintln!("ssmcpd HTTPS tunnel on {}", tunnel.local_addr()?);
-        let mut listeners = JoinSet::new();
-        for (name, account, listener) in mounts {
-            eprintln!("ssmcpd {name} mounts on http://{}", listener.local_addr()?);
-            listeners.spawn(serve_mount(listener, account.clone()));
-        }
-
-        let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-        let mut channels = JoinSet::new();
+        let listener = TcpListener::bind(self.address).await?;
+        eprintln!("ssmcpd HTTPS on {}", listener.local_addr()?);
+        let limit = Arc::new(Semaphore::new(MAX_HTTPS_CONNECTIONS));
+        let mut connections = JoinSet::new();
         loop {
             tokio::select! {
-                accepted = tunnel.accept() => {
+                accepted = listener.accept() => {
                     let (stream, _) = accepted?;
                     if let Ok(permit) = limit.clone().try_acquire_owned() {
-                        let (tls, accounts) = (self.tls.clone(), self.accounts.clone());
-                        channels.spawn(async move {
-                            let _permit = permit;
-                            serve_channel(stream, tls, accounts).await
+                        let (tls, relay) = (self.tls.clone(), self.relay.clone());
+                        connections.spawn(async move {
+                            let permit = Arc::new(permit);
+                            let stream = timeout(IO_TIMEOUT, tls.accept(stream)).await??;
+                            let service = service_fn(move |request| {
+                                let relay = relay.clone();
+                                let permit = permit.clone();
+                                async move {
+                                    let reply = relay.route(request.map(Body::new), permit).await;
+                                    Ok::<_, Infallible>(reply)
+                                }
+                            });
+                            server::conn::http1::Builder::new()
+                                .timer(TokioTimer::new())
+                                .header_read_timeout(IO_TIMEOUT)
+                                .serve_connection(TokioIo::new(stream), service)
+                                .with_upgrades()
+                                .await?;
+                            Ok::<_, crate::Error>(())
                         });
                     }
                 }
-                Some(result) = channels.join_next() => {
-                    // TLS failures and unauthorized upgrades are ordinary network events.
+                Some(result) = connections.join_next() => {
+                    // Invalid TLS connections and disconnected peers are ordinary network events.
                     let _ = result?;
                 }
-                Some(result) = listeners.join_next() => return result?,
             }
         }
     }
 }
 
-async fn serve_mount(listener: TcpListener, account: Arc<Account>) -> Result<()> {
-    loop {
-        let (stream, _) = listener.accept().await?;
-        account.give(stream).await;
+impl Relay {
+    async fn route(&self, mut request: Request, permit: Arc<OwnedSemaphorePermit>) -> Response {
+        let path = request.uri().path();
+        if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
+            return self.upgrade(&mut request, username, permit);
+        }
+        if matches!(path, "/" | "/login" | "/logout") {
+            return portal::route(self, request).await;
+        }
+        let Some(path) = path.strip_prefix(MCP_ROOT) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let mount = match path {
+            "" => "/",
+            "/" => return StatusCode::NOT_FOUND.into_response(),
+            path if valid_mount(path) => path,
+            _ => return StatusCode::NOT_FOUND.into_response(),
+        };
+        if !same_origin(request.headers()) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let Some(username) = self.credentials.bearer(request.headers()) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+            )
+                .into_response();
+        };
+        if !matches!(
+            *request.method(),
+            Method::GET | Method::POST | Method::DELETE
+        ) {
+            return (
+                StatusCode::METHOD_NOT_ALLOWED,
+                [(header::ALLOW, "GET, POST, DELETE")],
+            )
+                .into_response();
+        }
+        let target = request
+            .uri()
+            .query()
+            .map_or_else(|| mount.to_owned(), |query| format!("{mount}?{query}"));
+        let username = username.to_owned();
+        let Ok(uri) = target.parse::<Uri>() else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        *request.uri_mut() = uri;
+        self.forward(&username, request).await
+    }
+
+    fn upgrade(
+        &self,
+        request: &mut Request,
+        username: String,
+        permit: Arc<OwnedSemaphorePermit>,
+    ) -> Response {
+        if request.headers().contains_key(header::ORIGIN)
+            || request.uri().query().is_some()
+            || self.credentials.bearer(request.headers()) != Some(username.as_str())
+        {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let Ok(reply) = create_response_with_body(request, Body::empty) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let mut sessions = request.headers().get_all(SESSION_HEADER).iter();
+        let Some(session) = sessions.next().filter(|session| {
+            session.len() == 32 && session.as_bytes().iter().all(u8::is_ascii_hexdigit)
+        }) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if sessions.next().is_some() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let account = {
+            let mut accounts = self.accounts.lock().expect("accounts poisoned");
+            if let Some(account) = accounts.get(&username).and_then(Weak::upgrade) {
+                account
+            } else {
+                accounts.retain(|_, account| account.strong_count() > 0);
+                let account = Arc::new(Account::default());
+                accounts.insert(username, Arc::downgrade(&account));
+                account
+            }
+        };
+        let Some(lease) = account.claim(session.clone()) else {
+            return StatusCode::CONFLICT.into_response();
+        };
+        let upgraded = upgrade::on(request);
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _ = serve_channel(upgraded, lease).await;
+        });
+        reply
+    }
+
+    pub(super) async fn forward(&self, username: &str, mut request: Request) -> Response {
+        let account = self
+            .accounts
+            .lock()
+            .expect("accounts poisoned")
+            .get(username)
+            .and_then(Weak::upgrade);
+        let Some(account) = account else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let (local, remote) = duplex(CHUNK_SIZE);
+        if !account.give(remote).await {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        *request.version_mut() = Version::HTTP_11;
+        let headers = request.headers_mut();
+        strip_hop_headers(headers);
+        headers.remove(header::AUTHORIZATION);
+        headers.remove(header::COOKIE);
+        if let Some(origin) = headers.get_mut(header::ORIGIN) {
+            *origin = HeaderValue::from_static(RELAY_ORIGIN);
+        }
+        headers.insert(header::HOST, HeaderValue::from_static(RELAY_HOST));
+        headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
+        let Ok((mut sender, connection)) =
+            client::conn::http1::handshake(TokioIo::new(local)).await
+        else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        match sender.send_request(request).await {
+            Ok(response) => {
+                let (mut parts, body) = response.into_parts();
+                strip_hop_headers(&mut parts.headers);
+                parts.headers.remove(header::SET_COOKIE);
+                parts.headers.remove("clear-site-data");
+                parts
+                    .headers
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                parts.headers.insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("sandbox"),
+                );
+                parts.headers.insert(
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                );
+                Response::from_parts(parts, Body::new(body))
+            }
+            Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+        }
     }
 }
 
-async fn serve_channel(
-    stream: TcpStream,
-    tls: TlsAcceptor,
-    accounts: Arc<BTreeMap<String, Arc<Account>>>,
-) -> Result<()> {
-    let mut authenticated = None;
-    let mut channel = timeout(IO_TIMEOUT, async {
-        let stream = tls.accept(stream).await?;
-        #[expect(
-            clippy::result_large_err,
-            reason = "tungstenite requires this HTTP response type"
-        )]
-        let authorize = |request: &Request, mut reply: Response| {
-            let Some(account) = authenticate(request, &accounts) else {
-                let mut denied = ErrorResponse::new(None);
-                *denied.status_mut() = StatusCode::UNAUTHORIZED;
-                return Err(denied);
-            };
-            reply
-                .headers_mut()
-                .insert(PORT_HEADER, HeaderValue::from(account.port));
-            let mut sessions = request.headers().get_all(SESSION_HEADER).iter();
-            let session = sessions.next().filter(|session| {
-                session.len() == 32 && session.as_bytes().iter().all(u8::is_ascii_hexdigit)
-            });
-            let Some(lease) = session
-                .filter(|_| sessions.next().is_none())
-                .and_then(|session| account.claim(session.clone()))
-            else {
-                let mut denied = ErrorResponse::new(None);
-                *denied.status_mut() = StatusCode::CONFLICT;
-                return Err(denied);
-            };
-            authenticated = Some(lease);
-            Ok(reply)
-        };
-        accept_hdr_async_with_config(stream, authorize, Some(websocket_config())).await
-    })
-    .await??;
-    let lease = authenticated.ok_or("missing authenticated tunnel user")?;
+pub(super) fn same_origin(headers: &HeaderMap) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let Some(origin) = origins.next() else {
+        return true;
+    };
+    origins.next().is_none()
+        && headers
+            .get(header::HOST)
+            .and_then(|host| host.to_str().ok())
+            .is_some_and(|host| origin == format!("https://{host}").as_str())
+}
+
+async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease) -> Result<()> {
+    let socket = timeout(IO_TIMEOUT, upgraded).await??;
+    let mut channel = WebSocketStream::from_raw_socket(
+        TokioIo::new(socket),
+        Role::Server,
+        Some(websocket_config()),
+    )
+    .await;
     let mut assignment = lease.0.park()?;
     let stream = loop {
         tokio::select! {
@@ -275,21 +370,4 @@ async fn serve_channel(
     };
     timeout(IO_TIMEOUT, channel.send(Message::text(START))).await??;
     bridge(channel, stream).await
-}
-
-fn authenticate<'a>(
-    request: &Request,
-    accounts: &'a BTreeMap<String, Arc<Account>>,
-) -> Option<&'a Arc<Account>> {
-    if request.headers().contains_key(header::ORIGIN) || request.uri().query().is_some() {
-        return None;
-    }
-    let account = accounts.get(request.uri().path().strip_prefix("/tunnel/")?)?;
-    let mut headers = request.headers().get_all(header::AUTHORIZATION).iter();
-    let supplied = headers.next()?.to_str().ok()?.strip_prefix("Bearer ")?;
-    if headers.next().is_some() || supplied.len() > 256 {
-        return None;
-    }
-    let supplied = digest::digest(&SHA256, supplied.as_bytes());
-    bool::from(supplied.as_ref().ct_eq(account.digest.as_ref())).then_some(account)
 }

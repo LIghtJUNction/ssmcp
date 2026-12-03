@@ -5,7 +5,7 @@ SSMCP is a command-line-only MCP mount and forwarding tool. It ships two standal
 - `ssmcp` is the CLI. It starts the adjacent `ssmcpd` executable and connects to it through a private pipe.
 - `ssmcpd` owns all listeners, mounts, and HTTPS tunnels. It can also run independently on the receiving server.
 
-You need both executables on the machine that runs `ssmcp`. Keep them in the same directory. The local daemon serves for the lifetime of the CLI invocation. The project ships no GUI, browser portal, or desktop or mobile app.
+You need both executables on the machine that runs `ssmcp`. Keep them in the same directory. The local daemon serves for the lifetime of the CLI invocation. The publishing client is CLI-only. The receiving daemon also serves the account homepage.
 
 English · [简体中文](README.zh-CN.md)
 
@@ -35,31 +35,30 @@ url = "http://127.0.0.1:4100/mcp"
 # args = ["notes_server.py"]
 # cwd = "./tools"
 
-# Shared mounts map an exposed path to a resource name.
+# Shared mounts map a path under the account’s MCP root to a resource name.
+# /notes is served at /mcp/notes. Use "/" to mount at the root itself.
 [mounts]
-"/mcp/notes" = "/local/notes"
-# "/mcp/search" = "/cc/search"
+"/notes" = "/local/notes"
+# "/search" = "/cc/search"
 
 [hosts."alice@localhost"]
 # Command alias: ssmcp dev selects this profile.
 alias = "dev"
-# HTTPS tunnel port on the receiving ssmcpd.
+# HTTPS port on the receiving daemon. Omit this line for the default 443.
 server_port = 8443
-# MCP mount port on the destination; match the server's [users.alice].port.
-port = 8080
-# Environment variable with the token shared by the two ends.
+# Environment variable with Alice’s account token.
 token_env = "SSMCP_ALICE_TOKEN"
 # For a private CA, use a PEM file relative to this config file.
 # ca_file = "certs/dev-ca.pem"
 
 # Optional host routes. Matching paths override shared routes for this host.
 # [hosts."alice@localhost".mounts]
-# "/mcp/notes" = "/codex/notes"
+# "/notes" = "/codex/notes"
 ```
 
 Connect to the same machine with `ssmcp alice@localhost` or its alias `ssmcp dev`. To connect to another machine, change `localhost` in both the profile and the command. Every destination uses HTTPS and authenticates against the receiving `ssmcpd`.
 
-During the connection an MCP client on the destination can use `http://127.0.0.1:8080/mcp/notes`.
+With the publisher connected, use `https://localhost:8443/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account. Sign in at `https://localhost:8443/` to see your own mount directory.
 
 Imports and definitions register resources. For example, a server called `notes` imported with the `/codex` prefix becomes `/codex/notes`. Reference a resource from `[mounts]` or a host's `mounts` to expose it.
 
@@ -73,22 +72,24 @@ The source install above provides both `ssmcp` and `ssmcpd`. On the destination 
 
 ```toml
 [server]
-# Listen for HTTPS tunnels on this address and port.
+# One HTTPS listener for the homepage, MCP requests, and tunnels.
 listen = "0.0.0.0:8443"
 # PEM files for the TLS certificate chain and private key.
 cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
-
-[users.alice]
-# Serve this user's mounts on 127.0.0.1:8080.
-port = 8080
-# Read the same token value as the client from this environment variable.
-token_env = "SSMCP_ALICE_TOKEN"
+# Server-only key used to sign and verify account tokens.
+token_key_env = "SSMCP_TOKEN_KEY"
 ```
 
-Set the user's token environment variable to the same random value on the client and server. Use a distinct token of at least 32 characters per user. The server's `listen` is the HTTPS ingress. Each user's `port` listens on server loopback and must match the client config.
+Generate the server key once with `openssl rand -hex 32`. Keep it in the server environment when running the daemon or issuing a token.
 
-The tunnel uses WebSocket over TLS. The client validates the certificate and hostname, including `localhost`. `ssmcpd` validates the token. Use `ca_file` in the client's host profile for a private CA in PEM format. Other server processes can access loopback, so enable upstream authentication if they should have no access.
+```sh
+ssmcpd token alice
+```
+
+This issues a token for Alice valid for 30 days. Give it to Alice for the homepage login, the MCP client’s Bearer credential, and the publisher’s `SSMCP_ALICE_TOKEN` environment variable. Issue tokens on demand using the same server configuration. Each account gets its own view of `/mcp` on that one HTTPS port.
+
+The tunnel uses WebSocket over TLS. The publisher validates the certificate and hostname, including `localhost`. Use `ca_file` in the host profile for a private CA in PEM format.
 
 ## Development
 
