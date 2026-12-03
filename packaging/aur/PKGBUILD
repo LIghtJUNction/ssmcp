@@ -13,7 +13,7 @@ optdepends=('systemd: system and user service management'
 # Cargo applies Rust LTO. Avoid applying makepkg's C LTO to ring.
 options=('!debug' '!lto')
 source=("$url/releases/download/v$pkgver/ssmcp-$pkgver-source.tar.gz")
-sha256sums=('759cfa0bc01a720fa69c4160503e022ba1ee57890dbb4a9cdc20c518be4bbc64')
+sha256sums=('432c9c96c253fd4d05cdb7e6ccf4579b065dab33c1f761d51c561283e8e43e1d')
 
 prepare() {
   cd "$srcdir/ssmcp-$pkgver"
