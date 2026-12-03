@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSMCP</title>
+<style>
+  :root { color-scheme: light dark; font: 17px system-ui, sans-serif; }
+  body { max-width: 28rem; margin: 8vh auto; padding: 0 1.25rem; }
+  h1 { margin: 0 0 .75rem; }
+  #status { overflow-wrap: anywhere; }
+  #status[data-state="stopped"] { color: #e54253; }
+  #status[data-state="connected"] { color: #168949; }
+  nav { display: grid; gap: .6rem; margin: 1.5rem 0; }
+  button, a { font: inherit; padding: .75rem; min-height: 2.5rem; }
+  a { display: grid; place-items: center; }
+</style>
+<h1>SSMCP</h1>
+<p id="status" role="status">读取状态…</p>
+<nav aria-label="SSMCP">
+  <a href="SSMCP_GUIDE_URL">使用教程 · GitHub</a>
+  <button id="start">启动服务</button>
+  <button id="stop">停止服务</button>
+  <button id="refresh">查看服务状态</button>
+</nav>
+<p id="message" role="status"></p>
+<script src="/menu.js" defer></script>

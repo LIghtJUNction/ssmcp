@@ -1,5 +1,7 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) mod android;
 #[cfg(target_os = "linux")]
 mod systemd;
 
@@ -20,6 +22,31 @@ ssmcp@.service instances publish the alias or user@host specified by the instanc
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(target_os = "android")]
+    if let [command, path] = args.as_slice()
+        && command == "--android-log"
+    {
+        android::rotate_log(
+            std::path::Path::new(path),
+            std::io::stdin().lock(),
+            256 * 1024,
+        )?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(target_os = "android")]
+    if let [command, module, state, rest @ ..] = args.as_slice() {
+        if command == "--android-menu" && rest.is_empty() {
+            android::menu(PathBuf::from(module), PathBuf::from(state)).await?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if command == "--android-state"
+            && let [status] = rest
+        {
+            android::Status::new(PathBuf::from(module), PathBuf::from(state))
+                .update(status.to_str().ok_or("invalid Android status")?, None)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     #[cfg(target_os = "linux")]
     if let [command, action, scope @ ..] = args.as_slice()
         && command == "config"
@@ -139,6 +166,8 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     }
     let endpoint = tunnel::endpoint("/");
     let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts), &config.environment)?;
+    #[cfg(target_os = "android")]
+    let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
     let result = tokio::select! {
         result = tunnel.run(|| {
             eprintln!(

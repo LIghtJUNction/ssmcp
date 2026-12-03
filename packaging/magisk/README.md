@@ -1,14 +1,21 @@
 # SSMCP for KernelSU and Magisk
 
-Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module shows a text guide on the first installation and keeps it at `/data/adb/ssmcp/FIRST-RUN.txt`.
+Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps the first-run guide at `/data/adb/ssmcp/FIRST-RUN.txt`.
 
-As root, edit `/data/adb/ssmcp/config.toml` to define your resources and mounts. Edit `/data/adb/ssmcp/start.sh` to set the token and connection command, then reboot.
+## Configure the publisher
 
-```sh
-export SSMCP_TOKEN='your-ssmcp-token'
-set -- ssmcp -F "$SSMCP_STATE/config.toml" alice@ssmcp.lmm.best
-```
+1. As root, edit `/data/adb/ssmcp/start.sh`. Uncomment the `set --` line and replace the example account and hostname.
+2. Put a receiver-issued token in `/data/adb/ssmcp/ssmcp.env`, then enable the matching profile's `token_env` in `config.toml`. For OAuth, leave `token_env` commented and authorize the publisher first.
+3. Open the module's **Action** button and select **启动服务**. The same publisher runs at boot unless you stopped it from the menu.
 
-The module runs the configured command at boot. The client reads resources on the Android device and connects directly to the selected receiving daemon. It retries failed connections and writes the connection output to `/data/adb/ssmcp/service.log`. The startup command is empty until you edit it. Updates preserve the startup script, TOML configuration, guide, and any older `ssmcp.rc` in that directory.
+The default `config.toml` publishes `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell has the module user's root privileges on the device. To add resources or change paths, edit `/data/adb/ssmcp/config.toml`. Updates preserve your existing configuration, environment, and startup script.
 
-Build with `kam build --release packaging/magisk` and set `ANDROID_NDK_HOME` to an installed NDK.
+## Action menu
+
+Action opens a local browser menu with four choices: the GitHub guide, start, stop, and service status. Run `action.sh` in an interactive root terminal for the same choices without a browser. The module description shows the connected receiver when its tunnel is online, the connecting state while it retries, and a red ❌ when stopped.
+
+The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The module does not expose log contents through its browser menu.
+
+## Build
+
+Set `ANDROID_NDK_HOME` to the installed NDK, then run `kam build packaging/magisk`. The build produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`.

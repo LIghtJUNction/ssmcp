@@ -1,5 +1,7 @@
 SSMCP first connection
-1. Open your SSMCP server in a browser and sign in to get your account and token.
-2. As root, edit /data/adb/ssmcp/config.toml to define and mount a local MCP resource.
-3. Edit /data/adb/ssmcp/start.sh to set the token and the ssmcp connection command.
-4. Reboot to start publishing. See /data/adb/ssmcp/service.log for connection output.
+1. Set the receiving account and server in /data/adb/ssmcp/start.sh.
+2. If using a receiver-issued token, set it in /data/adb/ssmcp/ssmcp.env
+   and enable token_env for that host in config.toml.
+3. Open the module Action menu and choose Start.
+4. Use /mcp/bin/!sh to run the Android shell as the module user.
+Guide: https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

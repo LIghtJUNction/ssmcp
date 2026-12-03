@@ -67,6 +67,7 @@ impl Resource {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Resource {
     pub(super) fn declaration(&self) -> &Value {
         &self.declaration

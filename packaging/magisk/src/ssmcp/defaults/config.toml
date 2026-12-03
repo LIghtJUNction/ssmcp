@@ -1,9 +1,24 @@
-# Use the account shown on the receiving server and a resource on this device.
-# [resources."/local/notes"]
-# url = "http://127.0.0.1:4100/mcp"
-#
-# [mounts]
-# "/notes" = "resource:/local/notes"
+# SSMCP Android publisher. Edit the receiving account in start.sh.
+# For a token issued by your receiver, set SSMCP_TOKEN in ssmcp.env
+# and uncomment the matching host profile. For OAuth, leave token_env commented.
 #
 # [hosts."alice@ssmcp.lmm.best"]
 # token_env = "SSMCP_TOKEN"
+#
+# Optional Streamable HTTP resource on this device.
+# [resources."/local/notes"]
+# type = "streamable-http"
+# url = "http://127.0.0.1:4100/mcp"
+#
+# Optional stdio resource. env values can refer to variables from ssmcp.env.
+# [resources."/local/tools"]
+# type = "stdio"
+# command = "/data/adb/ssmcp/tools/server"
+# args = []
+# cwd = "."
+# env = { MODE = "local" }
+#
+[mounts]
+"/bin/!sh" = "!/system/bin/sh"
+# "/notes" = "resource:/local/notes"
+# "/tools" = "resource:/local/tools"
