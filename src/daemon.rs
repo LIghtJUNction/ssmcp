@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::{
     Result, shutdown,
-    tunnel::{Credentials, OAuthConfig, Server},
+    tunnel::{Credentials, MeterConfig, Server},
 };
 
 const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
@@ -13,7 +13,7 @@ const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
 #[serde(deny_unknown_fields)]
 struct Config {
     server: Listener,
-    oauth: Option<OAuthConfig>,
+    meter: Option<MeterConfig>,
 }
 
 #[derive(Deserialize)]
@@ -25,7 +25,7 @@ struct Listener {
     token_key_env: String,
 }
 
-/// Run the receiving HTTPS daemon or issue an account token.
+/// Run the receiving HTTPS daemon or issue a self-hosted bearer token.
 pub async fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let (path, command) = match args.as_slice() {
@@ -66,7 +66,7 @@ pub async fn run() -> Result<()> {
         &base.join(config.server.cert),
         &base.join(config.server.key),
         credentials,
-        config.oauth,
+        config.meter,
     )?;
     tokio::select! {
         result = server.run() => result,

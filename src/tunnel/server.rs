@@ -37,8 +37,8 @@ use super::{
     START,
     auth::Credentials,
     bridge,
-    oauth::{Github, OAuthConfig},
-    portal, websocket_config,
+    meter::{Meter, MeterConfig},
+    websocket_config,
 };
 use crate::{Result, config::valid_mount, proxy::strip_hop_headers};
 
@@ -111,7 +111,7 @@ impl Account {
 
 pub(super) struct Relay {
     pub(super) credentials: Credentials,
-    pub(super) github: Option<Github>,
+    meter: Option<Meter>,
     accounts: Mutex<BTreeMap<String, Weak<Account>>>,
 }
 
@@ -127,7 +127,7 @@ impl Server {
         cert: &Path,
         key: &Path,
         credentials: Credentials,
-        oauth: Option<OAuthConfig>,
+        meter: Option<MeterConfig>,
     ) -> Result<Self> {
         let certs =
             CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -142,7 +142,7 @@ impl Server {
             tls: TlsAcceptor::from(Arc::new(tls)),
             relay: Arc::new(Relay {
                 credentials,
-                github: oauth.map(Github::new).transpose()?,
+                meter: meter.map(Meter::new).transpose()?,
                 accounts: Mutex::new(BTreeMap::new()),
             }),
         })
@@ -193,10 +193,17 @@ impl Relay {
     async fn route(&self, mut request: Request, permit: Arc<OwnedSemaphorePermit>) -> Response {
         let path = request.uri().path();
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
+            if let Some(meter) = &self.meter
+                && let Some(bearer) = request.headers().get(header::AUTHORIZATION)
+                && self.credentials.bearer(request.headers()).is_some()
+                && let Err(status) = meter.reserve(bearer, true, 0).await
+            {
+                return status.into_response();
+            }
             return self.upgrade(&mut request, username, permit);
         }
-        if portal::handles(path) {
-            return portal::route(self, request).await;
+        if path == "/healthz" && request.method() == Method::GET {
+            return "ok\n".into_response();
         }
         let Some(path) = path.strip_prefix(MCP_ROOT) else {
             return StatusCode::NOT_FOUND.into_response();
@@ -236,7 +243,17 @@ impl Relay {
             return StatusCode::BAD_REQUEST.into_response();
         };
         *request.uri_mut() = uri;
-        self.forward(&key, request).await
+        let billing = self
+            .meter
+            .as_ref()
+            .zip(request.headers().get(header::AUTHORIZATION))
+            .map(|(meter, bearer)| (meter, bearer.clone()));
+        if let Some((meter, bearer)) = &billing
+            && let Err(status) = meter.reserve(bearer, true, 0).await
+        {
+            return status.into_response();
+        }
+        self.forward(&key, request, billing).await
     }
 
     fn upgrade(
@@ -289,7 +306,12 @@ impl Relay {
         reply
     }
 
-    pub(super) async fn forward(&self, key: &str, mut request: Request) -> Response {
+    async fn forward(
+        &self,
+        key: &str,
+        mut request: Request,
+        billing: Option<(&Meter, HeaderValue)>,
+    ) -> Response {
         let account = self
             .accounts
             .lock()
@@ -299,6 +321,14 @@ impl Relay {
         let Some(account) = account else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
+        if let Some((meter, bearer)) = &billing {
+            let (parts, body) = request.into_parts();
+            let body = match meter.body(body, bearer.clone(), true).await {
+                Ok(body) => body,
+                Err(status) => return status.into_response(),
+            };
+            request = Request::from_parts(parts, body);
+        }
         let (local, remote) = duplex(CHUNK_SIZE);
         if !account.give(remote).await {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -338,7 +368,16 @@ impl Relay {
                     header::X_CONTENT_TYPE_OPTIONS,
                     HeaderValue::from_static("nosniff"),
                 );
-                Response::from_parts(parts, Body::new(body))
+                let body = Body::new(body);
+                let body = if let Some((meter, bearer)) = billing {
+                    match meter.body(body, bearer, false).await {
+                        Ok(body) => body,
+                        Err(status) => return status.into_response(),
+                    }
+                } else {
+                    body
+                };
+                Response::from_parts(parts, body)
             }
             Err(_) => StatusCode::BAD_GATEWAY.into_response(),
         }
