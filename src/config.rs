@@ -237,7 +237,13 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
         }
-        if skill_mount(canonical) {
+        if let Some(name) = resource.strip_prefix("resource:") {
+            if !valid_mount(name) {
+                return Err(
+                    format!("{section} mount {path:?} has an invalid resource path").into(),
+                );
+            }
+        } else if skill_mount(canonical) {
             if resource.trim().is_empty() || resource.contains('\0') {
                 return Err(format!("{section} mount {path:?} requires a skill directory").into());
             }
@@ -433,7 +439,12 @@ impl Config {
             };
             let mount = self.resolve_mount(path, reference)?;
             if matches!(mount, Mount::Skills) {
-                let directory = skill_directory(&self.base, reference)?;
+                let location = reference
+                    .strip_prefix("resource:")
+                    .and_then(|name| self.resources.get(name))
+                    .and_then(|resource| resource["path"].as_str())
+                    .unwrap_or(reference);
+                let directory = skill_directory(&self.base, location)?;
                 let skills = discover_skills(&directory).map_err(|error| {
                     format!(
                         "mount {path:?} cannot scan {}: {error}",
@@ -465,30 +476,61 @@ impl Config {
         Ok(plan)
     }
 
+    fn cli_mount(&self, program: &str) -> Mount {
+        let program = Path::new(program);
+        let program = if program
+            .parent()
+            .is_some_and(|parent| !parent.as_os_str().is_empty())
+        {
+            self.base.join(program)
+        } else {
+            program.to_owned()
+        };
+        Mount::Cli {
+            program,
+            cwd: self.base.clone(),
+        }
+    }
+
     fn resolve_mount(&self, path: &str, reference: &str) -> Result<Mount> {
-        if skill_collection(path) {
-            return Ok(Mount::Skills);
-        }
-        if skill_mount(path) {
-            return skill_directory(&self.base, reference).map(Mount::Skill);
-        }
-        if reference == "meta" {
-            return Ok(Mount::Meta);
-        }
-        if let Some(program) = reference.strip_prefix('!') {
-            let program = Path::new(program);
-            let program = if program
-                .parent()
-                .is_some_and(|parent| !parent.as_os_str().is_empty())
-            {
-                self.base.join(program)
-            } else {
-                program.to_owned()
-            };
-            return Ok(Mount::Cli {
-                program,
-                cwd: self.base.clone(),
-            });
+        if let Some(name) = reference.strip_prefix("resource:") {
+            if let Some(resource) = self.resources.get(name) {
+                match resource["type"].as_str() {
+                    Some("cli") => {
+                        return Ok(self.cli_mount(
+                            resource["command"]
+                                .as_str()
+                                .filter(|value| !value.is_empty())
+                                .ok_or("missing CLI command")?,
+                        ));
+                    }
+                    Some("skill") => {
+                        return skill_directory(
+                            &self.base,
+                            resource["path"]
+                                .as_str()
+                                .filter(|value| !value.is_empty())
+                                .ok_or("missing skill directory")?,
+                        )
+                        .map(Mount::Skill);
+                    }
+                    Some("skills") => return Ok(Mount::Skills),
+                    _ => {}
+                }
+            }
+        } else {
+            if skill_collection(path) {
+                return Ok(Mount::Skills);
+            }
+            if skill_mount(path) {
+                return skill_directory(&self.base, reference).map(Mount::Skill);
+            }
+            if reference == "meta" {
+                return Ok(Mount::Meta);
+            }
+            if let Some(program) = reference.strip_prefix('!') {
+                return Ok(self.cli_mount(program));
+            }
         }
         let resource = resource_path(reference);
         let service = if let Some(service) = self.resources.get(resource) {

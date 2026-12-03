@@ -91,5 +91,8 @@
   "mountChooseFolder": "Select a skill directory",
   "mountChooseProgram": "Select an executable",
   "mountRemovePrompt": "Remove the mount at %1?",
-  "mountTextEditor": "Edit TOML"
+  "mountTextEditor": "Edit TOML",
+  "localResourceNew": "New local resource",
+  "localResourceSaved": "Local resource added. Drag it to a receiver to mount it.",
+  "journalRepeated": "(×%1)"
 }

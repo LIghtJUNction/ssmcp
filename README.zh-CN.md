@@ -228,7 +228,7 @@ systemctl --user start "$unit"
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
-左键点击 Omarchy 的 SSMCP 图标打开挂载管理，右键打开发布服务列表。可以把 `/codex/` 等本机目录中的资源拖到接收端树上。`/dev/` 这样的别名指向 `/mcp.example.com:443/`。右键接收端目录可创建 MCP、CLI、Skill、Skills 或目录挂载。点击 **TOML** 可切换到文本编辑。 插件默认使用英文。把 Omarchy 界面语言设为简体中文后，插件也会切换。
+左键点击 Omarchy 的 SSMCP 图标打开挂载管理，右键打开发布服务列表。可以把 `/codex/` 等本机目录中的资源拖到接收端树上。`/dev/` 这样的别名指向 `/mcp.example.com:443/`。右键接收端目录可创建 MCP、CLI、Skill、Skills 或目录挂载。点击 **TOML** 可切换到文本编辑。 插件默认使用英文。把 Omarchy 界面语言设为简体中文后，插件也会切换。 右键左栏空白处可登记本机资源，拖到右栏后才会创建挂载。实时日志会合并重复消息并显示次数。
 
 ## 运行服务器
 

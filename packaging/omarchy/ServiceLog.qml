@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "Journal.js" as Journal
 
 FocusScope {
   id: root
@@ -30,13 +31,14 @@ FocusScope {
   Process {
     id: journal
     command: ["/usr/bin/journalctl", root.scope === "user" ? "--user-unit" : "--unit", root.unit,
-      "--no-pager", "--lines=100", "--follow", "--output=short-iso"]
+      "--no-pager", "--lines=400", "--follow", "--output=json",
+      "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM,PRIORITY"]
     running: root.opened && root.unit !== ""
     stdout: SplitParser {
       onRead: function(line) {
         const view = viewport.contentItem
         const atEnd = view.atYEnd
-        root.lines = root.lines.slice(-299).concat(String(line).slice(0, 8192))
+        root.lines = Journal.append(root.lines, String(line))
         if (atEnd) Qt.callLater(function() {
           view.contentY = Math.max(0, view.contentHeight - view.height)
         })
@@ -95,7 +97,9 @@ FocusScope {
       }
 
       TextArea {
-        text: root.lines.join("\n")
+        text: root.lines.map(row => Qt.formatDateTime(new Date(row.time), "hh:mm:ss")
+          + (row.source ? " " + row.source + ": " : " ") + row.message
+          + (row.count > 1 ? "  " + strings.t("journalRepeated").arg(row.count) : "")).join("\n")
         readOnly: true
         selectByMouse: true
         textFormat: TextEdit.PlainText

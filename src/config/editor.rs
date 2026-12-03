@@ -26,11 +26,18 @@ pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<()> {
     let path = match scope {
         [] => default_path()?,
         [flag] if flag == "--system" => Path::new(SYSTEM_PATH).to_owned(),
-        _ => return Err("Usage: ssmcp config <read | save | tree | mount> [--system]".into()),
+        _ => {
+            return Err(
+                "Usage: ssmcp config <read | save | tree | mount | resource> [--system]".into(),
+            );
+        }
     };
     if action == "read" {
         println!("{}", serde_json::to_string(&read(&path)?)?);
     } else if action == "tree" {
+        println!("{}", mounts::inspect(&path)?);
+    } else if action == "resource" {
+        mounts::add_resource(&path, request()?)?;
         println!("{}", mounts::inspect(&path)?);
     } else if action == "mount" {
         let operation = request()?;
@@ -45,7 +52,9 @@ pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<()> {
         Config::parse(&path, &update.contents)?;
         save(&path, update)?;
     } else {
-        return Err("Usage: ssmcp config <read | save | tree | mount> [--system]".into());
+        return Err(
+            "Usage: ssmcp config <read | save | tree | mount | resource> [--system]".into(),
+        );
     }
     Ok(())
 }
