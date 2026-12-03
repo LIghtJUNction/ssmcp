@@ -85,6 +85,7 @@ Linux 用 systemd 管理发布端。AUR 的 `ssmcp` 和 `ssmcp-bin` 都包含系
 
 ```toml
 [background]
+# 填写 [hosts] 中某台主机的别名或完整的 user@host。
 target = "dev"
 ```
 

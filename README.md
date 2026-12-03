@@ -85,6 +85,7 @@ Select a configured host alias or `user@host` in the publisher TOML:
 
 ```toml
 [background]
+# Use the alias or the full user@host from one of your [hosts] entries.
 target = "dev"
 ```
 
