@@ -28,6 +28,37 @@ Ui.BarWidget {
     userUnit.refresh()
   }
 
+  readonly property bool opened: panel.open
+
+  function showMounts(unit) {
+    root.editing = true
+    root.showingToml = false
+    root.logging = false
+    mountTree.openFor(unit.scope, unit.customUnit)
+  }
+
+  function open() {
+    if (panel.open && root.editing) return
+    showMounts(userUnit)
+    panel.open = true
+    refresh()
+  }
+
+  function close() {
+    panel.open = false
+  }
+
+  function showServices() {
+    if (panel.open && !root.editing && !root.logging) {
+      close()
+      return
+    }
+    root.editing = false
+    root.logging = false
+    panel.open = true
+    refresh()
+  }
+
   Component.onCompleted: refresh()
 
   Timer {
@@ -47,9 +78,11 @@ Ui.BarWidget {
       .arg(strings.t("system")).arg(strings.t("state." + (systemUnit.activeState || "unknown")))
       .arg(strings.t("user")).arg(strings.t("state." + (userUnit.activeState || "unknown")))
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.LeftButton || mouseButton === Qt.RightButton) {
-        panel.open = !panel.open
-        if (panel.open) root.refresh()
+      if (mouseButton === Qt.LeftButton) {
+        if (panel.open && root.editing) root.close()
+        else root.open()
+      } else if (mouseButton === Qt.RightButton) {
+        root.showServices()
       }
     }
   }
@@ -159,13 +192,9 @@ Ui.BarWidget {
       }
 
       Ui.Button {
-        text: strings.t("edit")
+        text: strings.t("mountTree")
         focusable: true
-        onClicked: {
-          root.editing = true
-          root.showingToml = false
-          mountTree.openFor(row.unit.scope, row.unit.customUnit)
-        }
+        onClicked: root.showMounts(row.unit)
       }
 
       Ui.Button {
