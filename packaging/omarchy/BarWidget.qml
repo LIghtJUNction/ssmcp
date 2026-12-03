@@ -50,18 +50,20 @@ Ui.BarWidget {
     }
   }
 
-  Ui.PopupCard {
+  Ui.KeyboardPanel {
     id: panel
     anchorItem: button
     owner: root
     bar: root.bar
     centerOnBar: root.editing
+    focusTarget: root.editing ? editor.focusItem : body
     contentWidth: fittedContentWidth(Commons.Style.space(root.editing ? 760 : 425))
     contentHeight: root.editing ? fittedContentHeight(Commons.Style.space(500)) : fittedContentHeight(body.implicitHeight)
 
     ColumnLayout {
       id: body
       visible: !root.editing
+      Keys.onEscapePressed: panel.close()
       anchors.left: parent.left
       anchors.right: parent.right
       spacing: Commons.Style.space(10)
@@ -89,6 +91,7 @@ Ui.BarWidget {
       id: editor
       anchors.fill: parent
       visible: root.editing
+      Keys.onEscapePressed: panel.close()
       onBackRequested: root.editing = false
     }
   }

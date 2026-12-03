@@ -10,6 +10,7 @@ import "ConfigSyntax.js" as Syntax
 FocusScope {
   id: root
   signal backRequested()
+  readonly property alias focusItem: input
 
   property string scope: "user"
   property bool customUnit: false
