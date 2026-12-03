@@ -1,18 +1,29 @@
 .pragma library
 
-const template = `[background]
+function example(strings, scope) {
+  return `# ${strings.t("exampleTarget")}
+[background]
 target = "dev"
 
+# ${strings.t("exampleResource")}
 [resources."/local/example"]
 url = "http://127.0.0.1:4100/mcp"
 
+# ${strings.t("exampleMount")}
 [mounts]
 "/example" = "resource:/local/example"
 
+# ${strings.t("exampleHost")}
 [hosts."alice@example.com"]
 alias = "dev"
+# ${strings.t(scope === "system" ? "exampleSystemEnv" : "exampleUserEnv")}
 token_env = "SSMCP_ALICE_TOKEN"
+# ${strings.t("examplePort")}
+# server_port = 8443
+# ${strings.t("exampleCa")}
+# ca_file = "certs/receiver.pem"
 `
+}
 
 const sections = [
   "[background]", "[[imports]]", "[resources.\"/local/example\"]", "[mounts]",
