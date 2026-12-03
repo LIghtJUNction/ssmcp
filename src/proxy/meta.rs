@@ -290,7 +290,7 @@ impl Shell {
             ("exec", target) => {
                 let path = self.resolve(target)?;
                 let mount = proxy.mounts.get(&path).ok_or("mount not found")?;
-                if matches!(mount.service, Mount::Meta) {
+                if mount.is_meta() {
                     self.cwd = path;
                     self.active = None;
                     return Ok(output(self.location()));
@@ -395,11 +395,7 @@ fn prefix(path: &str) -> String {
 }
 
 fn is_directory(proxy: &Proxy, path: &str) -> bool {
-    if proxy
-        .mounts
-        .get(path)
-        .is_some_and(|mount| matches!(mount.service, Mount::Meta))
-    {
+    if proxy.mounts.get(path).is_some_and(Mount::is_meta) {
         return true;
     }
     let prefix = prefix(path);

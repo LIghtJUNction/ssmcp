@@ -1129,8 +1129,8 @@ ca_file = {ca_file}
                 publisher.wait(timeout=5)
                 diagnostics.seek(0)
                 line = (
-                    f"{socket.gethostname()} resource /local/notes "
-                    f"-> https://localhost:{tls_port}/mcp/notes (alice)"
+                    f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (alice) | "
+                    "MCP 7 · Meta MCP 3 · Skill 0 · Skills 0 · CLI2MCP 0"
                 )
                 assert line in diagnostics.read().decode().splitlines()
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
@@ -1176,7 +1176,7 @@ ca_file = {ca_file}
             meta_config.write_text(config.read_text().replace(
                 '"/" = "resource:/local/notes"\n', cli_mounts + skill_mount + skill_collection,
             ))
-            with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, _):
+            with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 assert offline.structured("ls")["entries"] == []
                 offline.close()
@@ -1184,6 +1184,8 @@ ca_file = {ca_file}
                 verify_cli(connect, alice, request, programs)
                 verify_skill(connect, alice, request)
                 verify_mount(connect, alice, "/mcp/notes")
+                diagnostics.seek(0)
+                assert f"MCP 7 · Meta MCP 4 · Skill 2 · Skills 1 · CLI2MCP {len(programs)}" in diagnostics.read().decode()
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
         if args.oauth:

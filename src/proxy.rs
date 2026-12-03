@@ -21,7 +21,7 @@ use tokio::{io::DuplexStream, sync::Semaphore};
 
 use crate::{
     Result,
-    config::{Mount, Mounts, ResolvedMount},
+    config::{Mount, Mounts},
     tunnel::{RELAY_HOST, RELAY_ORIGIN},
 };
 
@@ -44,11 +44,7 @@ impl Proxy {
             cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
             client: Client::builder(TokioExecutor::new()).build(connector),
         });
-        if proxy
-            .mounts
-            .values()
-            .any(|mount| matches!(mount.service, Mount::Meta))
-        {
+        if proxy.mounts.values().any(Mount::is_meta) {
             meta::expire_sessions(Arc::downgrade(&proxy));
         }
         proxy
@@ -67,7 +63,7 @@ impl Proxy {
     }
 
     pub(crate) fn empty_meta() -> Arc<Self> {
-        Self::new(Mounts::from([("/".to_owned(), ResolvedMount::meta())]))
+        Self::new(Mounts::from([("/".to_owned(), Mount::Meta)]))
     }
 
     pub(crate) fn has_meta_session(&self, owner: &str, headers: &HeaderMap) -> bool {
@@ -155,14 +151,14 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     let Some(mount) = proxy.mounts.get(request.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if matches!(mount.service, Mount::Meta) {
+    if mount.is_meta() {
         return proxy.meta.forward(proxy, "", request).await;
     }
     upstream(proxy, mount, request).await
 }
 
-async fn upstream(proxy: &Proxy, mount: &ResolvedMount, mut request: Request) -> Response {
-    let (upstream, upstream_headers) = match &mount.service {
+async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Response {
+    let (upstream, upstream_headers) = match mount {
         Mount::Http { uri, headers } => (uri, headers),
         Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
         Mount::Cli { program, cwd } => {
@@ -179,7 +175,7 @@ async fn upstream(proxy: &Proxy, mount: &ResolvedMount, mut request: Request) ->
         Mount::Skill(directory) => {
             return local::forward(local::Tool::Skill(directory), request).await;
         }
-        Mount::Meta => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        Mount::Meta | Mount::Skills => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
     };
     let upstream_uri = match request.uri().query() {
         Some(query) => match with_query(upstream, query) {
