@@ -96,13 +96,38 @@ key = "/etc/ssmcpd/privkey.pem"
 token_key_env = "SSMCP_TOKEN_KEY"
 ```
 
-Generate the server key once with `openssl rand -hex 32`. Keep it in the server environment when running the daemon or issuing a token.
+Generate the server signing key once with `openssl rand -hex 32`. Keep it in the server environment as `SSMCP_TOKEN_KEY`.
 
-```sh
-ssmcpd token alice
+### Sign in with GitHub
+
+For `ssmcp.lmm.best`, register a GitHub OAuth App with these URLs. [GitHub OAuth App setup](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+
+| GitHub OAuth App field | Value |
+| --- | --- |
+| Homepage URL | `https://ssmcp.lmm.best/` |
+| Authorization callback URL | `https://ssmcp.lmm.best/oauth/github/callback` |
+
+Append this section to the server configuration.
+
+```toml
+[oauth.github]
+# Client ID from the GitHub OAuth App.
+client_id = "YOUR_GITHUB_CLIENT_ID"
+# Put the GitHub Client Secret in this environment variable on the server.
+client_secret_env = "SSMCP_GITHUB_CLIENT_SECRET"
+# Use the same callback URL in GitHub and ssmcpd.
+redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
+# Optional sign-in restriction. Omit it to allow any GitHub account.
+# allowed_user_ids = [12345678]
 ```
 
-This issues a token for Alice valid for 30 days. Give it to Alice for the homepage login, the MCP client’s Bearer credential, and the publishing daemon’s `SSMCP_ALICE_TOKEN` environment variable. Issue tokens on demand using the same server configuration. Each account gets its own view of `/mcp` on that one HTTPS port.
+Set `SSMCP_GITHUB_CLIENT_SECRET` in the receiving daemon’s environment. Open the homepage, choose **Sign in with GitHub**, then **Get SSMCP token**. The homepage shows your SSMCP account, such as `github-12345678`. Use that account in your publisher profile, for example `ssmcp github-12345678@ssmcp.lmm.best`. Put the issued SSMCP token in the local publishing daemon’s configured `token_env` and supply the same token as the MCP client’s Bearer credential. The token is valid for 30 days.
+
+GitHub accounts keep their mounts if their GitHub handle changes. SSMCP uses GitHub’s stable numeric user ID to identify them. [GitHub’s OAuth best practices](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
+
+### Issue a token manually
+
+For a manually managed account, run `ssmcpd token alice` on the receiving host. The command prints a 30-day SSMCP credential for Alice. She can use it to sign in to the homepage, authenticate the publisher and connect her MCP client to her own mounts.
 
 The tunnel uses WebSocket over TLS. The publisher validates the certificate and hostname, including `localhost`. Use `ca_file` in the host profile for a private CA in PEM format.
 

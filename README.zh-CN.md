@@ -96,13 +96,38 @@ key = "/etc/ssmcpd/privkey.pem"
 token_key_env = "SSMCP_TOKEN_KEY"
 ```
 
-用 `openssl rand -hex 32` 生成一次服务端密钥。启动服务或签发令牌时，从服务器环境读取这把密钥。
+用 `openssl rand -hex 32` 生成一次服务端签名密钥，存入服务器运行环境的 `SSMCP_TOKEN_KEY`。
 
-```sh
-ssmcpd token alice
+### 用 GitHub 登录
+
+在 GitHub 创建 OAuth App。以 `ssmcp.lmm.best` 为例，填写以下地址。 [GitHub 创建 OAuth App 文档](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+
+| GitHub OAuth App 字段 | 值 |
+| --- | --- |
+| Homepage URL | `https://ssmcp.lmm.best/` |
+| Authorization callback URL | `https://ssmcp.lmm.best/oauth/github/callback` |
+
+然后把下面这段追加到接收端的配置文件。
+
+```toml
+[oauth.github]
+# 填 GitHub OAuth App 的 Client ID。
+client_id = "YOUR_GITHUB_CLIENT_ID"
+# GitHub Client Secret 存在服务器的这个环境变量里。
+client_secret_env = "SSMCP_GITHUB_CLIENT_SECRET"
+# 与 GitHub OAuth App 中登记的回调地址一致。
+redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
+# 可选。限制允许登录的 GitHub 数字 ID。省略则允许任意 GitHub 账号。
+# allowed_user_ids = [12345678]
 ```
 
-这条命令签发一个有效期为 30 天的 Alice 账号令牌。Alice 可以用它登录首页、配置 MCP 客户端的 Bearer 凭据，也可以将它放入发布 daemon 的 `SSMCP_ALICE_TOKEN` 环境变量。所有账号共用同一份服务端配置和一个 HTTPS 端口。登录后，`/mcp` 就是各自的 MCP 根。
+在接收端 daemon 的运行环境设置 `SSMCP_GITHUB_CLIENT_SECRET`。打开首页，点击 **Sign in with GitHub**，登录后点 **Get SSMCP token**。首页会显示用于连接的账号，形如 `github-12345678`。发布配置和连接命令使用这个账号，例如 `ssmcp github-12345678@ssmcp.lmm.best`。把领取的 SSMCP 令牌放进本机发布 daemon 的 `token_env` 对应环境变量，MCP 客户端也使用同一个令牌作为 Bearer 凭据。令牌有效期为 30 天。
+
+SSMCP 按 GitHub 的数字用户 ID 识别账号，GitHub 用户名改了仍可访问原有挂载。[GitHub OAuth 最佳实践](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
+
+### 手动签发令牌
+
+管理员也可以在接收端执行 `ssmcpd token alice`，为手动管理的 Alice 账号签发 30 天有效的 SSMCP 令牌。Alice 用它登录首页、连接发布端，也可以用它让 MCP 客户端访问自己的挂载。
 
 连接使用 TLS 上的 WebSocket。发布端校验目标主机的证书和主机名，包括 `localhost`。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。
 

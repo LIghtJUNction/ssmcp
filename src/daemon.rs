@@ -9,7 +9,7 @@ use crate::{
     Result,
     local::{self, Listener as LocalListener, Reply},
     shutdown,
-    tunnel::{Credentials, Server},
+    tunnel::{Credentials, OAuthConfig, Server},
 };
 
 const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
@@ -18,6 +18,7 @@ const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
 #[serde(deny_unknown_fields)]
 struct Config {
     server: Listener,
+    oauth: Option<OAuthConfig>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +74,7 @@ pub async fn run() -> Result<()> {
         &base.join(config.server.cert),
         &base.join(config.server.key),
         credentials,
+        config.oauth,
     )?;
     tokio::select! {
         result = server.run() => result,
