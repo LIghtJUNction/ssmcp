@@ -154,13 +154,13 @@ fn dependencies(lock: &str, version: &str) -> Result<String, String> {
     let lock: Lock =
         toml::from_str(lock).map_err(|error| format!("invalid embedded Cargo.lock: {error}"))?;
     let mut tree = Tree::new(&lock.package)?;
-    let index = tree.resolve("ssmcp")?;
+    let index = tree.resolve(env!("CARGO_PKG_NAME"))?;
     let root = &lock.package[index];
     if root.version != version || root.source.is_some() {
-        return Err("embedded Cargo.lock does not match the built ssmcp package".into());
+        return Err("embedded Cargo.lock does not match the built ssharness package".into());
     }
     let mut out = format!(
-        "ssmcp {version}\nBuild-time Cargo.lock dependency tree (all locked targets, including build and dev dependencies)\n"
+        "ssharness {version}\nBuild-time Cargo.lock dependency tree (all locked targets, including build and dev dependencies)\n"
     );
     tree.append(&mut out, index, "")?;
     Ok(out)
@@ -169,7 +169,7 @@ fn dependencies(lock: &str, version: &str) -> Result<String, String> {
 pub(super) fn render(request: Request) -> Result<String, String> {
     let version = env!("CARGO_PKG_VERSION");
     match request {
-        Request::Plain => Ok(format!("ssmcp {version}\n")),
+        Request::Plain => Ok(format!("ssharness {version}\n")),
         Request::Dependencies => dependencies(LOCK, version),
     }
 }
@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn version_requests_are_top_level_and_plain_output_is_unchanged() {
+    fn version_requests_are_top_level_and_plain_output_identifies_ssharness() {
         let parse = |args: &[&str]| request(&args.iter().map(OsString::from).collect::<Vec<_>>());
         assert_eq!(parse(&["--version"]).unwrap(), Some(Request::Plain));
         assert_eq!(parse(&["-V"]).unwrap(), Some(Request::Plain));
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(parse(&["--", "--all"]).unwrap(), None);
         assert_eq!(
             render(Request::Plain).unwrap(),
-            concat!("ssmcp ", env!("CARGO_PKG_VERSION"), "\n")
+            concat!("ssharness ", env!("CARGO_PKG_VERSION"), "\n")
         );
     }
 
@@ -253,7 +253,7 @@ mod tests {
     fn actual_locked_root_resolves_every_reachable_edge() {
         let lock: Lock = toml::from_str(LOCK).unwrap();
         let mut tree = Tree::new(&lock.package).unwrap();
-        let root = tree.resolve("ssmcp").unwrap();
+        let root = tree.resolve(env!("CARGO_PKG_NAME")).unwrap();
         let mut independent = BTreeSet::new();
         let mut pending = vec![root];
         while let Some(index) = pending.pop() {
@@ -275,7 +275,7 @@ mod tests {
     fn locked_identity_distinguishes_sources_and_versions_and_marks_shared_nodes_and_cycles() {
         let lock = r#"
 [[package]]
-name = "ssmcp"
+name = "ssharness"
 version = "1.0.0"
 dependencies = ["same 1.0.0 (registry+example)", "same 1.0.0 (git+example#1234)", "same 2.0.0"]
 [[package]]
@@ -294,7 +294,7 @@ version = "2.0.0"
 [[package]]
 name = "shared"
 version = "3.0.0"
-dependencies = ["ssmcp"]
+dependencies = ["ssharness"]
 "#;
         let result = dependencies(lock, "1.0.0").unwrap();
         assert!(result.contains("same 1.0.0 (registry+example)"));
@@ -306,7 +306,7 @@ dependencies = ["ssmcp"]
                 .count(),
             1
         );
-        assert!(result.contains("ssmcp 1.0.0 (workspace/path) [cycle]"));
+        assert!(result.contains("ssharness 1.0.0 (workspace/path) [cycle]"));
         assert!(
             dependencies(
                 &lock.replace("same 1.0.0 (git+example#1234)", "same 1.0.0"),

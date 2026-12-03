@@ -2760,7 +2760,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssmcp"
+name = "ssharness"
 version = "0.10.65"
 dependencies = [
  "axum",
@@ -2807,6 +2807,17 @@ dependencies = [
  "zplugin",
  "zrun",
  "ztuio",
+]
+
+[[package]]
+name = "ssmcp"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "hyper-util",
+ "serde",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

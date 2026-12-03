@@ -35,12 +35,12 @@ test: test-code-mode
 
 .PHONY: account-fixture-client
 account-fixture-client:
-	$(CARGO) build --locked --bin ssmcp --features e2e-loopback-ca --target-dir "$(CARGO_TARGET_DIR)"
+	$(CARGO) build --locked --bin ssharness --features e2e-loopback-ca --target-dir "$(CARGO_TARGET_DIR)"
 	mkdir -p "$(CARGO_TARGET_DIR)/account-fixture-bin"
-	cp "$(CARGO_TARGET_DIR)/debug/ssmcp" "$(CARGO_TARGET_DIR)/account-fixture-bin/ssmcp"
+	cp "$(CARGO_TARGET_DIR)/debug/ssharness" "$(CARGO_TARGET_DIR)/account-fixture-bin/ssmcp"
 	ln -sfn ../debug/examples "$(CARGO_TARGET_DIR)/account-fixture-bin/examples"
 	ln -sfn ../debug/ssmcpd "$(CARGO_TARGET_DIR)/account-fixture-bin/ssmcpd"
-	$(CARGO) build --locked --bin ssmcp --target-dir "$(CARGO_TARGET_DIR)"
+	$(CARGO) build --locked --bin ssharness --target-dir "$(CARGO_TARGET_DIR)"
 
 .PHONY: test-account-acceptance
 test-account-acceptance: account-fixture-client
@@ -70,8 +70,8 @@ test-client-ui-ready:
 	python3 scripts/test_e2e_relay_composer_identity.py
 	python3 scripts/test_composer_journal.py
 	$(MAKE) test-native-inputs-ready
-	python3 scripts/e2e_client_ui.py --bin-dir $(CARGO_TARGET_DIR)/debug --out $(CARGO_TARGET_DIR)/acceptance/client-ui
-	python3 scripts/e2e_canvas_logs.py --bin-dir $(CARGO_TARGET_DIR)/debug --out $(CARGO_TARGET_DIR)/acceptance/canvas-logs --report $(CARGO_TARGET_DIR)/acceptance/canvas-logs/report.json
+	python3 scripts/e2e_client_ui.py --bin-dir $(CARGO_TARGET_DIR)/account-fixture-bin --out $(CARGO_TARGET_DIR)/acceptance/client-ui
+	python3 scripts/e2e_canvas_logs.py --bin-dir $(CARGO_TARGET_DIR)/account-fixture-bin --out $(CARGO_TARGET_DIR)/acceptance/canvas-logs --report $(CARGO_TARGET_DIR)/acceptance/canvas-logs/report.json
 	python3 scripts/e2e_composer.py --bin-dir $(CARGO_TARGET_DIR)/account-fixture-bin --report $(CARGO_TARGET_DIR)/acceptance/composer.json
 	python3 scripts/e2e_questions.py --bin-dir $(CARGO_TARGET_DIR)/account-fixture-bin --report $(CARGO_TARGET_DIR)/acceptance/questions.json --out $(CARGO_TARGET_DIR)/acceptance/questions
 	python3 scripts/e2e_input_history.py --bin-dir $(CARGO_TARGET_DIR)/account-fixture-bin --out $(CARGO_TARGET_DIR)/acceptance/input-history
@@ -112,12 +112,13 @@ test-native-inputs-ready:
 
 install:
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/man/man1 $(DESTDIR)$(PREFIX)/share/man/man8
-	install -m 0755 $(CARGO_TARGET_DIR)/release/ssmcp $(CARGO_TARGET_DIR)/release/ssmcpd $(DESTDIR)$(PREFIX)/bin/
+	install -m 0755 $(CARGO_TARGET_DIR)/release/ssmcp $(CARGO_TARGET_DIR)/release/ssharness $(CARGO_TARGET_DIR)/release/ssmcpd $(DESTDIR)$(PREFIX)/bin/
 	install -d $(DESTDIR)$(PREFIX)/libexec/ssmcp
 	install -m 0644 src/code_mode.js $(DESTDIR)$(PREFIX)/libexec/ssmcp/code-mode.js
-	install -m 0644 packaging/man/ssmcp.1 $(DESTDIR)$(PREFIX)/share/man/man1/
+	install -m 0644 packaging/man/ssmcp.1 $(DESTDIR)$(PREFIX)/share/man/man1/ssharness.1
 	install -d $(DESTDIR)$(PREFIX)/share/applications
-	install -m 0644 packaging/ssmcp-web.desktop $(DESTDIR)$(PREFIX)/share/applications/
+	sed 's/^Exec=ssmcp /Exec=ssharness /' packaging/ssmcp-web.desktop > $(DESTDIR)$(PREFIX)/share/applications/ssmcp-web.desktop
+	chmod 0644 $(DESTDIR)$(PREFIX)/share/applications/ssmcp-web.desktop
 	install -m 0644 packaging/man/ssmcpd.8 $(DESTDIR)$(PREFIX)/share/man/man8/
 	install -d $(DESTDIR)$(PREFIX)/share/doc/ssmcp/examples $(DESTDIR)$(PREFIX)/share/doc/ssmcp/docs
 	install -m 0644 README.md $(DESTDIR)$(PREFIX)/share/doc/ssmcp/

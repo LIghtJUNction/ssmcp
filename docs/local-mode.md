@@ -1,38 +1,45 @@
-# 在本机运行 MCP
+# SSHarness 本地 MCP
 
-`ssmcp local` 在当前 Linux 机器启动 MCP 入口和终端会话。它不需要远程 ssmcp 服务器或 GitHub 登录。文件、命令、终端、会话队列和等待用户仍使用同一套原生执行与授权流程。
+`ssharness local` 在当前 Linux 机器启动 MCP 入口和终端会话。它不需要远程 ssmcp 服务器或 GitHub 登录。文件、命令、终端、会话队列和等待用户仍使用同一套原生执行与授权流程。
 
-本页描述仓库中的 Linux 首版实现。安装包是否包含此命令，以 `ssmcp local --help` 为准；源码合入、正式发布和已经安装的程序是不同状态。macOS、Windows 本地宿主、后台本地会话与 MCP stdio 桥接尚不在此入口的支持范围内。
+本页描述仓库中的 Linux 首版实现。安装包是否包含此命令，以 `ssharness local --help` 为准；源码合入、正式发布和已经安装的程序是不同状态。macOS、Windows 本地宿主、后台本地会话与 MCP stdio 桥接尚不在此入口的支持范围内。
+
+从仓库根目录安装 SSHarness，再在要使用的工作区启动本地 MCP 服务。
+
+```sh
+cargo install --path . --locked --bin ssharness
+ssharness local --listen 127.0.0.1:8765
+```
 
 ## 在 Codex 安装本机控制入口
 
 先运行一次注册命令，再在要控制的工作目录启动会话。
 
 ```sh
-ssmcp mcp install --harness codex
-ssmcp mcp
+ssharness mcp install --harness codex
+ssharness mcp
 ```
 
 注册命令将名称 `ssmcp-local` 和当前系统用户的回环 MCP 地址写入 Codex。重复安装会复用相同的入口，已有同名条目指向其他地址时会提示检查。首次授权时，在另一个终端运行 `codex mcp login ssmcp-local`，输入本机会话 `/logs` 显示的一次性登录码。授权后，可通过 `list` 选择该会话，并通过 `code_mode` 使用其原生工具。
 
-`ssmcp mcp` 支持与 `ssmcp local` 相同的前台选项，默认使用固定端口 8765。要使用其他端口，在两个命令中都指定同一个 `--listen IP:PORT`。本地会话退出后，工作区工具随之下线。重新启动后，Codex 保留服务器地址，授权使用新会话的一次性登录码。
+`ssharness mcp` 支持与 `ssharness local` 相同的前台选项，默认使用固定端口 8765。要使用其他端口，在两个命令中都指定同一个 `--listen IP:PORT`。本地会话退出后，工作区工具随之下线。重新启动后，Codex 保留服务器地址，授权使用新会话的一次性登录码。
 
 ## 运行前提
 
-本地模式同时承担客户端与 MCP 宿主的工作。除了 `ssmcp` 可执行文件，执行 `code_mode` 还需要已安装的原生 Node.js、Bubblewrap 的 `bwrap` 和 util-linux 的 `prlimit`。这些系统运行依赖不会被打包进客户端。
+本地模式同时承担客户端与 MCP 宿主的工作。除了 `ssharness` 可执行文件，执行 `code_mode` 还需要已安装的原生 Node.js、Bubblewrap 的 `bwrap` 和 util-linux 的 `prlimit`。这些系统运行依赖不会被打包进客户端。
 
 `node`、`bwrap` 和 `prlimit` 通常从启动进程的 `PATH` 查找；Node 也可用 `SSMCP_NODE` 指向已经安装的原生可执行文件。程序会检查 Node 是否支持隔离运行所需的参数。Bubblewrap 必须能创建本次沙箱使用的用户与其他 Linux namespace；系统策略禁止该操作时，工具编排会报错，不会退回无沙箱执行。
 
 本地执行脚本 `code-mode.js` 与 Linux 客户端一起编译。每次启动本地宿主时，程序把这份同版本内容写入本次会话的 `0700` 私有目录，文件权限为 `0600`，再明确交给沙箱使用；退出时只清理自己创建且身份未被替换的文件。无需另外安装该脚本，也不依赖调试构建的源码回退路径。更新客户端后，已有本地会话继续使用各自的脚本，新会话使用新程序内的脚本。
 
-远程 `ssmcpd` 的安装脚本路径与 `SSMCP_CODE_MODE_RUNNER` 配置保持原有语义；它们不会替代 `ssmcp local` 自己持有的脚本。单独的文件、命令与已安装工具仍有各自的运行前提。本地模式不会下载模型程序、安装上述依赖或修改系统 namespace 策略。实现见[本地宿主](../src/client/local.rs)、[沙箱执行器](../src/code_mode.rs)和 [Node 运行时检查](../src/program.rs)。
+远程 `ssmcpd` 的安装脚本路径与 `SSMCP_CODE_MODE_RUNNER` 配置保持原有语义；它们不会替代 `ssharness local` 自己持有的脚本。单独的文件、命令与已安装工具仍有各自的运行前提。本地模式不会下载模型程序、安装上述依赖或修改系统 namespace 策略。实现见[本地宿主](../src/client/local.rs)、[沙箱执行器](../src/code_mode.rs)和 [Node 运行时检查](../src/program.rs)。
 
 ## 直接在本机连接
 
 在要共享的项目目录运行：
 
 ```sh
-ssmcp local --name dev --title "本地开发"
+ssharness local --name dev --title "本地开发"
 ```
 
 默认监听 `127.0.0.1` 的一个可用端口。终端显示“本地会话”，并提示用 `/logs` 查看本次 MCP 地址和一次性登录码。地址形如 `http://127.0.0.1:43123/alice`，实际端口和路径以当前会话显示为准。
@@ -49,7 +56,7 @@ ssmcp local --name dev --title "本地开发"
 需要固定入口时，明确指定一个未被占用的本机端口：
 
 ```sh
-ssmcp local --listen 127.0.0.1:8765
+ssharness local --listen 127.0.0.1:8765
 ```
 
 也支持字面 IPv6 回环地址，例如 `--listen '[::1]:8765'`。`0.0.0.0`、局域网地址和主机名不能作为此监听参数。默认的随机端口有助于多个本地会话同时运行。
@@ -58,7 +65,7 @@ ssmcp local --listen 127.0.0.1:8765
 
 ## 通过 Unix socket 连接
 
-`ssmcp local --socket` 额外监听一个供本机程序连接的 HTTP/MCP Unix socket。省略路径时，程序使用下表中的默认位置，并在启动消息中显示实际路径；不带 `--socket` 的本地会话继续只提供原有回环 HTTP 入口。参数实现见[本地模式选项](../src/client/local.rs)和 [socket 监听器](../src/client/local/socket.rs)。
+`ssharness local --socket` 额外监听一个供本机程序连接的 HTTP/MCP Unix socket。省略路径时，程序使用下表中的默认位置，并在启动消息中显示实际路径；不带 `--socket` 的本地会话继续只提供原有回环 HTTP 入口。参数实现见[本地模式选项](../src/client/local.rs)和 [socket 监听器](../src/client/local/socket.rs)。
 
 | 启动环境 | 默认 socket 路径 |
 |---|---|
@@ -66,14 +73,14 @@ ssmcp local --listen 127.0.0.1:8765
 | 未设置 `XDG_RUNTIME_DIR` | `/tmp/ssmcp-<有效 UID>/mcp.sock` |
 
 ```sh
-ssmcp local --socket
+ssharness local --socket
 ```
 
 `--socket PATH` 或 `--socket=PATH` 可以指定其他绝对路径。父目录须已存在、属于当前有效 UID，且权限恰好为 `0700`；程序不会修改已有目录的权限。下面的命令先创建一个私有目录，再以其中的 socket 作为入口：
 
 ```sh
 socket_dir="$(mktemp -d /tmp/ssmcp-mcp.XXXXXX)"
-ssmcp local --socket "$socket_dir/mcp.sock" --listen 127.0.0.1:8765
+ssharness local --socket "$socket_dir/mcp.sock" --listen 127.0.0.1:8765
 ```
 
 Unix socket 承载的仍是 HTTP，请求地址和认证方式与终端显示的 MCP 地址相同。对上面的固定端口示例，在另一个终端将 `PATH` 换成实际 socket 路径，即可检查 HTTP 连通性；访问 MCP 用户路径还需完成原有的一次性连接码 OAuth 流程，并携带访问令牌。`curl --unix-socket` 只选择连接通道，不改变 URL 中的主机名或端口；服务继续校验 `Host`、`Origin` 和令牌，回环监听也继续可用。路由依据见[本地 HTTP 入口](../src/http.rs)。
@@ -104,7 +111,7 @@ python3 scripts/e2e_local_socket.py \
 本地模式可以连接**已经配置好**的系统名称解析与 TLS 反向代理。例如，已确认 `workstation.local` 解析到正确机器，客户端信任该名称的 TLS 证书，且反向代理将该 HTTPS 站点转发到 `127.0.0.1:8765`，才运行：
 
 ```sh
-ssmcp local \
+ssharness local \
   --listen 127.0.0.1:8765 \
   --public-url https://workstation.local
 ```
@@ -118,7 +125,7 @@ ssmcp local \
 | 反向代理 | 转发到明确的回环端口，保留外部请求的准确 `Host` 与 `Origin`；不要将 Host 改成上游的 `127.0.0.1`。 |
 | 访问范围 | ssmcp 自身仍只监听回环地址。若反向代理监听局域网地址，局域网可达性由该代理、操作系统和网络配置决定。OAuth 授权仍然必需。 |
 
-`ssmcp local` 不会自动发布 mDNS 记录、修改 hosts、安装信任根、申请证书、开放防火墙或修改反向代理。DNS-SD 的服务实例名称也不等于一个可解析的主机地址。`.local` 的协议含义见 [RFC 6762](https://www.rfc-editor.org/rfc/rfc6762.html)，服务发现与主机地址的区别见 [RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.html)。
+`ssharness local` 不会自动发布 mDNS 记录、修改 hosts、安装信任根、申请证书、开放防火墙或修改反向代理。DNS-SD 的服务实例名称也不等于一个可解析的主机地址。`.local` 的协议含义见 [RFC 6762](https://www.rfc-editor.org/rfc/rfc6762.html)，服务发现与主机地址的区别见 [RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.html)。
 
 ## 授权与隔离
 

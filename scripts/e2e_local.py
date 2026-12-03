@@ -42,6 +42,11 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def local_binary(directory):
+    harness = directory / "ssharness"
+    return harness if harness.is_file() else directory / "ssmcp"
+
+
 def process_identity(pid):
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
@@ -187,8 +192,9 @@ class Local(Harness):
         self.standalone_prefix = directory / "standalone-prefix"
         standalone_bin = self.standalone_prefix / "bin"
         standalone_bin.mkdir(mode=0o700, parents=True)
-        self.executable = standalone_bin / "ssmcp"
-        shutil.copy2(binary_dir / "ssmcp", self.executable)
+        source_binary = local_binary(binary_dir)
+        self.executable = standalone_bin / source_binary.name
+        shutil.copy2(source_binary, self.executable)
 
     def client_command(self, *, name="local-fixture", shell="/bin/sh", extra_args=()):
         return [str(self.executable), "local", "--name", name,
@@ -238,7 +244,7 @@ class Local(Harness):
         config.write_text('[ui]\ndashboard=true\ncolor=false\nsidebar=false\nlayout="chat"\n')
         self.front = LocalFrontend(self, "local-fixture", config, self.decoder, rows=34, cols=120)
         self.client = self.front.process
-        self.check(sha256(self.executable) == sha256(self.binary_dir / "ssmcp")
+        self.check(sha256(self.executable) == sha256(local_binary(self.binary_dir))
                    and not (self.standalone_prefix / "libexec").exists()
                    and not (self.executable.parent / "code-mode.js").exists()
                    and "SSMCP_CODE_MODE_RUNNER" not in self.environments["local-fixture"],
@@ -246,7 +252,7 @@ class Local(Harness):
         version = subprocess.run([str(self.executable), "--version"],
                                  env=self.environments["local-fixture"], cwd=self.workspace,
                                  capture_output=True, text=True, timeout=5, check=True).stdout.strip()
-        if not re.fullmatch(r"ssmcp [0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.]+)?", version):
+        if not re.fullmatch(r"(?:ssharness|ssmcp) [0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.]+)?", version):
             raise AssertionError("candidate CLI returned an unexpected version string")
         self.cli_version = version
         self.check(not self.account_gateway.prepared and self.account_gateway.process is None,
@@ -643,7 +649,7 @@ def main():
               "transport": "real foreground CLI + private Unix socket + loopback HTTP + OAuth/PKCE + owned PTY",
               "external_account_used": False, "models_started": False, "mdns_published": False,
               "named_tls_proxy_verified": False, "browser_requested": args.browser,
-              "binaries": {"ssmcp": sha256(args.bin_dir / "ssmcp"), "vt_snapshot": sha256(decoder)},
+              "binaries": {"ssmcp": sha256(local_binary(args.bin_dir)), "vt_snapshot": sha256(decoder)},
               "sources": {"e2e_local.py": sha256(__file__),
                           "e2e.py": sha256(Path(__file__).with_name("e2e.py")),
                           "e2e_dashboard.py": sha256(Path(__file__).with_name("e2e_dashboard.py")),

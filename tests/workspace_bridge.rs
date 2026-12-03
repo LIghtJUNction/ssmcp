@@ -105,7 +105,8 @@ impl Server {
         std::fs::create_dir(&root).unwrap();
         let workspace = Arc::new(Workspace::new(root.clone()).unwrap());
         let rsync = Arc::new(
-            Rsync::with_helper(root.clone(), PathBuf::from(env!("CARGO_BIN_EXE_ssmcp"))).unwrap(),
+            Rsync::with_helper(root.clone(), PathBuf::from(env!("CARGO_BIN_EXE_ssharness")))
+                .unwrap(),
         );
         let (server, client) = UnixStream::pair().unwrap();
         let attachment = tokio::spawn(self.broker.clone().attach(server));

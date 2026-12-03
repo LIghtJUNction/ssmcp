@@ -40,7 +40,7 @@ fn computer_cli_keeps_json_operation_errors_and_local_diagnostics_distinct() {
 
     let scratch = Scratch::new();
     let run = |args: &[&str], initialized: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ssmcp"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ssharness"));
         command
             .env_clear()
             // Tool repositories need an absolute home even when computer data

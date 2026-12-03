@@ -251,7 +251,7 @@ def main():
         [str(binary), "--version"], check=True, capture_output=True, text=True, timeout=10,
     )
     version_line = version_result.stdout.strip()
-    check(re.fullmatch(r"ssmcp [^\s]+", version_line) is not None,
+    check(re.fullmatch(r"(?:ssmcp|ssharness) [^\s]+", version_line) is not None,
           "candidate --version supplies one explicit version for the UI assertions")
     candidate_version = version_line.split(" ", 1)[1]
 

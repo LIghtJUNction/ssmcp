@@ -34,7 +34,7 @@ impl Home {
         Self(path)
     }
     fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ssmcp"))
+        Command::new(env!("CARGO_BIN_EXE_ssharness"))
             .args(args)
             .env("SSMCP_CLIENT_CONFIG", self.0.join("config.toml"))
             .env("SSMCP_AUTH_HOME", self.0.join("auth"))
@@ -98,7 +98,7 @@ fn unix_default_shell_falls_back_when_shell_is_unavailable() {
     let missing = home.0.join("missing/zsh");
     let non_executable = home.0.join("zsh");
     write_private(&non_executable, b"#!/bin/sh\nexit 0\n");
-    let mut client = Command::new(env!("CARGO_BIN_EXE_ssmcp"));
+    let mut client = Command::new(env!("CARGO_BIN_EXE_ssharness"));
     client
         .arg("--list-tools")
         .current_dir(&home.0)
@@ -140,7 +140,7 @@ fn zrun_launch_failure_logs_both_fallbacks_and_the_explicit_error() {
         fs::write(path, b"#!/no-such-ssmcp-shell-interpreter\n").unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let mut client = Command::new(env!("CARGO_BIN_EXE_ssmcp"));
+    let mut client = Command::new(env!("CARGO_BIN_EXE_ssharness"));
     client
         .args(["--list-tools", "--log-format", "jsonl", "--shell", "zrun"])
         .current_dir(&home.0)
