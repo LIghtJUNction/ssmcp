@@ -1,0 +1,108 @@
+.pragma library
+
+const template = `[background]
+target = "dev"
+
+[resources."/local/example"]
+url = "http://127.0.0.1:4100/mcp"
+
+[mounts]
+"/example" = "resource:/local/example"
+
+[hosts."alice@example.com"]
+alias = "dev"
+token_env = "SSMCP_ALICE_TOKEN"
+`
+
+const sections = [
+  "[background]", "[[imports]]", "[resources.\"/local/example\"]", "[mounts]",
+  "[hosts.\"alice@example.com\"]", "[hosts.\"alice@example.com\".mounts]"
+]
+const keys = {
+  background: ['target = '],
+  imports: ['path = ""', 'prefix = "/codex"'],
+  resources: ['url = "http://127.0.0.1:4100/mcp"', 'type = "stdio"', 'command = ""',
+    'args = []', 'cwd = "."', 'env = {}', 'headers = {}', 'http_headers = {}',
+    'env_http_headers = {}', 'bearer_token_env_var = ""'],
+  hosts: ['alias = ""', 'token_env = "SSMCP_ALICE_TOKEN"', 'server_port = 443', 'ca_file = ""']
+}
+
+function matches(text, pattern) {
+  const found = []
+  let match
+  while ((match = pattern.exec(text)) !== null) found.push(match)
+  return found
+}
+
+function complete(text, cursor) {
+  const start = cursor > 0 ? text.lastIndexOf("\n", cursor - 1) + 1 : 0
+  const prefix = text.slice(start, cursor)
+  const indent = prefix.match(/^\s*/)[0].length
+  const before = text.slice(0, start)
+  const table = matches(before, /^\s*\[\[?([\w-]+).*?\]\]?[ \t]*(?:#.*)?$/gm).pop()
+  const section = table ? table[1] : ""
+  const mounts = section === "mounts" || (section === "hosts" && /\.mounts\]/.test(table[0]))
+  let values
+  let from = start + indent
+  let to = cursor
+  let search = prefix.slice(indent)
+  const assignment = /^(\s*[^=]+?\s*=\s*)("?[\w.:@/\[\]-]*)$/.exec(prefix)
+  if (assignment && (mounts || (section === "background" && /^\s*target\s*=/.test(prefix)))) {
+    from = start + assignment[1].length
+    if (text[cursor] === '"' || text[cursor] === "'") to++
+    search = assignment[2]
+    if (mounts) {
+      values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
+        .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
+    } else {
+      values = matches(text, /^\s*\[hosts\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
+        .map(match => JSON.stringify(match[2] || match[3]))
+      values.push(...matches(text, /^\s*alias\s*=\s*("([^"\n]+)"|'([^'\n]+)')/gm)
+        .map(match => JSON.stringify(match[2] || match[3])))
+    }
+    if (search && !search.startsWith('"')) search = '"' + search
+  } else if (search.startsWith("[") || !section) {
+    values = sections
+  } else if (mounts) {
+    values = ['"/example" = "resource:/local/example"']
+  } else {
+    values = keys[section] || []
+  }
+
+  // Avoid suggesting edits in the middle of a token or inside comments.
+  if (text.slice(to).match(/^[^\s#]/)) return []
+  return Array.from(new Set(values))
+    .filter(value => value !== search && value.startsWith(search))
+    .slice(0, 6)
+    .map(value => ({ value, from, to }))
+}
+
+function escape(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;")
+}
+
+function lines(text) {
+  let offset = 0
+  return text.split("\n").map(line => {
+    const entry = { line, offset }
+    offset += line.length + 1
+    return entry
+  })
+}
+
+function highlight(line, colors) {
+  const expression = /("(?:[^"\\]|\\.)*"|'[^']*'|#.*$|\b(?:true|false|[+-]?\d[\d_.]*)\b|[\[\]{}=])/g
+  const table = /^\s*\[/.test(line)
+  let result = ""
+  let start = 0
+  for (const match of matches(line, expression)) {
+    const token = match[0]
+    const color = token[0] === "#" ? colors.comment
+      : token[0] === '"' || token[0] === "'" ? colors.string
+      : token === "=" || /^[\[\]{}]$/.test(token) ? colors.section : colors.value
+    result += escape(line.slice(start, match.index)) + '<font color="' + color + '">' + escape(token) + '</font>'
+    start = match.index + token.length
+  }
+  result += escape(line.slice(start))
+  return table ? '<font color="' + colors.section + '">' + result + '</font>' : result
+}

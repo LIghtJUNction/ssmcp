@@ -27,4 +27,9 @@ install-built:
 
 install-systemd:
 	install -Dm644 packaging/systemd/ssmcpd.service "$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcpd.service"
-	sed -i 's|^ExecStart=/usr/bin/|ExecStart=$(PREFIX)/bin/|' "$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcpd.service"
+	install -Dm644 packaging/systemd/system/ssmcp.service "$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcp.service"
+	install -Dm644 packaging/systemd/user/ssmcp.service "$(DESTDIR)$(PREFIX)/lib/systemd/user/ssmcp.service"
+	sed -i 's|^ExecStart=/usr/bin/|ExecStart=$(PREFIX)/bin/|' \
+		"$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcp.service" \
+		"$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcpd.service" \
+		"$(DESTDIR)$(PREFIX)/lib/systemd/user/ssmcp.service"

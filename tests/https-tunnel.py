@@ -389,6 +389,9 @@ args = [{json.dumps(program.name)}, {json.dumps(unused.name)}]
             },
         }}))
         config.write_text(f"""
+[background]
+target = "dev"
+
 [[imports]]
 path = "codex.toml"
 prefix = "/codex"
@@ -444,6 +447,25 @@ ca_file = {ca_file}
 
         denied([], env, "<user@host | alias>")
         denied(["-F", config], env, "<user@host | alias>")
+        missing_target = scratch / "foreground-only.toml"
+        missing_target.write_text(config.read_text().replace('[background]\ntarget = "dev"\n', ""))
+        denied(["-F", missing_target, "--background"], env, "[background]")
+
+        if sys.platform.startswith("linux"):
+            editor_env = dict(env, XDG_CONFIG_HOME=str(scratch / "editor"))
+            read = [client, "config", "read"]
+            save = [client, "config", "save"]
+            assert json.loads(subprocess.check_output(read, env=editor_env)) is None
+            contents = config.read_text()
+            update = json.dumps({"original": None, "contents": contents}) + "\n"
+            subprocess.run(save, input=update, text=True, env=editor_env, check=True)
+            assert json.loads(subprocess.check_output(read, env=editor_env)) == contents
+            stale = subprocess.run(save, input=update, text=True, env=editor_env, capture_output=True)
+            assert stale.returncode != 0 and "changed on disk" in stale.stderr
+            invalid = json.dumps({"original": contents, "contents": "[background]\ntarget = 7"}) + "\n"
+            rejected = subprocess.run(save, input=invalid, text=True, env=editor_env, capture_output=True)
+            assert rejected.returncode != 0
+            assert json.loads(subprocess.check_output(read, env=editor_env)) == contents
 
         client_only = scratch / "client-only"
         client_only.mkdir()
@@ -474,7 +496,7 @@ ca_file = {ca_file}
             wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
             denied(["-F", wrong_name, "dev"], env, "certificate")
 
-            with running([client, "-F", config, "dev"], env) as (publisher, diagnostics):
+            with running([client, "-F", config, "--background"], env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [

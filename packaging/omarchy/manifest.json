@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.lightjunction.ssmcp",
+  "name": "SSMCP",
+  "version": "0.2.0",
+  "author": "LIghtJUNction",
+  "license": "MIT",
+  "description": "Manage the SSMCP background publisher and edit its TOML configuration.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "SSMCP",
+    "category": "Development",
+    "defaultSection": "right",
+    "allowMultiple": false
+  }
+}

@@ -77,6 +77,26 @@ Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers`
 
 Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or `ssmcp` stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
 
+## Background publishing
+
+The Arch `ssmcp` and `ssmcp-bin` packages install system and user variants of `ssmcp.service`, plus the receiver unit `ssmcpd.service`. To install the units from source, run `sudo make install-systemd`.
+
+Select a configured host alias or `user@host` in the publisher TOML:
+
+```toml
+[background]
+target = "dev"
+```
+
+Run one publisher service per machine. Choose the scope that fits the resources it publishes.
+
+- **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put tokens and other required environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
+- **System service.** Put the configuration in `/etc/ssmcp/config.toml` and environment variables in `/etc/ssmcp/ssmcp.env`. Both files can be root-owned with mode `0600`. Relative paths resolve from `/etc/ssmcp`. The service account needs access to imported files, CA certificates and stdio programs. Its home is `/var/lib/ssmcp`. Run `sudo systemctl enable --now ssmcp.service`.
+
+Use one `NAME=value` per line in the environment file. Restart the chosen service to apply configuration changes. Check the published addresses with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
+
+The Omarchy widget shows both service scopes, starts and stops them, and edits TOML with completion and theme colors. Copy the contents of `/usr/share/ssmcp/omarchy` into `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/` and run `omarchy plugin enable io.github.lightjunction.ssmcp`. Editing system configuration uses Polkit authorization. Use `systemctl cat ssmcp.service` to check paths selected by a custom unit or drop-in.
+
 ## Run the server
 
 Use systemd to run `ssmcpd` on the receiving host. To install from source, build as your regular user, then install the binaries and the unit.
