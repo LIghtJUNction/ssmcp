@@ -1,18 +1,14 @@
 mod publish;
 
-use std::{
-    env,
-    ffi::OsString,
-    fs,
-    io::{self, IsTerminal, Read},
-    net::SocketAddr,
-    path::PathBuf,
-};
+use std::{env, fs, net::SocketAddr, path::PathBuf};
 
 use serde::Deserialize;
+use tokio::{io::AsyncReadExt, task::JoinSet, time::timeout};
 
 use crate::{
-    LOCAL_PROTOCOL, PUBLISH_COMMAND, Result, shutdown,
+    Result,
+    local::{self, Listener as LocalListener, Reply},
+    shutdown,
     tunnel::{Credentials, Server},
 };
 
@@ -33,14 +29,12 @@ struct Listener {
     token_key_env: String,
 }
 
-/// Serve the account homepage, MCP endpoints, and tunnels from one HTTPS listener.
+/// Run the local publisher or the receiving HTTPS daemon.
 pub async fn run() -> Result<()> {
-    let mut args = env::args_os().skip(1).peekable();
-    if args.peek().is_some_and(|arg| arg == PUBLISH_COMMAND) {
-        args.next();
-        return serve_publisher(args.collect()).await;
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [command] if command == "publish") {
+        return serve_publisher().await;
     }
-    let args: Vec<_> = args.collect();
     let (path, command) = match args.as_slice() {
         [flag, path, rest @ ..] if flag == "-F" => (PathBuf::from(path), rest),
         args => (PathBuf::from(DEFAULT_CONFIG), args),
@@ -50,7 +44,7 @@ pub async fn run() -> Result<()> {
         [verb, username] if verb == "token" => Some(username),
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE] [token USER]\n\nServe MCP over HTTPS or issue an account token. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE] [token USER]\n       ssmcpd publish\n\nServe MCP over HTTPS or issue an account token. Default receiving config: {DEFAULT_CONFIG}\nUse publish to run the local publishing daemon."
             );
             return Ok(());
         }
@@ -86,29 +80,36 @@ pub async fn run() -> Result<()> {
     }
 }
 
-async fn serve_publisher(args: Vec<OsString>) -> Result<()> {
-    let mut input = io::stdin();
-    if input.is_terminal() {
-        return Err("start a local daemon with the ssmcp command".into());
-    }
-    let mut protocol = [0; LOCAL_PROTOCOL.len()];
-    input.read_exact(&mut protocol)?;
-    if protocol != *LOCAL_PROTOCOL {
-        return Err("incompatible local ssmcp client".into());
-    }
-
-    let (closed, disconnected) = tokio::sync::oneshot::channel();
-    // Blocking stdin is owned by this pipe and only observes parent lifetime.
-    std::thread::Builder::new()
-        .name("ssmcp-control".into())
-        .spawn(move || {
-            let _ = input.read(&mut [0; 1]);
-            let _ = closed.send(());
-        })?;
-
-    tokio::select! {
-        result = publish::serve(args) => result,
-        result = shutdown() => result,
-        _ = disconnected => Ok(()),
+async fn serve_publisher() -> Result<()> {
+    let mut listener = LocalListener::bind()?;
+    let mut sessions = JoinSet::new();
+    let shutdown = shutdown();
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            result = &mut shutdown => return result,
+            stream = listener.accept() => {
+                let stream = stream?;
+                sessions.spawn(async move {
+                    let (mut reader, mut writer) = tokio::io::split(stream);
+                    let request = match timeout(local::TIMEOUT, local::receive(&mut reader)).await {
+                        Ok(Ok(request)) => request,
+                        Ok(Err(error)) => {
+                            let _ = local::send(&mut writer, &Reply::Error(error.to_string())).await;
+                            return;
+                        }
+                        Err(_) => return,
+                    };
+                    let result = tokio::select! {
+                        result = publish::serve(request, &mut writer) => result,
+                        _ = reader.read_u8() => Ok(()),
+                    };
+                    if let Err(error) = result {
+                        let _ = local::send(&mut writer, &Reply::Error(error.to_string())).await;
+                    }
+                });
+            }
+            Some(result) = sessions.join_next() => result?,
+        }
     }
 }

@@ -57,6 +57,18 @@ def wait_for_listener(process, port):
     raise AssertionError(f"listener {port} unavailable")
 
 
+def wait_for_control(process, path):
+    deadline = time.monotonic() + 5
+    while process.poll() is None and time.monotonic() < deadline:
+        with socket.socket(socket.AF_UNIX) as stream:
+            try:
+                stream.connect(str(path))
+                return
+            except OSError:
+                time.sleep(0.03)
+    raise AssertionError("local publishing daemon unavailable")
+
+
 class Upstream(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -301,8 +313,11 @@ ca_file = {ca_file}
             ).strip()
 
         alice, bob = issue("alice"), issue("bob")
+        runtime = scratch.resolve() / "runtime"
+        runtime.mkdir()
+        control = runtime / "ssmcp" / "publisher.sock"
         env = dict(os.environ, ALICE_TOKEN=alice, BOB_TOKEN=bob,
-                   MCP_UPSTREAM_TOKEN="upstream-token", PATH="")
+                   MCP_UPSTREAM_TOKEN="upstream-token", PATH="", XDG_RUNTIME_DIR=str(runtime))
         env.pop("SSMCP_TOKEN_KEY", None)
         env.pop("UPSTREAM_HTTP", None)
         def denied(args, settings, message):
@@ -314,123 +329,133 @@ ca_file = {ca_file}
 
         denied([], env, "<user@host | alias>")
         denied(["-F", config], env, "<user@host | alias>")
-        legacy = scratch / "legacy.toml"
-        legacy.write_text(config.read_text() + "\n[local]\nport = 8080\n")
-        denied(["-F", legacy, "dev"], env, "unknown field")
-        inline = scratch / "inline.toml"
-        inline.write_text(config.read_text().replace(
-            '"/notes" = "resource:/local/notes"',
-            f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"',
-        ))
-        denied(["-F", inline, "dev"], env, "must reference a resource path")
+        denied(["-F", config, "dev"], env, "Start it with ssmcpd publish")
+        assert not control.exists()
 
-        missing_daemon = scratch / "client-only"
-        missing_daemon.mkdir()
-        shutil.copy2(client, missing_daemon / "ssmcp")
-        rejected = subprocess.run(
-            [missing_daemon / "ssmcp", "-F", config, "dev"],
-            env=env, timeout=5, capture_output=True, text=True,
-        )
-        assert rejected.returncode != 0 and "cannot start local ssmcpd" in rejected.stderr
-        denied(["-F", config, "dev"], env, "Connection refused")
+        client_only = scratch / "client-only"
+        client_only.mkdir()
+        shutil.copy2(client, client_only / "ssmcp")
+        client = client_only / "ssmcp"
+        with running([daemon, "publish"], env) as (local_daemon, _):
+            wait_for_control(local_daemon, control)
+            duplicate = subprocess.run(
+                [daemon, "publish"], env=env, capture_output=True, text=True, timeout=5,
+            )
+            assert duplicate.returncode != 0 and "already running" in duplicate.stderr
+            assert control.exists()
+            legacy = scratch / "legacy.toml"
+            legacy.write_text(config.read_text() + "\n[local]\nport = 8080\n")
+            denied(["-F", legacy, "dev"], env, "unknown field")
+            inline = scratch / "inline.toml"
+            inline.write_text(config.read_text().replace(
+                '"/notes" = "resource:/local/notes"',
+                f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"',
+            ))
+            denied(["-F", inline, "dev"], env, "must reference a resource path")
 
-        with running([daemon, "-F", server], server_env) as (process, _):
-            wait_for_listener(process, tls_port)
+            denied(["-F", config, "dev"], env, "Connection refused")
 
-            denied(["-F", config, "dev"], dict(env, ALICE_TOKEN=bob), "HTTP 401")
-            untrusted = scratch / "untrusted.toml"
-            untrusted.write_text(config.read_text().replace(f"ca_file = {ca_file}\n", ""))
-            denied(["-F", untrusted, "dev"], env, "certificate")
-            wrong_name = scratch / "wrong-name.toml"
-            wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
-            denied(["-F", wrong_name, "dev"], env, "certificate")
+            with running([daemon, "-F", server], server_env) as (process, _):
+                wait_for_listener(process, tls_port)
 
-            with running([client, "-F", config, "dev"], env) as (publisher, diagnostics):
-                wait_for_publisher(connect, publisher, alice)
-                with ThreadPoolExecutor(max_workers=6) as requests:
-                    calls = [
-                        requests.submit(verify_mount, connect, alice, "/mcp/notes", 64 * 1024)
-                        for _ in range(6)
-                    ]
-                    for call in calls:
-                        call.result()
-                verify_mount(connect, alice, "/mcp")
-                verify_mount(connect, alice, "/mcp/codex", upstream_path="/codex")
-                verify_mount(connect, alice, "/mcp/shared", upstream_path="/claude")
-                verify_stdio(connect, alice, started, unused)
-                denied(["-F", config, "alice@localhost"], env, "HTTP 409")
+                wrong_token = scratch / "wrong-token.toml"
+                wrong_token.write_text(config.read_text().replace('token_env = "ALICE_TOKEN"', 'token_env = "BOB_TOKEN"'))
+                denied(["-F", wrong_token, "dev"], env, "HTTP 401")
+                untrusted = scratch / "untrusted.toml"
+                untrusted.write_text(config.read_text().replace(f"ca_file = {ca_file}\n", ""))
+                denied(["-F", untrusted, "dev"], env, "certificate")
+                wrong_name = scratch / "wrong-name.toml"
+                wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
+                denied(["-F", wrong_name, "dev"], env, "certificate")
 
-                def request(method, path, *, headers=None, body=None):
-                    with contextlib.closing(connect()) as connection:
-                        connection.request(method, path, headers=headers or {}, body=body)
-                        with connection.getresponse() as response:
-                            return response.status, response.headers, response.read()
+                with running([client, "-F", config, "dev"], env) as (publisher, diagnostics):
+                    wait_for_publisher(connect, publisher, alice)
+                    with ThreadPoolExecutor(max_workers=6) as requests:
+                        calls = [
+                            requests.submit(verify_mount, connect, alice, "/mcp/notes", 64 * 1024)
+                            for _ in range(6)
+                        ]
+                        for call in calls:
+                            call.result()
+                    verify_mount(connect, alice, "/mcp")
+                    verify_mount(connect, alice, "/mcp/codex", upstream_path="/codex")
+                    verify_mount(connect, alice, "/mcp/shared", upstream_path="/claude")
+                    verify_stdio(connect, alice, started, unused)
+                    denied(["-F", config, "alice@localhost"], env, "HTTP 409")
 
-                def bearer(token):
-                    return {"Authorization": f"Bearer {token}"}
+                    def request(method, path, *, headers=None, body=None):
+                        with contextlib.closing(connect()) as connection:
+                            connection.request(method, path, headers=headers or {}, body=body)
+                            with connection.getresponse() as response:
+                                return response.status, response.headers, response.read()
 
-                def login(token):
-                    status, headers, _ = request(
-                        "POST", "/login",
-                        headers={
-                            "Content-Type": "application/x-www-form-urlencoded",
-                            "Origin": f"https://localhost:{tls_port}",
-                        },
-                        body=f"token={token}",
+                    def bearer(token):
+                        return {"Authorization": f"Bearer {token}"}
+
+                    def login(token):
+                        status, headers, _ = request(
+                            "POST", "/login",
+                            headers={
+                                "Content-Type": "application/x-www-form-urlencoded",
+                                "Origin": f"https://localhost:{tls_port}",
+                            },
+                            body=f"token={token}",
+                        )
+                        assert status == 303 and headers["Location"] == "/"
+                        assert "HttpOnly" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
+                        return {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+
+                    assert b"Sign in" in request("GET", "/")[2]
+                    assert request("GET", "/mcp/notes")[0] == 401
+                    assert request("GET", "/mcp/notes", headers=bearer("invalid-token"))[0] == 401
+                    assert request("GET", "/mcp/mcp/notes", headers=bearer(alice))[0] == 404
+                    assert request("GET", "/notes", headers=bearer(alice))[0] == 404
+                    assert request("GET", "/mcp/notes", headers={
+                        **bearer(alice), "Origin": "https://foreign.test",
+                    })[0] == 403
+
+                    with running([client, "-F", config, "bob@localhost"], env) as (bob_publisher, _):
+                        wait_for_publisher(connect, bob_publisher, bob)
+                        verify_mount(connect, bob, "/mcp/search")
+                        verify_mount(connect, bob, "/mcp/notes", upstream_path="/bob-notes")
+                        verify_mount(connect, alice, "/mcp/notes")
+                        assert request("GET", "/mcp/search", headers=bearer(alice))[0] == 404
+                        alice_web, bob_web = login(alice), login(bob)
+                        alice_home = request("GET", "/", headers=alice_web)[2]
+                        bob_home = request("GET", "/", headers=bob_web)[2]
+                        assert b"<strong>alice</strong>" in alice_home and b"/mcp/notes" in alice_home
+                        assert b"/mcp/search" not in alice_home
+                        assert b"<strong>bob</strong>" in bob_home and b"/mcp/search" in bob_home
+                        assert request("GET", "/mcp/notes", headers=alice_web)[0] == 401
+                        status, headers, _ = request("POST", "/logout", headers=alice_web)
+                        assert status == 303 and "Max-Age=0" in headers["Set-Cookie"]
+
+                        with contextlib.closing(connect()) as stream:
+                            stream.request("GET", "/mcp/notes", headers={
+                                **bearer(alice), "Mcp-Session-Id": "session",
+                            })
+                            with stream.getresponse() as response:
+                                assert response.status == 200
+                                assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
+                                upstream.first_event.set()
+                                assert response.read() == b""
+                    publisher.kill()
+                    publisher.wait(timeout=5)
+                    diagnostics.seek(0)
+                    line = (
+                        f"{socket.gethostname()} resource /local/notes "
+                        f"-> https://localhost:{tls_port}/mcp/notes (alice)"
                     )
-                    assert status == 303 and headers["Location"] == "/"
-                    assert "HttpOnly" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
-                    return {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
-
-                assert b"Sign in" in request("GET", "/")[2]
-                assert request("GET", "/mcp/notes")[0] == 401
-                assert request("GET", "/mcp/notes", headers=bearer("invalid-token"))[0] == 401
-                assert request("GET", "/mcp/mcp/notes", headers=bearer(alice))[0] == 404
-                assert request("GET", "/notes", headers=bearer(alice))[0] == 404
-                assert request("GET", "/mcp/notes", headers={
-                    **bearer(alice), "Origin": "https://foreign.test",
-                })[0] == 403
-
-                with running([client, "-F", config, "bob@localhost"], env) as (bob_publisher, _):
-                    wait_for_publisher(connect, bob_publisher, bob)
-                    verify_mount(connect, bob, "/mcp/search")
-                    verify_mount(connect, bob, "/mcp/notes", upstream_path="/bob-notes")
+                    assert line in diagnostics.read().decode().splitlines()
+                assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
+                with running([client, "-F", config, "alice@localhost"], env) as (publisher, _):
+                    wait_for_publisher(connect, publisher, alice)
                     verify_mount(connect, alice, "/mcp/notes")
-                    assert request("GET", "/mcp/search", headers=bearer(alice))[0] == 404
-                    alice_web, bob_web = login(alice), login(bob)
-                    alice_home = request("GET", "/", headers=alice_web)[2]
-                    bob_home = request("GET", "/", headers=bob_web)[2]
-                    assert b"<strong>alice</strong>" in alice_home and b"/mcp/notes" in alice_home
-                    assert b"/mcp/search" not in alice_home
-                    assert b"<strong>bob</strong>" in bob_home and b"/mcp/search" in bob_home
-                    assert request("GET", "/mcp/notes", headers=alice_web)[0] == 401
-                    status, headers, _ = request("POST", "/logout", headers=alice_web)
-                    assert status == 303 and "Max-Age=0" in headers["Set-Cookie"]
-
-                    with contextlib.closing(connect()) as stream:
-                        stream.request("GET", "/mcp/notes", headers={
-                            **bearer(alice), "Mcp-Session-Id": "session",
-                        })
-                        with stream.getresponse() as response:
-                            assert response.status == 200
-                            assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
-                            upstream.first_event.set()
-                            assert response.read() == b""
-                publisher.kill()
-                publisher.wait(timeout=5)
-                diagnostics.seek(0)
-                line = (
-                    f"{socket.gethostname()} resource /local/notes "
-                    f"-> https://localhost:{tls_port}/mcp/notes (alice)"
-                )
-                assert line in diagnostics.read().decode().splitlines()
-            assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
-            with running([client, "-F", config, "alice@localhost"], env) as (publisher, _):
-                wait_for_publisher(connect, publisher, alice)
-                verify_mount(connect, alice, "/mcp/notes")
+            assert local_daemon.poll() is None
+        assert not control.exists()
         upstream.shutdown()
         thread.join()
-    print("PASS single HTTPS port, account isolation, homepage, imports, stdio, and streaming")
+    print("PASS independent local daemon, single HTTPS port, account isolation, imports, stdio, and streaming")
 
 
 if __name__ == "__main__":
