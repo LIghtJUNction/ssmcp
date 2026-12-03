@@ -1,0 +1,18 @@
+[prop]
+id = "ssmcp"
+name = "SSMCP"
+version = "v0.12.0"
+versionCode = 1200
+author = "LIghtJUNction"
+description = "Publish configured MCP mounts at boot. Edit /data/adb/ssmcp/start.sh."
+
+[kam]
+min_api = 26
+supported_arch = ["arm64-v8a"]
+module_type = "kam"
+
+[kam.build]
+source_dir = "src/ssmcp"
+target_dir = "dist"
+output_file = "ssmcp-magisk-arm64"
+hooks_dir = "hooks"

@@ -13,6 +13,8 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 cargo install --path . --locked
 ```
 
+GitHub Releases 同时提供 Linux 二进制、Arch 打包文件和 arm64 Android 的纯配置 Magisk 模块。Arch 用户可以从 AUR 安装源码包 `ssmcp`，或选择预编译包 `ssmcp-bin`。 [Magisk 使用说明](packaging/magisk/README.md)
+
 配置文件默认是 `~/.config/ssmcp/config.toml`。设置了 `XDG_CONFIG_HOME` 时，使用该目录下的 `ssmcp/config.toml`。也可以用 `ssmcp -F FILE` 指定文件。
 
 ```toml

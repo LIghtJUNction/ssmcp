@@ -1,0 +1,9 @@
+# Use the account shown on the receiving server and a resource on this device.
+# [resources."/local/notes"]
+# url = "http://127.0.0.1:4100/mcp"
+#
+# [mounts]
+# "/notes" = "resource:/local/notes"
+#
+# [hosts."alice@ssmcp.lmm.best"]
+# token_env = "SSMCP_TOKEN"
