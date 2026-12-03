@@ -1,7 +1,0 @@
-.gradle/
-.kotlin/
-local.properties
-build/
-app/build/
-.idea/
-app/src/main/jniLibs/*/libssmcp.so
