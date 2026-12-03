@@ -1,3 +1,5 @@
+mod stdio;
+
 use axum::{
     Router,
     body::Body,
@@ -12,12 +14,16 @@ use hyper_util::{
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 
-use crate::{Result, config::Mounts};
+use crate::{
+    Result,
+    config::{Mount, Mounts},
+};
 
 struct Proxy {
     authority: String,
     origin: String,
     mounts: Mounts,
+    stdio: stdio::Sessions,
     client: Client<HttpConnector, Body>,
 }
 
@@ -33,6 +39,7 @@ pub(crate) async fn serve(
         origin: format!("http://{authority}"),
         authority,
         mounts,
+        stdio: stdio::Sessions::new(),
         client: Client::builder(TokioExecutor::new()).build(connector),
     });
     let router = Router::new().fallback(forward).with_state(state);
@@ -102,8 +109,12 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Respo
         )
             .into_response();
     }
-    let Some(upstream) = proxy.mounts.get(request.uri().path()) else {
+    let Some(mount) = proxy.mounts.get(request.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    let (upstream, upstream_headers) = match mount {
+        Mount::Http { uri, headers } => (uri, headers),
+        Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
     };
     let upstream_uri = match request.uri().query() {
         Some(query) => match with_query(upstream, query) {
@@ -128,6 +139,8 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Respo
             Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
         };
     }
+
+    headers.extend(upstream_headers.clone());
 
     match proxy.client.request(request).await {
         Ok(response) => {

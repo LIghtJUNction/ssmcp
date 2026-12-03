@@ -29,19 +29,21 @@ pub(super) async fn serve(args: Vec<OsString>) -> Result<()> {
     let config = config::Config::load(&config_path)?;
     let (destination, host) = config.host(target)?;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, host.port));
-    let mounts = &host.mounts;
+    let mounts = config.mounts_for(host)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let local_address = listener.local_addr()?;
-    if mounts.values().any(|uri| {
-        uri.host() == Some("127.0.0.1") && uri.port_u16().unwrap_or(80) == local_address.port()
+    if mounts.values().any(|mount| {
+        matches!(mount, config::Mount::Http { uri, .. }
+            if uri.host() == Some("127.0.0.1") && uri.port_u16().unwrap_or(80) == local_address.port())
     }) {
         return Err("a mount points back at the SSMCP listener".into());
     }
 
-    let serve = proxy::serve(listener, address, mounts.clone());
+    let paths: Vec<_> = mounts.keys().cloned().collect();
+    let serve = proxy::serve(listener, address, mounts);
     let tunnel = tunnel::Client::new(destination, host, local_address)?;
     let ready = || {
-        for path in mounts.keys() {
+        for path in &paths {
             eprintln!("{destination} http://{address}{path}");
         }
     };
