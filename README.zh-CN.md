@@ -45,8 +45,8 @@ url = "http://127.0.0.1:4100/mcp"
 [hosts."alice@localhost"]
 # 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
 alias = "dev"
-# 目标 ssmcpd 的 HTTPS 端口，省略时用 443。
-server_port = 8443
+# 默认 443。接收端使用其他 HTTPS 端口时才需要设置。
+# server_port = 8443
 # 本机发布 daemon 中存放 Alice 账号令牌的环境变量。
 token_env = "SSMCP_ALICE_TOKEN"
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
@@ -65,12 +65,12 @@ ssmcpd publish
 
 在另一个终端，同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
 
-发布会话在线时，MCP 客户端连接 `https://localhost:8443/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost:8443/` 可以查看自己的挂载目录。
+发布会话在线时，MCP 客户端连接 `https://localhost/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost/` 可以查看自己的挂载目录。
 
 连接成功后会显示发布机器的 hostname、本机资源和接收地址。
 
 ```text
-laptop resource /local/notes -> https://localhost:8443/mcp/notes (alice)
+laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 ```
 
 旧配置里的 `"/local/notes"` 也可以继续使用。
@@ -88,7 +88,7 @@ laptop resource /local/notes -> https://localhost:8443/mcp/notes (alice)
 ```toml
 [server]
 # 账号首页、MCP 请求和发布隧道共用这一个 HTTPS 监听地址。
-listen = "0.0.0.0:8443"
+listen = "0.0.0.0:443"
 # TLS 证书链和私钥的 PEM 文件路径。
 cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
