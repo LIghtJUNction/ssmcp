@@ -122,7 +122,7 @@ async fn forward(proxy: &Proxy, mut request: Request) -> Response {
     let Some(mount) = proxy.mounts.get(request.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (upstream, upstream_headers) = match mount {
+    let (upstream, upstream_headers) = match &mount.service {
         Mount::Http { uri, headers } => (uri, headers),
         Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
     };

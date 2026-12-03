@@ -35,11 +35,12 @@ url = "http://127.0.0.1:4100/mcp"
 # args = ["notes_server.py"]
 # cwd = "./tools"
 
-# Shared mounts map a path under the account’s MCP root to a resource name.
-# /notes is served at /mcp/notes. Use "/" to mount at the root itself.
+# Left side: path under the account’s MCP root. /notes is served at /mcp/notes.
+# Right side: publishing machine’s resource, written as resource:<name>.
+# Use "/" on the left to mount directly at /mcp.
 [mounts]
-"/notes" = "/local/notes"
-# "/search" = "/cc/search"
+"/notes" = "resource:/local/notes"
+# "/search" = "resource:/cc/search"
 
 [hosts."alice@localhost"]
 # Command alias: ssmcp dev selects this profile.
@@ -53,12 +54,20 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 # Optional host routes. Matching paths override shared routes for this host.
 # [hosts."alice@localhost".mounts]
-# "/notes" = "/codex/notes"
+# "/notes" = "resource:/codex/notes"
 ```
 
 Connect to the same machine with `ssmcp alice@localhost` or its alias `ssmcp dev`. To connect to another machine, change `localhost` in both the profile and the command. Every destination uses HTTPS and authenticates against the receiving `ssmcpd`.
 
 With the publisher connected, use `https://localhost:8443/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account. Sign in at `https://localhost:8443/` to see your own mount directory.
+
+On connection, the publisher shows its hostname, the local resource and the receiving endpoint.
+
+```text
+laptop resource /local/notes -> https://localhost:8443/mcp/notes (alice)
+```
+
+Existing mount values such as `"/local/notes"` also work.
 
 Imports and definitions register resources. For example, a server called `notes` imported with the `/codex` prefix becomes `/codex/notes`. Reference a resource from `[mounts]` or a host's `mounts` to expose it.
 
