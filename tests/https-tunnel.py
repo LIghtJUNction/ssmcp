@@ -908,6 +908,23 @@ def verify_mount_editor(client, scratch, env):
     assert node["hosts"][0]["alias"] == "dev"
     assert node["resources"][0]["path"] == "/codex/notes"
 
+    def register(current, path, kind, source):
+        request = dict(revision=current["revision"], path=path, kind=kind, source=source)
+        return subprocess.run([client, "config", "resource"], env=env,
+                              input=json.dumps(request) + "\n", text=True, capture_output=True)
+
+    empty_mounts = node["hosts"][0]["mounts"]
+    for kind, source in [("http", "http://127.0.0.1:4100/mcp"), ("stdio", "python3"),
+                         ("cli", "fixture"), ("skill", "skills/demo"), ("skills", "skills")]:
+        path = f"/codex/local-{kind}"
+        result = register(node, path, kind, source)
+        assert result.returncode == 0, result.stderr
+        node = json.loads(result.stdout)
+        assert any(item["path"] == path and item["kind"] == kind and item["registered"]
+                   for item in node["resources"])
+        assert node["hosts"][0]["mounts"] == empty_mounts
+    assert register(node, "/codex/notes", "http", "http://127.0.0.1:4100/mcp").returncode != 0
+
     def edit(current, path, kind=None, source=None, previous=None):
         request = dict(revision=current["revision"], host="alice@localhost",
                        previous=previous, path=path, kind=kind, source=source,
@@ -918,9 +935,9 @@ def verify_mount_editor(client, scratch, env):
     original = node
     for destination, kind, source in [
         ("/notes", "resource", "/codex/notes"),
-        ("/shell", "cli", "fixture"),
-        ("/$demo", "skill", "skills/demo"),
-        ("/$$skills", "skills", "skills"),
+        ("/shell", "resource", "/codex/local-cli"),
+        ("/$demo", "resource", "/codex/local-skill"),
+        ("/$$skills", "resource", "/codex/local-skills"),
         ("/stream", "http", "http://127.0.0.1:4100/mcp"),
         ("/stdio", "stdio", "python3"),
         ("/folder", "folder", None),
@@ -1284,8 +1301,12 @@ ca_file = {json.dumps(str(cert.resolve()))}
             (skills / ".hidden").mkdir()
             (skills / ".hidden" / "SKILL.md").write_text("# Hidden skill\n")
             (skills / "external").symlink_to(scratch, target_is_directory=True)
-            skill_mount = '"/$x-skill" = "~/.agents/skills/x-skill"\n'
-            skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/collision" = "resource:/local/meta-http"\n'
+            skill_mount = '"/$x-skill" = "resource:/local/registered-skill"\n'
+            skill_collection = '"/$$skills" = "resource:/local/registered-skills"\n"/$$skills/collision" = "resource:/local/meta-http"\n'
+            skill_sources = (
+                '\n[resources."/local/registered-skill"]\ntype = "skill"\npath = "~/.agents/skills/x-skill"\n'
+                '\n[resources."/local/registered-skills"]\ntype = "skills"\npath = "~/.agents/skills"\n'
+            )
             auto_started = scratch / "autopreset-started"
             (scratch / "autopreset.json").write_text(json.dumps({"mcpServers": {
                 "native": {"command": sys.executable, "args": [program.name, auto_started.name]},
@@ -1302,7 +1323,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             meta_config.write_text(config.read_text().replace(
                 '"/" = "resource:/local/notes"\n',
                 cli_mounts + skill_mount + skill_collection + '"/preset/native" = "resource:/local/notes"\n',
-            ).replace('[[imports]]\n', presets + '[[imports]]\n', 1))
+            ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 assert offline.structured("ls")["entries"] == []

@@ -91,5 +91,8 @@
   "mountChooseFolder": "选择技能目录",
   "mountChooseProgram": "选择可执行文件",
   "mountRemovePrompt": "移除挂载 %1？",
-  "mountTextEditor": "编辑 TOML"
+  "mountTextEditor": "编辑 TOML",
+  "localResourceNew": "新建本机资源",
+  "localResourceSaved": "已添加本机资源。拖到接收端即可创建挂载。",
+  "journalRepeated": "（重复 %1 次）"
 }

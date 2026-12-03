@@ -22,6 +22,7 @@ struct Source {
     path: String,
     kind: &'static str,
     source: String,
+    registered: bool,
 }
 
 #[derive(Serialize)]
@@ -41,18 +42,23 @@ fn revision(contents: Option<&str>) -> String {
 }
 
 fn describe(path: String, declaration: &Value) -> Source {
-    let (kind, source) = if let Some(url) = declaration["httpUrl"]
-        .as_str()
-        .or(declaration["url"].as_str())
-    {
-        ("http", url)
-    } else {
-        ("stdio", declaration["command"].as_str().unwrap_or_default())
+    let (kind, source) = match declaration["type"].as_str() {
+        Some("cli") => ("cli", declaration["command"].as_str()),
+        Some("skill") => ("skill", declaration["path"].as_str()),
+        Some("skills") => ("skills", declaration["path"].as_str()),
+        _ => match declaration["httpUrl"]
+            .as_str()
+            .or(declaration["url"].as_str())
+        {
+            Some(url) => ("http", Some(url)),
+            None => ("stdio", declaration["command"].as_str()),
+        },
     };
     Source {
         path,
         kind,
-        source: source.into(),
+        source: source.unwrap_or_default().to_owned(),
+        registered: true,
     }
 }
 
@@ -66,8 +72,24 @@ fn mount_rows(
         let path = canonical_mount(key);
         let source = entry.get_ref();
         let order = entry.span().start;
-        let kind = if skill_collection(path) {
-            if let Ok(skills) = skill_directory(base, source).and_then(|dir| discover_skills(&dir))
+        let named = source
+            .strip_prefix("resource:")
+            .and_then(|name| resources.get(name));
+        let kind = match (named, source.starts_with("resource:")) {
+            (Some(resource), _) => resource.kind,
+            (None, true) => "resource",
+            _ if skill_collection(path) => "skills",
+            _ if skill_mount(path) => "skill",
+            _ if source.starts_with('!') => "cli",
+            _ if source == "meta" => "folder",
+            _ => resources
+                .get(resource_path(source))
+                .map_or("resource", |resource| resource.kind),
+        };
+        if kind == "skills" {
+            let location = named.map_or(source.as_str(), |item| item.source.as_str());
+            if let Ok(skills) =
+                skill_directory(base, location).and_then(|dir| discover_skills(&dir))
             {
                 rows.extend(skills.into_iter().map(|(name, directory)| Mount {
                     path: format!("{path}/{name}"),
@@ -78,18 +100,7 @@ fn mount_rows(
                     order,
                 }));
             }
-            "skills"
-        } else if skill_mount(path) {
-            "skill"
-        } else if source.starts_with('!') {
-            "cli"
-        } else if source == "meta" {
-            "folder"
-        } else {
-            resources
-                .get(resource_path(source))
-                .map_or("resource", |resource| resource.kind)
-        };
+        }
         rows.push(Mount {
             path: path.into(),
             key: key.clone(),
@@ -161,6 +172,9 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
         for (key, entry) in mounts {
             let path = canonical_mount(key);
             let source = entry.get_ref();
+            if source.starts_with("resource:") {
+                continue;
+            }
             let (kind, source) = if skill_collection(path) {
                 ("skills", source.as_str())
             } else if skill_mount(path) {
@@ -176,6 +190,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
                     path: local_path,
                     kind,
                     source: source.into(),
+                    registered: false,
                 });
             }
         }
@@ -241,8 +256,10 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
         if !matches!(kind, Kind::Folder) && (source.is_empty() || source.contains('\0')) {
             return Err("missing local source".into());
         }
-        if skill_collection(target) != matches!(kind, Kind::Skills)
-            || (skill_mount(target) && !skill_collection(target)) != matches!(kind, Kind::Skill)
+        if !matches!(kind, Kind::Resource)
+            && (skill_collection(target) != matches!(kind, Kind::Skills)
+                || (skill_mount(target) && !skill_collection(target))
+                    != matches!(kind, Kind::Skill))
         {
             return Err("skill paths must start with $ for a skill or $$ for a collection".into());
         }
@@ -258,31 +275,7 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
             Kind::Folder => "meta".into(),
             Kind::Http | Kind::Stdio => {
                 let name = format!("/local{target}/mcp");
-                let resources = table(document.as_table_mut(), "resources")?;
-                if resources.contains_key(&name) {
-                    return Err(format!("local resource {name} exists; choose it from the local pane or use another name").into());
-                }
-                let mut record = Table::new();
-                if matches!(kind, Kind::Http) {
-                    let declaration = json!({"url": source});
-                    let base = path.parent().unwrap_or_else(|| Path::new(""));
-                    imports::read_mount(
-                        &declaration,
-                        base,
-                        &crate::config::environment::Environment::load(base)?,
-                    )?;
-                    record.insert("url", value(source));
-                } else {
-                    record.insert("command", value(source));
-                    if !change.args.is_empty() {
-                        let mut args = Array::new();
-                        for arg in change.args {
-                            args.push(arg);
-                        }
-                        record.insert("args", value(args));
-                    }
-                }
-                resources.insert(&name, Item::Table(record));
+                insert_resource(&mut document, path, &name, kind, source, change.args)?;
                 format!("resource:{name}")
             }
         });
@@ -317,6 +310,106 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
             }
         }
     }
+    write_document(path, original, document)
+}
+
+#[derive(Deserialize)]
+pub(super) struct NewResource {
+    revision: String,
+    path: String,
+    kind: Kind,
+    source: String,
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+pub(super) fn add_resource(path: &Path, new: NewResource) -> Result<()> {
+    if new.path == "/" || canonical_mount(&new.path) != new.path || !valid_mount(&new.path) {
+        return Err("invalid local resource path".into());
+    }
+    let original = read(path)?;
+    if new.revision != revision(original.as_deref()) {
+        return Err("configuration changed on disk; reload before saving".into());
+    }
+    let mut document = original
+        .as_deref()
+        .unwrap_or_default()
+        .parse::<DocumentMut>()?;
+    let snapshot = inspect(path)?;
+    if snapshot["resources"].as_array().is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry["path"].as_str() == Some(new.path.as_str()))
+    }) {
+        return Err(format!("local resource {} already exists", new.path).into());
+    }
+    insert_resource(
+        &mut document,
+        path,
+        &new.path,
+        new.kind,
+        new.source.trim(),
+        new.args,
+    )?;
+    write_document(path, original, document)
+}
+
+fn insert_resource(
+    document: &mut DocumentMut,
+    path: &Path,
+    name: &str,
+    kind: Kind,
+    source: &str,
+    args: Vec<String>,
+) -> Result<()> {
+    if source.is_empty() || source.contains(' ') {
+        return Err("missing local source".into());
+    }
+    let resources = table(document.as_table_mut(), "resources")?;
+    if resources.contains_key(name) {
+        return Err(format!("local resource {name} already exists").into());
+    }
+    let mut record = Table::new();
+    match kind {
+        Kind::Http => {
+            let declaration = json!({"url": source});
+            let base = path.parent().unwrap_or_else(|| Path::new(""));
+            imports::read_mount(
+                &declaration,
+                base,
+                &crate::config::environment::Environment::load(base)?,
+            )?;
+            record.insert("url", value(source));
+        }
+        Kind::Stdio => {
+            record.insert("command", value(source));
+            if !args.is_empty() {
+                let list: Array = args.into_iter().collect();
+                record.insert("args", value(list));
+            }
+        }
+        Kind::Cli => {
+            record.insert("type", value("cli"));
+            record.insert("command", value(source));
+        }
+        Kind::Skill | Kind::Skills => {
+            record.insert(
+                "type",
+                value(if matches!(kind, Kind::Skill) {
+                    "skill"
+                } else {
+                    "skills"
+                }),
+            );
+            record.insert("path", value(source));
+        }
+        Kind::Resource | Kind::Folder => return Err("choose a local resource type".into()),
+    }
+    resources.insert(name, Item::Table(record));
+    Ok(())
+}
+
+fn write_document(path: &Path, original: Option<String>, document: DocumentMut) -> Result<()> {
     let contents = document.to_string();
     if contents.len() as u64 > MAX_CONFIG_BYTES {
         return Err("configuration exceeds 1 MiB".into());
