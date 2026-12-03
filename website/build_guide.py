@@ -112,6 +112,13 @@ def homepage_filters(version: str, unix: str, windows: str) -> str:
             '要连接本站现有账户，请使用<a href="/guide/zh#hosted">托管兼容客户端</a>。</p>',
         ),
         (
+            '<h2 id="connect-title">连接你的工作目录</h2>'
+            '<p class="section-description">安装客户端后，在需要操作的项目目录运行。</p>',
+            '<h2 id="connect-title">连接本站托管账户</h2>'
+            '<p class="section-description">先按<a href="/guide/zh#hosted">托管兼容指南</a>安装客户端，'
+            '再在需要操作的项目目录运行。自建接收端请使用上方的最新版。</p>',
+        ),
+        (
             '<code id="install-unix">curl -fsSL '
             + f'{REPO}/releases/latest/download/install.sh | sh</code>',
             '<code id="install-unix">' + command(unix) + '</code>',
