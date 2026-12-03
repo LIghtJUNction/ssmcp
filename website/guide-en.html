@@ -1,22 +1,10 @@
   <h1>SSMCP user guide</h1>
   <p class="intro">Connect to the hosted relay or run your own receiver and publish MCP services from your machine.</p>
   <nav class="sections" aria-label="Guide sections">
-    <a href="#hosted">Hosted relay</a>
     <a href="#self-hosted">Self-host</a>
+    <a href="#hosted">Hosted relay</a>
     <a href="#help">Troubleshooting</a>
   </nav>
-  <section id="hosted">
-    <h2 id="start">Use ssmcp.lmm.best</h2>
-    <p>The hosted relay runs <code>$version</code>. Sign in to the <a href="/#account">account portal</a> to find your username, then install the matching client on the computer you want to connect. These commands use a separate directory and put it first on the current shell’s path.</p>
-    <h3>Linux and macOS</h3>
-    <pre><code>$hosted_unix</code></pre>
-    <h3>Windows PowerShell</h3>
-    <pre><code>$hosted_windows</code></pre>
-    <p id="devices">In your project directory, run the following command with the username from the portal. Keep the terminal open while connected.</p>
-    <pre><code>ssmcp alice@ssmcp.lmm.best</code></pre>
-    <p id="tools">Add <code>https://ssmcp.lmm.best/mcp</code> to your MCP client and authorize it. Use <code>list</code> to refresh online devices and <code>code_mode</code> to use the selected device’s tools.</p>
-    <p id="basics">Include the target device, working directory and desired outcome in your request. Verify the authorized account and scope before running commands or changing files.</p>
-  </section>
   <section id="self-hosted">
     <h2>Run a receiver and publish local MCP services</h2>
     <p>The direct publisher uses the <a href="https://github.com/LIghtJUNction/ssmcp/releases/tag/$release">$release release</a>. The resources run on the machine where you run <code>ssmcp</code>. The <code>host</code> in <code>user@host</code> selects the receiving <code>ssmcpd</code>, whether it is remote or on <code>localhost</code>.</p>
@@ -42,6 +30,18 @@ $signing_key</code></pre>
     <p>Set the token environment variable named in the profile and run the client from that shell.</p>
     <pre><code>ssmcp alice@mcp.example.com</code></pre>
     <p>While publishing, connect your MCP client to <code>https://mcp.example.com/mcp/notes</code> with the account’s Bearer token. Each account sees its own mounts at that URL. See the <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.md">configuration reference</a> for imports, stdio, and aliases.</p>
+  </section>
+  <section id="hosted">
+    <h2 id="start">Use ssmcp.lmm.best</h2>
+    <p>The hosted relay runs <code>$version</code>. Sign in to the <a href="/#account">account portal</a> to find your username, then install the matching client on the computer you want to connect. These commands use a separate directory and put it first on the current shell’s path.</p>
+    <h3>Linux and macOS</h3>
+    <pre><code>$hosted_unix</code></pre>
+    <h3>Windows PowerShell</h3>
+    <pre><code>$hosted_windows</code></pre>
+    <p id="devices">In your project directory, run the following command with the username from the portal. Keep the terminal open while connected.</p>
+    <pre><code>ssmcp alice@ssmcp.lmm.best</code></pre>
+    <p id="tools">Add <code>https://ssmcp.lmm.best/mcp</code> to your MCP client and authorize it. Use <code>list</code> to refresh online devices and <code>code_mode</code> to use the selected device’s tools.</p>
+    <p id="basics">Include the target device, working directory and desired outcome in your request. Verify the authorized account and scope before running commands or changing files.</p>
   </section>
   <section id="help">
     <h2>Troubleshooting</h2>
