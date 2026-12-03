@@ -1,6 +1,6 @@
 # SSMCP
 
-Mount local MCP services at HTTP paths and forward them over SSH.
+Mount local MCP services at HTTP paths and forward them over HTTPS.
 
 English · [简体中文](README.zh-CN.md)
 
@@ -18,20 +18,39 @@ port = 8080
 "/mcp/notes" = "http://127.0.0.1:4100/mcp"
 "/mcp/search" = "http://127.0.0.1:4200/api/mcp"
 
-[hosts."alice@server"]
+[hosts."alice@server.example"]
 alias = "dev"
+server_port = 8443
 port = 8080
+token_env = "SSMCP_ALICE_TOKEN"
 
-[hosts."alice@server".mounts]
+[hosts."alice@server.example".mounts]
 "/mcp/notes" = "http://127.0.0.1:4100/mcp"
 ```
 
-- `ssmcp` serves `[local]` on this machine. An MCP client can connect to `http://127.0.0.1:8080/mcp/notes` or `http://127.0.0.1:8080/mcp/search`.
-- `ssmcp alice@server` and `ssmcp dev` forward the configured mounts to the SSH server. An MCP client running **on that server** can connect to `http://127.0.0.1:8080/mcp/notes` while the tunnel is open.
+- `ssmcp` serves the `[local]` mounts on this machine.
+- `ssmcp alice@server.example` and `ssmcp dev` connect to the same remote profile. During the connection an MCP client on the server can use `http://127.0.0.1:8080/mcp/notes`.
 
-Each mount is an exact path to a loopback Streamable HTTP endpoint. Requests, authorization headers and streaming responses pass through to that endpoint. Configure any upstream OAuth separately with the service.
+Each mount maps one exact path to a loopback Streamable HTTP endpoint. Requests, authorization headers and streaming responses pass through to that service.
 
-Remote mode uses OpenSSH and its regular SSH configuration. The server must permit remote port forwarding and use `GatewayPorts no` or `clientspecified` to keep the forwarded listener on loopback. Use a trusted SSH server and enable upstream authentication if other users on the server should have no access. [OpenSSH manual](https://man.openbsd.org/ssh)
+## Run the server
+
+The source install above provides both `ssmcp` and `ssmcpd`. On the server, write this config to `/etc/ssmcpd/tunnel.toml` and run `ssmcpd`. Choose another file with `ssmcpd -F FILE`.
+
+```toml
+[server]
+listen = "0.0.0.0:8443"
+cert = "/etc/ssmcpd/fullchain.pem"
+key = "/etc/ssmcpd/privkey.pem"
+
+[users.alice]
+port = 8080
+token_env = "SSMCP_ALICE_TOKEN"
+```
+
+Set the user's token environment variable to the same random value on the client and server. Use a distinct token of at least 32 characters per user. The server's `listen` is the HTTPS ingress. Each user's `port` listens on server loopback and must match the client config.
+
+The tunnel uses WebSocket over TLS. The client validates the certificate and hostname, and `ssmcpd` validates the token. Use `ca_file` in the client's host profile for a private CA in PEM format. Other server processes can access loopback, so enable upstream authentication if they should have no access.
 
 ## SSHarness
 

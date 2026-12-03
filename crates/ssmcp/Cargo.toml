@@ -3,13 +3,24 @@ name = "ssmcp"
 version = "0.11.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Mount local MCP endpoints and forward them over SSH"
+description = "Mount local MCP endpoints and forward them over HTTPS"
+default-run = "ssmcp"
 license = "MIT"
 repository = "https://github.com/LIghtJUNction/ssmcp"
+
+[lib]
+name = "ssmcp_forward"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
 serde = { version = "1.0.229", features = ["derive"] }
-tokio = { version = "1.54.1", features = ["rt", "macros", "net", "process", "signal"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "io-util", "signal", "sync", "time"] }
 toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+ring = "0.17.14"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+subtle = "2.6.1"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+webpki-roots = "1.0.12"

@@ -11,7 +11,7 @@ SSMCP_SOURCE_REVISION ?= $(shell git rev-parse HEAD)
 all: build
 
 build:
-	$(CARGO) build --locked --release
+	$(CARGO) build --locked --release --target-dir "$(CARGO_TARGET_DIR)"
 
 check:
 	$(CARGO) fmt --all -- --check
@@ -21,26 +21,26 @@ test-code-mode:
 	node --test scripts/test_cua_facade.mjs scripts/test_execution_helpers.mjs scripts/test_rtk_helpers.mjs scripts/test_tools_search.mjs scripts/test_client_capabilities.mjs
 
 test: test-code-mode
-	$(CARGO) test --locked
-	$(CARGO) test --locked --lib code_mode::tests -- --include-ignored
-	$(CARGO) test --locked --test two_tools -- --include-ignored
-	$(CARGO) test --locked --test workspace_bridge -- --ignored --test-threads=1
-	$(CARGO) test --locked --test context_helpers -- --ignored --test-threads=1
-	$(CARGO) build --locked --bins --example vt_snapshot
+	$(CARGO) test --locked --workspace
+	$(CARGO) test --locked -p ssharness --lib code_mode::tests -- --include-ignored
+	$(CARGO) test --locked -p ssharness --test two_tools -- --include-ignored
+	$(CARGO) test --locked -p ssharness --test workspace_bridge -- --ignored --test-threads=1
+	$(CARGO) test --locked -p ssharness --test context_helpers -- --ignored --test-threads=1
+	$(CARGO) build --locked -p ssharness --bins --example vt_snapshot
 	@set -eu; ssmcp_fixture="$${SSMCP_E2E_FIXTURE_BINARY:-}"; \
 	if test -z "$$ssmcp_fixture"; then \
-	  ssmcp_fixture="$$($(CARGO) test --locked --lib --features e2e-loopback-ca --no-run --message-format=json | python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads,sys.stdin) if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")))')"; \
+	  ssmcp_fixture="$$($(CARGO) test --locked -p ssharness --lib --features e2e-loopback-ca --no-run --message-format=json | python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads,sys.stdin) if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")))')"; \
 	fi; \
 	SSMCP_E2E_FIXTURE_BINARY="$$ssmcp_fixture" $(MAKE) test-account-acceptance
 
 .PHONY: account-fixture-client
 account-fixture-client:
-	$(CARGO) build --locked --bin ssharness --features e2e-loopback-ca --target-dir "$(CARGO_TARGET_DIR)"
+	$(CARGO) build --locked -p ssharness --bin ssharness --bin ssmcpd-legacy --features e2e-loopback-ca --target-dir "$(CARGO_TARGET_DIR)"
 	mkdir -p "$(CARGO_TARGET_DIR)/account-fixture-bin"
 	cp "$(CARGO_TARGET_DIR)/debug/ssharness" "$(CARGO_TARGET_DIR)/account-fixture-bin/ssmcp"
 	ln -sfn ../debug/examples "$(CARGO_TARGET_DIR)/account-fixture-bin/examples"
-	ln -sfn ../debug/ssmcpd "$(CARGO_TARGET_DIR)/account-fixture-bin/ssmcpd"
-	$(CARGO) build --locked --bin ssharness --target-dir "$(CARGO_TARGET_DIR)"
+	ln -sfn ../debug/ssmcpd-legacy "$(CARGO_TARGET_DIR)/account-fixture-bin/ssmcpd"
+	$(CARGO) build --locked -p ssharness --bin ssharness --target-dir "$(CARGO_TARGET_DIR)"
 
 .PHONY: test-account-acceptance
 test-account-acceptance: account-fixture-client
@@ -57,10 +57,10 @@ test-account-acceptance: account-fixture-client
 # Linux acceptance: the router fixture uses a private synthetic identity provider.
 .PHONY: test-client-ui
 test-client-ui: account-fixture-client
-	$(CARGO) build --locked --bins --example vt_snapshot
+	$(CARGO) build --locked -p ssharness --bins --example vt_snapshot
 	@set -eu; ssmcp_fixture="$${SSMCP_E2E_FIXTURE_BINARY:-}"; \
 	if test -z "$$ssmcp_fixture"; then \
-	  ssmcp_fixture="$$($(CARGO) test --locked --lib --features e2e-loopback-ca --no-run --message-format=json | python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads,sys.stdin) if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")))')"; \
+	  ssmcp_fixture="$$($(CARGO) test --locked -p ssharness --lib --features e2e-loopback-ca --no-run --message-format=json | python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads,sys.stdin) if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")))')"; \
 	fi; \
 	SSMCP_E2E_FIXTURE_BINARY="$$ssmcp_fixture" $(MAKE) test-client-ui-ready
 
@@ -111,8 +111,14 @@ test-native-inputs-ready:
 	  --duration-seconds 15 --require-timed-prompts --report "$$ssmcp_inputs_out/durable.json"
 
 install:
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 0755 "$(CARGO_TARGET_DIR)/release/ssmcp" "$(CARGO_TARGET_DIR)/release/ssmcpd" "$(DESTDIR)$(PREFIX)/bin/"
+
+.PHONY: install-legacy
+install-legacy:
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/man/man1 $(DESTDIR)$(PREFIX)/share/man/man8
-	install -m 0755 $(CARGO_TARGET_DIR)/release/ssmcp $(CARGO_TARGET_DIR)/release/ssharness $(CARGO_TARGET_DIR)/release/ssmcpd $(DESTDIR)$(PREFIX)/bin/
+	install -m 0755 $(CARGO_TARGET_DIR)/release/ssharness $(DESTDIR)$(PREFIX)/bin/
+	install -m 0755 $(CARGO_TARGET_DIR)/release/ssmcpd-legacy $(DESTDIR)$(PREFIX)/bin/ssmcpd
 	install -d $(DESTDIR)$(PREFIX)/libexec/ssmcp
 	install -m 0644 src/code_mode.js $(DESTDIR)$(PREFIX)/libexec/ssmcp/code-mode.js
 	install -m 0644 packaging/man/ssmcp.1 $(DESTDIR)$(PREFIX)/share/man/man1/ssharness.1
@@ -127,8 +133,11 @@ install:
 	cp -R docs/. "$(DESTDIR)$(PREFIX)/share/doc/ssmcp/docs/"
 	install -m 0644 packaging/Caddyfile packaging/nginx-ssmcp.conf.example packaging/ssmcp-client.toml.example packaging/ssmcpd.env packaging/ssmcpd.toml.example $(DESTDIR)$(PREFIX)/share/doc/ssmcp/examples/
 
-# Installs the unit and a first-time config; account creation and activation are explicit.
-install-server: install install-portal
+install-server: install
+
+# Installs the old OAuth gateway unit and configuration.
+.PHONY: install-legacy-server
+install-legacy-server: install-legacy install-portal
 	install -m 0755 scripts/setup_server.py $(DESTDIR)$(PREFIX)/libexec/ssmcp/setup-server
 	install -d $(DESTDIR)$(SYSTEMD_DIR) $(DESTDIR)$(SYSCONFDIR)/ssmcpd
 	sed 's|/usr/local/bin/|$(PREFIX)/bin/|g; s|/etc/ssmcpd/|$(SYSCONFDIR)/ssmcpd/|g' packaging/ssmcpd.service > $(DESTDIR)$(SYSTEMD_DIR)/ssmcpd.service
