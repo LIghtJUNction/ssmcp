@@ -1,0 +1,14 @@
+[Unit]
+Description=SSMCP background publisher for %I
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+EnvironmentFile=-%E/ssmcp/ssmcp.env
+ExecStart=/usr/bin/ssmcp -F %E/ssmcp/config.toml "%I"
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

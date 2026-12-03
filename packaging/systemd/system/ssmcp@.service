@@ -1,0 +1,21 @@
+[Unit]
+Description=SSMCP background publisher for %I
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=ssmcp
+Environment=HOME=/var/lib/ssmcp
+EnvironmentFile=-/etc/ssmcp/ssmcp.env
+LoadCredential=config.toml:/etc/ssmcp/config.toml
+ExecStart=/usr/bin/ssmcp --system-background "%I"
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

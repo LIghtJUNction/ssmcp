@@ -1,5 +1,8 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
+#[cfg(target_os = "linux")]
+mod systemd;
+
 use crate::{
     CLIENT_USAGE, Result,
     config::{self, Mount},
@@ -10,6 +13,7 @@ use crate::{
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 --background publishes the target from [background] for the systemd service.
+ssmcp@.service instances publish the alias or user@host specified by the instance name.
 ";
 
 /// Publish MCP resources from this machine to the requested daemon.
@@ -39,13 +43,24 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     #[cfg(target_os = "linux")]
-    if args == ["--system-background"] {
+    if let [flag, instance @ ..] = args.as_slice()
+        && flag == "--system-background"
+    {
+        let target = match instance {
+            [] => None,
+            [target] => Some(target.to_str().ok_or(CLIENT_USAGE)?),
+            _ => return Err(CLIENT_USAGE.into()),
+        };
         let credentials =
             env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials directory")?;
         let contents = std::fs::read_to_string(PathBuf::from(credentials).join("config.toml"))?;
         let config =
             config::Config::load_contents(std::path::Path::new(config::SYSTEM_PATH), &contents)?;
-        return publish(&config, config.background_target()?).await;
+        let target = match target {
+            Some(target) => target,
+            None => config.background_target()?,
+        };
+        return publish(&config, target).await;
     }
 
     if let Some((path, target)) = match args.as_slice() {
@@ -113,14 +128,21 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     }
     let endpoint = tunnel::endpoint("/");
     let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
-    tokio::select! {
+    let result = tokio::select! {
         result = tunnel.run(|| {
             eprintln!(
                 "{source} -> https://{authority}{endpoint} ({username}) | \
                  MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli}"
             );
-        }) => result?,
-        result = shutdown() => result?,
+        }) => result,
+        result = shutdown() => result,
+    };
+    #[cfg(target_os = "linux")]
+    if let Err(error) = &result
+        && error.is::<tunnel::PublisherConflict>()
+    {
+        return Err(systemd::explain_conflict(destination, error.as_ref()).await);
     }
+    result?;
     Ok(ExitCode::SUCCESS)
 }

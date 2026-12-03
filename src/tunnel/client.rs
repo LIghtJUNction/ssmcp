@@ -1,5 +1,5 @@
 use crate::{Result, config::Host, proxy::Proxy, publisher_oauth::Session};
-use axum::http::{HeaderValue, Request, header};
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
     ClientConfig, RootCertStore,
@@ -25,6 +25,17 @@ use super::{
 type Channel = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const IDLE_CONNECTIONS: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+
+#[derive(Debug)]
+pub(crate) struct PublisherConflict;
+
+impl std::fmt::Display for PublisherConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("another publisher is already connected (HTTP 409 Conflict)")
+    }
+}
+
+impl std::error::Error for PublisherConflict {}
 
 pub(crate) fn client_tls(config: &Host) -> Result<ClientConfig> {
     let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -108,11 +119,18 @@ impl Client {
             ),
         )
         .await?
-        .map_err(|error| match error {
-            tokio_tungstenite::tungstenite::Error::Http(response) => {
-                format!("ssmcpd refused the tunnel with HTTP {}", response.status())
+        .map_err(|error| -> crate::Error {
+            match error {
+                tokio_tungstenite::tungstenite::Error::Http(response)
+                    if response.status() == StatusCode::CONFLICT =>
+                {
+                    PublisherConflict.into()
+                }
+                tokio_tungstenite::tungstenite::Error::Http(response) => {
+                    format!("ssmcpd refused the tunnel with HTTP {}", response.status()).into()
+                }
+                other => other.to_string().into(),
             }
-            other => other.to_string(),
         })?;
         Ok(channel)
     }

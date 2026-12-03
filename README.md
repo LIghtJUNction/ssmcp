@@ -160,7 +160,16 @@ Run one publisher service per machine. Choose the scope that fits the resources 
 
 Use one `NAME=value` per line in the environment file. Restart the chosen service to apply configuration changes. Check the published addresses with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
 
-The Omarchy widget shows both service scopes, starts and stops them, and edits TOML with completion and theme colors. Copy the contents of `/usr/share/ssmcp/omarchy` into `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/` and run `omarchy plugin enable io.github.lightjunction.ssmcp`. Editing system configuration uses Polkit authorization. Use `systemctl cat ssmcp.service` to check paths selected by a custom unit or drop-in.
+To use a configured alias as the service target, start an instance of `ssmcp@.service`. For example, run `systemctl --user start ssmcp@dev.service` for the alias `dev`. The instance supplies the target directly. For a full destination or an alias requiring escaping, run:
+
+```sh
+unit=$(systemd-escape --template=ssmcp@.service 'alice@example.com')
+systemctl --user start "$unit"
+```
+
+For the system scope, use `sudo systemctl start "$unit"` with the alias or destination configured for that scope. Stop the regular service before starting an instance for the same account.
+
+The Omarchy widget shows both service scopes, selects template instances, follows the selected unit’s journal, and edits TOML with completion and theme colors. Stop also disables an enabled unit. Copy the contents of `/usr/share/ssmcp/omarchy` into `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/` and run `omarchy plugin enable io.github.lightjunction.ssmcp`. Editing system configuration uses Polkit authorization. Use `systemctl cat ssmcp.service` to check paths selected by a custom unit or drop-in.
 
 ## Run the server
 
