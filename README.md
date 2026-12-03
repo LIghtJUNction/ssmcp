@@ -11,7 +11,7 @@ English · [简体中文](README.zh-CN.md)
 cargo install --path . --locked
 ```
 
-GitHub Releases also provides Linux binaries, Arch package recipes, and the configuration-only Magisk ZIP for arm64 Android. Arch Linux users can install `ssmcp` from source through the AUR, or use `ssmcp-bin` for the official binaries. [Magisk setup](packaging/magisk/README.md)
+[GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) provides Linux, macOS, and Windows binaries, client installers, Arch package recipes, and the configuration-only Magisk ZIP for arm64 Android. Arch Linux users can install `ssmcp` from source through the AUR, or use `ssmcp-bin` for the official binaries. [Magisk setup](packaging/magisk/README.md)
 
 Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
 

@@ -5,6 +5,7 @@ from html import escape
 from pathlib import Path
 import re
 from string import Template
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/LIghtJUNction/ssmcp"
@@ -45,15 +46,15 @@ def readme_snippet(name: str, language: str) -> str:
     return next(block.rstrip() for block in blocks if name in block)
 
 
-def hosted_commands(version: str) -> tuple[str, str]:
+def install_commands(version: str, directory: str) -> tuple[str, str]:
     release = f"{REPO}/releases/download/{version}"
     unix = (
         f'curl -fsSL {release}/install.sh | sh -s -- --version {version}'
-        ' --dir "$HOME/.local/opt/ssmcp-hosted/bin"'
-        ' && export PATH="$HOME/.local/opt/ssmcp-hosted/bin:$PATH"'
+        f' --dir "$HOME/.local/opt/{directory}/bin"'
+        f' && export PATH="$HOME/.local/opt/{directory}/bin:$PATH"'
     )
     windows = (
-        "$bin = Join-Path $env:LOCALAPPDATA 'ssmcp-hosted\\bin'; "
+        f"$bin = Join-Path $env:LOCALAPPDATA '{directory}\\bin'; "
         f"& ([scriptblock]::Create((irm '{release}/install.ps1'))) "
         f'-Version {version} -InstallDir $bin -NoModifyPath; '
         '$env:Path = "$bin;$env:Path"'
@@ -61,13 +62,18 @@ def hosted_commands(version: str) -> tuple[str, str]:
     return unix, windows
 
 
-def guide(language: str, version: str, unix: str, windows: str) -> str:
+def guide(language: str, hosted_version: str, release_version: str) -> str:
+    hosted_unix, hosted_windows = install_commands(hosted_version, "ssmcp-hosted")
+    unix, windows = install_commands(release_version, "ssmcp")
     lang = "zh" if language == "zh-CN" else "en"
     config = readme_snippet('[resources."/local/notes"]', language)
     # Keep a compact first mount. The README holds the full import and alias examples.
     config = "\n".join(line for line in config.splitlines() if line and not line.startswith("#"))
     content = Template((ROOT / "website" / f"guide-{lang}.html").read_text()).substitute(
-        version=escape(version),
+        version=escape(hosted_version),
+        hosted_unix=escape(hosted_unix),
+        hosted_windows=escape(hosted_windows),
+        release=escape(release_version),
         install_unix=escape(unix),
         install_windows=escape(windows),
         build=escape(readme_snippet('sudo make install-built install-systemd', language)),
@@ -101,9 +107,9 @@ def homepage_filters(version: str, unix: str, windows: str) -> str:
     changes = [
         (
             heading,
-            heading + f'<p class="section-description">此账户门户使用托管版 {version}。'
-            '安装命令将兼容客户端放在单独目录。'
-            '<a href="/guide/zh#self-hosted">查看新版直连和 systemd 自建教程</a>。</p>',
+            heading + f'<p class="section-description">最新版 {version} 用于 MCP 直连。'
+            '<a href="/guide/zh#self-hosted">查看自建接收端教程</a>。'
+            '要连接本站现有账户，请使用<a href="/guide/zh#hosted">托管兼容客户端</a>。</p>',
         ),
         (
             '<code id="install-unix">curl -fsSL '
@@ -126,17 +132,19 @@ def main() -> None:
     parser.add_argument("--hosted-version", required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.hosted_version):
-        parser.error("--hosted-version must look like v0.10.64")
+        parser.error("--hosted-version must use vMAJOR.MINOR.PATCH")
     args.output.mkdir(parents=True, exist_ok=True)
-    unix, windows = hosted_commands(args.hosted_version)
-    en = guide("en", args.hosted_version, unix, windows)
-    zh = guide("zh-CN", args.hosted_version, unix, windows)
+    with (ROOT / "Cargo.toml").open("rb") as manifest:
+        version = "v" + tomllib.load(manifest)["package"]["version"]
+    unix, windows = install_commands(version, "ssmcp")
+    en = guide("en", args.hosted_version, version)
+    zh = guide("zh-CN", args.hosted_version, version)
     files = {
         "index.html": en,
         "en.html": en,
         "zh.html": zh,
         "style.css": (ROOT / "website/style.css").read_text(),
-        "home-guide.conf": homepage_filters(args.hosted_version, unix, windows),
+        "home-guide.conf": homepage_filters(version, unix, windows),
     }
     for name, content in files.items():
         (args.output / name).write_text(content, encoding="utf-8")
