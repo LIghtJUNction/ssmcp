@@ -348,19 +348,19 @@ def verify_cli(connect, token, request, programs):
 
 def verify_skill(connect, token, request):
     root = Meta(connect, token)
-    assert root.structured("exec /$skills-x")["tools"][0]["name"] == "read"
+    assert root.structured("exec /$x-skill")["tools"][0]["name"] == "read"
     assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
     assert root.shell('call read {"path":"notes.txt"}')["content"][0]["text"] == "Skill notes\n"
     assert root.shell('call read {"path":"../outside.txt"}')["isError"]
     assert root.shell('call read {"path":"outside-link"}')["isError"]
     assert [entry["name"] for entry in root.structured("ls /$$skills")["entries"]] == [
-        "override", "xxx-skill",
+        "override", "x-skill",
     ]
-    assert root.structured("exec /$$skills/xxx-skill")["tools"][0]["name"] == "read"
+    assert root.structured("exec /$$skills/x-skill")["tools"][0]["name"] == "read"
     assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
     assert root.structured("exec /$$skills/override")["tools"][0]["name"] == "echo"
     status, _, body = request(
-        "POST", "/mcp/$skills-x",
+        "POST", "/mcp/$x-skill",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
     )
@@ -1102,7 +1102,7 @@ ca_file = {ca_file}
                 assert request("POST", "/login")[0] == 404
                 assert request("GET", "/mcp/notes")[0] == 401
                 assert request("GET", "/mcp/!zrun", headers=bearer(alice))[0] == 404
-                assert request("GET", "/mcp/$skills-x", headers=bearer(alice))[0] == 404
+                assert request("GET", "/mcp/$x-skill", headers=bearer(alice))[0] == 404
                 assert request("GET", "/mcp/notes", headers=bearer("invalid-token"))[0] == 401
                 assert request("GET", "/mcp/mcp/notes", headers=bearer(alice))[0] == 404
                 assert request("GET", "/notes", headers=bearer(alice))[0] == 404
@@ -1157,7 +1157,7 @@ ca_file = {ca_file}
             cli_mounts = "".join(
                 f'"/!{name}" = {json.dumps("!" + program)}\n' for name, (program, _) in programs.items()
             )
-            skill_directory = scratch / ".agents" / "skills" / "xxx-skill"
+            skill_directory = scratch / ".agents" / "skills" / "x-skill"
             skill_directory.mkdir(parents=True)
             (skill_directory / "SKILL.md").write_text("# Example skill\n")
             (skill_directory / "notes.txt").write_text("Skill notes\n")
@@ -1171,7 +1171,7 @@ ca_file = {ca_file}
             (skills / ".hidden").mkdir()
             (skills / ".hidden" / "SKILL.md").write_text("# Hidden skill\n")
             (skills / "external").symlink_to(scratch, target_is_directory=True)
-            skill_mount = '"/$skills-x" = "~/.agents/skills/xxx-skill"\n'
+            skill_mount = '"/$x-skill" = "~/.agents/skills/x-skill"\n'
             skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/override" = "resource:/local/meta-http"\n'
             meta_config.write_text(config.read_text().replace(
                 '"/" = "resource:/local/notes"\n', cli_mounts + skill_mount + skill_collection,

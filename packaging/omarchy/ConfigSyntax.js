@@ -21,7 +21,7 @@ url = "http://127.0.0.1:4100/mcp"
 # "/!python3" = "!python3"
 # "/!system-python" = "!/usr/bin/python3"
 # ${strings.t("exampleSkill")}
-# "/$skills-x" = "~/.agents/skills/xxx-skill"
+# "/$x-skill" = "~/.agents/skills/x-skill"
 # ${strings.t("exampleSkillCollection")}
 # "/$$skills" = "~/.agents/skills"
 
@@ -77,7 +77,7 @@ function complete(text, cursor) {
     if (mounts && /\/\$\$[^/"']*["']?\s*=/.test(assignment[1])) {
       values = ['"~/.agents/skills"']
     } else if (mounts && /\/\$[^/"']*["']?\s*=/.test(assignment[1])) {
-      values = ['"~/.agents/skills/xxx-skill"']
+      values = ['"~/.agents/skills/x-skill"']
     } else if (mounts) {
       values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
@@ -93,7 +93,7 @@ function complete(text, cursor) {
     values = sections
   } else if (mounts) {
     values = ['"/example" = "resource:/local/example"', '"/!zrun" = "!zrun"',
-      '"/!bash" = "!bash"', '"/!zsh" = "!zsh"', '"/$skills-x" = "~/.agents/skills/xxx-skill"',
+      '"/!bash" = "!bash"', '"/!zsh" = "!zsh"', '"/$x-skill" = "~/.agents/skills/x-skill"',
       '"/$$skills" = "~/.agents/skills"']
   } else {
     values = keys[section] || []
