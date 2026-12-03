@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 pub(crate) mod editor;
+pub(crate) mod environment;
 mod imports;
 
 use axum::http::{HeaderMap, Uri};
@@ -14,6 +15,7 @@ use std::{
 };
 
 use crate::Result;
+use environment::Environment;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +31,8 @@ pub(crate) struct Config {
     import_notices: Vec<String>,
     #[serde(skip)]
     base: PathBuf,
+    #[serde(skip)]
+    pub(crate) environment: Arc<Environment>,
     #[serde(default)]
     resources: BTreeMap<String, Value>,
     #[serde(default)]
@@ -268,7 +272,12 @@ fn valid_upstream(uri: &Uri) -> bool {
 impl Config {
     pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
         let (path, contents) = read_config(path)?;
-        Self::load_contents(&path, &contents)
+        let environment = if env::var_os("SSMCP_ENV_LOADED").is_some_and(|value| value == "1") {
+            Environment::default()
+        } else {
+            Environment::load(path.parent().unwrap_or_else(|| Path::new("")))?
+        };
+        Self::load_contents(&path, &contents, environment)
     }
 
     pub(crate) fn login_host(path: Option<&Path>, target: &str) -> Result<(String, Host)> {
@@ -284,8 +293,13 @@ impl Config {
         Ok((destination, host))
     }
 
-    pub(crate) fn load_contents(path: &Path, contents: &str) -> Result<Self> {
+    pub(crate) fn load_contents(
+        path: &Path,
+        contents: &str,
+        environment: Environment,
+    ) -> Result<Self> {
         let mut config = Self::parse(path, contents)?;
+        config.environment = Arc::new(environment);
         let parent = path.parent().unwrap_or_else(|| Path::new(""));
         config.base = if parent.is_absolute() {
             parent.to_owned()
@@ -299,7 +313,11 @@ impl Config {
         }
         for import in &config.imports {
             let order = import.mount_order();
-            match imports::load(&config.base, std::slice::from_ref(import)) {
+            match imports::load(
+                &config.base,
+                std::slice::from_ref(import),
+                &config.environment,
+            ) {
                 Ok(catalog) => {
                     if let Some(order) = order {
                         let source = import.source();
@@ -474,7 +492,11 @@ impl Config {
         }
         let resource = resource_path(reference);
         let service = if let Some(service) = self.resources.get(resource) {
-            imports::read_mount(service, &self.base)
+            Ok(Mount::Imported(Arc::new(imports::Resource::new(
+                service.clone(),
+                self.base.clone(),
+                self.environment.clone(),
+            ))))
         } else {
             imports::resolve(&self.catalog, resource)
         };
@@ -540,7 +562,7 @@ mod tests {
     use super::{Config, Mount};
 
     fn url(mount: &Mount) -> &str {
-        match mount {
+        match mount.resolve().unwrap() {
             Mount::Http { uri, .. } => uri.path(),
             _ => panic!("expected an HTTP mount"),
         }
@@ -666,7 +688,8 @@ url = "http://127.0.0.1:4100/mcp"
         let external = input.replace("127.0.0.1:4100", "10.0.0.1:4100");
         let external: Config = toml::from_str(&external).unwrap();
         let (_, host) = external.host("alice@server").unwrap();
-        let Err(error) = external.mounts_for("alice@server", host) else {
+        let plan = external.mounts_for("alice@server", host).unwrap();
+        let Err(error) = plan.routes["/"].resolve() else {
             panic!("expected a non-loopback resource to be rejected");
         };
         assert!(error.to_string().contains("loopback"));

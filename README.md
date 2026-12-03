@@ -105,7 +105,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 # "/notes" = "resource:/codex/notes"
 ```
 
-Set `SSMCP_ALICE_TOKEN` and any imported resource variables in the shell that runs `ssmcp`. Use `ssmcp alice@localhost` or its alias `ssmcp dev` to publish to the same host. To publish to another machine, use its hostname in the profile and command. The resources always come from the machine running `ssmcp`.
+Set `SSMCP_ALICE_TOKEN` and resource variables in the publisher's `ssmcp.env`. Use `ssmcp alice@localhost` or its alias `ssmcp dev` to publish to the same host. To publish to another machine, use its hostname in the profile and command. The resources always come from the machine running `ssmcp`.
 
 While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account.
 
@@ -128,6 +128,23 @@ A mount value starting with `!` runs a CLI executable on the publishing host. Ba
 A mount whose final path segment begins with `$` serves a local skill directory. Its value is an absolute path, a path relative to the config, or a `~/` path under the publishing account’s home. Use the `read` tool to open `SKILL.md` or pass a relative `path` to read another text file inside the directory.
 
 A path segment beginning with `$$` creates a Meta directory. At publisher startup, each visible immediate subdirectory containing a `SKILL.md` is mounted under its directory name. Discovered skills claim their paths at the point where the collection is declared.
+
+## Define resources and their environment
+
+| Transport | Configuration |
+| --- | --- |
+| `stdio` | Set `command`. Use `args` for arguments and `cwd` for the working directory. `env` sets subprocess values and `env_vars` passes through variables by name. |
+| `streamable-http` | Set a loopback `url`. Set request headers with `headers`, or map a header to a variable with `env_http_headers`. Set `bearer_token_env_var` or `bearer_token_file` if the upstream requires a bearer token. |
+
+Both transports are prepared on first access. The publisher starts a stdio process on MCP initialization. Streamable HTTP connects to an independently running upstream and forwards its SSE streams. Local resource paths and working directories resolve relative to the TOML file. Imported resource paths resolve relative to their source configuration.
+
+| Publisher | Environment file |
+| --- | --- |
+| Foreground or user service | `$XDG_CONFIG_HOME/ssmcp/ssmcp.env`, or `~/.config/ssmcp/ssmcp.env` by default |
+| Foreground with `-F FILE` | `ssmcp.env` beside `FILE` |
+| System service | `/etc/ssmcp/ssmcp.env` |
+
+Use one `NAME=value` assignment per line and set the file to mode `0600`. Quotes preserve a value with spaces. Use `${NAME}` in TOML to look up a value and `${NAME:-default}` to provide a fallback when the variable is unset. Exported variables take precedence over the companion file when publishing from a terminal. Restart the publisher after editing the file.
 
 ## Browse mounts with Meta MCP
 

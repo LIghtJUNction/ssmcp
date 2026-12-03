@@ -4,6 +4,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
+Environment=SSMCP_ENV_LOADED=1
 EnvironmentFile=-%E/ssmcp/ssmcp.env
 ExecStart=/usr/bin/ssmcp -F %E/ssmcp/config.toml "%I"
 Restart=on-failure

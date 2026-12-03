@@ -110,7 +110,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
     let mut automatic = Vec::new();
     let mut unavailable = 0;
     for import in &config.imports {
-        match imports::load(base, std::slice::from_ref(import)) {
+        match imports::load(base, std::slice::from_ref(import), &config.environment) {
             Ok(catalog) => {
                 for (name, resource) in catalog {
                     let description = describe(name.clone(), resource.declaration());
@@ -265,9 +265,11 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
                 let mut record = Table::new();
                 if matches!(kind, Kind::Http) {
                     let declaration = json!({"url": source});
+                    let base = path.parent().unwrap_or_else(|| Path::new(""));
                     imports::read_mount(
                         &declaration,
-                        path.parent().unwrap_or_else(|| Path::new("")),
+                        base,
+                        &crate::config::environment::Environment::load(base)?,
                     )?;
                     record.insert("url", value(source));
                 } else {

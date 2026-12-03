@@ -1,4 +1,9 @@
-use crate::{Result, config::Host, proxy::Proxy, publisher_oauth::Session};
+use crate::{
+    Result,
+    config::{Host, environment::Environment},
+    proxy::Proxy,
+    publisher_oauth::Session,
+};
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
@@ -19,7 +24,7 @@ use tokio_tungstenite::{
 
 use super::{
     CHUNK_SIZE, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, SESSION_HEADER, START,
-    bridge, token, websocket_config,
+    bridge, validate_token, websocket_config,
 };
 
 type Channel = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -68,10 +73,17 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    pub(crate) fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
+    pub(crate) fn new(
+        destination: &str,
+        config: &Host,
+        proxy: Arc<Proxy>,
+        environment: &Environment,
+    ) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
         let authorization = if let Some(name) = &config.token_env {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token(name)?))?;
+            let token = environment.read(name, None)?;
+            validate_token(name, &token)?;
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))?;
             value.set_sensitive(true);
             Authorization::Legacy(value)
         } else {

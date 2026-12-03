@@ -105,7 +105,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 # "/notes" = "resource:/codex/notes"
 ```
 
-在运行 `ssmcp` 的终端设置 `SSMCP_ALICE_TOKEN` 和导入资源需要的环境变量。同机发布用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。要发布到另一台机器，把配置和命令里的 `localhost` 换成目标主机名。资源始终从运行 `ssmcp` 的机器读取。
+在发布端的 `ssmcp.env` 设置 `SSMCP_ALICE_TOKEN` 和资源所需的环境变量。同机发布用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。要发布到另一台机器，把配置和命令里的 `localhost` 换成目标主机名。资源始终从运行 `ssmcp` 的机器读取。
 
 发布会话在线时，MCP 客户端连接 `https://localhost/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。
 
@@ -128,6 +128,23 @@ laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skil
 挂载路径的最后一段以 `$` 开头时，右边填写发布端的技能目录。支持绝对路径、相对配置文件的路径，以及以发布账号家目录为基准的 `~/` 路径。`read` 工具默认读取 `SKILL.md`，也可以通过相对 `path` 读取目录中的其他文本文件。
 
 最后一段以 `$$` 开头时，挂载的是一个 Meta 目录。发布端启动时，自动将含有 `SKILL.md` 的非隐藏直属子目录按目录名挂载。发现的技能按批量挂载声明的位置占用各自路径。
+
+## 定义资源和环境变量
+
+| 传输 | 配置 |
+| --- | --- |
+| `stdio` | 用 `command` 指定程序，`args` 传参数，`cwd` 指定工作目录。用 `env` 设置子进程的变量，或用 `env_vars` 按名字传递已有变量。 |
+| `streamable-http` | 用 `url` 指定回环地址。用 `headers` 配请求头，或用 `env_http_headers` 把环境变量映射到请求头。上游需要 Bearer 令牌时，可用 `bearer_token_env_var` 或 `bearer_token_file`。 |
+
+首次访问时才准备传输。stdio 在 MCP 初始化时启动子进程。Streamable HTTP 连接独立运行的上游，也转发其 SSE 流。手写资源的相对路径和工作目录以当前 TOML 文件为基准，导入资源则以原配置文件为基准。
+
+| 启动方式 | 环境变量文件 |
+| --- | --- |
+| 普通前台启动或用户级服务 | `$XDG_CONFIG_HOME/ssmcp/ssmcp.env`，默认是 `~/.config/ssmcp/ssmcp.env` |
+| 前台使用 `-F FILE` | `FILE` 同目录的 `ssmcp.env` |
+| 系统级服务 | `/etc/ssmcp/ssmcp.env` |
+
+每行写一个 `NAME=value`，文件权限设为 `0600`。值有空格时可用引号包起来。TOML 用 `${NAME}` 引用变量，用 `${NAME:-默认值}` 为未设置的变量提供回退值。从终端启动时，已导出的变量优先于文件值。修改后重启发布端。
 
 ## 用 Meta MCP 浏览挂载
 
