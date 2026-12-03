@@ -1,0 +1,433 @@
+//! The mount browser and its single, session-scoped shell tool.
+
+mod downstream;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+
+use axum::{
+    body::to_bytes,
+    extract::Request,
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+use tokio::{sync::Mutex as AsyncMutex, time::Instant};
+
+use super::{
+    Proxy,
+    mcp::{new_id, reply, request_id, session_id},
+};
+use crate::{Result, config::Mount, tunnel::endpoint};
+use downstream::Downstream;
+
+const SESSION_LIMIT: usize = 64;
+const TOTAL_SESSION_LIMIT: usize = 4096;
+const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+const MESSAGE_LIMIT: usize = 1024 * 1024;
+const PROTOCOL_HEADER: &str = "mcp-protocol-version";
+const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const HELP: &str = "help                         Show this help
+ls [path]                    List immediate children of a directory
+cd [path]                    Change directory; omit path to return to the root
+chroot <path>                Set the session root to a directory and enter it
+exec [path]                  Select a mounted MCP and list its tools; omit path to deselect it
+call <tool> [JSON object]    Call a tool on the selected MCP";
+
+pub(super) struct Sessions {
+    entries: Mutex<HashMap<String, Entry>>,
+}
+
+struct Entry {
+    owner: String,
+    endpoint: String,
+    activity: Instant,
+    shell: Arc<AsyncMutex<Shell>>,
+}
+
+impl Sessions {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(super) fn contains(&self, owner: &str, headers: &HeaderMap) -> bool {
+        session_id(headers).ok().flatten().is_some_and(|id| {
+            self.entries
+                .lock()
+                .expect("meta registry poisoned")
+                .get(&id)
+                .is_some_and(|entry| entry.owner == owner)
+        })
+    }
+
+    pub(super) async fn forward(
+        &self,
+        proxy: &Arc<Proxy>,
+        owner: &str,
+        request: Request,
+    ) -> Response {
+        let mut versions = request.headers().get_all(PROTOCOL_HEADER).iter();
+        if versions
+            .next()
+            .is_some_and(|version| !PROTOCOLS.iter().any(|supported| version == *supported))
+            || versions.next().is_some()
+        {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let id = match session_id(request.headers()) {
+            Ok(id) => id,
+            Err(status) => return status.into_response(),
+        };
+        let path = request.uri().path().to_owned();
+        let method = request.method().clone();
+        let shell = if let Some(id) = &id {
+            let mut entries = self.entries.lock().expect("meta registry poisoned");
+            let Some(entry) = entries
+                .get_mut(id)
+                .filter(|entry| entry.owner == owner && entry.endpoint == path && live(entry))
+            else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            entry.activity = Instant::now();
+            if method == Method::DELETE {
+                entries.remove(id);
+                return StatusCode::NO_CONTENT.into_response();
+            }
+            Some(entry.shell.clone())
+        } else {
+            None
+        };
+        if method == Method::GET {
+            return (
+                StatusCode::METHOD_NOT_ALLOWED,
+                [(header::ALLOW, "POST, DELETE")],
+            )
+                .into_response();
+        }
+        if method != Method::POST {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let Ok(body) = to_bytes(request.into_body(), MESSAGE_LIMIT).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        let Ok(message) = serde_json::from_slice::<Value>(&body) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let Ok(rpc_id) = request_id(&message) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let method = message["method"].as_str().unwrap_or_default();
+        let id = message["id"].clone();
+
+        let Some(shell) = shell else {
+            if method != "initialize" || rpc_id.is_none() {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            let Some(requested) = message["params"]["protocolVersion"].as_str() else {
+                return rpc_error(id, -32602, "protocolVersion is required");
+            };
+            let version = PROTOCOLS
+                .iter()
+                .copied()
+                .find(|version| *version == requested)
+                .unwrap_or(PROTOCOLS[0]);
+            let Ok(session) = new_id() else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            let mut entries = self.entries.lock().expect("meta registry poisoned");
+            self.reap(&mut entries);
+            if entries.len() >= TOTAL_SESSION_LIMIT
+                || entries
+                    .values()
+                    .filter(|entry| entry.owner == owner)
+                    .count()
+                    >= SESSION_LIMIT
+            {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let entry = Entry {
+                owner: owner.to_owned(),
+                shell: Arc::new(AsyncMutex::new(Shell::new(path.clone()))),
+                endpoint: path,
+                activity: Instant::now(),
+            };
+            entries.insert(session.clone(), entry);
+            return reply(
+                Ok(Some(json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": {
+                        "protocolVersion": version,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "ssmcp-meta", "version": env!("CARGO_PKG_VERSION")}
+                    }
+                }))),
+                Some(session),
+            );
+        };
+
+        if rpc_id.is_none() {
+            return StatusCode::ACCEPTED.into_response();
+        }
+        let result = match method {
+            "ping" => json!({}),
+            "tools/list" => json!({"tools": [{
+                "name": "shell",
+                "description": "Run a command in this mounted MCP directory. Use help to see the commands.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"command": {"type": "string", "description": "One shell command"}},
+                    "required": ["command"],
+                    "additionalProperties": false
+                }
+            }]}),
+            "tools/call" => {
+                let params = &message["params"];
+                if params["name"] != "shell" {
+                    return rpc_error(id, -32602, "unknown tool");
+                }
+                let Some(command) = params["arguments"]["command"].as_str() else {
+                    return rpc_error(id, -32602, "command must be a string");
+                };
+                match shell.lock().await.run(proxy, command).await {
+                    Ok(result) => result,
+                    Err(error) => json!({
+                        "content": [{"type": "text", "text": error.to_string()}],
+                        "isError": true
+                    }),
+                }
+            }
+            _ => return rpc_error(id, -32601, "method not found"),
+        };
+        reply(
+            Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))),
+            None,
+        )
+    }
+
+    fn reap(&self, entries: &mut HashMap<String, Entry>) {
+        entries.retain(|_, entry| live(entry));
+    }
+}
+
+fn live(entry: &Entry) -> bool {
+    entry.activity.elapsed() < IDLE_TIMEOUT || Arc::strong_count(&entry.shell) > 1
+}
+
+pub(super) fn expire_sessions(proxy: Weak<Proxy>) {
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            timer.tick().await;
+            let Some(proxy) = proxy.upgrade() else { break };
+            let mut entries = proxy.meta.entries.lock().expect("meta registry poisoned");
+            proxy.meta.reap(&mut entries);
+        }
+    });
+}
+
+fn rpc_error(id: Value, code: i32, message: &str) -> Response {
+    reply(
+        Ok(Some(json!({
+            "jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}
+        }))),
+        None,
+    )
+}
+
+struct Shell {
+    root: String,
+    cwd: String,
+    active: Option<Downstream>,
+}
+
+impl Shell {
+    fn new(root: String) -> Self {
+        Self {
+            cwd: root.clone(),
+            root,
+            active: None,
+        }
+    }
+
+    async fn run(&mut self, proxy: &Arc<Proxy>, command: &str) -> Result<Value> {
+        let (verb, arg) = split(command.trim());
+        if verb != "call" && arg.chars().any(char::is_whitespace) {
+            return Err("expected one path; run help for syntax".into());
+        }
+        match (verb, arg) {
+            ("help", "") => Ok(json!({"content": [{"type": "text", "text": HELP}]})),
+            ("ls", path) => {
+                let path = self.resolve(path)?;
+                self.require_directory(proxy, &path)?;
+                let prefix = prefix(&path);
+                let children: Vec<_> = proxy
+                    .mounts
+                    .range(prefix.clone()..)
+                    .map_while(|(path, _)| path.strip_prefix(&prefix).map(|name| (path, name)))
+                    .filter(|(_, name)| !name.is_empty() && !name.contains('/'))
+                    .map(|(path, name)| {
+                        let kind = if is_directory(proxy, path) { "directory" } else { "mcp" };
+                        json!({"name": name, "kind": kind, "path": self.relative(path), "endpoint": endpoint(path)})
+                    })
+                    .collect();
+                Ok(output(
+                    json!({"path": self.relative(&path), "entries": children}),
+                ))
+            }
+            ("cd", path) => {
+                let directory = if path.is_empty() {
+                    self.root.clone()
+                } else {
+                    self.resolve(path)?
+                };
+                self.require_directory(proxy, &directory)?;
+                self.cwd = directory;
+                Ok(output(self.location()))
+            }
+            ("chroot", path) if !path.is_empty() => {
+                let directory = self.resolve(path)?;
+                self.require_directory(proxy, &directory)?;
+                self.cwd = directory.clone();
+                self.root = directory;
+                self.active = None;
+                Ok(output(self.location()))
+            }
+            ("exec", "") => {
+                self.active = None;
+                Ok(output(self.location()))
+            }
+            ("exec", target) => {
+                let path = self.resolve(target)?;
+                let mount = proxy.mounts.get(&path).ok_or("mount not found")?;
+                if matches!(mount.service, Mount::Meta) {
+                    self.cwd = path;
+                    self.active = None;
+                    return Ok(output(self.location()));
+                }
+                let mut selected = Downstream::connect(proxy, path).await?;
+                let tools = selected.tools(proxy).await?;
+                self.active = Some(selected);
+                let mut location = self.location();
+                location["tools"] = tools;
+                Ok(output(location))
+            }
+            ("call", arg) => {
+                let (tool, data) = split(arg);
+                if tool.is_empty() {
+                    return Err("usage: call <tool> [JSON object]".into());
+                }
+                let arguments = if data.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(data)?
+                };
+                if !arguments.is_object() {
+                    return Err("tool arguments must be a JSON object".into());
+                }
+                self.active
+                    .as_mut()
+                    .ok_or("select a mounted MCP with exec first")?
+                    .call(proxy, tool, arguments)
+                    .await
+            }
+            _ => Err("unknown command or invalid arguments; run help".into()),
+        }
+    }
+
+    fn location(&self) -> Value {
+        json!({
+            "root": self.root,
+            "cwd": self.relative(&self.cwd),
+            "active": self.active.as_ref().map(|active| self.relative(&active.path))
+        })
+    }
+
+    fn relative<'a>(&self, path: &'a str) -> &'a str {
+        if self.root == "/" {
+            path
+        } else {
+            match path.strip_prefix(&self.root) {
+                Some("") => "/",
+                Some(relative) => relative,
+                None => unreachable!("shell paths stay inside their root"),
+            }
+        }
+    }
+
+    fn resolve(&self, path: &str) -> Result<String> {
+        let mut result = if path.starts_with('/') {
+            self.root.clone()
+        } else {
+            self.cwd.clone()
+        };
+        for segment in path.split('/') {
+            match segment {
+                "" | "." => {}
+                ".." if result.len() > self.root.len() => {
+                    let end = result.rfind('/').expect("absolute mount path");
+                    result.truncate(end.max(1));
+                }
+                ".." => {}
+                segment
+                    if segment
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte)) =>
+                {
+                    if result != "/" {
+                        result.push('/');
+                    }
+                    result.push_str(segment);
+                }
+                _ => return Err("invalid mount path".into()),
+            }
+        }
+        Ok(result)
+    }
+
+    fn require_directory(&self, proxy: &Proxy, path: &str) -> Result<()> {
+        if is_directory(proxy, path) {
+            Ok(())
+        } else {
+            Err("directory not found".into())
+        }
+    }
+}
+
+fn split(value: &str) -> (&str, &str) {
+    value
+        .split_once(char::is_whitespace)
+        .map_or((value, ""), |(head, tail)| (head, tail.trim_start()))
+}
+
+fn prefix(path: &str) -> String {
+    if path == "/" {
+        path.to_owned()
+    } else {
+        format!("{path}/")
+    }
+}
+
+fn is_directory(proxy: &Proxy, path: &str) -> bool {
+    if proxy
+        .mounts
+        .get(path)
+        .is_some_and(|mount| matches!(mount.service, Mount::Meta))
+    {
+        return true;
+    }
+    let prefix = prefix(path);
+    proxy
+        .mounts
+        .range(prefix.clone()..)
+        .next()
+        .is_some_and(|(mount, _)| mount.starts_with(&prefix))
+}
+
+fn output(value: Value) -> Value {
+    json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value})
+}

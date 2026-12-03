@@ -12,6 +12,8 @@ url = "http://127.0.0.1:4100/mcp"
 # ${strings.t("exampleMount")}
 [mounts]
 "/example" = "resource:/local/example"
+# ${strings.t("exampleMeta")}
+# "/empty" = "meta"
 
 # ${strings.t("exampleHost")}
 [hosts."alice@example.com"]
@@ -65,6 +67,7 @@ function complete(text, cursor) {
     if (mounts) {
       values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
+      values.push('"meta"')
     } else {
       values = matches(text, /^\s*\[hosts\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify(match[2] || match[3]))

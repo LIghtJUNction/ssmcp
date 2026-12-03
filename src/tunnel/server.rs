@@ -40,7 +40,11 @@ use super::{
     meter::{Meter, MeterConfig},
     websocket_config,
 };
-use crate::{Result, config::valid_mount, proxy::strip_hop_headers};
+use crate::{
+    Result,
+    config::{canonical_mount, valid_mount},
+    proxy::{Proxy, strip_hop_headers},
+};
 
 const MAX_HTTPS_CONNECTIONS: usize = 4096;
 const MAX_IDLE_PER_USER: usize = 8;
@@ -113,6 +117,7 @@ pub(super) struct Relay {
     pub(super) credentials: Credentials,
     meter: Option<Meter>,
     accounts: Mutex<BTreeMap<String, Weak<Account>>>,
+    empty_meta: Arc<Proxy>,
 }
 
 pub(crate) struct Server {
@@ -144,6 +149,7 @@ impl Server {
                 credentials,
                 meter: meter.map(Meter::new).transpose()?,
                 accounts: Mutex::new(BTreeMap::new()),
+                empty_meta: Proxy::empty_meta(),
             }),
         })
     }
@@ -201,9 +207,8 @@ impl Relay {
         let Some(path) = path.strip_prefix(MCP_ROOT) else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        let mount = match path {
-            "" => "/",
-            "/" => return StatusCode::NOT_FOUND.into_response(),
+        let mount = match canonical_mount(path) {
+            "" | "/" => "/",
             path if valid_mount(path) => path,
             _ => return StatusCode::NOT_FOUND.into_response(),
         };
@@ -323,9 +328,11 @@ impl Relay {
             .expect("accounts poisoned")
             .get(key)
             .and_then(Weak::upgrade);
-        let Some(account) = account else {
+        let empty_root = request.uri().path() == "/"
+            && (account.is_none() || self.empty_meta.has_meta_session(key, request.headers()));
+        if account.is_none() && !empty_root {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        };
+        }
         if let Some((meter, bearer)) = &billing {
             let (parts, body) = request.into_parts();
             let body = match meter.body(body, bearer.clone(), true).await {
@@ -334,6 +341,11 @@ impl Relay {
             };
             request = Request::from_parts(parts, body);
         }
+        if empty_root {
+            let response = self.empty_meta.serve_empty_meta(key, request).await;
+            return public_response(response, billing).await;
+        }
+        let account = account.expect("checked for a publisher or the empty root");
         let (local, remote) = duplex(CHUNK_SIZE);
         if !account.give(remote).await {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -357,36 +369,37 @@ impl Relay {
             let _ = connection.await;
         });
         match sender.send_request(request).await {
-            Ok(response) => {
-                let (mut parts, body) = response.into_parts();
-                strip_hop_headers(&mut parts.headers);
-                parts.headers.remove(header::SET_COOKIE);
-                parts.headers.remove("clear-site-data");
-                parts
-                    .headers
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                parts.headers.insert(
-                    header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static("sandbox"),
-                );
-                parts.headers.insert(
-                    header::X_CONTENT_TYPE_OPTIONS,
-                    HeaderValue::from_static("nosniff"),
-                );
-                let body = Body::new(body);
-                let body = if let Some((meter, bearer)) = billing {
-                    match meter.body(body, bearer, false).await {
-                        Ok(body) => body,
-                        Err(status) => return status.into_response(),
-                    }
-                } else {
-                    body
-                };
-                Response::from_parts(parts, body)
-            }
+            Ok(response) => public_response(response.map(Body::new), billing).await,
             Err(_) => StatusCode::BAD_GATEWAY.into_response(),
         }
     }
+}
+
+async fn public_response(response: Response, billing: Option<(&Meter, HeaderValue)>) -> Response {
+    let (mut parts, body) = response.into_parts();
+    strip_hop_headers(&mut parts.headers);
+    parts.headers.remove(header::SET_COOKIE);
+    parts.headers.remove("clear-site-data");
+    parts
+        .headers
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    parts.headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox"),
+    );
+    parts.headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    let body = if let Some((meter, bearer)) = billing {
+        match meter.body(body, bearer, false).await {
+            Ok(body) => body,
+            Err(status) => return status.into_response(),
+        }
+    } else {
+        body
+    };
+    Response::from_parts(parts, body)
 }
 
 pub(super) fn same_origin(headers: &HeaderMap) -> bool {
