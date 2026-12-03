@@ -14,8 +14,8 @@ conflicts=('ssmcp' 'ssmcp-git')
 options=('!strip' '!debug')
 source_x86_64=("ssmcp-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/ssmcp-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("ssmcp-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/ssmcp-aarch64-unknown-linux-gnu.tar.gz")
-sha256sums_x86_64=('e415f7a7a0dd357ddb4a3a8e5c53d2d2ef1a84ce394de009ec0eda428983b8d9')
-sha256sums_aarch64=('e02811eec5f0bf1016f4c8a52adeb99c2e855eb2d1249ebd188f066afe19b6ac')
+sha256sums_x86_64=('30ac15c81f1d064e678190bfb4f7e751e1b7a7f3c09b04899d592b8c0189263c')
+sha256sums_aarch64=('51591f612dabcd18b86f297e261abad2a6d3a21284f9b8620778a6bd7a22b1cb')
 
 package() {
   install -Dm755 "$srcdir/ssmcp" "$pkgdir/usr/bin/ssmcp"
