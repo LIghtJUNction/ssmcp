@@ -35,11 +35,12 @@ url = "http://127.0.0.1:4100/mcp"
 # args = ["notes_server.py"]
 # cwd = "./tools"
 
-# 所有目标共用的挂载。左边是账号 MCP 根下的路径，右边是资源名。
-# /notes 的访问地址是 /mcp/notes。用 "/" 可以直接挂在根入口 /mcp。
+# 左边是接收端账号 MCP 根下的路径，/notes 的访问地址是 /mcp/notes。
+# 右边引用发布机器的资源，格式为 resource:<资源名>。
+# 左边写 "/" 可以直接挂到 /mcp。
 [mounts]
-"/notes" = "/local/notes"
-# "/search" = "/cc/search"
+"/notes" = "resource:/local/notes"
+# "/search" = "resource:/cc/search"
 
 [hosts."alice@localhost"]
 # 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
@@ -53,12 +54,20 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 # 可选，只对这个主机追加挂载，或用同名路径覆盖全局挂载。
 # [hosts."alice@localhost".mounts]
-# "/notes" = "/codex/notes"
+# "/notes" = "resource:/codex/notes"
 ```
 
 同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
 
 发布端在线时，MCP 客户端连接 `https://localhost:8443/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost:8443/` 可以查看自己的挂载目录。
+
+连接成功后会显示发布机器的 hostname、本机资源和接收地址。
+
+```text
+laptop resource /local/notes -> https://localhost:8443/mcp/notes (alice)
+```
+
+旧配置里的 `"/local/notes"` 也可以继续使用。
 
 导入和定义只登记资源。比如 Codex 中叫 `notes` 的服务，使用前缀 `/codex` 后，资源名是 `/codex/notes`。在 `[mounts]` 或主机的 `mounts` 里引用它，才会提供相应的 MCP 访问路径。
 

@@ -23,7 +23,7 @@ def running(command, env):
     with tempfile.TemporaryFile() as diagnostics:
         with subprocess.Popen(command, env=env, stderr=diagnostics) as process:
             try:
-                yield process
+                yield process, diagnostics
             except Exception:
                 diagnostics.seek(0)
                 print(diagnostics.read().decode())
@@ -275,11 +275,11 @@ headers = {{ Authorization = "Bearer upstream-token" }}
 url = "http://127.0.0.1:{upstream.server_port}/bob-notes"
 headers = {{ Authorization = "Bearer upstream-token" }}
 [mounts]
-"/" = "/local/notes"
-"/notes" = "/local/notes"
-"/codex" = "/codex/codex"
-"/shared" = "/cc/shared"
-"/stdio" = "/codex/stdio"
+"/" = "resource:/local/notes"
+"/notes" = "resource:/local/notes"
+"/codex" = "resource:/codex/codex"
+"/shared" = "resource:/cc/shared"
+"/stdio" = "resource:/codex/stdio"
 [hosts."alice@localhost"]
 alias = "dev"
 server_port = {tls_port}
@@ -291,7 +291,7 @@ token_env = "BOB_TOKEN"
 ca_file = {ca_file}
 [hosts."bob@localhost".mounts]
 "/search" = "/local/notes"
-"/notes" = "/local/bob-notes"
+"/notes" = "resource:/local/bob-notes"
 """)
         server_env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex())
 
@@ -319,7 +319,7 @@ ca_file = {ca_file}
         denied(["-F", legacy, "dev"], env, "unknown field")
         inline = scratch / "inline.toml"
         inline.write_text(config.read_text().replace(
-            '"/notes" = "/local/notes"',
+            '"/notes" = "resource:/local/notes"',
             f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"',
         ))
         denied(["-F", inline, "dev"], env, "must reference a resource path")
@@ -334,7 +334,7 @@ ca_file = {ca_file}
         assert rejected.returncode != 0 and "cannot start local ssmcpd" in rejected.stderr
         denied(["-F", config, "dev"], env, "Connection refused")
 
-        with running([daemon, "-F", server], server_env) as process:
+        with running([daemon, "-F", server], server_env) as (process, _):
             wait_for_listener(process, tls_port)
 
             denied(["-F", config, "dev"], dict(env, ALICE_TOKEN=bob), "HTTP 401")
@@ -345,7 +345,7 @@ ca_file = {ca_file}
             wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
             denied(["-F", wrong_name, "dev"], env, "certificate")
 
-            with running([client, "-F", config, "dev"], env) as publisher:
+            with running([client, "-F", config, "dev"], env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [
@@ -391,7 +391,7 @@ ca_file = {ca_file}
                     **bearer(alice), "Origin": "https://foreign.test",
                 })[0] == 403
 
-                with running([client, "-F", config, "bob@localhost"], env) as bob_publisher:
+                with running([client, "-F", config, "bob@localhost"], env) as (bob_publisher, _):
                     wait_for_publisher(connect, bob_publisher, bob)
                     verify_mount(connect, bob, "/mcp/search")
                     verify_mount(connect, bob, "/mcp/notes", upstream_path="/bob-notes")
@@ -418,8 +418,14 @@ ca_file = {ca_file}
                             assert response.read() == b""
                 publisher.kill()
                 publisher.wait(timeout=5)
+                diagnostics.seek(0)
+                line = (
+                    f"{socket.gethostname()} resource /local/notes "
+                    f"-> https://localhost:{tls_port}/mcp/notes (alice)"
+                )
+                assert line in diagnostics.read().decode().splitlines()
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
-            with running([client, "-F", config, "alice@localhost"], env) as publisher:
+            with running([client, "-F", config, "alice@localhost"], env) as (publisher, _):
                 wait_for_publisher(connect, publisher, alice)
                 verify_mount(connect, alice, "/mcp/notes")
         upstream.shutdown()

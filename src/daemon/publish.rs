@@ -24,21 +24,33 @@ pub(super) async fn serve(args: Vec<OsString>) -> Result<()> {
     let config = config::Config::load(&config_path)?;
     let (destination, host) = config.host(target)?;
     let mounts = config.mounts_for(host)?;
-    let paths: Vec<_> = mounts.keys().cloned().collect();
-    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
-    let (_, hostname) = destination.split_once('@').ok_or("expected user@server")?;
+    let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
+    let source = hostname::get()
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "local".into());
     let authority = if host.server_port == 443 {
         hostname.to_owned()
     } else {
         format!("{hostname}:{}", host.server_port)
     };
-    let ready = || {
-        for path in &paths {
-            eprintln!(
-                "{destination} https://{authority}{}",
+    let source = source.to_string_lossy();
+    let routes: Vec<_> = mounts
+        .iter()
+        .map(|(path, mount)| {
+            format!(
+                "{source} resource {} -> https://{authority}{} ({username})",
+                mount.resource,
                 tunnel::endpoint(path)
-            );
-        }
-    };
-    tunnel.run(ready).await
+            )
+        })
+        .collect();
+    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
+    tunnel
+        .run(|| {
+            for route in routes {
+                eprintln!("{route}");
+            }
+        })
+        .await
 }

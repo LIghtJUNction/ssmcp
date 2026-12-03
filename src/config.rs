@@ -43,7 +43,12 @@ pub(crate) struct Host {
 }
 
 type MountConfig = BTreeMap<String, String>;
-pub(crate) type Mounts = BTreeMap<String, Mount>;
+pub(crate) type Mounts = BTreeMap<String, ResolvedMount>;
+
+pub(crate) struct ResolvedMount {
+    pub(crate) resource: String,
+    pub(crate) service: Mount,
+}
 
 pub(crate) enum Mount {
     Http { uri: Uri, headers: HeaderMap },
@@ -93,13 +98,19 @@ pub(crate) fn valid_mount(path: &str) -> bool {
         })
 }
 
+fn resource_path(reference: &str) -> &str {
+    reference.strip_prefix("resource:").unwrap_or(reference)
+}
+
 fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
     for (path, resource) in mounts {
         if !valid_mount(path) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
         }
-        if !valid_mount(resource) {
-            return Err(format!("{section} mount {path:?} must reference a resource path").into());
+        if !valid_mount(resource_path(resource)) {
+            return Err(format!(
+                "{section} mount {path:?} must reference a resource path such as \"resource:/codex/notes\""
+            ).into());
         }
     }
     Ok(())
@@ -171,14 +182,21 @@ impl Config {
         mounts.extend(host.mounts.clone());
         mounts
             .into_iter()
-            .map(|(path, resource)| {
-                let mount = if let Some(service) = self.resources.get(&resource) {
+            .map(|(path, reference)| {
+                let resource = resource_path(&reference);
+                let service = if let Some(service) = self.resources.get(resource) {
                     imports::read_mount(service, &self.base)
                 } else {
-                    imports::resolve(&self.catalog, &resource)
+                    imports::resolve(&self.catalog, resource)
                 }
                 .map_err(|error| format!("mount {path:?} references {resource:?}: {error}"))?;
-                Ok((path, mount))
+                Ok((
+                    path,
+                    ResolvedMount {
+                        resource: resource.to_owned(),
+                        service,
+                    },
+                ))
             })
             .collect()
     }
@@ -261,7 +279,7 @@ url = "http://127.0.0.1:4200/shared"
 
 [hosts."alice@remote"]
 [hosts."alice@remote".mounts]
-"/notes" = "/remote-notes"
+"/notes" = "resource:/remote-notes"
 "/remote" = "/remote-notes"
 "#,
         )
@@ -271,10 +289,14 @@ url = "http://127.0.0.1:4200/shared"
         let (_, remote) = config.host("alice@remote").unwrap();
         let local = config.mounts_for(local).unwrap();
         let remote = config.mounts_for(remote).unwrap();
-        assert_eq!(url(&local["/notes"]), "/local");
-        assert_eq!(url(&remote["/notes"]), "/remote");
-        assert_eq!(url(&remote["/shared"]), url(&local["/shared"]));
-        assert_eq!(url(&remote["/remote"]), "/remote");
+        assert_eq!(url(&local["/notes"].service), "/local");
+        assert_eq!(url(&remote["/notes"].service), "/remote");
+        assert_eq!(
+            url(&remote["/shared"].service),
+            url(&local["/shared"].service)
+        );
+        assert_eq!(url(&remote["/remote"].service), "/remote");
+        assert_eq!(remote["/notes"].resource, "/remote-notes");
         assert!(!local.contains_key("/remote"));
     }
 

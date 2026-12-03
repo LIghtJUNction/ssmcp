@@ -14,6 +14,7 @@ name = "ssmcp_forward"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "tokio"] }
+hostname = "0.4.2"
 hyper = { version = "1.12.0", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
 serde = { version = "1.0.229", features = ["derive"] }
