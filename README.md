@@ -49,8 +49,8 @@ url = "http://127.0.0.1:4100/mcp"
 # "/!zsh" = "!zsh"
 # "/!python3" = "!python3"
 # "/!system-python" = "!/usr/bin/python3"
-# Publish a local skill directory at /mcp/$skills-x.
-# "/$skills-x" = "~/.agents/skills/xxx-skill"
+# Publish a local skill directory at /mcp/$x-skill.
+# "/$x-skill" = "~/.agents/skills/x-skill"
 # Publish all skills in a local directory at /mcp/$$skills/<name>.
 # "/$$skills" = "~/.agents/skills"
 
