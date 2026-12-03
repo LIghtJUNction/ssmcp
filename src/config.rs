@@ -71,6 +71,8 @@ pub(crate) enum Mount {
     Meta,
     Http { uri: Uri, headers: HeaderMap },
     Stdio(Stdio),
+    Cli { program: PathBuf, cwd: PathBuf },
+    Skill(PathBuf),
 }
 
 impl ResolvedMount {
@@ -115,14 +117,16 @@ fn valid_destination(destination: &str) -> bool {
 
 pub(crate) fn valid_mount(path: &str) -> bool {
     path == "/"
-        || path.strip_prefix('/').is_some_and(|path| {
-            path.split('/').all(|segment| {
-                !matches!(segment, "" | "." | "..")
-                    && segment
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte))
-            })
-        })
+        || path
+            .strip_prefix('/')
+            .is_some_and(|path| path.split('/').all(valid_mount_segment))
+}
+
+pub(crate) fn valid_mount_segment(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._~-!$".contains(&byte))
 }
 
 pub(crate) fn canonical_mount(path: &str) -> &str {
@@ -135,6 +139,48 @@ fn resource_path(reference: &str) -> &str {
     reference.strip_prefix("resource:").unwrap_or(reference)
 }
 
+fn skill_mount(path: &str) -> bool {
+    path.rsplit_once('/')
+        .is_some_and(|(_, name)| name.starts_with('$'))
+}
+
+fn skill_collection(path: &str) -> bool {
+    path.rsplit_once('/')
+        .is_some_and(|(_, name)| name.starts_with("$$"))
+}
+
+fn skill_directory(base: &Path, reference: &str) -> Result<PathBuf> {
+    if let Some(relative) = reference.strip_prefix("~/") {
+        let home = env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .ok_or("HOME is required to expand a skill directory starting with ~/")?;
+        Ok(PathBuf::from(home).join(relative))
+    } else {
+        Ok(base.join(reference))
+    }
+}
+
+fn discover_skills(directory: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let directory = directory.canonicalize()?;
+    let mut skills = Vec::new();
+    for entry in fs::read_dir(&directory)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !valid_mount_segment(&name) || name.starts_with('.') {
+            continue;
+        }
+        let Ok(path) = entry.path().canonicalize() else {
+            continue;
+        };
+        if path.starts_with(&directory) && path.join("SKILL.md").is_file() {
+            skills.push((name, path));
+        }
+    }
+    Ok(skills)
+}
+
 fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
     let mut paths = BTreeSet::new();
     for (path, resource) in mounts {
@@ -145,9 +191,22 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         if !paths.insert(canonical) {
             return Err(format!("{section} defines the mount {canonical:?} twice").into());
         }
-        if resource != "meta" && !valid_mount(resource_path(resource)) {
+        if skill_mount(canonical) {
+            if resource.trim().is_empty() || resource.contains('\0') {
+                return Err(format!("{section} mount {path:?} requires a skill directory").into());
+            }
+        } else if let Some(program) = resource.strip_prefix('!') {
+            if program.trim().is_empty()
+                || program.contains('\0')
+                || Path::new(program).file_name().is_none()
+            {
+                return Err(
+                    format!("{section} mount {path:?} requires an executable after '!'").into(),
+                );
+            }
+        } else if resource != "meta" && !valid_mount(resource_path(resource)) {
             return Err(format!(
-                "{section} mount {path:?} must reference a resource path such as \"resource:/codex/notes\" or use \"meta\""
+                "{section} mount {path:?} must reference a resource path, \"meta\", or an executable such as \"!zrun\""
             ).into());
         }
     }
@@ -250,11 +309,47 @@ impl Config {
             .chain(&host.mounts)
             .map(|(path, target)| (canonical_mount(path), target))
             .collect();
+        let mut collections = Vec::new();
         let mut routes = mounts
             .into_iter()
             .map(|(path, reference)| {
+                if skill_mount(path) {
+                    let directory = skill_directory(&self.base, reference)?;
+                    if skill_collection(path) {
+                        collections.push((path, directory));
+                        return Ok((path.to_owned(), ResolvedMount::meta()));
+                    }
+                    return Ok((
+                        path.to_owned(),
+                        ResolvedMount {
+                            resource: reference.clone(),
+                            service: Mount::Skill(directory),
+                        },
+                    ));
+                }
                 if reference == "meta" {
                     return Ok((path.to_owned(), ResolvedMount::meta()));
+                }
+                if let Some(program) = reference.strip_prefix('!') {
+                    let program = Path::new(program);
+                    let program = if program
+                        .parent()
+                        .is_some_and(|parent| !parent.as_os_str().is_empty())
+                    {
+                        self.base.join(program)
+                    } else {
+                        program.to_owned()
+                    };
+                    return Ok((
+                        path.to_owned(),
+                        ResolvedMount {
+                            resource: reference.clone(),
+                            service: Mount::Cli {
+                                program,
+                                cwd: self.base.clone(),
+                            },
+                        },
+                    ));
                 }
                 let resource = resource_path(reference);
                 let service = if let Some(service) = self.resources.get(resource) {
@@ -272,6 +367,22 @@ impl Config {
                 ))
             })
             .collect::<Result<Mounts>>()?;
+        for (prefix, directory) in collections {
+            let skills = discover_skills(&directory).map_err(|error| {
+                format!(
+                    "mount {prefix:?} cannot scan {}: {error}",
+                    directory.display()
+                )
+            })?;
+            for (name, path) in skills {
+                routes
+                    .entry(format!("{prefix}/{name}"))
+                    .or_insert_with(|| ResolvedMount {
+                        resource: path.display().to_string(),
+                        service: Mount::Skill(path),
+                    });
+            }
+        }
         let mut directories = BTreeSet::from(["/".to_owned()]);
         for path in routes.keys() {
             directories.extend(

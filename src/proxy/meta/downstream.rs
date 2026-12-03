@@ -15,9 +15,10 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::{task::JoinHandle, time::timeout};
 
-use super::{
-    super::{Proxy, mcp::SESSION_HEADER, upstream},
-    PROTOCOL_HEADER, PROTOCOLS,
+use super::super::{
+    Proxy,
+    mcp::{PROTOCOL_HEADER, PROTOCOLS, SESSION_HEADER},
+    upstream,
 };
 use crate::{Result, config::Mount};
 

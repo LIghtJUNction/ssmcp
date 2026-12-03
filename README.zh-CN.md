@@ -43,6 +43,14 @@ url = "http://127.0.0.1:4100/mcp"
 [mounts]
 "/notes" = "resource:/local/notes"
 # "/search" = "resource:/cc/search"
+# 取消注释即可把已安装的命令行工具发布到 /mcp/!<名称>。
+# "/!zrun" = "!zrun" # Execute shell commands efficiently.
+# "/!bash" = "!bash"
+# "/!zsh" = "!zsh"
+# 把本地技能目录发布到 /mcp/$skills-x。
+# "/$skills-x" = "~/.agents/skills/xxx-skill"
+# 把目录里的所有技能发布到 /mcp/$$skills/<名称>。
+# "/$$skills" = "~/.agents/skills"
 
 [hosts."alice@localhost"]
 # 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
@@ -76,6 +84,12 @@ laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。主机自己的挂载覆盖同路径的全局挂载。
 
 回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或 `ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
+
+挂载值以 `!` 开头时，SSMCP 在发布端执行对应的命令行程序。程序名从发布端的 `PATH` 查找，`!./bin/formatter` 这类相对路径以 SSMCP 配置目录为基准。每个 CLI 挂载提供一个工具，接收可选的字符串数组 `args`，返回标准输出、标准错误和退出码。例如，调用 `zrun` 可传入 `{"args":["run","printf hello"]}`。
+
+挂载路径的最后一段以 `$` 开头时，右边填写发布端的技能目录。支持绝对路径、相对配置文件的路径，以及以发布账号家目录为基准的 `~/` 路径。`read` 工具默认读取 `SKILL.md`，也可以通过相对 `path` 读取目录中的其他文本文件。
+
+最后一段以 `$$` 开头时，挂载的是一个 Meta 目录。发布端启动时，自动将含有 `SKILL.md` 的非隐藏直属子目录按目录名挂载。同一路径上的手动挂载优先。
 
 ## 用 Meta MCP 浏览挂载
 

@@ -1,5 +1,8 @@
+mod cli;
+mod local;
 mod mcp;
 mod meta;
+mod skill;
 mod stdio;
 
 use axum::{
@@ -14,7 +17,7 @@ use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
 use std::{convert::Infallible, sync::Arc, time::Duration};
-use tokio::io::DuplexStream;
+use tokio::{io::DuplexStream, sync::Semaphore};
 
 use crate::{
     Result,
@@ -26,6 +29,7 @@ pub(crate) struct Proxy {
     mounts: Mounts,
     meta: meta::Sessions,
     stdio: stdio::Sessions,
+    cli_permits: Semaphore,
     client: Client<HttpConnector, Body>,
 }
 
@@ -37,6 +41,7 @@ impl Proxy {
             mounts,
             meta: meta::Sessions::new(),
             stdio: stdio::Sessions::new(),
+            cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
             client: Client::builder(TokioExecutor::new()).build(connector),
         });
         if proxy
@@ -160,6 +165,20 @@ async fn upstream(proxy: &Proxy, mount: &ResolvedMount, mut request: Request) ->
     let (upstream, upstream_headers) = match &mount.service {
         Mount::Http { uri, headers } => (uri, headers),
         Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
+        Mount::Cli { program, cwd } => {
+            return local::forward(
+                local::Tool::Cli {
+                    program,
+                    cwd,
+                    permits: &proxy.cli_permits,
+                },
+                request,
+            )
+            .await;
+        }
+        Mount::Skill(directory) => {
+            return local::forward(local::Tool::Skill(directory), request).await;
+        }
         Mount::Meta => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
     };
     let upstream_uri = match request.uri().query() {

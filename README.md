@@ -43,6 +43,14 @@ url = "http://127.0.0.1:4100/mcp"
 [mounts]
 "/notes" = "resource:/local/notes"
 # "/search" = "resource:/cc/search"
+# Uncomment installed CLI tools to publish them on /mcp/!<name>.
+# "/!zrun" = "!zrun" # Execute shell commands efficiently.
+# "/!bash" = "!bash"
+# "/!zsh" = "!zsh"
+# Publish a local skill directory at /mcp/$skills-x.
+# "/$skills-x" = "~/.agents/skills/xxx-skill"
+# Publish all skills in a local directory at /mcp/$$skills/<name>.
+# "/$$skills" = "~/.agents/skills"
 
 [hosts."alice@localhost"]
 # Command alias: ssmcp dev selects this profile.
@@ -76,6 +84,12 @@ Imports and definitions register resources. For example, a server called `notes`
 Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. A host's mounts take precedence over shared mounts at the same path.
 
 Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or `ssmcp` stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
+
+A mount value starting with `!` runs a CLI executable on the publishing host. Bare names are looked up on its `PATH` and relative paths such as `!./bin/formatter` resolve from the SSMCP config directory. Each CLI mount exposes one tool that takes an optional `args` array of strings and returns stdout, stderr, and the exit code. For example, call `zrun` with `{"args":["run","printf hello"]}`.
+
+A mount whose final path segment begins with `$` serves a local skill directory. Its value is an absolute path, a path relative to the config, or a `~/` path under the publishing account’s home. Use the `read` tool to open `SKILL.md` or pass a relative `path` to read another text file inside the directory.
+
+A path segment beginning with `$$` creates a Meta directory. At publisher startup, each visible immediate subdirectory containing a `SKILL.md` is mounted under its directory name. Explicit mounts at the same paths take precedence.
 
 ## Browse mounts with Meta MCP
 
