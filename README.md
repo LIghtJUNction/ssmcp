@@ -111,6 +111,8 @@ ssmcp login work
 ssmcp work
 ```
 
+You can also run `ssmcp login user@mcp.example.com` before creating a host profile.
+
 In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
 
 ```sh

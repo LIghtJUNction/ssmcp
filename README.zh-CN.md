@@ -111,6 +111,8 @@ ssmcp login work
 ssmcp work
 ```
 
+也可以先运行 `ssmcp login user@mcp.example.com` 授权，再添加主机配置和挂载。
+
 远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
 
 ```sh
