@@ -704,7 +704,7 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         ]:
             process, _ = stack.enter_context(running(command, settings_env))
             wait_for_listener(process, frontend)
-        with subprocess.Popen([client, "-F", config, "login", "work"], env=publisher_env,
+        with subprocess.Popen([client, "-F", config, "login", "github-123@localhost"], env=publisher_env,
                               stderr=subprocess.PIPE, text=True) as login:
             try:
                 line = login.stderr.readline()

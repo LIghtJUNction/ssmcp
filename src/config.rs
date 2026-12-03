@@ -51,6 +51,18 @@ pub(crate) struct Host {
     mounts: MountConfig,
 }
 
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            alias: None,
+            token_env: None,
+            server_port: https_port(),
+            ca_file: None,
+            mounts: BTreeMap::new(),
+        }
+    }
+}
+
 type MountConfig = BTreeMap<String, String>;
 pub(crate) type Mounts = BTreeMap<String, ResolvedMount>;
 
@@ -163,6 +175,39 @@ impl Config {
         Self::load_contents(path, &contents)
     }
 
+    pub(crate) fn login_host(path: Option<&Path>, target: &str) -> Result<(String, Host)> {
+        let direct = valid_destination(target);
+        let config_path = match path {
+            Some(path) => path.to_owned(),
+            None => default_path()?,
+        };
+        let contents = match fs::read_to_string(&config_path) {
+            Ok(contents) => contents,
+            Err(error)
+                if path.is_none() && direct && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                return Ok((target.to_owned(), Host::default()));
+            }
+            Err(error) => return Err(format!("{}: {error}", config_path.display()).into()),
+        };
+        let mut config = Self::parse(&config_path, &contents)?;
+        let destination = match config.find_host(target) {
+            Some((destination, _)) => destination.to_owned(),
+            None if direct => target.to_owned(),
+            None if target.contains('@') => {
+                return Err(format!("invalid destination {target:?}").into());
+            }
+            None => return Err(format!("no configured alias {target:?}").into()),
+        };
+        let mut host = config.hosts.remove(&destination).unwrap_or_default();
+        if let Some(ca) = &mut host.ca_file
+            && let Some(parent) = config_path.parent()
+        {
+            *ca = parent.join(&*ca);
+        }
+        Ok((destination, host))
+    }
+
     pub(crate) fn load_contents(path: &Path, contents: &str) -> Result<Self> {
         let mut config = Self::parse(path, contents)?;
         let parent = path.parent().unwrap_or_else(|| Path::new(""));
@@ -266,7 +311,7 @@ impl Config {
         Ok(routes)
     }
 
-    pub(crate) fn host(&self, target: &str) -> Result<(&str, &Host)> {
+    fn find_host(&self, target: &str) -> Option<(&str, &Host)> {
         self.hosts
             .get_key_value(target)
             .or_else(|| {
@@ -275,6 +320,10 @@ impl Config {
                     .find(|(_, host)| host.alias.as_deref() == Some(target))
             })
             .map(|(destination, host)| (destination.as_str(), host))
+    }
+
+    pub(crate) fn host(&self, target: &str) -> Result<(&str, &Host)> {
+        self.find_host(target)
             .ok_or_else(|| format!("no configured destination or alias {target:?}").into())
     }
 }
