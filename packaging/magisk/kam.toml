@@ -1,8 +1,8 @@
 [prop]
 id = "ssmcp"
 name = "SSMCP"
-version = "v0.12.0"
-versionCode = 1200
+version = "v0.12.1"
+versionCode = 1201
 author = "LIghtJUNction"
 description = "Publish configured MCP mounts at boot. Edit /data/adb/ssmcp/start.sh."
 
