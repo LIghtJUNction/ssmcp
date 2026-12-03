@@ -18,6 +18,8 @@ url = "http://127.0.0.1:4100/mcp"
 # "/!zrun" = "!zrun" # Execute shell commands efficiently.
 # "/!bash" = "!bash"
 # "/!zsh" = "!zsh"
+# "/!python3" = "!python3"
+# "/!system-python" = "!/usr/bin/python3"
 # ${strings.t("exampleSkill")}
 # "/$skills-x" = "~/.agents/skills/xxx-skill"
 # ${strings.t("exampleSkillCollection")}
@@ -79,7 +81,7 @@ function complete(text, cursor) {
     } else if (mounts) {
       values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
-      values.push('"meta"', '"!zrun"', '"!bash"', '"!zsh"')
+      values.push('"meta"', '"!zrun"', '"!bash"', '"!zsh"', '"!python3"')
     } else {
       values = matches(text, /^\s*\[hosts\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify(match[2] || match[3]))

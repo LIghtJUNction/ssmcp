@@ -318,8 +318,9 @@ def verify_cli(connect, token, request, programs):
     root = Meta(connect, token)
     entries = {entry["name"] for entry in root.structured("ls")["entries"]}
     assert {f"!{name}" for name in programs} <= entries
-    for name, args in programs.items():
-        endpoint = f"/mcp/!{name}"
+    for mount, (program, args) in programs.items():
+        name = Path(program).name
+        endpoint = f"/mcp/!{mount}"
 
         def rpc(method, params):
             status, _, body = request(
@@ -335,7 +336,7 @@ def verify_cli(connect, token, request, programs):
         tools = rpc("tools/list", {})["result"]["tools"]
         assert [tool["name"] for tool in tools] == [name]
         assert rpc("tools/call", {"name": "other", "arguments": {"args": []}})["error"]["code"] == -32602
-        assert root.structured(f"exec /!{name}")["tools"] == tools
+        assert root.structured(f"exec /!{mount}")["tools"] == tools
         invocation = {"args": args}
         direct = rpc("tools/call", {"name": name, "arguments": invocation})["result"]
         assert direct["structuredContent"] == {
@@ -1139,11 +1140,23 @@ ca_file = {ca_file}
                 "bash": ["-c", """printf '%s' 'cli;$HOME'"""],
                 "zsh": ["-c", """printf '%s' 'cli;$HOME'"""],
                 "zrun": ["run", """printf '%s' 'cli;$HOME'"""],
+                "python3": ["-c", "print('cli;$HOME', end='')"],
             }
             meta_env = dict(env, HOME=str(scratch), PATH=os.environ.get("PATH", os.defpath))
-            programs = {name: args for name, args in programs.items() if shutil.which(name, path=meta_env["PATH"])}
-            assert programs, "the CLI integration test requires an executable on PATH"
-            cli_mounts = "".join(f'"/!{name}" = "!{name}"\n' for name in programs)
+            programs = {
+                name: (name, args) for name, args in programs.items()
+                if shutil.which(name, path=meta_env["PATH"])
+            }
+            python_dir = scratch / "CLI fixtures"
+            python_dir.mkdir()
+            executable = python_dir / "python3"
+            executable.symlink_to(sys.executable)
+            python_args = ["-c", "print('cli;$HOME', end='')"]
+            programs["absolute-python"] = (str(executable), python_args)
+            programs["relative-python"] = ("./" + str(executable.relative_to(scratch)), python_args)
+            cli_mounts = "".join(
+                f'"/!{name}" = {json.dumps("!" + program)}\n' for name, (program, _) in programs.items()
+            )
             skill_directory = scratch / ".agents" / "skills" / "xxx-skill"
             skill_directory.mkdir(parents=True)
             (skill_directory / "SKILL.md").write_text("# Example skill\n")
