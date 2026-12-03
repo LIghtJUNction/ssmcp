@@ -1,4 +1,4 @@
-# SSMCP for Magisk
+# SSMCP for KernelSU and Magisk
 
 Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module shows a text guide on the first installation and keeps it at `/data/adb/ssmcp/FIRST-RUN.txt`.
 
