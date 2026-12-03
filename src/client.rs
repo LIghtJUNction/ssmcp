@@ -63,8 +63,8 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     let (path, target) = match args.as_slice() {
-        [flag, file, target] if flag == "-F" => (PathBuf::from(file), target),
-        [target] => (config::default_path()?, target),
+        [flag, file, target] if flag == "-F" => (Some(PathBuf::from(file)), target),
+        [target] => (None, target),
         _ => return Err(CLIENT_USAGE.into()),
     };
     let target = target
@@ -73,7 +73,7 @@ pub async fn run() -> Result<ExitCode> {
             *target == "--background" || (!target.is_empty() && !target.starts_with('-'))
         })
         .ok_or(CLIENT_USAGE)?;
-    let config = config::Config::load(&path)?;
+    let config = config::Config::load(path.as_deref())?;
     let target = if target == "--background" {
         config.background_target()?
     } else {

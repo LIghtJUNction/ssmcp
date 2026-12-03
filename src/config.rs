@@ -51,17 +51,13 @@ pub(crate) struct Host {
     mounts: MountConfig,
 }
 
-impl Default for Host {
-    fn default() -> Self {
-        Self {
-            alias: None,
-            token_env: None,
-            server_port: https_port(),
-            ca_file: None,
-            mounts: BTreeMap::new(),
-        }
-    }
-}
+const DEFAULT_HOST: Host = Host {
+    alias: None,
+    token_env: None,
+    server_port: https_port(),
+    ca_file: None,
+    mounts: BTreeMap::new(),
+};
 
 type MountConfig = BTreeMap<String, String>;
 pub(crate) type Mounts = BTreeMap<String, ResolvedMount>;
@@ -102,7 +98,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-fn https_port() -> u16 {
+const fn https_port() -> u16 {
     443
 }
 
@@ -169,37 +165,16 @@ fn valid_upstream(uri: &Uri) -> bool {
 }
 
 impl Config {
-    pub(crate) fn load(path: &Path) -> Result<Self> {
-        let contents =
-            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        Self::load_contents(path, &contents)
+    pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
+        let (path, contents) = read_config(path)?;
+        Self::load_contents(&path, &contents)
     }
 
     pub(crate) fn login_host(path: Option<&Path>, target: &str) -> Result<(String, Host)> {
-        let direct = valid_destination(target);
-        let config_path = match path {
-            Some(path) => path.to_owned(),
-            None => default_path()?,
-        };
-        let contents = match fs::read_to_string(&config_path) {
-            Ok(contents) => contents,
-            Err(error)
-                if path.is_none() && direct && error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                return Ok((target.to_owned(), Host::default()));
-            }
-            Err(error) => return Err(format!("{}: {error}", config_path.display()).into()),
-        };
+        let (config_path, contents) = read_config(path)?;
         let mut config = Self::parse(&config_path, &contents)?;
-        let destination = match config.find_host(target) {
-            Some((destination, _)) => destination.to_owned(),
-            None if direct => target.to_owned(),
-            None if target.contains('@') => {
-                return Err(format!("invalid destination {target:?}").into());
-            }
-            None => return Err(format!("no configured alias {target:?}").into()),
-        };
-        let mut host = config.hosts.remove(&destination).unwrap_or_default();
+        let destination = config.host(target)?.0.to_owned();
+        let mut host = config.hosts.remove(&destination).unwrap_or(DEFAULT_HOST);
         if let Some(ca) = &mut host.ca_file
             && let Some(parent) = config_path.parent()
         {
@@ -322,14 +297,34 @@ impl Config {
             .map(|(destination, host)| (destination.as_str(), host))
     }
 
-    pub(crate) fn host(&self, target: &str) -> Result<(&str, &Host)> {
-        self.find_host(target)
-            .ok_or_else(|| format!("no configured destination or alias {target:?}").into())
+    pub(crate) fn host<'a>(&'a self, target: &'a str) -> Result<(&'a str, &'a Host)> {
+        static DIRECT_HOST: Host = DEFAULT_HOST;
+        match self.find_host(target) {
+            Some(host) => Ok(host),
+            None if valid_destination(target) => Ok((target, &DIRECT_HOST)),
+            None if target.contains('@') => Err(format!("invalid destination {target:?}").into()),
+            None => Err(format!("no configured alias {target:?}").into()),
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) const SYSTEM_PATH: &str = "/etc/ssmcp/config.toml";
+
+fn read_config(file: Option<&Path>) -> Result<(PathBuf, String)> {
+    let path = match file {
+        Some(path) => path.to_owned(),
+        None => default_path()?,
+    };
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if file.is_none() && error.kind() == std::io::ErrorKind::NotFound => {
+            String::new()
+        }
+        Err(error) => return Err(format!("{}: {error}", path.display()).into()),
+    };
+    Ok((path, contents))
+}
 
 pub(crate) fn default_path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()) {
@@ -404,6 +399,13 @@ url = "http://127.0.0.1:4200/shared"
         config.validate().unwrap();
         let (_, local) = config.host("alice@local").unwrap();
         let (_, remote) = config.host("alice@remote").unwrap();
+        let (destination, direct) = config.host("alice@unconfigured").unwrap();
+        assert_eq!(destination, "alice@unconfigured");
+        assert_eq!(direct.server_port, 443);
+        assert!(direct.token_env.is_none());
+        let direct = config.mounts_for(direct).unwrap();
+        assert_eq!(url(&direct["/notes"].service), "/local");
+        assert!(!direct.contains_key("/remote"));
         let local = config.mounts_for(local).unwrap();
         let remote = config.mounts_for(remote).unwrap();
         assert_eq!(url(&local["/notes"].service), "/local");
