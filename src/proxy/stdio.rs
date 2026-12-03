@@ -14,14 +14,13 @@ use std::{
 use axum::{
     body::to_bytes,
     extract::Request,
-    http::{HeaderMap, Method, StatusCode, header},
+    http::{Method, StatusCode},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
 };
 use futures_util::{StreamExt, stream};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::Value;
 use tokio::{
     io::AsyncWriteExt,
@@ -32,9 +31,9 @@ use tokio::{
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
 
+use super::mcp::{new_id, reply, request_id, session_id};
 use crate::{Result, config::Stdio};
 
-const SESSION_HEADER: &str = "mcp-session-id";
 const SESSION_LIMIT: usize = 64;
 const EVENT_LIMIT: usize = 64;
 const MESSAGE_LIMIT: usize = 8 * 1024 * 1024;
@@ -144,61 +143,6 @@ impl Sessions {
         } else {
             reply(result, None)
         }
-    }
-}
-
-fn session_id(headers: &HeaderMap) -> std::result::Result<Option<String>, StatusCode> {
-    let mut values = headers.get_all(SESSION_HEADER).iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    let id = value.to_str().map_err(|_| StatusCode::BAD_REQUEST)?;
-    if id.is_empty() || values.next().is_some() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    Ok(Some(id.to_owned()))
-}
-
-fn new_id() -> Result<String> {
-    let mut bytes = [0; 16];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "cannot generate session id")?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-fn request_id(message: &Value) -> std::result::Result<Option<String>, StatusCode> {
-    if message["jsonrpc"] != "2.0" {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let id = message.get("id");
-    if id.is_some_and(|id| !(id.is_string() || id.is_i64() || id.is_u64())) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    if message["method"].is_string() {
-        Ok(id.map(Value::to_string))
-    } else if id.is_some() && (message.get("result").is_some() || message.get("error").is_some()) {
-        Ok(None)
-    } else {
-        Err(StatusCode::BAD_REQUEST)
-    }
-}
-
-fn reply(result: std::result::Result<Option<Value>, StatusCode>, id: Option<String>) -> Response {
-    match result {
-        Ok(Some(message)) => {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                header::CONTENT_TYPE,
-                "application/json".parse().expect("valid MIME type"),
-            );
-            if let Some(id) = id {
-                headers.insert(SESSION_HEADER, id.parse().expect("hex session id"));
-            }
-            (headers, message.to_string()).into_response()
-        }
-        Ok(None) => StatusCode::ACCEPTED.into_response(),
-        Err(status) => status.into_response(),
     }
 }
 

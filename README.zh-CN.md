@@ -77,6 +77,31 @@ laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 
 回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或 `ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
 
+## 用 Meta MCP 浏览挂载
+
+使用账号的 Bearer 令牌连接 `https://<接收端>/mcp`。根目录和嵌套挂载形成的各级目录都会自动提供内置 Meta MCP。把挂载值写成 `"meta"` 可以创建空目录。路径上已有显式资源时，使用该资源。自定义 Meta MCP 也可以作为普通资源挂载。
+
+```toml
+[mounts]
+# SSMCP 自动提供 /mcp、/mcp/dev 和 /mcp/dev/tools。
+"/dev/tools/notes" = "resource:/local/notes"
+# 这个空目录也能通过 /mcp/dev/empty 连接。
+"/dev/empty" = "meta"
+```
+
+Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命令。
+
+| 命令 | 用途 |
+| --- | --- |
+| `help` | 查看帮助。 |
+| `ls [路径]` | 列出指定目录的当前层，省略路径时列出当前目录。 |
+| `cd [路径]` | 切换目录，`cd ..` 回到上一级，`cd` 回到会话的根。 |
+| `chroot <路径>` | 把目录设为会话的新根，从此以该目录为绝对路径的起点。 |
+| `exec [路径]` | 选中挂载的 MCP 并返回工具定义。目标是内置 Meta 目录时直接进入，省略路径时清除选中的 MCP。 |
+| `call <工具名> [JSON 对象]` | 调用当前选中的 MCP 工具。 |
+
+例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
+
 ## 后台发布
 
 Linux 用 systemd 管理发布端。AUR 的 `ssmcp` 和 `ssmcp-bin` 都包含系统级、用户级的 `ssmcp.service`，以及接收端的 `ssmcpd.service`。源码安装可用 `sudo make install-systemd`。

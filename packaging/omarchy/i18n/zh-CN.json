@@ -29,6 +29,7 @@
   "exampleTarget": "指定 ssmcp.service 的发布目标，可填主机别名或完整的 user@host。",
   "exampleResource": "把 URL 改成本机 MCP 服务的回环 HTTP 地址。",
   "exampleMount": "把本机资源发布到接收端的 /mcp/example，访问时使用接收端的实际域名。",
+  "exampleMeta": "嵌套挂载会自动生成 Meta 目录。用 meta 可以显式创建空目录。",
   "exampleHost": "把 alice@example.com 改成你的账号和接收端域名。",
   "exampleUserEnv": "在同目录的 ssmcp.env 写入 SSMCP_ALICE_TOKEN=你的令牌，并把文件权限设为 0600。",
   "exampleSystemEnv": "在 /etc/ssmcp/ssmcp.env 写入 SSMCP_ALICE_TOKEN=你的令牌，并把文件权限设为 0600。",

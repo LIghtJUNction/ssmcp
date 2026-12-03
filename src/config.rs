@@ -60,8 +60,18 @@ pub(crate) struct ResolvedMount {
 }
 
 pub(crate) enum Mount {
+    Meta,
     Http { uri: Uri, headers: HeaderMap },
     Stdio(Stdio),
+}
+
+impl ResolvedMount {
+    pub(crate) fn meta() -> Self {
+        Self {
+            resource: "meta".to_owned(),
+            service: Mount::Meta,
+        }
+    }
 }
 
 pub(crate) struct Stdio {
@@ -107,18 +117,29 @@ pub(crate) fn valid_mount(path: &str) -> bool {
         })
 }
 
+pub(crate) fn canonical_mount(path: &str) -> &str {
+    path.strip_suffix('/')
+        .filter(|base| base.len() > 1)
+        .unwrap_or(path)
+}
+
 fn resource_path(reference: &str) -> &str {
     reference.strip_prefix("resource:").unwrap_or(reference)
 }
 
 fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
+    let mut paths = BTreeSet::new();
     for (path, resource) in mounts {
-        if !valid_mount(path) {
+        let canonical = canonical_mount(path);
+        if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
         }
-        if !valid_mount(resource_path(resource)) {
+        if !paths.insert(canonical) {
+            return Err(format!("{section} defines the mount {canonical:?} twice").into());
+        }
+        if resource != "meta" && !valid_mount(resource_path(resource)) {
             return Err(format!(
-                "{section} mount {path:?} must reference a resource path such as \"resource:/codex/notes\""
+                "{section} mount {path:?} must reference a resource path such as \"resource:/codex/notes\" or use \"meta\""
             ).into());
         }
     }
@@ -186,9 +207,6 @@ impl Config {
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());
             }
-            if self.mounts.is_empty() && host.mounts.is_empty() {
-                return Err(format!("{destination} needs at least one mount").into());
-            }
             validate_mounts(destination, &host.mounts)?;
         }
         if let Some(background) = &self.background {
@@ -206,12 +224,19 @@ impl Config {
 
     /// Resolve the selected host's effective routes and only their referenced resources.
     pub(crate) fn mounts_for(&self, host: &Host) -> Result<Mounts> {
-        let mut mounts = self.mounts.clone();
-        mounts.extend(host.mounts.clone());
-        mounts
+        let mounts: BTreeMap<_, _> = self
+            .mounts
+            .iter()
+            .chain(&host.mounts)
+            .map(|(path, target)| (canonical_mount(path), target))
+            .collect();
+        let mut routes = mounts
             .into_iter()
             .map(|(path, reference)| {
-                let resource = resource_path(&reference);
+                if reference == "meta" {
+                    return Ok((path.to_owned(), ResolvedMount::meta()));
+                }
+                let resource = resource_path(reference);
                 let service = if let Some(service) = self.resources.get(resource) {
                     imports::read_mount(service, &self.base)
                 } else {
@@ -219,14 +244,26 @@ impl Config {
                 }
                 .map_err(|error| format!("mount {path:?} references {resource:?}: {error}"))?;
                 Ok((
-                    path,
+                    path.to_owned(),
                     ResolvedMount {
                         resource: resource.to_owned(),
                         service,
                     },
                 ))
             })
-            .collect()
+            .collect::<Result<Mounts>>()?;
+        let mut directories = BTreeSet::from(["/".to_owned()]);
+        for path in routes.keys() {
+            directories.extend(
+                path.match_indices('/')
+                    .skip(1)
+                    .map(|(i, _)| path[..i].to_owned()),
+            );
+        }
+        for directory in directories {
+            routes.entry(directory).or_insert_with(ResolvedMount::meta);
+        }
+        Ok(routes)
     }
 
     pub(crate) fn host(&self, target: &str) -> Result<(&str, &Host)> {
@@ -266,7 +303,7 @@ mod tests {
     fn url(mount: &Mount) -> &str {
         match mount {
             Mount::Http { uri, .. } => uri.path(),
-            Mount::Stdio(_) => panic!("expected an HTTP mount"),
+            _ => panic!("expected an HTTP mount"),
         }
     }
 

@@ -77,6 +77,31 @@ Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers`
 
 Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or `ssmcp` stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
 
+## Browse mounts with Meta MCP
+
+Connect to `https://<receiver>/mcp` with your account's bearer token. The root and any directories implied by nested mounts automatically serve the built-in Meta MCP. Use `"meta"` in a mount entry to create an empty directory. An explicit resource mount at any path takes precedence. To use your own Meta MCP implementation, mount it as a regular resource.
+
+```toml
+[mounts]
+# SSMCP serves /mcp, /mcp/dev and /mcp/dev/tools automatically.
+"/dev/tools/notes" = "resource:/local/notes"
+# Give an empty directory its own MCP endpoint at /mcp/dev/empty.
+"/dev/empty" = "meta"
+```
+
+The only MCP tool is `shell`. Pass one command as its `command` argument.
+
+| Command | Action |
+| --- | --- |
+| `help` | Show command syntax. |
+| `ls [path]` | List immediate children. With no path, list the current directory. |
+| `cd [path]` | Change directory. Use `cd ..` for the parent or `cd` to return to the session root. |
+| `chroot <path>` | Use a directory as the new session root. Absolute paths start at that root. |
+| `exec [path]` | Select a mounted MCP and see its tool definitions. For a built-in Meta directory, enter the directory. Omit the path to clear the selection. |
+| `call <tool> [JSON object]` | Invoke a tool on the selected downstream MCP. |
+
+For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
+
 ## Background publishing
 
 The Arch `ssmcp` and `ssmcp-bin` packages install system and user variants of `ssmcp.service`, plus the receiver unit `ssmcpd.service`. To install the units from source, run `sudo make install-systemd`.

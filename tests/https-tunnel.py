@@ -70,6 +70,9 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == "Bearer upstream-token"
         size = int(self.headers["Content-Length"])
         request = json.loads(self.rfile.read(size))
+        if self.path == "/meta-http":
+            self.meta_http(request)
+            return
         assert request["method"] == "initialize"
         body = json.dumps({"id": request["id"], "path": self.path}).encode()
         self.send_response(200)
@@ -77,6 +80,46 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def meta_http(self, request):
+        method = request["method"]
+        if method == "notifications/initialized":
+            assert self.headers["Mcp-Session-Id"] == "meta-http"
+            assert self.headers["MCP-Protocol-Version"] == "2025-06-18"
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if method == "initialize":
+            result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+        elif method == "tools/list":
+            assert self.headers["Mcp-Session-Id"] == "meta-http"
+            result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
+        else:
+            assert method == "tools/call" and request["params"]["name"] == "echo"
+            result = {"content": [{"type": "text", "text": request["params"]["arguments"]["text"]}]}
+        reply = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result})
+        self.send_response(200)
+        if method == "initialize":
+            self.send_header("Mcp-Session-Id", "meta-http")
+        framed = method == "tools/list"
+        if framed:
+            reply = (
+                ': heartbeat\r\n\r\n'
+                'data: {"jsonrpc":"2.0","method":"notifications/message"}\r\n\r\n'
+                f'data: {reply}\r\n\r\n'
+            )
+        body = reply.encode()
+        self.send_header("Content-Type", "text/event-stream" if framed else "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_DELETE(self):
+        assert self.path == "/meta-http"
+        assert self.headers["Mcp-Session-Id"] == "meta-http"
+        self.send_response(204)
+        self.end_headers()
 
     def do_GET(self):
         assert self.headers["Mcp-Session-Id"] == "session"
@@ -182,6 +225,91 @@ def verify_stdio(connect, token, started, unused):
     finally:
         connection.close()
 
+class Meta:
+    def __init__(self, connect, token, endpoint="/mcp"):
+        self.connect = connect
+        self.endpoint = endpoint
+        self.headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        self.next_id = 0
+        status, headers, payload = self.request("initialize", {"protocolVersion": "2025-11-25"})
+        assert status == 200 and payload["result"]["serverInfo"]["name"] == "ssmcp-meta", payload
+        self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
+        self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
+        assert self.request("notifications/initialized", notification=True)[0] == 202
+        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell"]
+
+    def request(self, method, params=None, notification=False):
+        self.next_id += 1
+        message = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        if not notification:
+            message["id"] = self.next_id
+        with contextlib.closing(self.connect()) as connection:
+            connection.request("POST", self.endpoint, json.dumps(message), self.headers)
+            with connection.getresponse() as response:
+                body = response.read()
+                return response.status, response.headers, json.loads(body) if body else None
+
+    def shell(self, command):
+        status, _, message = self.request("tools/call", {"name": "shell", "arguments": {"command": command}})
+        assert status == 200, status
+        return message["result"]
+
+    def structured(self, command):
+        return self.shell(command)["structuredContent"]
+
+    def close(self):
+        with contextlib.closing(self.connect()) as connection:
+            connection.request("DELETE", self.endpoint, headers=self.headers)
+            with connection.getresponse() as response:
+                assert response.status == 204, response.status
+
+
+def verify_meta(connect, token, started):
+    shell = Meta(connect, token)
+    assert "chroot" in shell.shell("help")["content"][0]["text"]
+    assert "cat" not in [entry["name"] for entry in shell.structured("ls")["entries"]]
+    parent = shell.structured("ls /meta")["entries"]
+    assert [(entry["name"], entry["kind"]) for entry in parent] == [("cat", "directory"), ("empty", "directory")]
+    assert Meta(connect, token, "/mcp/meta/empty/").structured("ls")["entries"] == []
+    nested = Meta(connect, token, "/mcp/meta/cat")
+    assert [entry["name"] for entry in nested.structured("ls")["entries"]] == ["http", "stdio"]
+    with contextlib.closing(connect()) as connection:
+        connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', nested.headers)
+        with connection.getresponse() as response:
+            assert response.status == 404
+    assert shell.structured("cd /meta/cat")["cwd"] == "/meta/cat"
+    assert shell.structured("cd ..")["cwd"] == "/meta"
+    assert shell.structured("cd")["cwd"] == "/"
+    assert shell.structured("chroot /meta/cat")["cwd"] == "/"
+    assert shell.structured("cd ../..")["cwd"] == "/"
+    assert shell.structured("ls ../../")["entries"][0]["endpoint"] == "/mcp/meta/cat/http"
+    assert shell.shell("exec /notes")["isError"]
+    assert shell.structured("exec stdio")["tools"][1]["name"] == "code_mode"
+    expect = {"content": [{"type": "text", "text": "nested input"}]}
+    for _ in range(65):
+        assert shell.shell('call code_mode {"code":"nested input"}') == expect
+    pid = int(started.read_text())
+    assert shell.shell("exec unknown")["isError"]
+    assert shell.shell('call code_mode {"code":"nested input"}') == expect
+    assert shell.structured("exec http")["tools"][0]["name"] == "echo"
+    assert shell.shell('call echo {"text":"HTTP tool"}')["content"][0]["text"] == "HTTP tool"
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        assert time.monotonic() < deadline, "stdio process survived exec switch"
+        time.sleep(0.02)
+    assert shell.structured("exec")["active"] is None
+    assert shell.shell("call echo")["isError"]
+    shell.close()
+    nested.close()
+
 
 def verify_meter(binary, client, daemon, scratch, server, config, env, connect, tls_port):
     meter_port, = reserve_ports(1)
@@ -282,6 +410,10 @@ key_env = "METER_INTERNAL_KEY"
         publisher_env = dict(env, ALICE_TOKEN=token)
         with running([daemon, "-F", settings], metered_env) as (process, _):
             wait_for_listener(process, tls_port)
+            assert request(connect(), "GET", "/mcp")[0] == 401
+            offline = Meta(connect, token)
+            assert offline.structured("ls")["entries"] == []
+            offline.close()
             foreign_headers = dict(reserve_headers, Authorization=f"Bearer {fresh_token('gh1', 'github-789', token_key)}")
             ownership = json.dumps({"uploaded": True, "bytes": 0, "username": "fixture-admin"})
             assert request(local(), "POST", "/internal/reserve", foreign_headers, ownership)[0] == 403
@@ -362,10 +494,12 @@ for line in sys.stdin:
     if request["method"] == "initialize":
         result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "notes", "version": "1"}, "capabilities": {"tools": {}}}
     elif request["method"] == "tools/list":
-        result = {"tools": [{"name": "read_note", "inputSchema": {"type": "object"}}]}
+        result = {"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in ("read_note", "code_mode")]}
     else:
         print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": "reading"}}), flush=True)
-        result = {"content": [{"type": "text", "text": "stdio note"}]}
+        params = request.get("params", {})
+        text = params["arguments"]["code"] if params.get("name") == "code_mode" else "stdio note"
+        result = {"content": [{"type": "text", "text": text}]}
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 ''')
         (scratch / "codex.toml").write_text(f"""
@@ -404,12 +538,18 @@ headers = {{ Authorization = "Bearer upstream-token" }}
 [resources."/local/bob-notes"]
 url = "http://127.0.0.1:{upstream.server_port}/bob-notes"
 headers = {{ Authorization = "Bearer upstream-token" }}
+[resources."/local/meta-http"]
+url = "http://127.0.0.1:{upstream.server_port}/meta-http"
+headers = {{ Authorization = "Bearer upstream-token" }}
 [mounts]
 "/" = "resource:/local/notes"
 "/notes" = "resource:/local/notes"
 "/codex" = "resource:/codex/codex"
 "/shared" = "resource:/cc/shared"
 "/stdio" = "resource:/codex/stdio"
+"/meta/cat/stdio" = "resource:/codex/stdio"
+"/meta/cat/http" = "resource:/local/meta-http"
+"/meta/empty/" = "meta"
 [hosts."alice@localhost"]
 alias = "dev"
 server_port = {tls_port}
@@ -485,6 +625,13 @@ ca_file = {ca_file}
 
         with running([daemon, "-F", server], server_env) as (process, _):
             wait_for_listener(process, tls_port)
+            offline = Meta(connect, alice)
+            assert offline.structured("ls")["entries"] == []
+            with contextlib.closing(connect()) as connection:
+                stolen = {**offline.headers, "Authorization": f"Bearer {bob}"}
+                connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', stolen)
+                with connection.getresponse() as response:
+                    assert response.status == 404
 
             wrong_token = scratch / "wrong-token.toml"
             wrong_token.write_text(config.read_text().replace('token_env = "ALICE_TOKEN"', 'token_env = "BOB_TOKEN"'))
@@ -556,14 +703,19 @@ ca_file = {ca_file}
                 )
                 assert line in diagnostics.read().decode().splitlines()
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
-            with running([client, "-F", config, "alice@localhost"], env) as (publisher, _):
+            meta_config = scratch / "meta-config.toml"
+            meta_config.write_text(config.read_text().replace('"/" = "resource:/local/notes"\n', ""))
+            with running([client, "-F", meta_config, "alice@localhost"], env) as (publisher, _):
                 wait_for_publisher(connect, publisher, alice)
+                assert offline.structured("ls")["entries"] == []
+                offline.close()
+                verify_meta(connect, alice, started)
                 verify_mount(connect, alice, "/mcp/notes")
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
         upstream.shutdown()
         thread.join()
-    print("PASS direct publication without a local daemon, receiver-only HTTP routes, account isolation, imports, stdio, and streaming")
+    print("PASS HTTPS publication, account isolation, imports, streaming, Meta shell, and initialization without a publisher")
 
 
 if __name__ == "__main__":

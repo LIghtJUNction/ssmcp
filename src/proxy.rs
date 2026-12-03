@@ -1,3 +1,5 @@
+mod mcp;
+mod meta;
 mod stdio;
 
 use axum::{
@@ -16,12 +18,13 @@ use tokio::io::DuplexStream;
 
 use crate::{
     Result,
-    config::{Mount, Mounts},
+    config::{Mount, Mounts, ResolvedMount},
     tunnel::{RELAY_HOST, RELAY_ORIGIN},
 };
 
 pub(crate) struct Proxy {
     mounts: Mounts,
+    meta: meta::Sessions,
     stdio: stdio::Sessions,
     client: Client<HttpConnector, Body>,
 }
@@ -30,11 +33,20 @@ impl Proxy {
     pub(crate) fn new(mounts: Mounts) -> Arc<Self> {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_secs(5)));
-        Arc::new(Self {
+        let proxy = Arc::new(Self {
             mounts,
+            meta: meta::Sessions::new(),
             stdio: stdio::Sessions::new(),
             client: Client::builder(TokioExecutor::new()).build(connector),
-        })
+        });
+        if proxy
+            .mounts
+            .values()
+            .any(|mount| matches!(mount.service, Mount::Meta))
+        {
+            meta::expire_sessions(Arc::downgrade(&proxy));
+        }
+        proxy
     }
 
     pub(crate) async fn serve(self: Arc<Self>, stream: DuplexStream) -> Result<()> {
@@ -47,6 +59,22 @@ impl Proxy {
             .serve_connection(TokioIo::new(stream), service)
             .await?;
         Ok(())
+    }
+
+    pub(crate) fn empty_meta() -> Arc<Self> {
+        Self::new(Mounts::from([("/".to_owned(), ResolvedMount::meta())]))
+    }
+
+    pub(crate) fn has_meta_session(&self, owner: &str, headers: &HeaderMap) -> bool {
+        self.meta.contains(owner, headers)
+    }
+
+    pub(crate) async fn serve_empty_meta(
+        self: &Arc<Self>,
+        owner: &str,
+        request: Request,
+    ) -> Response {
+        self.meta.forward(self, owner, request).await
     }
 }
 
@@ -89,7 +117,7 @@ fn with_query(upstream: &Uri, query: &str) -> std::result::Result<Uri, axum::htt
         .build()
 }
 
-async fn forward(proxy: &Proxy, mut request: Request) -> Response {
+async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     let mut hosts = request.headers().get_all(header::HOST).iter();
     let mut origins = request.headers().get_all(header::ORIGIN).iter();
     let origin = origins.next();
@@ -122,9 +150,17 @@ async fn forward(proxy: &Proxy, mut request: Request) -> Response {
     let Some(mount) = proxy.mounts.get(request.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if matches!(mount.service, Mount::Meta) {
+        return proxy.meta.forward(proxy, "", request).await;
+    }
+    upstream(proxy, mount, request).await
+}
+
+async fn upstream(proxy: &Proxy, mount: &ResolvedMount, mut request: Request) -> Response {
     let (upstream, upstream_headers) = match &mount.service {
         Mount::Http { uri, headers } => (uri, headers),
         Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
+        Mount::Meta => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
     };
     let upstream_uri = match request.uri().query() {
         Some(query) => match with_query(upstream, query) {
@@ -133,7 +169,7 @@ async fn forward(proxy: &Proxy, mut request: Request) -> Response {
         },
         None => upstream.clone(),
     };
-    let rewrite_origin = origin.is_some();
+    let rewrite_origin = request.headers().contains_key(header::ORIGIN);
     *request.uri_mut() = upstream_uri;
     *request.version_mut() = Version::HTTP_11;
     let headers = request.headers_mut();
