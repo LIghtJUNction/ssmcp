@@ -12,6 +12,7 @@ use crate::{
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
+Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
 --background publishes the target from [background] for the systemd service.
 ssmcp@.service instances publish the alias or user@host specified by the instance name.
 ";
@@ -54,8 +55,11 @@ pub async fn run() -> Result<ExitCode> {
         let credentials =
             env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials directory")?;
         let contents = std::fs::read_to_string(PathBuf::from(credentials).join("config.toml"))?;
-        let config =
-            config::Config::load_contents(std::path::Path::new(config::SYSTEM_PATH), &contents)?;
+        let config = config::Config::load_contents(
+            std::path::Path::new(config::SYSTEM_PATH),
+            &contents,
+            config::environment::Environment::default(),
+        )?;
         let target = match target {
             Some(target) => target,
             None => config.background_target()?,
@@ -134,7 +138,7 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
         }
     }
     let endpoint = tunnel::endpoint("/");
-    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
+    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts), &config.environment)?;
     let result = tokio::select! {
         result = tunnel.run(|| {
             eprintln!(

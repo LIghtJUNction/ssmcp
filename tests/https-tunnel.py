@@ -1000,6 +1000,9 @@ from pathlib import Path
 import sys
 
 Path(sys.argv[1]).write_text(str(os.getpid()))
+if len(sys.argv) > 2:
+    assert os.environ["SSMCP_TEST_WORKSPACE"] == "my workspace"
+    assert os.environ["SSMCP_TEST_PASSTHROUGH"] == "from the companion file"
 for line in sys.stdin:
     request = json.loads(line)
     if "id" not in request:
@@ -1023,7 +1026,9 @@ bearer_token_env_var = "MCP_UPSTREAM_TOKEN"
 url = "http://localhost:{upstream.server_port}/overridden"
 [mcp_servers.stdio]
 command = {json.dumps(sys.executable)}
-args = [{json.dumps(program.name)}, {json.dumps(started.name)}]
+args = [{json.dumps(program.name)}, {json.dumps(started.name)}, "check env"]
+env_vars = ["SSMCP_TEST_PASSTHROUGH"]
+env = {{ SSMCP_TEST_WORKSPACE = "${{SSMCP_TEST_WORKSPACE_SOURCE}}" }}
 [mcp_servers.unused]
 command = {json.dumps(sys.executable)}
 args = [{json.dumps(program.name)}, {json.dumps(unused.name)}]
@@ -1087,6 +1092,12 @@ ca_file = {ca_file}
             ).strip()
 
         alice, bob = issue("alice"), issue("bob")
+        (scratch / "ssmcp.env").write_text(
+            f"ALICE_TOKEN={alice}\n"
+            "MCP_UPSTREAM_TOKEN=upstream-token\n"
+            "SSMCP_TEST_WORKSPACE_SOURCE='my workspace'\n"
+            "SSMCP_TEST_PASSTHROUGH=\"from the companion file\"\n"
+        )
         env = dict(os.environ, ALICE_TOKEN=alice, BOB_TOKEN=bob,
                    MCP_UPSTREAM_TOKEN="upstream-token", PATH="", XDG_RUNTIME_DIR=str(scratch / "missing-runtime"))
         env.pop("SSMCP_TOKEN_KEY", None)
@@ -1158,7 +1169,9 @@ ca_file = {ca_file}
             wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
             denied(["-F", wrong_name, "dev"], env, "certificate")
 
-            with running([client, "-F", config, "--background"], env) as (publisher, diagnostics):
+            file_env = {key: value for key, value in env.items()
+                        if key not in ("ALICE_TOKEN", "MCP_UPSTREAM_TOKEN", "SSMCP_ENV_LOADED")}
+            with running([client, "-F", config, "--background"], file_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [

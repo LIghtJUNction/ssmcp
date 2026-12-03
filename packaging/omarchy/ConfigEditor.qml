@@ -25,6 +25,8 @@ FocusScope {
   readonly property bool dirty: loaded && input.text !== originalEditorText
   readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
   readonly property string path: scope === "system" ? "/etc/ssmcp/config.toml" : configHome + "/ssmcp/config.toml"
+  readonly property string environmentPath: scope === "system"
+    ? "/etc/ssmcp/ssmcp.env" : configHome + "/ssmcp/ssmcp.env"
   readonly property var suggestions: loaded && !operation && !input.inputMethodComposing
     && input.selectedText === "" ? Syntax.complete(input.text, input.cursorPosition) : []
 
@@ -158,6 +160,15 @@ FocusScope {
       color: Commons.Color.foreground
       elide: Text.ElideMiddle
       font.family: "monospace"
+      font.pixelSize: Commons.Style.font.body
+    }
+
+    Text {
+      Layout.fillWidth: true
+      text: strings.t("editorEnvPath").arg(root.environmentPath)
+      textFormat: Text.PlainText
+      elide: Text.ElideMiddle
+      color: Commons.Color.muted
       font.pixelSize: Commons.Style.font.body
     }
 

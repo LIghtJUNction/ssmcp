@@ -46,10 +46,15 @@ fn websocket_config() -> WebSocketConfig {
 fn token(name: &str) -> Result<String> {
     let value =
         env::var(name).map_err(|_| format!("set the token in environment variable {name}"))?;
+    validate_token(name, &value)?;
+    Ok(value)
+}
+
+fn validate_token(name: &str, value: &str) -> Result<()> {
     if !(32..=256).contains(&value.len()) || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(format!("{name} must contain a token of 32–256 non-space ASCII bytes").into());
     }
-    Ok(value)
+    Ok(())
 }
 
 pub(crate) fn endpoint(path: &str) -> String {

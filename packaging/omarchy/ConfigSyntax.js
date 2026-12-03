@@ -23,9 +23,22 @@ function resourceGuide(strings) {
   return `${guideMarker}
 # ${strings.t("exampleResourcesIntro")}
 #
+# ${strings.t("exampleEnvLocation")}
+# ${strings.t("exampleEnvFormat")}
+# MCP_WORKSPACE=/absolute/path/to/project
+# MCP_PROJECT=demo
+# MCP_TRACE=1
+# NOTES_TOKEN=your-token
+#
 # ${strings.t("exampleResource")}
 # [resources."/local/notes"]
-# url = "http://127.0.0.1:4100/mcp"
+# type = "streamable-http"
+# url = "http://127.0.0.1:\${NOTES_PORT:-4100}/mcp"
+# ${strings.t("exampleHttpOptions")}
+# headers = { "X-Client" = "ssmcp" }
+# env_http_headers = { "X-Project" = "MCP_PROJECT" }
+# bearer_token_env_var = "NOTES_TOKEN"
+# bearer_token_file = "./credentials/notes.token"
 #
 # ${strings.t("exampleStdio")}
 # [resources."/local/tools"]
@@ -33,6 +46,9 @@ function resourceGuide(strings) {
 # command = "python3"
 # args = ["server.py"]
 # cwd = "./tools"
+# env = { WORKSPACE = "\${MCP_WORKSPACE}", MODE = "local" }
+# env_vars = ["MCP_TRACE"]
+# ${strings.t("exampleStdioEnv")}
 #
 # ${strings.t("exampleImportPresets")}
 #
@@ -91,9 +107,10 @@ const sections = [
 const keys = {
   background: ['target = '],
   imports: ['path = ""', 'prefix = "/codex"', 'mount = true'],
-  resources: ['url = "http://127.0.0.1:4100/mcp"', 'type = "stdio"', 'command = ""',
-    'args = []', 'cwd = "."', 'env = {}', 'headers = {}', 'http_headers = {}',
-    'env_http_headers = {}', 'bearer_token_env_var = ""'],
+  resources: ['type = "stdio"', 'type = "streamable-http"', 'url = "http://127.0.0.1:4100/mcp"',
+    'command = ""', 'args = []', 'cwd = "."', 'env = {}', 'env_vars = []',
+    'headers = {}', 'http_headers = {}', 'env_http_headers = {}',
+    'bearer_token_env_var = ""', 'bearer_token_file = ""'],
   hosts: ['alias = ""', 'token_env = "SSMCP_ALICE_TOKEN"', 'server_port = 443', 'ca_file = ""']
 }
 
