@@ -15,6 +15,7 @@
   "start": "Start",
   "stop": "Stop",
   "edit": "Edit config",
+  "back": "Services",
   "singleService": "Run one SSMCP publisher service per machine.",
   "customUnit": "A custom unit is installed. It may use a different configuration file.",
   "editorTitle": "SSMCP configuration · %1",

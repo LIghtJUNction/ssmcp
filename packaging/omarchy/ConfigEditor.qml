@@ -7,15 +7,9 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "ConfigSyntax.js" as Syntax
 
-ApplicationWindow {
+FocusScope {
   id: root
-  visible: false
-  title: strings.t("editorTitle").arg(strings.t(scope))
-  color: Commons.Color.background
-  width: 830
-  height: 560
-  minimumWidth: 520
-  minimumHeight: 385
+  signal backRequested()
 
   property string scope: "user"
   property bool customUnit: false
@@ -34,17 +28,8 @@ ApplicationWindow {
     && input.selectedText === "" ? Syntax.complete(input.text, input.cursorPosition) : []
 
   function openFor(newScope, customized) {
-    if (scope === newScope && (visible || dirty || operation)) {
-      visible = true
-      return
-    }
-    if (dirty || operation) {
-      visible = true
-      return
-    }
     scope = newScope
     customUnit = customized
-    visible = true
     request("read")
   }
 
@@ -74,11 +59,10 @@ ApplicationWindow {
     input.forceActiveFocus()
   }
 
-  onClosing: function(event) {
-    if (operation || dirty) {
-      event.accepted = false
-      if (dirty && !operation) pendingClose = true
-    }
+  function back() {
+    if (operation) return
+    if (dirty) pendingClose = true
+    else backRequested()
   }
 
   Commons.Translations {
@@ -145,8 +129,27 @@ ApplicationWindow {
 
   ColumnLayout {
     anchors.fill: parent
-    anchors.margins: Commons.Style.space(16)
     spacing: Commons.Style.space(10)
+
+    RowLayout {
+      Layout.fillWidth: true
+
+      Ui.Button {
+        text: strings.t("back")
+        focusable: true
+        enabled: !root.operation
+        onClicked: root.back()
+      }
+
+      Text {
+        Layout.fillWidth: true
+        text: strings.t("editorTitle").arg(strings.t(scope))
+        elide: Text.ElideRight
+        color: Commons.Color.foreground
+        font.bold: true
+        font.pixelSize: Commons.Style.font.body
+      }
+    }
 
     Text {
       Layout.fillWidth: true
@@ -288,7 +291,7 @@ ApplicationWindow {
         onClicked: {
           root.pendingClose = false
           input.text = root.originalEditorText
-          root.visible = false
+          root.backRequested()
         }
       }
 
