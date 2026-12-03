@@ -19,6 +19,7 @@ use crate::Result;
 pub(crate) struct MeterConfig {
     listen: SocketAddr,
     key_env: String,
+    public_url: Option<String>,
 }
 
 #[derive(Clone)]
@@ -26,6 +27,7 @@ pub(super) struct Meter {
     client: Client<HttpConnector, Body>,
     endpoint: Uri,
     key: HeaderValue,
+    public_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -41,13 +43,33 @@ impl Meter {
         if !config.listen.ip().is_loopback() || config.listen.port() == 0 {
             return Err("meter.listen must be a loopback address with a nonzero port".into());
         }
+        if let Some(url) = &config.public_url {
+            let uri = url.parse::<Uri>()?;
+            let authority = uri
+                .authority()
+                .ok_or("meter.public_url needs an HTTPS authority")?;
+            if uri.scheme_str() != Some("https")
+                || authority.as_str().contains('@')
+                || authority.host().is_empty()
+                || url != &format!("https://{authority}")
+            {
+                return Err(
+                    "meter.public_url must be an HTTPS origin without a trailing slash".into(),
+                );
+            }
+        }
         Ok(Self {
             client: Client::builder(TokioExecutor::new())
                 .retry_canceled_requests(false)
                 .build_http(),
             endpoint: format!("http://{}/internal/reserve", config.listen).parse()?,
             key: super::token(&config.key_env)?.parse()?,
+            public_url: config.public_url,
         })
+    }
+
+    pub(super) fn public_url(&self) -> Option<&str> {
+        self.public_url.as_deref()
     }
 
     pub(super) async fn reserve(

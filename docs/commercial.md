@@ -34,6 +34,7 @@ token_key_env = "SSMCP_TOKEN_KEY"
 [meter]
 listen = "127.0.0.1:18444"
 key_env = "METER_INTERNAL_KEY"
+public_url = "https://mcp.example.com"
 ```
 
 从 Meter 提供的 `meter.example.toml` 起步。GitHub OAuth App 的回调地址填写 `https://mcp.example.com/oauth/callback/github`，把示例域名换成真实的公网域名。 [GitHub OAuth App 创建说明](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
@@ -102,7 +103,9 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-用户在 `/account` 用 GitHub 登录并领取令牌。初始连接名是 `github-<数字 ID>`，也可以在「个人设置」改名并设置个人欢迎词。使用账号页显示的连接名配置发布端。MCP 客户端用同一个 Bearer 令牌访问 `https://mcp.example.com/mcp` 或选定的挂载路径。改名后，原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
+启用 MCP OAuth 时，将接收端的 `meter.public_url` 与 Meter 的 `public_url` 设置为同一个 HTTPS 站点地址，并让 `/.well-known/oauth-*` 和 `/oauth/*` 路由到 Meter。支持 OAuth 的客户端连接 `https://mcp.example.com/mcp` 后，会进入 GitHub 登录和授权页面。账号没有发布端在线时也可以授权并打开空的 Meta MCP。
+
+用户也可以在 `/account` 用 GitHub 登录并领取手动 Bearer 令牌。初始连接名是 `github-<数字 ID>`，也可以在「个人设置」改名并设置个人欢迎词。使用账号页显示的连接名配置发布端。改名后，原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
 
 在 `admin_github_ids` 配置的管理员登录后，可进入 `/account/admin` 查看用户、封禁或解封、调整当月剩余额度以及发布服务器公告。个人欢迎词仅对账号本人展示。
 

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import http.client
 import http.server
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 
 @contextlib.contextmanager
@@ -334,6 +335,7 @@ redirect_uri = "https://localhost:{tls_port}/oauth/callback/github"
 [meter]
 listen = "127.0.0.1:{meter_port}"
 key_env = "METER_INTERNAL_KEY"
+public_url = "https://localhost:{tls_port}"
 """)
     token_key = os.urandom(32).hex()
     session_key = os.urandom(32).hex()
@@ -414,6 +416,7 @@ key_env = "METER_INTERNAL_KEY"
             offline = Meta(connect, token)
             assert offline.structured("ls")["entries"] == []
             offline.close()
+            verify_mcp_oauth(connect, local, origin, web)
             foreign_headers = dict(reserve_headers, Authorization=f"Bearer {fresh_token('gh1', 'github-789', token_key)}")
             ownership = json.dumps({"uploaded": True, "bytes": 0, "username": "fixture-admin"})
             assert request(local(), "POST", "/internal/reserve", foreign_headers, ownership)[0] == 403
@@ -436,6 +439,76 @@ key_env = "METER_INTERNAL_KEY"
         assert b"&lt;global-notice&gt;" in request(local(), "GET", "/")[1]
         assert b"2048" in request(local(), "GET", "/account", normal)[1]
     print("PASS Meter settings, account administration, announcements, publisher alias, and metering")
+
+
+def verify_mcp_oauth(connect, local, origin, web):
+    def exchange(connection, method, path, body=None, headers=None):
+        with contextlib.closing(connection) as client:
+            client.request(method, path, body, headers or {})
+            with client.getresponse() as response:
+                return response.status, response.headers, response.read()
+
+    def form(path, fields):
+        return exchange(local(), "POST", path, urlencode(fields), {"Content-Type": "application/x-www-form-urlencoded"})
+
+    resource = origin + "/mcp"
+    resource_metadata = "/.well-known/oauth-protected-resource/mcp"
+    status, headers, _ = exchange(connect(), "GET", "/mcp")
+    assert status == 401
+    assert headers["WWW-Authenticate"] == f'Bearer resource_metadata="{origin}{resource_metadata}", scope="mcp"'
+    status, _, body = exchange(local(), "GET", resource_metadata)
+    assert status == 200 and json.loads(body)["authorization_servers"] == [origin]
+    status, _, body = exchange(local(), "GET", "/.well-known/oauth-authorization-server")
+    assert status == 200 and json.loads(body)["code_challenge_methods_supported"] == ["S256"]
+
+    callback = "https://client.example/callback"
+    status, _, body = exchange(local(), "POST", "/oauth/register",
+                              json.dumps({"redirect_uris": [callback]}), {"Content-Type": "application/json"})
+    assert status == 201, body
+    client_id = json.loads(body)["client_id"]
+    verifier = "v" * 64
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    auth_query = urlencode({
+        "client_id": client_id, "redirect_uri": callback, "response_type": "code", "state": "oauth-test",
+        "code_challenge": challenge, "code_challenge_method": "S256", "resource": resource, "scope": "mcp",
+    })
+    status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}")
+    assert status == 303 and headers["Location"] == "/oauth/github"
+    status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}", headers=web)
+    assert status == 303 and headers["Location"] == "/oauth/consent"
+    flow = headers["Set-Cookie"].split(";", 1)[0]
+    browser = dict(web, Cookie=f"{web['Cookie']}; {flow}")
+    assert exchange(local(), "GET", "/oauth/consent", headers=browser)[0] == 200
+    browser["Content-Type"] = "application/x-www-form-urlencoded"
+    status, headers, body = exchange(local(), "POST", "/oauth/consent",
+                                     urlencode({"flow": flow.split("=", 1)[1]}), browser)
+    assert status == 303, (status, body)
+    query = parse_qs(urlsplit(headers["Location"]).query)
+    assert query["state"] == ["oauth-test"]
+
+    values = {"grant_type": "authorization_code", "client_id": client_id, "code": query["code"][0],
+              "redirect_uri": callback, "code_verifier": verifier, "resource": resource}
+    assert form("/oauth/token", dict(values, code_verifier="x" * 64))[0] == 400
+    status, _, body = form("/oauth/token", values)
+    assert status == 200, body
+    issued = json.loads(body)
+    assert form("/oauth/token", values)[0] == 400
+    with_token = {"Authorization": f"Bearer {issued['access_token']}"}
+    assert exchange(connect(), "GET", "/mcp/other", headers=with_token)[0] == 401
+    assert exchange(connect(), "GET", "/tunnel/fixture-admin", headers=with_token)[0] == 401
+    current = Meta(connect, issued["access_token"])
+    assert current.structured("ls")["entries"] == []
+    current.close()
+
+    values = {"grant_type": "refresh_token", "client_id": client_id,
+              "refresh_token": issued["refresh_token"], "resource": resource}
+    status, _, body = form("/oauth/token", values)
+    assert status == 200, body
+    assert json.loads(body)["refresh_token"] != issued["refresh_token"]
+    assert form("/oauth/token", values)[0] == 400
+    refreshed = Meta(connect, json.loads(body)["access_token"])
+    assert refreshed.structured("ls")["entries"] == []
+    refreshed.close()
 
 
 def main():
