@@ -888,6 +888,62 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         assert request("GET", mount, headers={"Authorization": f"Bearer {saved['access_token']}"})[0] == 401
 
 
+def verify_mount_editor(client, scratch, env):
+    root = scratch / "mount-editor"
+    root.mkdir()
+    env = dict(env, XDG_CONFIG_HOME=str(root.resolve()))
+    config = root / "ssmcp"
+    config.mkdir()
+    (config / "codex.toml").write_text('[mcp_servers.notes]\nurl = "http://127.0.0.1:4100/mcp"\n')
+    skill = config / "skills" / "demo"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Fixture skill\n")
+    doc = config / "config.toml"
+    doc.write_text(
+        '# keep this comment\n[[imports]]\npath = "codex.toml"\nprefix = "/codex"\n'
+        '[hosts."alice@localhost"]\nalias = "dev"\nserver_port = 9443\n'
+        '[mounts]\n"/keep" = "meta" # keep this entry\n')
+    node = json.loads(subprocess.check_output([client, "config", "tree"], env=env))
+    assert node["hosts"][0]["address"] == "localhost:9443"
+    assert node["hosts"][0]["alias"] == "dev"
+    assert node["resources"][0]["path"] == "/codex/notes"
+
+    def edit(current, path, kind=None, source=None, previous=None):
+        request = dict(revision=current["revision"], host="alice@localhost",
+                       previous=previous, path=path, kind=kind, source=source,
+                       args=["--version"])
+        return subprocess.run([client, "config", "mount"], env=env,
+                              input=json.dumps(request) + "\n", text=True, capture_output=True)
+
+    original = node
+    for destination, kind, source in [
+        ("/notes", "resource", "/codex/notes"),
+        ("/shell", "cli", "fixture"),
+        ("/$demo", "skill", "skills/demo"),
+        ("/$$skills", "skills", "skills"),
+        ("/stream", "http", "http://127.0.0.1:4100/mcp"),
+        ("/stdio", "stdio", "python3"),
+        ("/folder", "folder", None),
+    ]:
+        reply = edit(node, destination, kind, source)
+        assert reply.returncode == 0, reply.stderr
+        node = json.loads(reply.stdout)
+    mounts = {row["path"]: row for row in node["hosts"][0]["mounts"]}
+    assert mounts["/$$skills/demo"]["editable"] is False
+    assert mounts["/stdio"]["kind"] == "stdio"
+    assert mounts["/notes"]["kind"] == "http"
+    assert edit(node, "/notes", "resource", "/codex/notes").returncode != 0
+    assert edit(original, "/stale", "folder").returncode != 0
+    rename = edit(node, "/renamed", "resource", "/codex/notes", previous="/notes")
+    assert rename.returncode == 0, rename.stderr
+    remove = edit(json.loads(rename.stdout), None, previous="/renamed")
+    assert remove.returncode == 0, remove.stderr
+    assert not any(row["path"] == "/renamed" for row in json.loads(remove.stdout)["hosts"][0]["mounts"])
+    assert '# keep this comment' in doc.read_text()
+    assert '"/keep" = "meta" # keep this entry' in doc.read_text()
+
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, required=True)
@@ -1063,6 +1119,8 @@ ca_file = {ca_file}
             rejected = subprocess.run(save, input=invalid, text=True, env=editor_env, capture_output=True)
             assert rejected.returncode != 0
             assert json.loads(subprocess.check_output(read, env=editor_env)) == contents
+
+            verify_mount_editor(client, scratch, env)
 
         client_only = scratch / "client-only"
         client_only.mkdir()

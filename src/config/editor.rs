@@ -1,3 +1,5 @@
+mod mounts;
+
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
@@ -24,20 +26,18 @@ pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<()> {
     let path = match scope {
         [] => default_path()?,
         [flag] if flag == "--system" => Path::new(SYSTEM_PATH).to_owned(),
-        _ => return Err("Usage: ssmcp config <read | save> [--system]".into()),
+        _ => return Err("Usage: ssmcp config <read | save | tree | mount> [--system]".into()),
     };
     if action == "read" {
         println!("{}", serde_json::to_string(&read(&path)?)?);
+    } else if action == "tree" {
+        println!("{}", mounts::inspect(&path)?);
+    } else if action == "mount" {
+        let operation = request()?;
+        mounts::edit(&path, operation)?;
+        println!("{}", mounts::inspect(&path)?);
     } else if action == "save" {
-        let mut input = String::new();
-        io::stdin()
-            .lock()
-            .take(MAX_REQUEST_BYTES)
-            .read_line(&mut input)?;
-        if !input.ends_with('\n') {
-            return Err("incomplete or oversized configuration update".into());
-        }
-        let update: Update = serde_json::from_str(&input)?;
+        let update: Update = request()?;
         if update.contents.len() as u64 > MAX_CONFIG_BYTES {
             return Err("configuration exceeds 1 MiB".into());
         }
@@ -45,9 +45,21 @@ pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<()> {
         Config::parse(&path, &update.contents)?;
         save(&path, update)?;
     } else {
-        return Err("Usage: ssmcp config <read | save> [--system]".into());
+        return Err("Usage: ssmcp config <read | save | tree | mount> [--system]".into());
     }
     Ok(())
+}
+
+fn request<T: serde::de::DeserializeOwned>() -> Result<T> {
+    let mut input = String::new();
+    io::stdin()
+        .lock()
+        .take(MAX_REQUEST_BYTES)
+        .read_line(&mut input)?;
+    if !input.ends_with('\n') {
+        return Err("incomplete or oversized configuration update".into());
+    }
+    Ok(serde_json::from_str(&input)?)
 }
 
 fn read(path: &Path) -> Result<Option<String>> {

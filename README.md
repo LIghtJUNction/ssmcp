@@ -178,6 +178,8 @@ For the system scope, use `sudo systemctl start "$unit"` with the alias or desti
 
 The Omarchy widget shows both service scopes, selects template instances, follows the selected unit’s journal, and edits TOML with completion and theme colors. Stop also disables an enabled unit. Copy the contents of `/usr/share/ssmcp/omarchy` into `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/` and run `omarchy plugin enable io.github.lightjunction.ssmcp`. Editing system configuration uses Polkit authorization. Use `systemctl cat ssmcp.service` to check paths selected by a custom unit or drop-in.
 
+Open **Edit config** in the Omarchy widget to manage mounts. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **TOML** opens the text editor.
+
 ## Run the server
 
 Use systemd to run `ssmcpd` on the receiving host. To install from source, build as your regular user, then install the binaries and the unit.

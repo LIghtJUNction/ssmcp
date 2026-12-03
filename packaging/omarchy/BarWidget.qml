@@ -7,6 +7,7 @@ Ui.BarWidget {
   id: root
   moduleName: "io.github.lightjunction.ssmcp"
   property bool editing: false
+  property bool showingToml: false
   property bool logging: false
   property string logScope: "user"
   property string logUnit: ""
@@ -59,10 +60,10 @@ Ui.BarWidget {
     owner: root
     bar: root.bar
     centerOnBar: root.editing || root.logging
-    focusTarget: root.editing ? editor.focusItem : root.logging ? serviceLog : body
+    focusTarget: root.editing ? (root.showingToml ? editor.focusItem : mountTree.focusItem) : root.logging ? serviceLog : body
     contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 760 : 480))
     contentHeight: fittedContentHeight(root.editing || root.logging
-      ? Commons.Style.space(500) : body.implicitHeight)
+      ? Commons.Style.space(570) : body.implicitHeight)
     onOpenChanged: if (!open) root.logging = false
 
     ColumnLayout {
@@ -92,12 +93,27 @@ Ui.BarWidget {
       }
     }
 
+    MountTree {
+      id: mountTree
+      anchors.fill: parent
+      visible: root.editing && !root.showingToml
+      Keys.onEscapePressed: root.editing = false
+      onBackRequested: root.editing = false
+      onTextRequested: {
+        root.showingToml = true
+        editor.openFor(mountTree.scope, mountTree.customUnit)
+      }
+    }
+
     ConfigEditor {
       id: editor
       anchors.fill: parent
-      visible: root.editing
-      Keys.onEscapePressed: panel.close()
-      onBackRequested: root.editing = false
+      visible: root.editing && root.showingToml
+      Keys.onEscapePressed: editor.back()
+      onBackRequested: {
+        root.showingToml = false
+        mountTree.openFor(editor.scope, editor.customUnit)
+      }
     }
 
     ServiceLog {
@@ -147,7 +163,8 @@ Ui.BarWidget {
         focusable: true
         onClicked: {
           root.editing = true
-          editor.openFor(row.unit.scope, row.unit.customUnit)
+          root.showingToml = false
+          mountTree.openFor(row.unit.scope, row.unit.customUnit)
         }
       }
 
