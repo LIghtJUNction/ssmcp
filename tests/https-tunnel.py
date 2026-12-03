@@ -339,9 +339,9 @@ def verify_cli(connect, token, request, programs):
         assert root.structured(f"exec /!{mount}")["tools"] == tools
         invocation = {"args": args}
         direct = rpc("tools/call", {"name": name, "arguments": invocation})["result"]
-        assert direct["structuredContent"] == {
+        assert direct.get("structuredContent") == {
             "stdout": "cli;$HOME", "stderr": "", "exitCode": 0,
-        }, direct
+        }, (mount, program, direct)
         assert root.shell(f"call {name} {json.dumps(invocation)}") == direct
     root.close()
 
@@ -1147,13 +1147,10 @@ ca_file = {ca_file}
                 name: (name, args) for name, args in programs.items()
                 if shutil.which(name, path=meta_env["PATH"])
             }
-            python_dir = scratch / "CLI fixtures"
-            python_dir.mkdir()
-            executable = python_dir / "python3"
-            executable.symlink_to(sys.executable)
+            executable = Path(sys.executable).resolve()
             python_args = ["-c", "print('cli;$HOME', end='')"]
             programs["absolute-python"] = (str(executable), python_args)
-            programs["relative-python"] = ("./" + str(executable.relative_to(scratch)), python_args)
+            programs["relative-python"] = (os.path.relpath(executable, scratch), python_args)
             cli_mounts = "".join(
                 f'"/!{name}" = {json.dumps("!" + program)}\n' for name, (program, _) in programs.items()
             )
