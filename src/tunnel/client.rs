@@ -27,7 +27,11 @@ use super::{
     bridge, validate_token, websocket_config,
 };
 
-type Channel = WebSocketStream<MaybeTlsStream<TcpStream>>;
+struct Channel {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    #[cfg(target_os = "android")]
+    _status: Option<crate::client::android::Connection>,
+}
 const IDLE_CONNECTIONS: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 
@@ -70,6 +74,8 @@ pub(crate) struct Client {
     tls: Arc<ClientConfig>,
     proxy: Arc<Proxy>,
     session: HeaderValue,
+    #[cfg(target_os = "android")]
+    status: Option<crate::client::android::PublisherStatus>,
 }
 
 impl Client {
@@ -105,7 +111,18 @@ impl Client {
             tls: Arc::new(tls),
             proxy,
             session: HeaderValue::from_str(&session)?,
+            #[cfg(target_os = "android")]
+            status: None,
         })
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn with_android_status(
+        mut self,
+        status: Option<crate::client::android::PublisherStatus>,
+    ) -> Self {
+        self.status = status;
+        self
     }
 
     async fn dial(&self) -> Result<Channel> {
@@ -144,7 +161,11 @@ impl Client {
                 other => other.to_string().into(),
             }
         })?;
-        Ok(channel)
+        Ok(Channel {
+            socket: channel,
+            #[cfg(target_os = "android")]
+            _status: self.status.as_ref().map(|status| status.connected()),
+        })
     }
 
     pub(crate) async fn run(self, ready: impl FnOnce()) -> Result<()> {
@@ -161,10 +182,13 @@ impl Client {
             tokio::select! {
                 Some(result) = waiting.join_next() => {
                     match result? {
-                        Ok(socket) => {
+                        Ok(channel) => {
                             if active.len() < MAX_CONNECTIONS {
                                 let proxy = self.proxy.clone();
                                 active.spawn(async move {
+                                    let Channel { socket, .. } = channel;
+                                    #[cfg(target_os = "android")]
+                                    let _status = channel._status;
                                     let (local, tunnel) = duplex(CHUNK_SIZE);
                                     tokio::select! {
                                         result = bridge(socket, tunnel) => result,
@@ -207,17 +231,17 @@ async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
     tokio::pin!(peer_deadline);
     loop {
         tokio::select! {
-            frame = channel.next() => {
+            frame = channel.socket.next() => {
                 peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
                 match frame.transpose()? {
                     Some(Message::Text(message)) if message == START => return Ok(channel),
-                    Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.flush()).await??,
+                    Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.socket.flush()).await??,
                     Some(Message::Pong(_)) => {},
                     _ => return Err("idle tunnel closed before assignment".into()),
                 }
             }
             _ = ping.tick() => {
-                timeout(IO_TIMEOUT, channel.send(Message::Ping(Default::default()))).await??;
+                timeout(IO_TIMEOUT, channel.socket.send(Message::Ping(Default::default()))).await??;
             }
             _ = &mut peer_deadline => return Err("tunnel peer timed out".into()),
         }
