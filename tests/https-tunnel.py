@@ -361,6 +361,7 @@ public_url = "https://localhost:{tls_port}"
 
     account = "github-123"
     browser = fresh_token("gh-web1", account, session_key)
+    old_client, old_refresh = stage_legacy_oauth(scratch, f"https://localhost:{tls_port}")
     with running([binary, meter_settings], metered_env) as (billing, _):
         wait_for_listener(billing, meter_port)
         origin = f"https://localhost:{tls_port}"
@@ -418,7 +419,7 @@ public_url = "https://localhost:{tls_port}"
             offline = Meta(connect, token)
             assert offline.structured("ls")["entries"] == []
             offline.close()
-            verify_mcp_oauth(connect, local, origin, web)
+            verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh)
             foreign_headers = dict(reserve_headers, Authorization=f"Bearer {fresh_token('gh1', 'github-789', token_key)}")
             ownership = json.dumps({"uploaded": True, "bytes": 0, "username": "fixture-admin"})
             assert request(local(), "POST", "/internal/reserve", foreign_headers, ownership)[0] == 403
@@ -443,7 +444,40 @@ public_url = "https://localhost:{tls_port}"
     print("PASS Meter settings, account administration, announcements, publisher alias, and metering")
 
 
-def verify_mcp_oauth(connect, local, origin, web):
+def stage_legacy_oauth(scratch, origin):
+    state = scratch / "meter-data"
+    state.mkdir(mode=0o700)
+    lock = state / "accounts.lock"
+    lock.touch(mode=0o600)
+    registry = scratch / "old-clients.toml"
+    client = "client_" + "C" * 43
+    refresh = "rt_" + "R" * 43
+    expires = int(time.time()) + 400
+    registry.write_text(f'version = 1\nissuer = "{origin}"\n[clients."{client}"]\n'
+                        f'method = "none"\nrefresh = true\nexpires_unix = {expires}\n')
+    registry.chmod(0o600)
+    Path(f"{registry}.lock").touch(mode=0o600)
+    old = Path(f"{registry}.grants.json")
+    family = [2] * 32
+    old.write_text(json.dumps({
+        "version": 1, "issuer": origin,
+        "families": [{"key": family, "resource": origin + "/mcp", "provider": "github",
+                      "subject": "123", "client_id": client, "expires_at_ms": expires * 1000,
+                      "absolute_expires_at_ms": expires * 1000}],
+        "refresh": [{"key": list(hashlib.sha256(refresh.encode()).digest()), "family": family,
+                     "used": False, "expires_at_ms": expires * 1000},
+                    {"key": [7] * 32, "family": family, "used": True, "expires_at_ms": expires * 1000}],
+    }))
+    old.chmod(0o600)
+    tool = Path(__file__).resolve().parents[1] / "scripts/import-legacy-mcp-oauth.py"
+    argv = [sys.executable, tool, "--registry", registry, "--state-dir", state, "--issuer", origin]
+    migrated = subprocess.run(argv, check=True, capture_output=True, text=True)
+    assert "Imported 1" in migrated.stdout
+    assert subprocess.run(argv, capture_output=True).returncode != 0
+    return client, refresh
+
+
+def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     def exchange(connection, method, path, body=None, headers=None):
         with contextlib.closing(connection) as client:
             client.request(method, path, body, headers or {})
@@ -513,6 +547,20 @@ def verify_mcp_oauth(connect, local, origin, web):
     refreshed = Meta(connect, json.loads(body)["access_token"])
     assert refreshed.structured("ls")["entries"] == []
     refreshed.close()
+
+    legacy = {"grant_type": "refresh_token", "client_id": old_client,
+              "refresh_token": old_refresh, "resource": resource}
+    assert form("/oauth/token", dict(legacy, resource=origin + "/mcp/other"))[0] == 400
+    assert form("/oauth/token", dict(legacy, client_id="client_" + "X" * 43))[0] == 400
+    status, _, body = form("/oauth/token", legacy)
+    assert status == 200, body
+    migrated = json.loads(body)
+    assert 0 < migrated["expires_in"] <= 400
+    assert form("/oauth/token", legacy)[0] == 400
+    restored = Meta(connect, migrated["access_token"])
+    assert restored.structured("ls")["entries"] == []
+    restored.close()
+    assert form("/oauth/token", dict(legacy, refresh_token=migrated["refresh_token"]))[0] == 200
 
 
 def verify_oauth(meter, client, daemon, scratch, cert, key, upstream_port, codex, ssharness):
