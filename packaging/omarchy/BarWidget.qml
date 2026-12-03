@@ -6,6 +6,7 @@ import qs.Ui as Ui
 Ui.BarWidget {
   id: root
   moduleName: "io.github.lightjunction.ssmcp"
+  property bool editing: false
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -32,8 +33,6 @@ Ui.BarWidget {
     onTriggered: root.refresh()
   }
 
-  ConfigEditor { id: editor }
-
   Ui.BarIconButton {
     id: button
     anchors.fill: parent
@@ -56,11 +55,13 @@ Ui.BarWidget {
     anchorItem: button
     owner: root
     bar: root.bar
-    contentWidth: fittedContentWidth(Commons.Style.space(425))
-    contentHeight: fittedContentHeight(body.implicitHeight)
+    centerOnBar: root.editing
+    contentWidth: fittedContentWidth(Commons.Style.space(root.editing ? 760 : 425))
+    contentHeight: root.editing ? fittedContentHeight(Commons.Style.space(500)) : fittedContentHeight(body.implicitHeight)
 
     ColumnLayout {
       id: body
+      visible: !root.editing
       anchors.left: parent.left
       anchors.right: parent.right
       spacing: Commons.Style.space(10)
@@ -82,6 +83,13 @@ Ui.BarWidget {
         color: Commons.Color.muted
         font.pixelSize: Commons.Style.font.body
       }
+    }
+
+    ConfigEditor {
+      id: editor
+      anchors.fill: parent
+      visible: root.editing
+      onBackRequested: root.editing = false
     }
   }
 
@@ -117,7 +125,7 @@ Ui.BarWidget {
         text: strings.t("edit")
         focusable: true
         onClicked: {
-          panel.open = false
+          root.editing = true
           editor.openFor(row.unit.scope, row.unit.customUnit)
         }
       }

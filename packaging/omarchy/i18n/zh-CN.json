@@ -15,6 +15,7 @@
   "start": "启动",
   "stop": "停止",
   "edit": "编辑配置",
+  "back": "返回服务",
   "singleService": "每台机器建议只运行一个 SSMCP 发布服务。",
   "customUnit": "检测到自定义服务单元，它可能使用其他配置文件。",
   "editorTitle": "SSMCP 配置 · %1",
