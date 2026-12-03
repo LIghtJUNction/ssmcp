@@ -178,6 +178,8 @@ systemctl --user start "$unit"
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
+在 Omarchy 插件里打开「编辑配置」，可把 `/codex/` 等本机目录中的资源拖到接收端树上。`/dev/` 这样的别名指向 `/mcp.example.com:443/`。右键接收端目录可创建 MCP、CLI、Skill、Skills 或目录挂载。点击 **TOML** 可切换到文本编辑。
+
 ## 运行服务器
 
 在接收端用 systemd 管理 `ssmcpd`。从源码安装时，先用普通用户构建，再安装二进制和服务单元。

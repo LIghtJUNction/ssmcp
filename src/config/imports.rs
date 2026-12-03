@@ -25,6 +25,12 @@ pub(super) struct Resource {
     directory: PathBuf,
 }
 
+impl Resource {
+    pub(super) fn declaration(&self) -> &Value {
+        &self.declaration
+    }
+}
+
 pub(super) fn load(base: &Path, imports: &[Import]) -> Result<Catalog> {
     let mut catalog = Catalog::new();
     for import in imports {
