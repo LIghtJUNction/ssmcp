@@ -14,6 +14,14 @@ url = "http://127.0.0.1:4100/mcp"
 "/example" = "resource:/local/example"
 # ${strings.t("exampleMeta")}
 # "/empty" = "meta"
+# ${strings.t("exampleCli")}
+# "/!zrun" = "!zrun" # Execute shell commands efficiently.
+# "/!bash" = "!bash"
+# "/!zsh" = "!zsh"
+# ${strings.t("exampleSkill")}
+# "/$skills-x" = "~/.agents/skills/xxx-skill"
+# ${strings.t("exampleSkillCollection")}
+# "/$$skills" = "~/.agents/skills"
 
 # ${strings.t("exampleHost")}
 [hosts."alice@example.com"]
@@ -59,15 +67,19 @@ function complete(text, cursor) {
   let from = start + indent
   let to = cursor
   let search = prefix.slice(indent)
-  const assignment = /^(\s*[^=]+?\s*=\s*)("?[\w.:@/\[\]-]*)$/.exec(prefix)
+  const assignment = /^(\s*[^=]+?\s*=\s*)("?[\w!~.:@/\[\]-]*)$/.exec(prefix)
   if (assignment && (mounts || (section === "background" && /^\s*target\s*=/.test(prefix)))) {
     from = start + assignment[1].length
     if (text[cursor] === '"' || text[cursor] === "'") to++
     search = assignment[2]
-    if (mounts) {
+    if (mounts && /\/\$\$[^/"']*["']?\s*=/.test(assignment[1])) {
+      values = ['"~/.agents/skills"']
+    } else if (mounts && /\/\$[^/"']*["']?\s*=/.test(assignment[1])) {
+      values = ['"~/.agents/skills/xxx-skill"']
+    } else if (mounts) {
       values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
-      values.push('"meta"')
+      values.push('"meta"', '"!zrun"', '"!bash"', '"!zsh"')
     } else {
       values = matches(text, /^\s*\[hosts\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify(match[2] || match[3]))
@@ -78,7 +90,9 @@ function complete(text, cursor) {
   } else if (search.startsWith("[") || !section) {
     values = sections
   } else if (mounts) {
-    values = ['"/example" = "resource:/local/example"']
+    values = ['"/example" = "resource:/local/example"', '"/!zrun" = "!zrun"',
+      '"/!bash" = "!bash"', '"/!zsh" = "!zsh"', '"/$skills-x" = "~/.agents/skills/xxx-skill"',
+      '"/$$skills" = "~/.agents/skills"']
   } else {
     values = keys[section] || []
   }

@@ -19,17 +19,21 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
 use super::{
     Proxy,
-    mcp::{new_id, reply, request_id, session_id},
+    mcp::{
+        new_id, protocol_version, reply, request_id, rpc_error, session_id, valid_protocol_header,
+    },
 };
-use crate::{Result, config::Mount, tunnel::endpoint};
+use crate::{
+    Result,
+    config::{Mount, valid_mount_segment},
+    tunnel::endpoint,
+};
 use downstream::Downstream;
 
 const SESSION_LIMIT: usize = 64;
 const TOTAL_SESSION_LIMIT: usize = 4096;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
-const PROTOCOL_HEADER: &str = "mcp-protocol-version";
-const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const HELP: &str = "help                         Show this help
 ls [path]                    List immediate children of a directory
 cd [path]                    Change directory; omit path to return to the root
@@ -71,12 +75,7 @@ impl Sessions {
         owner: &str,
         request: Request,
     ) -> Response {
-        let mut versions = request.headers().get_all(PROTOCOL_HEADER).iter();
-        if versions
-            .next()
-            .is_some_and(|version| !PROTOCOLS.iter().any(|supported| version == *supported))
-            || versions.next().is_some()
-        {
+        if !valid_protocol_header(request.headers()) {
             return StatusCode::BAD_REQUEST.into_response();
         }
         let id = match session_id(request.headers()) {
@@ -131,11 +130,7 @@ impl Sessions {
             let Some(requested) = message["params"]["protocolVersion"].as_str() else {
                 return rpc_error(id, -32602, "protocolVersion is required");
             };
-            let version = PROTOCOLS
-                .iter()
-                .copied()
-                .find(|version| *version == requested)
-                .unwrap_or(PROTOCOLS[0]);
+            let version = protocol_version(requested);
             let Ok(session) = new_id() else {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             };
@@ -228,15 +223,6 @@ pub(super) fn expire_sessions(proxy: Weak<Proxy>) {
             proxy.meta.reap(&mut entries);
         }
     });
-}
-
-fn rpc_error(id: Value, code: i32, message: &str) -> Response {
-    reply(
-        Ok(Some(json!({
-            "jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}
-        }))),
-        None,
-    )
 }
 
 struct Shell {
@@ -373,11 +359,7 @@ impl Shell {
                     result.truncate(end.max(1));
                 }
                 ".." => {}
-                segment
-                    if segment
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte)) =>
-                {
+                segment if valid_mount_segment(segment) => {
                     if result != "/" {
                         result.push('/');
                     }

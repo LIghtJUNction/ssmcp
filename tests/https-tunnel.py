@@ -314,6 +314,59 @@ def verify_meta(connect, token, started):
     nested.close()
 
 
+def verify_cli(connect, token, request, programs):
+    root = Meta(connect, token)
+    entries = {entry["name"] for entry in root.structured("ls")["entries"]}
+    assert {f"!{name}" for name in programs} <= entries
+    for name, args in programs.items():
+        endpoint = f"/mcp/!{name}"
+
+        def rpc(method, params):
+            status, _, body = request(
+                "POST", endpoint,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
+            )
+            assert status == 200, (status, body)
+            return json.loads(body)
+
+        initialize = rpc("initialize", {"protocolVersion": "2025-11-25"})
+        assert initialize["result"]["serverInfo"]["name"] == "ssmcp-cli"
+        tools = rpc("tools/list", {})["result"]["tools"]
+        assert [tool["name"] for tool in tools] == [name]
+        assert rpc("tools/call", {"name": "other", "arguments": {"args": []}})["error"]["code"] == -32602
+        assert root.structured(f"exec /!{name}")["tools"] == tools
+        invocation = {"args": args}
+        direct = rpc("tools/call", {"name": name, "arguments": invocation})["result"]
+        assert direct["structuredContent"] == {
+            "stdout": "cli;$HOME", "stderr": "", "exitCode": 0,
+        }, direct
+        assert root.shell(f"call {name} {json.dumps(invocation)}") == direct
+    root.close()
+
+
+def verify_skill(connect, token, request):
+    root = Meta(connect, token)
+    assert root.structured("exec /$skills-x")["tools"][0]["name"] == "read"
+    assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
+    assert root.shell('call read {"path":"notes.txt"}')["content"][0]["text"] == "Skill notes\n"
+    assert root.shell('call read {"path":"../outside.txt"}')["isError"]
+    assert root.shell('call read {"path":"outside-link"}')["isError"]
+    assert [entry["name"] for entry in root.structured("ls /$$skills")["entries"]] == [
+        "override", "xxx-skill",
+    ]
+    assert root.structured("exec /$$skills/xxx-skill")["tools"][0]["name"] == "read"
+    assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
+    assert root.structured("exec /$$skills/override")["tools"][0]["name"] == "echo"
+    status, _, body = request(
+        "POST", "/mcp/$skills-x",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    )
+    assert status == 200 and json.loads(body)["result"]["tools"][0]["name"] == "read"
+    root.close()
+
+
 def verify_meter(binary, client, daemon, scratch, server, config, env, connect, tls_port):
     meter_port, = reserve_ports(1)
     meter_settings = scratch / "meter.toml"
@@ -1047,6 +1100,8 @@ ca_file = {ca_file}
                 assert request("GET", "/oauth/github")[0] == 404
                 assert request("POST", "/login")[0] == 404
                 assert request("GET", "/mcp/notes")[0] == 401
+                assert request("GET", "/mcp/!zrun", headers=bearer(alice))[0] == 404
+                assert request("GET", "/mcp/$skills-x", headers=bearer(alice))[0] == 404
                 assert request("GET", "/mcp/notes", headers=bearer("invalid-token"))[0] == 401
                 assert request("GET", "/mcp/mcp/notes", headers=bearer(alice))[0] == 404
                 assert request("GET", "/notes", headers=bearer(alice))[0] == 404
@@ -1079,12 +1134,42 @@ ca_file = {ca_file}
                 assert line in diagnostics.read().decode().splitlines()
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
             meta_config = scratch / "meta-config.toml"
-            meta_config.write_text(config.read_text().replace('"/" = "resource:/local/notes"\n', ""))
-            with running([client, "-F", meta_config, "alice@localhost"], env) as (publisher, _):
+            programs = {
+                "printf": ["%s", "cli;$HOME"],
+                "bash": ["-c", """printf '%s' 'cli;$HOME'"""],
+                "zsh": ["-c", """printf '%s' 'cli;$HOME'"""],
+                "zrun": ["run", """printf '%s' 'cli;$HOME'"""],
+            }
+            meta_env = dict(env, HOME=str(scratch), PATH=os.environ.get("PATH", os.defpath))
+            programs = {name: args for name, args in programs.items() if shutil.which(name, path=meta_env["PATH"])}
+            assert programs, "the CLI integration test requires an executable on PATH"
+            cli_mounts = "".join(f'"/!{name}" = "!{name}"\n' for name in programs)
+            skill_directory = scratch / ".agents" / "skills" / "xxx-skill"
+            skill_directory.mkdir(parents=True)
+            (skill_directory / "SKILL.md").write_text("# Example skill\n")
+            (skill_directory / "notes.txt").write_text("Skill notes\n")
+            outside = scratch / "outside.txt"
+            outside.write_text("Outside the skill directory\n")
+            (skill_directory / "outside-link").symlink_to(outside)
+            skills = skill_directory.parent
+            (skills / "empty").mkdir()
+            (skills / "override").mkdir()
+            (skills / "override" / "SKILL.md").write_text("# Overridden skill\n")
+            (skills / ".hidden").mkdir()
+            (skills / ".hidden" / "SKILL.md").write_text("# Hidden skill\n")
+            (skills / "external").symlink_to(scratch, target_is_directory=True)
+            skill_mount = '"/$skills-x" = "~/.agents/skills/xxx-skill"\n'
+            skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/override" = "resource:/local/meta-http"\n'
+            meta_config.write_text(config.read_text().replace(
+                '"/" = "resource:/local/notes"\n', cli_mounts + skill_mount + skill_collection,
+            ))
+            with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, _):
                 wait_for_publisher(connect, publisher, alice)
                 assert offline.structured("ls")["entries"] == []
                 offline.close()
                 verify_meta(connect, alice, started)
+                verify_cli(connect, alice, request, programs)
+                verify_skill(connect, alice, request)
                 verify_mount(connect, alice, "/mcp/notes")
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
@@ -1094,7 +1179,7 @@ ca_file = {ca_file}
             print("PASS OAuth publishing, MCP authorization, endpoint isolation, and refresh")
         upstream.shutdown()
         thread.join()
-    print("PASS HTTPS publication, account isolation, imports, streaming, Meta shell, and initialization without a publisher")
+    print("PASS HTTPS publication, account isolation, imports, streaming, Meta shell, CLI and skill mounts, and initialization without a publisher")
 
 
 if __name__ == "__main__":

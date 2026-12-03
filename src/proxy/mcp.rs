@@ -3,11 +3,37 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use ring::rand::{SecureRandom, SystemRandom};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Result;
 
 pub(super) const SESSION_HEADER: &str = "mcp-session-id";
+pub(super) const PROTOCOL_HEADER: &str = "mcp-protocol-version";
+pub(super) const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+pub(super) fn valid_protocol_header(headers: &HeaderMap) -> bool {
+    let mut versions = headers.get_all(PROTOCOL_HEADER).iter();
+    versions
+        .next()
+        .is_none_or(|version| PROTOCOLS.iter().any(|supported| version == *supported))
+        && versions.next().is_none()
+}
+
+pub(super) fn protocol_version(requested: &str) -> &'static str {
+    PROTOCOLS
+        .into_iter()
+        .find(|version| *version == requested)
+        .unwrap_or(PROTOCOLS[0])
+}
+
+pub(super) fn rpc_error(id: Value, code: i32, message: &str) -> Response {
+    reply(
+        Ok(Some(json!({
+            "jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}
+        }))),
+        None,
+    )
+}
 
 pub(super) fn session_id(headers: &HeaderMap) -> std::result::Result<Option<String>, StatusCode> {
     let mut values = headers.get_all(SESSION_HEADER).iter();
