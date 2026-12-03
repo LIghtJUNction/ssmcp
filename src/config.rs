@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod editor;
 mod imports;
 
 use axum::http::{HeaderMap, Uri};
@@ -15,6 +17,7 @@ use crate::Result;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
+    background: Option<Background>,
     #[serde(default)]
     imports: Vec<imports::Import>,
     #[serde(skip)]
@@ -27,6 +30,12 @@ pub(crate) struct Config {
     mounts: MountConfig,
     #[serde(default)]
     hosts: BTreeMap<String, Host>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Background {
+    target: String,
 }
 
 #[derive(Deserialize)]
@@ -130,8 +139,11 @@ impl Config {
     pub(crate) fn load(path: &Path) -> Result<Self> {
         let contents =
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let mut config: Self =
-            toml::from_str(&contents).map_err(|error| format!("{}: {error}", path.display()))?;
+        Self::load_contents(path, &contents)
+    }
+
+    pub(crate) fn load_contents(path: &Path, contents: &str) -> Result<Self> {
+        let mut config = Self::parse(path, contents)?;
         let parent = path.parent().unwrap_or_else(|| Path::new(""));
         config.base = if parent.is_absolute() {
             parent.to_owned()
@@ -144,6 +156,12 @@ impl Config {
             }
         }
         config.catalog = imports::load(&config.base, &config.imports)?;
+        Ok(config)
+    }
+
+    fn parse(path: &Path, contents: &str) -> Result<Self> {
+        let config: Self =
+            toml::from_str(contents).map_err(|error| format!("{}: {error}", path.display()))?;
         config.validate()?;
         Ok(config)
     }
@@ -173,7 +191,17 @@ impl Config {
             }
             validate_mounts(destination, &host.mounts)?;
         }
+        if let Some(background) = &self.background {
+            self.host(&background.target)?;
+        }
         Ok(())
+    }
+
+    pub(crate) fn background_target(&self) -> Result<&str> {
+        self.background
+            .as_ref()
+            .map(|background| background.target.as_str())
+            .ok_or_else(|| "set target in the [background] table to run the service".into())
     }
 
     /// Resolve the selected host's effective routes and only their referenced resources.
@@ -213,6 +241,9 @@ impl Config {
             .ok_or_else(|| format!("no configured destination or alias {target:?}").into())
     }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEM_PATH: &str = "/etc/ssmcp/config.toml";
 
 pub(crate) fn default_path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()) {

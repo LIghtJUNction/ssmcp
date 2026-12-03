@@ -4,11 +4,19 @@ use crate::{CLIENT_USAGE, Result, config, proxy::Proxy, shutdown, tunnel};
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
+--background publishes the target from [background] for the systemd service.
 ";
 
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if let [command, action, scope @ ..] = args.as_slice()
+        && command == "config"
+    {
+        config::editor::run(action, scope)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     match args.as_slice() {
         [flag] if flag == "-h" || flag == "--help" => {
             println!("{CLIENT_USAGE}\n\n{HELP}");
@@ -25,6 +33,16 @@ pub async fn run() -> Result<ExitCode> {
         _ => {}
     }
 
+    #[cfg(target_os = "linux")]
+    if args == ["--system-background"] {
+        let credentials =
+            env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials directory")?;
+        let contents = std::fs::read_to_string(PathBuf::from(credentials).join("config.toml"))?;
+        let config =
+            config::Config::load_contents(std::path::Path::new(config::SYSTEM_PATH), &contents)?;
+        return publish(&config, config.background_target()?).await;
+    }
+
     let (path, target) = match args.as_slice() {
         [flag, file, target] if flag == "-F" => (PathBuf::from(file), target),
         [target] => (config::default_path()?, target),
@@ -32,9 +50,20 @@ pub async fn run() -> Result<ExitCode> {
     };
     let target = target
         .to_str()
-        .filter(|target| !target.is_empty() && !target.starts_with('-'))
+        .filter(|target| {
+            *target == "--background" || (!target.is_empty() && !target.starts_with('-'))
+        })
         .ok_or(CLIENT_USAGE)?;
     let config = config::Config::load(&path)?;
+    let target = if target == "--background" {
+        config.background_target()?
+    } else {
+        target
+    };
+    publish(&config, target).await
+}
+
+async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
     let mounts = config.mounts_for(host)?;
     let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;

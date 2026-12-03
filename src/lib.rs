@@ -7,7 +7,8 @@ mod tunnel;
 pub mod client;
 pub mod daemon;
 
-const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] <user@host | alias>";
+const CLIENT_USAGE: &str =
+    "Usage: ssmcp [-F FILE] <user@host | alias>\n       ssmcp [-F FILE] --background";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;

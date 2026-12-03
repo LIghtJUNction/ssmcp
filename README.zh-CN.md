@@ -77,6 +77,26 @@ laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 
 回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或 `ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
 
+## 后台发布
+
+Linux 用 systemd 管理发布端。AUR 的 `ssmcp` 和 `ssmcp-bin` 都包含系统级、用户级的 `ssmcp.service`，以及接收端的 `ssmcpd.service`。源码安装可用 `sudo make install-systemd`。
+
+在发布端配置中指定一个已定义的主机别名或 `user@host`。
+
+```toml
+[background]
+target = "dev"
+```
+
+每台机器建议只运行一个发布服务。选择一种运行方式。
+
+- **用户级**适合使用当前账号的本地 MCP 服务。配置在 `$XDG_CONFIG_HOME/ssmcp/config.toml`，默认是 `~/.config/ssmcp/config.toml`。把令牌和上游所需的环境变量写进同目录的 `ssmcp.env`，权限设为 `0600`。运行 `systemctl --user enable --now ssmcp.service`。如需退出登录后继续运行，可启用 `loginctl enable-linger "$USER"`。
+- **系统级**适合开机后独立运行。配置在 `/etc/ssmcp/config.toml`，环境文件在 `/etc/ssmcp/ssmcp.env`，两者可设为仅 root 可读的 `0600`。相对路径以 `/etc/ssmcp` 为基准，导入文件、CA 和 stdio 程序须允许服务账号读取或执行。服务的 HOME 为 `/var/lib/ssmcp`。运行 `sudo systemctl enable --now ssmcp.service`。
+
+环境文件每行写一条 `NAME=value`。修改后重启对应作用域的服务。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布日志。状态显示运行中时，可在日志中确认实际的发布地址。
+
+Omarchy 插件支持两种作用域的状态、启停和 TOML 配置编辑。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
+
 ## 运行服务器
 
 在接收端用 systemd 管理 `ssmcpd`。从源码安装时，先用普通用户构建，再安装二进制和服务单元。

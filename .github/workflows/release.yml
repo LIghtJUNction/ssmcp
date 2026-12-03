@@ -44,6 +44,9 @@ jobs:
           cp LICENSE README.md README.zh-CN.md target/release/
           if [[ "$RUNNER_OS" == Windows ]]; then
             python -m zipfile -c "dist/ssmcp-$TARGET.zip" target/release/{ssmcp.exe,ssmcpd.exe,LICENSE,README.md,README.zh-CN.md}
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            tar -czf "dist/ssmcp-$TARGET.tar.gz" -C target/release ssmcp ssmcpd LICENSE README.md README.zh-CN.md \
+              -C "$GITHUB_WORKSPACE" packaging/systemd packaging/omarchy
           else
             tar -czf "dist/ssmcp-$TARGET.tar.gz" -C target/release ssmcp ssmcpd LICENSE README.md README.zh-CN.md
           fi
