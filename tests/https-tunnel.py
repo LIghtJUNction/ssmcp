@@ -126,7 +126,7 @@ def main():
             "-addext", "basicConstraints=critical,CA:FALSE",
             "-keyout", key, "-out", cert,
         ], check=True, capture_output=True)
-        tls_port, alice_port, bob_port, local_port = reserve_ports(4)
+        tls_port, alice_port, bob_port = reserve_ports(3)
         server = scratch / "server.toml"
         server.write_text(f"""
 [server]
@@ -144,10 +144,6 @@ token_env = "BOB_TOKEN"
         ca_file = json.dumps(cert.name)
         mounts = f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"'
         config.write_text(f"""
-[local]
-port = {local_port}
-[local.mounts]
-{mounts}
 [hosts."alice@localhost"]
 alias = "dev"
 port = {alice_port}
@@ -165,48 +161,41 @@ ca_file = {ca_file}
 {mounts.replace("/notes", "/search")}
 """)
         env = dict(os.environ, ALICE_TOKEN=ALICE, BOB_TOKEN=BOB, PATH="")
+        def denied(args, settings, message):
+            report = subprocess.run(
+                [client, *args], env=settings,
+                timeout=5, capture_output=True, text=True,
+            )
+            assert report.returncode != 0 and message in report.stderr, report.stderr
+
+        denied([], env, "<user@host | alias>")
+        denied(["-F", config], env, "<user@host | alias>")
+        legacy = scratch / "legacy.toml"
+        legacy.write_text(config.read_text() + "\n[local]\nport = 8080\n")
+        denied(["-F", legacy, "dev"], env, "unknown field")
+
         missing_daemon = scratch / "client-only"
         missing_daemon.mkdir()
         shutil.copy2(client, missing_daemon / "ssmcp")
         rejected = subprocess.run(
-            [missing_daemon / "ssmcp", "-F", config],
+            [missing_daemon / "ssmcp", "-F", config, "dev"],
             env=env, timeout=5, capture_output=True, text=True,
         )
         assert rejected.returncode != 0 and "cannot start local ssmcpd" in rejected.stderr
-
-        with running([client, "-F", config], env) as process:
-            wait_for_listener(process, local_port)
-            verify_mount(local_port, "/notes")
-            process.kill()
-            process.wait(timeout=5)
-            deadline = time.monotonic() + 5
-            while True:
-                with socket.socket() as probe:
-                    probe.settimeout(0.2)
-                    if probe.connect_ex(("127.0.0.1", local_port)) != 0:
-                        break
-                assert time.monotonic() < deadline, "daemon survived the loss of its CLI control pipe"
-                time.sleep(0.03)
+        denied(["-F", config, "dev"], env, "Connection refused")
 
         with running([daemon, "-F", server], env) as process:
             wait_for_listener(process, tls_port)
 
-            def denied(target, settings, message, config_path=config):
-                report = subprocess.run(
-                    [client, "-F", config_path, target], env=settings,
-                    timeout=5, capture_output=True, text=True,
-                )
-                assert report.returncode != 0 and message in report.stderr, report.stderr
-
-            denied("dev", dict(env, ALICE_TOKEN=BOB), "HTTP 401")
+            denied(["-F", config, "dev"], dict(env, ALICE_TOKEN=BOB), "HTTP 401")
             untrusted = scratch / "untrusted.toml"
             untrusted.write_text(config.read_text().replace(f"ca_file = {ca_file}\n", ""))
-            denied("dev", env, "certificate", untrusted)
+            denied(["-F", untrusted, "dev"], env, "certificate")
             wrong_name = scratch / "wrong-name.toml"
             wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
-            denied("dev", env, "certificate", wrong_name)
+            denied(["-F", wrong_name, "dev"], env, "certificate")
 
-            with running([client, "-F", config, "dev"], env):
+            with running([client, "-F", config, "dev"], env) as publisher:
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [
                         requests.submit(verify_mount, alice_port, "/notes", 64 * 1024)
@@ -214,7 +203,7 @@ ca_file = {ca_file}
                     ]
                     for call in calls:
                         call.result()
-                denied("alice@localhost", env, "HTTP 409")
+                denied(["-F", config, "alice@localhost"], env, "HTTP 409")
                 with running([client, "-F", config, "bob@localhost"], env):
                     verify_mount(bob_port, "/search")
                     wrong = http.client.HTTPConnection("127.0.0.1", bob_port, timeout=7)
@@ -231,6 +220,8 @@ ca_file = {ca_file}
                         upstream.first_event.set()
                         assert response.read() == b""
                     stream.close()
+                publisher.kill()
+                publisher.wait(timeout=5)
             offline = http.client.HTTPConnection("127.0.0.1", alice_port, timeout=7)
             offline.request("GET", "/notes")
             with offline.getresponse() as response:
@@ -240,7 +231,7 @@ ca_file = {ca_file}
                 verify_mount(alice_port, "/notes")
         upstream.shutdown()
         thread.join()
-    print("PASS local daemon pairing and lifetime, HTTPS mounts, TLS validation, account isolation, and streaming")
+    print("PASS required destination, uniform localhost HTTPS forwarding, TLS validation, account isolation, and streaming")
 
 
 if __name__ == "__main__":

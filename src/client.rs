@@ -6,11 +6,9 @@ use std::{
 
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
-use crate::{LOCAL_PROTOCOL, Result, shutdown};
+use crate::{CLIENT_USAGE, LOCAL_PROTOCOL, PUBLISH_COMMAND, Result, shutdown};
 
-const HELP: &str = "Usage: ssmcp [-F FILE] [user@server | alias]
-
-Start a local ssmcpd to mount MCP endpoints or forward them over HTTPS.
+const HELP: &str = "Forward local MCP endpoints over HTTPS to the selected host.
 Place ssmcp and ssmcpd in the same directory.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 ";
@@ -20,12 +18,16 @@ pub async fn run() -> Result<ExitCode> {
     let mut args = env::args_os().skip(1).peekable();
     match args.peek().and_then(|arg| arg.to_str()) {
         Some("-h" | "--help") => {
-            print!("{HELP}");
+            println!("{CLIENT_USAGE}\n\n{HELP}");
             return Ok(ExitCode::SUCCESS);
         }
         Some("-V" | "--version") => {
             println!("ssmcp {}", env!("CARGO_PKG_VERSION"));
             return Ok(ExitCode::SUCCESS);
+        }
+        None => {
+            eprintln!("{CLIENT_USAGE}");
+            return Ok(ExitCode::from(2));
         }
         _ => {}
     }
@@ -33,7 +35,7 @@ pub async fn run() -> Result<ExitCode> {
     let executable =
         env::current_exe()?.with_file_name(format!("ssmcpd{}", env::consts::EXE_SUFFIX));
     let mut daemon = Command::new(&executable)
-        .arg("__local")
+        .arg(PUBLISH_COMMAND)
         .args(args)
         .stdin(Stdio::piped())
         .kill_on_drop(true)

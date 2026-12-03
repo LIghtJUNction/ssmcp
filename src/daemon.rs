@@ -1,4 +1,4 @@
-mod local;
+mod publish;
 
 use std::{
     collections::BTreeMap,
@@ -13,7 +13,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    LOCAL_PROTOCOL, Result, shutdown,
+    LOCAL_PROTOCOL, PUBLISH_COMMAND, Result, shutdown,
     tunnel::{AccountConfig, Server},
 };
 
@@ -37,9 +37,9 @@ struct Listener {
 /// Start the HTTPS tunnel listener and the account-specific loopback mounts.
 pub async fn run() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
-    if args.peek().is_some_and(|arg| arg == "__local") {
+    if args.peek().is_some_and(|arg| arg == PUBLISH_COMMAND) {
         args.next();
-        return serve_local(args.collect()).await;
+        return serve_publisher(args.collect()).await;
     }
     let args: Vec<_> = args.collect();
     let path = match args.as_slice() {
@@ -47,7 +47,7 @@ pub async fn run() -> Result<()> {
         [flag, path] if flag == "-F" => PathBuf::from(path),
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE]\n\nAccept HTTPS reverse tunnels. Default config: {DEFAULT_CONFIG}\nLocal mounts are started by the ssmcp command."
+                "Usage: ssmcpd [-F FILE]\n\nReceive MCP tunnels over HTTPS. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }
@@ -75,7 +75,7 @@ pub async fn run() -> Result<()> {
     }
 }
 
-async fn serve_local(args: Vec<OsString>) -> Result<()> {
+async fn serve_publisher(args: Vec<OsString>) -> Result<()> {
     let mut input = io::stdin();
     if input.is_terminal() {
         return Err("start a local daemon with the ssmcp command".into());
@@ -96,7 +96,7 @@ async fn serve_local(args: Vec<OsString>) -> Result<()> {
         })?;
 
     tokio::select! {
-        result = local::serve(args) => result,
+        result = publish::serve(args) => result,
         result = shutdown() => result,
         _ = disconnected => Ok(()),
     }

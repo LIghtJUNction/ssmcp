@@ -7,6 +7,8 @@ mod tunnel;
 pub mod client;
 pub mod daemon;
 
+const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] <user@host | alias>";
+const PUBLISH_COMMAND: &str = "__publish";
 const LOCAL_PROTOCOL: &[u8] = b"ssmcp-local-v1\n";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;

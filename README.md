@@ -16,31 +16,25 @@ cargo install --path . --locked
 Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
 
 ```toml
-[local]
-port = 8080
-
-[local.mounts]
-"/mcp/notes" = "http://127.0.0.1:4100/mcp"
-"/mcp/search" = "http://127.0.0.1:4200/api/mcp"
-
-[hosts."alice@server.example"]
+[hosts."alice@localhost"]
 alias = "dev"
 server_port = 8443
 port = 8080
 token_env = "SSMCP_ALICE_TOKEN"
 
-[hosts."alice@server.example".mounts]
+[hosts."alice@localhost".mounts]
 "/mcp/notes" = "http://127.0.0.1:4100/mcp"
 ```
 
-- `ssmcp` starts the local daemon, which serves the `[local]` mounts on this machine.
-- `ssmcp alice@server.example` and `ssmcp dev` both configure the local daemon to connect to the same remote profile. During the connection an MCP client on the server can use `http://127.0.0.1:8080/mcp/notes`.
+Connect to the same machine with `ssmcp alice@localhost` or its alias `ssmcp dev`. To connect to another machine, change `localhost` in both the profile and the command. Every destination uses HTTPS and authenticates against the receiving `ssmcpd`.
+
+During the connection an MCP client on the destination can use `http://127.0.0.1:8080/mcp/notes`.
 
 Each mount maps one exact path to a loopback Streamable HTTP endpoint. Requests, authorization headers and streaming responses pass through to that service.
 
 ## Run the server
 
-The source install above provides both `ssmcp` and `ssmcpd`. On the server, write this config to `/etc/ssmcpd/tunnel.toml` and run `ssmcpd`. Choose another file with `ssmcpd -F FILE`.
+The source install above provides both `ssmcp` and `ssmcpd`. On the destination host, write this config to `/etc/ssmcpd/tunnel.toml` and run `ssmcpd`. Choose another file with `ssmcpd -F FILE`.
 
 ```toml
 [server]
@@ -55,7 +49,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 Set the user's token environment variable to the same random value on the client and server. Use a distinct token of at least 32 characters per user. The server's `listen` is the HTTPS ingress. Each user's `port` listens on server loopback and must match the client config.
 
-The tunnel uses WebSocket over TLS. The client validates the certificate and hostname, and `ssmcpd` validates the token. Use `ca_file` in the client's host profile for a private CA in PEM format. Other server processes can access loopback, so enable upstream authentication if they should have no access.
+The tunnel uses WebSocket over TLS. The client validates the certificate and hostname, including `localhost`. `ssmcpd` validates the token. Use `ca_file` in the client's host profile for a private CA in PEM format. Other server processes can access loopback, so enable upstream authentication if they should have no access.
 
 ## Development
 
