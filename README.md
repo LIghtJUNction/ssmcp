@@ -134,10 +134,13 @@ Alice can use it to authenticate the publisher and connect her MCP client to her
 
 The tunnel uses WebSocket over TLS. The publisher validates the certificate and hostname, including `localhost`. Use `ca_file` in the host profile for a private CA in PEM format.
 
+## MCP resources
+
+- [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) is a community-maintained directory for finding MCP servers to run and publish with SSMCP.
+- [SSHarness](https://github.com/LIghtJUNction/ssharness) is a standalone local MCP server for terminal sessions, command jobs, and development tools. Run it in the workspace you want to expose. It listens on loopback and uses a one-time connection code to authorize direct MCP clients. SSMCP can mount and forward its MCP endpoint.
+
 ## Development
 
 Run `cargo test --locked` for the Rust tests. `make test` also exercises both binaries end to end with real TLS using Python and OpenSSL test fixtures.
-
-[SSHarness](https://github.com/LIghtJUNction/ssharness) is the separate project for terminal and development tools. It can be run as an upstream MCP service.
 
 [MIT license](LICENSE)
