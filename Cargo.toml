@@ -213,7 +213,7 @@ name = "ssmcp"
 
 [workspace]
 members = ["crates/ssmcp"]
-default-members = [".", "crates/ssmcp"]
+default-members = ["crates/ssmcp"]
 exclude = ["crates/zharness", "crates/zplugin", "crates/ztuio", "crates/zbridge"]
 resolver = "3"
 

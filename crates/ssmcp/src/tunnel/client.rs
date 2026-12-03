@@ -1,0 +1,175 @@
+use crate::{Result, config::Host};
+use axum::http::{HeaderValue, Request, header};
+use futures_util::{SinkExt, StreamExt};
+use rustls::{
+    ClientConfig, RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::{
+    net::TcpStream,
+    task::JoinSet,
+    time::{Instant, interval_at, sleep, timeout},
+};
+use tokio_tungstenite::{
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    tungstenite::{Message, client::IntoClientRequest},
+};
+
+use super::{
+    IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PORT_HEADER, SESSION_HEADER, START,
+    bridge, token, websocket_config,
+};
+
+type Channel = WebSocketStream<MaybeTlsStream<TcpStream>>;
+const IDLE_CONNECTIONS: usize = 2;
+const RETRY_DELAY: Duration = Duration::from_secs(2);
+
+#[derive(Clone)]
+pub(crate) struct Client {
+    url: Arc<str>,
+    authorization: HeaderValue,
+    tls: Arc<ClientConfig>,
+    local: SocketAddr,
+    remote_port: HeaderValue,
+    session: HeaderValue,
+}
+
+impl Client {
+    pub(crate) fn new(destination: &str, config: &Host, local: SocketAddr) -> Result<Self> {
+        let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
+        let name = config
+            .token_env
+            .as_deref()
+            .ok_or("remote forwarding requires token_env")?;
+        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token(name)?))?;
+        authorization.set_sensitive(true);
+
+        let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        if let Some(file) = &config.ca_file {
+            for cert in CertificateDer::pem_file_iter(file)? {
+                roots.add(cert?)?;
+            }
+        }
+        let tls =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        let mut nonce = [0; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
+            .map_err(|_| "cannot generate tunnel session identity")?;
+        let session = nonce
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Ok(Self {
+            url: format!("wss://{hostname}:{}/tunnel/{username}", config.server_port).into(),
+            authorization,
+            tls: Arc::new(tls),
+            local,
+            remote_port: HeaderValue::from(config.port),
+            session: HeaderValue::from_str(&session)?,
+        })
+    }
+
+    async fn dial(&self) -> Result<Channel> {
+        let mut request: Request<()> = self.url.as_ref().into_client_request()?;
+        request
+            .headers_mut()
+            .insert(header::AUTHORIZATION, self.authorization.clone());
+        request
+            .headers_mut()
+            .insert(SESSION_HEADER, self.session.clone());
+        // Avoid reporting peer-provided response bodies or headers in diagnostics.
+        let (channel, reply) = timeout(
+            IO_TIMEOUT,
+            connect_async_tls_with_config(
+                request,
+                Some(websocket_config()),
+                true,
+                Some(Connector::Rustls(self.tls.clone())),
+            ),
+        )
+        .await?
+        .map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Http(response) => {
+                format!("ssmcpd refused the tunnel with HTTP {}", response.status())
+            }
+            other => other.to_string(),
+        })?;
+        if reply.headers().get(PORT_HEADER) != Some(&self.remote_port) {
+            return Err("configured mount port differs from the server's account port".into());
+        }
+        Ok(channel)
+    }
+
+    pub(crate) async fn run(self, ready: impl FnOnce()) -> Result<()> {
+        let first = self.dial().await?;
+        ready();
+
+        let mut waiting = JoinSet::new();
+        let mut active = JoinSet::new();
+        waiting.spawn(wait_for_start(first));
+        for _ in 1..IDLE_CONNECTIONS {
+            waiting.spawn(self.clone().connect_and_wait(false));
+        }
+        loop {
+            tokio::select! {
+                Some(result) = waiting.join_next() => {
+                    match result? {
+                        Ok(socket) => {
+                            if active.len() < MAX_CONNECTIONS {
+                                let local = self.local;
+                                active.spawn(async move {
+                                    let tcp = TcpStream::connect(local).await?;
+                                    bridge(socket, tcp).await
+                                });
+                            }
+                            waiting.spawn(self.clone().connect_and_wait(false));
+                        }
+                        Err(error) => {
+                            eprintln!("ssmcp tunnel: {error}");
+                            waiting.spawn(self.clone().connect_and_wait(true));
+                        }
+                    }
+                }
+                Some(result) = active.join_next() => {
+                    if let Err(error) = result? {
+                        eprintln!("ssmcp stream: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    async fn connect_and_wait(self, retry: bool) -> Result<Channel> {
+        if retry {
+            sleep(RETRY_DELAY).await;
+        }
+        wait_for_start(self.dial().await?).await
+    }
+}
+
+async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
+    let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    let peer_deadline = sleep(PEER_TIMEOUT);
+    tokio::pin!(peer_deadline);
+    loop {
+        tokio::select! {
+            frame = channel.next() => {
+                peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
+                match frame.transpose()? {
+                    Some(Message::Text(message)) if message == START => return Ok(channel),
+                    Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.flush()).await??,
+                    Some(Message::Pong(_)) => {},
+                    _ => return Err("idle tunnel closed before assignment".into()),
+                }
+            }
+            _ = ping.tick() => {
+                timeout(IO_TIMEOUT, channel.send(Message::Ping(Default::default()))).await??;
+            }
+            _ = &mut peer_deadline => return Err("tunnel peer timed out".into()),
+        }
+    }
+}

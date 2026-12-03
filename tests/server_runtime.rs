@@ -4,7 +4,7 @@
 use std::process::Command;
 
 fn command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ssmcpd"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ssmcpd-legacy"));
     command
         .env("SSMCP_CONFIG", "/ssmcp-runtime-test-missing-config.toml")
         .env("SSMCP_PUBLIC_URL", "invalid origin")

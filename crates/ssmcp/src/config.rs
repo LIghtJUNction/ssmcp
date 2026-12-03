@@ -30,6 +30,10 @@ pub(crate) struct Local {
 pub(crate) struct Host {
     #[serde(default)]
     alias: Option<String>,
+    pub(crate) token_env: Option<String>,
+    #[serde(default = "https_port")]
+    pub(crate) server_port: u16,
+    pub(crate) ca_file: Option<PathBuf>,
     pub(crate) port: u16,
     #[serde(deserialize_with = "deserialize_mounts")]
     pub(crate) mounts: Mounts,
@@ -37,13 +41,17 @@ pub(crate) struct Host {
 
 pub(crate) type Mounts = BTreeMap<String, Uri>;
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     name.as_bytes()
         .first()
         .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+fn https_port() -> u16 {
+    443
 }
 
 fn valid_destination(destination: &str) -> bool {
@@ -99,8 +107,15 @@ impl Config {
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         // Parse the URL explicitly so the configuration does not depend on an HTTP
         // client's serialization format.
-        let config: Self =
+        let mut config: Self =
             toml::from_str(&contents).map_err(|error| format!("{}: {error}", path.display()))?;
+        if let Some(base) = path.parent() {
+            for host in config.hosts.values_mut() {
+                if let Some(ca) = &mut host.ca_file {
+                    *ca = base.join(&*ca);
+                }
+            }
+        }
         config.validate()?;
         Ok(config)
     }
@@ -112,12 +127,15 @@ impl Config {
         let mut aliases = BTreeSet::new();
         for (destination, host) in &self.hosts {
             if !valid_destination(destination) {
-                return Err(format!("invalid SSH destination {destination:?}").into());
+                return Err(format!("invalid destination {destination:?}").into());
             }
             if let Some(alias) = &host.alias
                 && (!valid_name(alias) || !aliases.insert(alias))
             {
-                return Err(format!("invalid or duplicate SSH alias {alias:?}").into());
+                return Err(format!("invalid or duplicate host alias {alias:?}").into());
+            }
+            if host.server_port == 0 {
+                return Err(format!("{destination} needs a nonzero server_port").into());
             }
             validate_mounts(destination, host.port, &host.mounts)?;
         }
@@ -139,7 +157,7 @@ impl Config {
                     .find(|(_, host)| host.alias.as_deref() == Some(target))
             })
             .map(|(destination, host)| (destination.as_str(), host))
-            .ok_or_else(|| format!("no configured SSH destination or alias {target:?}").into())
+            .ok_or_else(|| format!("no configured destination or alias {target:?}").into())
     }
 }
 
