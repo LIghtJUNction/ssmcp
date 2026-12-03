@@ -38,7 +38,6 @@ pub(crate) struct Host {
     #[serde(default = "https_port")]
     pub(crate) server_port: u16,
     pub(crate) ca_file: Option<PathBuf>,
-    pub(crate) port: u16,
     #[serde(default)]
     mounts: MountConfig,
 }
@@ -82,7 +81,7 @@ fn valid_destination(destination: &str) -> bool {
     valid_name(username) && (valid_name(host) || ipv6)
 }
 
-fn valid_mount(path: &str) -> bool {
+pub(crate) fn valid_mount(path: &str) -> bool {
     path == "/"
         || path.strip_prefix('/').is_some_and(|path| {
             path.split('/').all(|segment| {
@@ -158,9 +157,6 @@ impl Config {
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());
             }
-            if host.port == 0 {
-                return Err(format!("{destination} needs a nonzero port").into());
-            }
             if self.mounts.is_empty() && host.mounts.is_empty() {
                 return Err(format!("{destination} needs at least one mount").into());
             }
@@ -231,9 +227,8 @@ mod tests {
             r#"
 [hosts."alice@server"]
 alias = "dev"
-port = 8080
 [hosts."alice@server".mounts]
-"/mcp/notes" = "/notes"
+"/notes" = "/notes"
 [resources."/notes"]
 url = "http://127.0.0.1:4100/mcp"
 "#,
@@ -263,10 +258,8 @@ url = "http://127.0.0.1:4200/shared"
 "/shared" = "/shared"
 
 [hosts."alice@local"]
-port = 8080
 
 [hosts."alice@remote"]
-port = 8080
 [hosts."alice@remote".mounts]
 "/notes" = "/remote-notes"
 "/remote" = "/remote-notes"
@@ -290,14 +283,12 @@ port = 8080
         let input = r#"
 [hosts."alice@server"]
 alias = "dev"
-port = 8080
 [hosts."alice@server".mounts]
-"/mcp" = "/notes"
+"/" = "/notes"
 [hosts."bob@server"]
 alias = "dev"
-port = 9090
 [hosts."bob@server".mounts]
-"/mcp" = "/notes"
+"/" = "/notes"
 [resources."/notes"]
 url = "http://127.0.0.1:4100/mcp"
 "#;

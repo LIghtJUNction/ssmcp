@@ -1,11 +1,6 @@
-use std::{
-    ffi::OsString,
-    net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
-};
-use tokio::net::TcpListener;
+use std::{ffi::OsString, path::PathBuf};
 
-use crate::{CLIENT_USAGE, Result, config, proxy, tunnel};
+use crate::{CLIENT_USAGE, Result, config, proxy::Proxy, tunnel};
 
 pub(super) async fn serve(args: Vec<OsString>) -> Result<()> {
     let mut args = args.into_iter().peekable();
@@ -28,27 +23,22 @@ pub(super) async fn serve(args: Vec<OsString>) -> Result<()> {
     };
     let config = config::Config::load(&config_path)?;
     let (destination, host) = config.host(target)?;
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, host.port));
     let mounts = config.mounts_for(host)?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let local_address = listener.local_addr()?;
-    if mounts.values().any(|mount| {
-        matches!(mount, config::Mount::Http { uri, .. }
-            if uri.host() == Some("127.0.0.1") && uri.port_u16().unwrap_or(80) == local_address.port())
-    }) {
-        return Err("a mount points back at the SSMCP listener".into());
-    }
-
     let paths: Vec<_> = mounts.keys().cloned().collect();
-    let serve = proxy::serve(listener, address, mounts);
-    let tunnel = tunnel::Client::new(destination, host, local_address)?;
+    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
+    let (_, hostname) = destination.split_once('@').ok_or("expected user@server")?;
+    let authority = if host.server_port == 443 {
+        hostname.to_owned()
+    } else {
+        format!("{hostname}:{}", host.server_port)
+    };
     let ready = || {
         for path in &paths {
-            eprintln!("{destination} http://{address}{path}");
+            eprintln!(
+                "{destination} https://{authority}{}",
+                tunnel::endpoint(path)
+            );
         }
     };
-    tokio::select! {
-        result = serve => result,
-        result = tunnel.run(ready) => result,
-    }
+    tunnel.run(ready).await
 }

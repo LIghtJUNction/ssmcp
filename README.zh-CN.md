@@ -5,7 +5,7 @@ SSMCP 是纯命令行的 MCP 挂载和转发工具，只提供两个可独立运
 - `ssmcp` 是命令行入口，启动同目录的 `ssmcpd`，再通过私有管道连接它。
 - `ssmcpd` 处理所有监听、MCP 挂载和 HTTPS 隧道，也可在接收端服务器上独立运行。
 
-运行 `ssmcp` 的机器需要把两个可执行文件放在同一目录。本机 daemon 随当前命令启动和退出。项目不提供 GUI、Web 门户、桌面或移动应用。
+运行 `ssmcp` 的机器需要把两个可执行文件放在同一目录。本机 daemon 随当前命令启动和退出。发布端保持纯命令行。接收端的 `ssmcpd` 提供账号首页。
 
 [English](README.md) · 简体中文
 
@@ -35,31 +35,30 @@ url = "http://127.0.0.1:4100/mcp"
 # args = ["notes_server.py"]
 # cwd = "./tools"
 
-# 所有目标共用的挂载。左边是访问路径，右边是要挂载的资源名。
+# 所有目标共用的挂载。左边是账号 MCP 根下的路径，右边是资源名。
+# /notes 的访问地址是 /mcp/notes。用 "/" 可以直接挂在根入口 /mcp。
 [mounts]
-"/mcp/notes" = "/local/notes"
-# "/mcp/search" = "/cc/search"
+"/notes" = "/local/notes"
+# "/search" = "/cc/search"
 
 [hosts."alice@localhost"]
 # 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
 alias = "dev"
-# 目标 ssmcpd 接收 HTTPS 隧道的端口。
+# 目标 ssmcpd 的 HTTPS 端口，省略时用 443。
 server_port = 8443
-# 目标主机提供 MCP 挂载的端口，与服务端的 [users.alice].port 一致。
-port = 8080
-# 令牌所在的环境变量名，两端使用同一个令牌值。
+# Alice 的账号令牌所在的环境变量。
 token_env = "SSMCP_ALICE_TOKEN"
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
 # ca_file = "certs/dev-ca.pem"
 
 # 可选，只对这个主机追加挂载，或用同名路径覆盖全局挂载。
 # [hosts."alice@localhost".mounts]
-# "/mcp/notes" = "/codex/notes"
+# "/notes" = "/codex/notes"
 ```
 
 同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
 
-连接期间，目标主机上的 MCP 客户端访问 `http://127.0.0.1:8080/mcp/notes`。
+发布端在线时，MCP 客户端连接 `https://localhost:8443/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost:8443/` 可以查看自己的挂载目录。
 
 导入和定义只登记资源。比如 Codex 中叫 `notes` 的服务，使用前缀 `/codex` 后，资源名是 `/codex/notes`。在 `[mounts]` 或主机的 `mounts` 里引用它，才会提供相应的 MCP 访问路径。
 
@@ -73,22 +72,24 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 ```toml
 [server]
-# HTTPS 隧道监听地址和端口。
+# 账号首页、MCP 请求和发布隧道共用这一个 HTTPS 监听地址。
 listen = "0.0.0.0:8443"
 # TLS 证书链和私钥的 PEM 文件路径。
 cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
-
-[users.alice]
-# 该用户的挂载入口，监听 127.0.0.1:8080。
-port = 8080
-# 从这个环境变量读取与客户端相同的令牌值。
-token_env = "SSMCP_ALICE_TOKEN"
+# 服务端签发和验证账号令牌的密钥，存放在这个环境变量中。
+token_key_env = "SSMCP_TOKEN_KEY"
 ```
 
-在客户端和服务器上，为同一用户的令牌环境变量设置同一个随机值。每个用户使用独立的令牌，至少 32 个字符。服务器的 `listen` 是 HTTPS 连接入口，用户的 `port` 只监听服务器回环地址，且必须与客户端配置一致。
+用 `openssl rand -hex 32` 生成一次服务端密钥。启动服务或签发令牌时，从服务器环境读取这把密钥。
 
-连接使用 TLS 上的 WebSocket。客户端校验目标主机的证书和主机名，包括 `localhost`。`ssmcpd` 验证令牌。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。服务器上的其他进程仍可访问回环端口，需要限制其访问时，在上游 MCP 服务启用鉴权。
+```sh
+ssmcpd token alice
+```
+
+这条命令签发一个有效期为 30 天的 Alice 账号令牌。Alice 可以用它登录首页、配置 MCP 客户端的 Bearer 凭据，也可以将它放入发布端的 `SSMCP_ALICE_TOKEN` 环境变量。所有账号共用同一份服务端配置和一个 HTTPS 端口。登录后，`/mcp` 就是各自的 MCP 根。
+
+连接使用 TLS 上的 WebSocket。发布端校验目标主机的证书和主机名，包括 `localhost`。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。
 
 ## 开发验证
 

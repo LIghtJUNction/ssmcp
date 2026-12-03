@@ -1,53 +1,56 @@
 mod stdio;
 
 use axum::{
-    Router,
     body::Body,
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, Version, header},
     response::{IntoResponse, Response},
 };
+use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
-    rt::TokioExecutor,
+    rt::{TokioExecutor, TokioIo, TokioTimer},
 };
-use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tokio::net::TcpListener;
+use std::{convert::Infallible, sync::Arc, time::Duration};
+use tokio::io::DuplexStream;
 
 use crate::{
     Result,
     config::{Mount, Mounts},
+    tunnel::{RELAY_HOST, RELAY_ORIGIN},
 };
 
-struct Proxy {
-    authority: String,
-    origin: String,
+pub(crate) struct Proxy {
     mounts: Mounts,
     stdio: stdio::Sessions,
     client: Client<HttpConnector, Body>,
 }
 
-pub(crate) async fn serve(
-    listener: TcpListener,
-    address: SocketAddr,
-    mounts: Mounts,
-) -> Result<()> {
-    let authority = address.to_string();
-    let mut connector = HttpConnector::new();
-    connector.set_connect_timeout(Some(Duration::from_secs(5)));
-    let state = Arc::new(Proxy {
-        origin: format!("http://{authority}"),
-        authority,
-        mounts,
-        stdio: stdio::Sessions::new(),
-        client: Client::builder(TokioExecutor::new()).build(connector),
-    });
-    let router = Router::new().fallback(forward).with_state(state);
-    axum::serve(listener, router).await?;
-    Ok(())
+impl Proxy {
+    pub(crate) fn new(mounts: Mounts) -> Arc<Self> {
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(Duration::from_secs(5)));
+        Arc::new(Self {
+            mounts,
+            stdio: stdio::Sessions::new(),
+            client: Client::builder(TokioExecutor::new()).build(connector),
+        })
+    }
+
+    pub(crate) async fn serve(self: Arc<Self>, stream: DuplexStream) -> Result<()> {
+        let service = service_fn(move |request| {
+            let proxy = self.clone();
+            async move { Ok::<_, Infallible>(forward(&proxy, request.map(Body::new)).await) }
+        });
+        http1::Builder::new()
+            .timer(TokioTimer::new())
+            .serve_connection(TokioIo::new(stream), service)
+            .await?;
+        Ok(())
+    }
 }
 
-fn strip_hop_headers(headers: &mut HeaderMap) {
+pub(crate) fn strip_hop_headers(headers: &mut HeaderMap) {
     let connection_headers: Vec<HeaderName> = headers
         .get_all(header::CONNECTION)
         .iter()
@@ -86,18 +89,25 @@ fn with_query(upstream: &Uri, query: &str) -> std::result::Result<Uri, axum::htt
         .build()
 }
 
-async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Response {
+async fn forward(proxy: &Proxy, mut request: Request) -> Response {
     let mut hosts = request.headers().get_all(header::HOST).iter();
     let mut origins = request.headers().get_all(header::ORIGIN).iter();
     let origin = origins.next();
-    if hosts
-        .next()
-        .is_none_or(|host| host != proxy.authority.as_str())
+    if hosts.next().is_none_or(|host| host != RELAY_HOST)
         || hosts.next().is_some()
-        || origin.is_some_and(|origin| origin != proxy.origin.as_str())
+        || origin.is_some_and(|origin| origin != RELAY_ORIGIN)
         || origins.next().is_some()
     {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if request.method() == Method::OPTIONS && request.uri() == "/" {
+        return proxy
+            .mounts
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_response();
     }
     if !matches!(
         *request.method(),

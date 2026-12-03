@@ -1,8 +1,11 @@
+mod auth;
 mod client;
+mod portal;
 mod server;
 
+pub(crate) use auth::Credentials;
 pub(crate) use client::Client;
-pub(crate) use server::{AccountConfig, Server};
+pub(crate) use server::Server;
 
 use crate::Result;
 use futures_util::{SinkExt, StreamExt};
@@ -23,7 +26,9 @@ const PEER_TIMEOUT: Duration = Duration::from_secs(60);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONNECTIONS: usize = 128;
 const START: &str = "ssmcp-connect-v1";
-const PORT_HEADER: &str = "x-ssmcp-port";
+pub(crate) const MCP_ROOT: &str = "/mcp";
+pub(crate) const RELAY_HOST: &str = "ssmcp.internal";
+pub(crate) const RELAY_ORIGIN: &str = "http://ssmcp.internal";
 const SESSION_HEADER: &str = "x-ssmcp-session";
 
 fn websocket_config() -> WebSocketConfig {
@@ -42,6 +47,14 @@ fn token(name: &str) -> Result<String> {
         return Err(format!("{name} must contain a token of 32–256 non-space ASCII bytes").into());
     }
     Ok(value)
+}
+
+pub(crate) fn endpoint(path: &str) -> String {
+    if path == "/" {
+        MCP_ROOT.to_owned()
+    } else {
+        format!("{MCP_ROOT}{path}")
+    }
 }
 
 async fn bridge<S, T>(socket: WebSocketStream<S>, tcp: T) -> Result<()>
