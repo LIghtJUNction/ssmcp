@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -164,9 +165,28 @@ ca_file = {ca_file}
 {mounts.replace("/notes", "/search")}
 """)
         env = dict(os.environ, ALICE_TOKEN=ALICE, BOB_TOKEN=BOB, PATH="")
+        missing_daemon = scratch / "client-only"
+        missing_daemon.mkdir()
+        shutil.copy2(client, missing_daemon / "ssmcp")
+        rejected = subprocess.run(
+            [missing_daemon / "ssmcp", "-F", config],
+            env=env, timeout=5, capture_output=True, text=True,
+        )
+        assert rejected.returncode != 0 and "cannot start local ssmcpd" in rejected.stderr
+
         with running([client, "-F", config], env) as process:
             wait_for_listener(process, local_port)
             verify_mount(local_port, "/notes")
+            process.kill()
+            process.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while True:
+                with socket.socket() as probe:
+                    probe.settimeout(0.2)
+                    if probe.connect_ex(("127.0.0.1", local_port)) != 0:
+                        break
+                assert time.monotonic() < deadline, "daemon survived the loss of its CLI control pipe"
+                time.sleep(0.03)
 
         with running([daemon, "-F", server], env) as process:
             wait_for_listener(process, tls_port)
@@ -220,7 +240,7 @@ ca_file = {ca_file}
                 verify_mount(alice_port, "/notes")
         upstream.shutdown()
         thread.join()
-    print("PASS local and HTTPS mounts, TLS trust and hostname, token and account isolation, session ownership, and streaming")
+    print("PASS local daemon pairing and lifetime, HTTPS mounts, TLS validation, account isolation, and streaming")
 
 
 if __name__ == "__main__":

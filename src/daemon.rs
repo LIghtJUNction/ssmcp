@@ -1,9 +1,19 @@
-use std::{collections::BTreeMap, env, fs, net::SocketAddr, path::PathBuf};
+mod local;
+
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, IsTerminal, Read},
+    net::SocketAddr,
+    path::PathBuf,
+};
 
 use serde::Deserialize;
 
 use crate::{
-    Result, shutdown,
+    LOCAL_PROTOCOL, Result, shutdown,
     tunnel::{AccountConfig, Server},
 };
 
@@ -26,13 +36,18 @@ struct Listener {
 
 /// Start the HTTPS tunnel listener and the account-specific loopback mounts.
 pub async fn run() -> Result<()> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "__local") {
+        args.next();
+        return serve_local(args.collect()).await;
+    }
+    let args: Vec<_> = args.collect();
     let path = match args.as_slice() {
         [] => PathBuf::from(DEFAULT_CONFIG),
         [flag, path] if flag == "-F" => PathBuf::from(path),
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE]\n\nAccept HTTPS reverse tunnels. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE]\n\nAccept HTTPS reverse tunnels. Default config: {DEFAULT_CONFIG}\nLocal mounts are started by the ssmcp command."
             );
             return Ok(());
         }
@@ -57,5 +72,32 @@ pub async fn run() -> Result<()> {
     tokio::select! {
         result = server.run() => result,
         result = shutdown() => result,
+    }
+}
+
+async fn serve_local(args: Vec<OsString>) -> Result<()> {
+    let mut input = io::stdin();
+    if input.is_terminal() {
+        return Err("start a local daemon with the ssmcp command".into());
+    }
+    let mut protocol = [0; LOCAL_PROTOCOL.len()];
+    input.read_exact(&mut protocol)?;
+    if protocol != *LOCAL_PROTOCOL {
+        return Err("incompatible local ssmcp client".into());
+    }
+
+    let (closed, disconnected) = tokio::sync::oneshot::channel();
+    // Blocking stdin is owned by this pipe and only observes parent lifetime.
+    std::thread::Builder::new()
+        .name("ssmcp-control".into())
+        .spawn(move || {
+            let _ = input.read(&mut [0; 1]);
+            let _ = closed.send(());
+        })?;
+
+    tokio::select! {
+        result = local::serve(args) => result,
+        result = shutdown() => result,
+        _ = disconnected => Ok(()),
     }
 }
