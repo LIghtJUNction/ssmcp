@@ -77,7 +77,21 @@ Loopback Streamable HTTP services run independently. Stdio subprocesses start pe
 
 ## Run the server
 
-The source install above provides both `ssmcp` and `ssmcpd`. On the destination host, write this config to `/etc/ssmcpd/tunnel.toml` and run `ssmcpd`. Choose another file with `ssmcpd -F FILE`.
+Use systemd to run `ssmcpd` on the receiving host. To install from source, build as your regular user, then install the binaries and the unit.
+
+```sh
+make build
+sudo make install-built install-systemd
+```
+
+If a package already installed the binary under `/usr/bin` and did not include a unit, run `sudo make install-systemd PREFIX=/usr` from the source checkout.
+
+Write the following to `/etc/ssmcpd/tunnel.toml` and place the TLS files where the configuration points.
+
+```sh
+sudo mkdir -p /etc/ssmcpd
+sudoedit /etc/ssmcpd/tunnel.toml
+```
 
 ```toml
 [server]
@@ -90,7 +104,21 @@ key = "/etc/ssmcpd/privkey.pem"
 token_key_env = "SSMCP_TOKEN_KEY"
 ```
 
-Generate the server signing key once with `openssl rand -hex 32`. Keep it in the server environment as `SSMCP_TOKEN_KEY`.
+Create the server signing key once. Systemd reads it from the root-only `/etc/ssmcpd/ssmcpd.env` file. This command preserves an existing file.
+
+```sh
+sudo sh -c 'umask 077; set -C; key=$(openssl rand -hex 32) && printf "SSMCP_TOKEN_KEY=%s\n" "$key" > /etc/ssmcpd/ssmcpd.env'
+```
+
+Enable the service and start it.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now ssmcpd.service
+systemctl status ssmcpd.service
+```
+
+Use `journalctl -u ssmcpd.service -f` to follow the logs. After editing the configuration or environment file, run `sudo systemctl restart ssmcpd.service` to apply the changes.
 
 ### Sign in with GitHub
 
@@ -115,13 +143,19 @@ redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
 # allowed_user_ids = [12345678]
 ```
 
-Set `SSMCP_GITHUB_CLIENT_SECRET` in the receiving daemon’s environment. Open the homepage, choose **Sign in with GitHub**, then **Get SSMCP token**. The homepage shows your SSMCP account, such as `github-12345678`. Use that account in your publisher profile, for example `ssmcp github-12345678@ssmcp.lmm.best`. Put the issued SSMCP token in the configured `token_env` in the shell running `ssmcp` and supply the same token as the MCP client’s Bearer credential. The token is valid for 30 days.
+Set `SSMCP_GITHUB_CLIENT_SECRET` in `/etc/ssmcpd/ssmcpd.env` and restart `ssmcpd.service`. Open the homepage, choose **Sign in with GitHub**, then **Get SSMCP token**. The homepage shows your SSMCP account, such as `github-12345678`. Use that account in your publisher profile, for example `ssmcp github-12345678@ssmcp.lmm.best`. Put the issued SSMCP token in the configured `token_env` in the shell running `ssmcp` and supply the same token as the MCP client’s Bearer credential. The token is valid for 30 days.
 
 GitHub accounts keep their mounts if their GitHub handle changes. SSMCP uses GitHub’s stable numeric user ID to identify them. [GitHub’s OAuth best practices](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
 
 ### Issue a token manually
 
-For a manually managed account, run `ssmcpd token alice` on the receiving host. The command prints a 30-day SSMCP credential for Alice. She can use it to sign in to the homepage, authenticate the publisher and connect her MCP client to her own mounts.
+On the receiving host, load the service’s signing key and issue a 30-day SSMCP credential for Alice.
+
+```sh
+sudo sh -c 'set -a; . /etc/ssmcpd/ssmcpd.env; set +a; exec ssmcpd token alice'
+```
+
+Alice can use it to sign in to the homepage, authenticate the publisher, and connect her MCP client to her own mounts.
 
 The tunnel uses WebSocket over TLS. The publisher validates the certificate and hostname, including `localhost`. Use `ca_file` in the host profile for a private CA in PEM format.
 

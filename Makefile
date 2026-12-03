@@ -3,7 +3,7 @@ DESTDIR ?=
 CARGO ?= cargo
 CARGO_TARGET_DIR ?= target
 
-.PHONY: all build check test install
+.PHONY: all build check test install install-built install-systemd
 all: build
 
 build:
@@ -19,5 +19,12 @@ test:
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 
 install: build
+	$(MAKE) install-built
+
+install-built:
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 0755 "$(CARGO_TARGET_DIR)/release/ssmcp" "$(CARGO_TARGET_DIR)/release/ssmcpd" "$(DESTDIR)$(PREFIX)/bin/"
+
+install-systemd:
+	install -Dm644 packaging/systemd/ssmcpd.service "$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcpd.service"
+	sed -i 's|^ExecStart=/usr/bin/|ExecStart=$(PREFIX)/bin/|' "$(DESTDIR)$(PREFIX)/lib/systemd/system/ssmcpd.service"

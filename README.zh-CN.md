@@ -73,11 +73,25 @@ laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 
 导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。主机自己的挂载覆盖同路径的全局挂载。
 
-回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或`ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
+回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或 `ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
 
 ## 运行服务器
 
-上面的命令会从源码安装 `ssmcp` 和 `ssmcpd`。在目标主机上把以下内容写入 `/etc/ssmcpd/tunnel.toml`，然后运行 `ssmcpd`。也可以用 `ssmcpd -F FILE` 指定配置文件。
+在接收端用 systemd 管理 `ssmcpd`。从源码安装时，先用普通用户构建，再安装二进制和服务单元。
+
+```sh
+make build
+sudo make install-built install-systemd
+```
+
+若已通过软件包把二进制装到 `/usr/bin`，而软件包还未附带服务单元，可在源码目录运行 `sudo make install-systemd PREFIX=/usr`。
+
+把以下配置写入 `/etc/ssmcpd/tunnel.toml`，并把证书链和私钥放到配置指定的位置。
+
+```sh
+sudo mkdir -p /etc/ssmcpd
+sudoedit /etc/ssmcpd/tunnel.toml
+```
 
 ```toml
 [server]
@@ -90,7 +104,21 @@ key = "/etc/ssmcpd/privkey.pem"
 token_key_env = "SSMCP_TOKEN_KEY"
 ```
 
-用 `openssl rand -hex 32` 生成一次服务端签名密钥，存入服务器运行环境的 `SSMCP_TOKEN_KEY`。
+第一次配置时生成签名密钥。systemd 从仅 root 可读的 `/etc/ssmcpd/ssmcpd.env` 加载它。下面的命令会保留已有文件。
+
+```sh
+sudo sh -c 'umask 077; set -C; key=$(openssl rand -hex 32) && printf "SSMCP_TOKEN_KEY=%s\n" "$key" > /etc/ssmcpd/ssmcpd.env'
+```
+
+启用并立即启动服务。
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now ssmcpd.service
+systemctl status ssmcpd.service
+```
+
+用 `journalctl -u ssmcpd.service -f` 查看日志。修改服务配置或环境文件后，运行 `sudo systemctl restart ssmcpd.service` 使其生效。
 
 ### 用 GitHub 登录
 
@@ -115,13 +143,19 @@ redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
 # allowed_user_ids = [12345678]
 ```
 
-在接收端 daemon 的运行环境设置 `SSMCP_GITHUB_CLIENT_SECRET`。打开首页，点击 **Sign in with GitHub**，登录后点 **Get SSMCP token**。首页会显示用于连接的账号，形如 `github-12345678`。发布配置和连接命令使用这个账号，例如 `ssmcp github-12345678@ssmcp.lmm.best`。把领取的 SSMCP 令牌放进运行 `ssmcp` 的终端里 `token_env` 对应的环境变量，MCP 客户端也使用同一个令牌作为 Bearer 凭据。令牌有效期为 30 天。
+把 `SSMCP_GITHUB_CLIENT_SECRET` 写入 `/etc/ssmcpd/ssmcpd.env`，重启 `ssmcpd.service`。打开首页，点击 **Sign in with GitHub**，登录后点 **Get SSMCP token**。首页会显示用于连接的账号，形如 `github-12345678`。发布配置和连接命令使用这个账号，例如 `ssmcp github-12345678@ssmcp.lmm.best`。把领取的 SSMCP 令牌放进运行 `ssmcp` 的终端里 `token_env` 对应的环境变量，MCP 客户端也使用同一个令牌作为 Bearer 凭据。令牌有效期为 30 天。
 
 SSMCP 按 GitHub 的数字用户 ID 识别账号，GitHub 用户名改了仍可访问原有挂载。[GitHub OAuth 最佳实践](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
 
 ### 手动签发令牌
 
-管理员也可以在接收端执行 `ssmcpd token alice`，为手动管理的 Alice 账号签发 30 天有效的 SSMCP 令牌。Alice 用它登录首页、连接发布端，也可以用它让 MCP 客户端访问自己的挂载。
+管理员可在接收端使用服务的签名密钥，为手动管理的 Alice 账号签发 30 天有效的 SSMCP 令牌。
+
+```sh
+sudo sh -c 'set -a; . /etc/ssmcpd/ssmcpd.env; set +a; exec ssmcpd token alice'
+```
+
+Alice 用它登录首页、连接发布端，也可以用它让 MCP 客户端访问自己的挂载。
 
 连接使用 TLS 上的 WebSocket。发布端校验目标主机的证书和主机名，包括 `localhost`。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。
 

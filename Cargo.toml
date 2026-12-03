@@ -7,7 +7,7 @@ description = "Mount local MCP endpoints and forward them over HTTPS"
 default-run = "ssmcp"
 license = "MIT"
 repository = "https://github.com/LIghtJUNction/ssmcp"
-include = ["/src/**", "/tests/https-tunnel.py", "/Cargo.lock", "/README.md", "/README.zh-CN.md", "/LICENSE", "/Makefile", "/rust-toolchain.toml"]
+include = ["/src/**", "/tests/https-tunnel.py", "/Cargo.lock", "/README.md", "/README.zh-CN.md", "/LICENSE", "/Makefile", "/packaging/systemd/ssmcpd.service", "/rust-toolchain.toml"]
 
 [lib]
 name = "ssmcp_forward"
