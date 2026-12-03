@@ -478,7 +478,9 @@ def verify_mcp_oauth(connect, local, origin, web):
     assert status == 303 and headers["Location"] == "/oauth/consent"
     flow = headers["Set-Cookie"].split(";", 1)[0]
     browser = dict(web, Cookie=f"{web['Cookie']}; {flow}")
-    assert exchange(local(), "GET", "/oauth/consent", headers=browser)[0] == 200
+    status, headers, _ = exchange(local(), "GET", "/oauth/consent", headers=browser)
+    assert status == 200 and headers["Referrer-Policy"] == "same-origin"
+    assert "form-action 'self' https://client.example;" in headers["Content-Security-Policy"]
     browser["Content-Type"] = "application/x-www-form-urlencoded"
     status, headers, body = exchange(local(), "POST", "/oauth/consent",
                                      urlencode({"flow": flow.split("=", 1)[1]}), browser)
