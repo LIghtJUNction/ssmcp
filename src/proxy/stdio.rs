@@ -125,7 +125,7 @@ impl Sessions {
         let Ok(id) = new_id() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        let session = match Session::spawn(config, path, permit) {
+        let session = match Session::spawn(config, path, permit, IDLE_TIMEOUT) {
             Ok(session) => Arc::new(session),
             Err(error) => {
                 eprintln!("ssmcp: cannot start stdio resource: {error}");
@@ -203,16 +203,26 @@ struct Session {
 }
 
 impl Session {
-    fn spawn(config: &Stdio, path: String, permit: OwnedSemaphorePermit) -> Result<Self> {
-        let mut child = Command::new(&config.command)
+    fn spawn(
+        config: &Stdio,
+        path: String,
+        permit: OwnedSemaphorePermit,
+        idle_timeout: Duration,
+    ) -> Result<Self> {
+        let mut command = Command::new(&config.command);
+        command
             .args(&config.args)
             .envs(&config.env)
             .current_dir(&config.cwd)
             .stdin(Pipe::piped())
             .stdout(Pipe::piped())
             .stderr(Pipe::inherit())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command.spawn()?;
+        #[cfg(unix)]
+        let group = super::cli::ProcessGroup(child.id());
         let input = AsyncMutex::new(child.stdin.take().ok_or("missing stdio input")?);
         let output = child.stdout.take().ok_or("missing stdio output")?;
         let (sender, receiver) = mpsc::channel(EVENT_LIMIT);
@@ -224,19 +234,17 @@ impl Session {
         });
         let reader = tokio::spawn({
             let shared = shared.clone();
-            let events = events.clone();
             async move {
                 let _permit = permit;
                 let mut output =
                     FramedRead::new(output, LinesCodec::new_with_max_length(MESSAGE_LIMIT));
-                let mut idle = interval(Duration::from_secs(30));
+                let mut idle = interval(idle_timeout.min(Duration::from_secs(30)));
                 loop {
                     tokio::select! {
                         line = output.next() => {
                             let Some(Ok(line)) = line else { break };
                             let Ok(message) = serde_json::from_str::<Value>(&line) else { break };
                             if message["jsonrpc"] != "2.0" { break; }
-                            shared.touch();
                             if message["method"].is_string() {
                                 if sender.try_send(message).is_err() { break; }
                             } else if let Some(id) = message.get("id") {
@@ -248,9 +256,8 @@ impl Session {
                             }
                         }
                         _ = idle.tick() => {
-                            let expired = shared.activity.lock().expect("session activity poisoned").elapsed() >= IDLE_TIMEOUT;
-                            if expired && events.try_lock().is_ok()
-                                && shared.pending.lock().expect("pending requests poisoned").is_empty()
+                            let expired = shared.activity.lock().expect("session activity poisoned").elapsed() >= idle_timeout;
+                            if expired && shared.pending.lock().expect("pending requests poisoned").is_empty()
                             {
                                 break;
                             }
@@ -258,6 +265,8 @@ impl Session {
                     }
                 }
                 shared.close();
+                #[cfg(unix)]
+                drop(group);
                 let _ = child.kill().await;
             }
         });
@@ -308,9 +317,12 @@ impl Session {
         } else {
             None
         };
+        let is_activity = message["method"] != "ping";
         let mut bytes = serde_json::to_vec(&message).map_err(|_| StatusCode::BAD_REQUEST)?;
         bytes.push(b'\n');
-        self.shared.touch();
+        if is_activity {
+            self.shared.touch();
+        }
         let written = timeout(WRITE_TIMEOUT, async {
             let mut input = self.input.lock().await;
             let mut write = PendingWrite(Some(self));
@@ -323,20 +335,23 @@ impl Session {
             self.stop();
             return Err(StatusCode::BAD_GATEWAY);
         }
-        match reply {
+        let result = match reply {
             Some((_guard, response)) => response
                 .await
                 .map(Some)
                 .map_err(|_| StatusCode::BAD_GATEWAY),
             None => Ok(None),
+        };
+        if is_activity {
+            self.shared.touch();
         }
+        result
     }
 
     fn events(&self) -> Response {
         let Ok(receiver) = self.events.clone().try_lock_owned() else {
             return StatusCode::CONFLICT.into_response();
         };
-        self.shared.touch();
         let stream = stream::unfold(receiver, |mut receiver| async move {
             let message = receiver.recv().await?;
             Some((
@@ -353,5 +368,35 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn idle_stdio_stops_with_an_open_event_stream() {
+        let permits = Arc::new(Semaphore::new(1));
+        let session = Session::spawn(
+            &Stdio {
+                command: "cat".into(),
+                args: Vec::new(),
+                env: Default::default(),
+                cwd: std::env::current_dir().unwrap(),
+            },
+            "/unused".into(),
+            permits.clone().try_acquire_owned().unwrap(),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        let mut events = session.events.clone().try_lock_owned().unwrap();
+        timeout(Duration::from_secs(2), async {
+            assert!(events.recv().await.is_none());
+            let _ = permits.acquire().await.unwrap();
+        })
+        .await
+        .expect("idle child exited with an event stream still open");
+        assert!(session.closed());
     }
 }

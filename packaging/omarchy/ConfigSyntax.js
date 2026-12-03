@@ -1,6 +1,19 @@
 .pragma library
 
 const guideMarker = "# SSMCP · MCP"
+const harnessPresets = [
+  ["Codex", "~/.codex/config.toml", "/codex"],
+  ["Claude Code", "~/.claude.json", "/claude"],
+  ["Pi", "~/.pi/agent/mcp.json", "/pi"],
+  ["Pi MCP Adapter", "~/.pi/agent/mcp-adapter.json", "/pi-adapter"],
+  ["Gemini CLI", "~/.gemini/settings.json", "/gemini"],
+  ["Cursor", "~/.cursor/mcp.json", "/cursor"],
+  ["Shared MCP", "~/.config/mcp/mcp.json", "/shared"]
+]
+const cliExamples = [
+  ["/bin/!zrun", "!zrun"], ["/bin/!bash", "!bash"], ["/bin/!zsh", "!zsh"],
+  ["/bin/!ssh", "!ssh"], ["/bin/!python3", "!python3"], ["/bin/!system-python", "!/usr/bin/python3"]
+]
 
 function hasGuide(text) {
   return text.includes(guideMarker)
@@ -21,15 +34,13 @@ function resourceGuide(strings) {
 # args = ["server.py"]
 # cwd = "./tools"
 #
-# ${strings.t("exampleImportCodex")}
-# [[imports]]
-# path = "~/.codex/config.toml"
-# prefix = "/codex"
+# ${strings.t("exampleImportPresets")}
 #
-# ${strings.t("exampleImportClaude")}
+${harnessPresets.map(([name, path, prefix]) => `# ${name} → /mcp${prefix}/…
 # [[imports]]
-# path = "~/projects/demo/.mcp.json"
-# prefix = "/claude"
+# path = "${path}"
+# prefix = "${prefix}"
+# mount = true`).join("\n#\n")}
 #
 # ${strings.t("exampleMount")}
 # [mounts]
@@ -41,15 +52,12 @@ function resourceGuide(strings) {
 # ${strings.t("exampleMeta")}
 # "/empty" = "meta"
 # ${strings.t("exampleCli")}
-# "/!zrun" = "!zrun" # Execute shell commands efficiently.
-# "/!bash" = "!bash"
-# "/!zsh" = "!zsh"
-# "/!python3" = "!python3"
-# "/!system-python" = "!/usr/bin/python3"
+${cliExamples.map(([path, program]) => `# "${path}" = "${program}"`
+  + (program === "!zrun" ? " # Execute shell commands efficiently." : "")).join("\n")}
 # ${strings.t("exampleSkill")}
-# "/$x-skill" = "~/.agents/skills/x-skill"
+# "/skills/$skill_a" = "~/.agents/skills/skill_a"
 # ${strings.t("exampleSkillCollection")}
-# "/$$skills" = "~/.agents/skills"
+# "/skills/$$skills_a/" = "~/.agents/skills"
 #
 # ${strings.t("exampleHostMounts")}
 # [hosts."alice@example.com".mounts]
@@ -82,7 +90,7 @@ const sections = [
 ]
 const keys = {
   background: ['target = '],
-  imports: ['path = ""', 'prefix = "/codex"'],
+  imports: ['path = ""', 'prefix = "/codex"', 'mount = true'],
   resources: ['url = "http://127.0.0.1:4100/mcp"', 'type = "stdio"', 'command = ""',
     'args = []', 'cwd = "."', 'env = {}', 'headers = {}', 'http_headers = {}',
     'env_http_headers = {}', 'bearer_token_env_var = ""'],
@@ -113,14 +121,14 @@ function complete(text, cursor) {
     from = start + assignment[1].length
     if (text[cursor] === '"' || text[cursor] === "'") to++
     search = assignment[2]
-    if (mounts && /\/\$\$[^/"']*["']?\s*=/.test(assignment[1])) {
+    if (mounts && /\/\$\$[^/"']*\/?["']?\s*=/.test(assignment[1])) {
       values = ['"~/.agents/skills"']
-    } else if (mounts && /\/\$[^/"']*["']?\s*=/.test(assignment[1])) {
-      values = ['"~/.agents/skills/x-skill"']
+    } else if (mounts && /\/\$[^/"']*\/?["']?\s*=/.test(assignment[1])) {
+      values = ['"~/.agents/skills/skill_a"']
     } else if (mounts) {
       values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
-      values.push('"meta"', '"!zrun"', '"!bash"', '"!zsh"', '"!python3"')
+      values.push('"meta"', ...cliExamples.map(([_, program]) => JSON.stringify(program)))
     } else {
       values = matches(text, /^\s*\[hosts\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify(match[2] || match[3]))
@@ -131,9 +139,10 @@ function complete(text, cursor) {
   } else if (search.startsWith("[") || !section) {
     values = sections
   } else if (mounts) {
-    values = ['"/example" = "resource:/local/example"', '"/!zrun" = "!zrun"',
-      '"/!bash" = "!bash"', '"/!zsh" = "!zsh"', '"/$x-skill" = "~/.agents/skills/x-skill"',
-      '"/$$skills" = "~/.agents/skills"']
+    values = ['"/example" = "resource:/local/example"',
+      ...cliExamples.map(([path, program]) => `"${path}" = "${program}"`),
+      '"/skills/$skill_a" = "~/.agents/skills/skill_a"',
+      '"/skills/$$skills_a/" = "~/.agents/skills"']
   } else {
     values = keys[section] || []
   }

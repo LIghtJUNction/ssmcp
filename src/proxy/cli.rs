@@ -123,7 +123,7 @@ async fn capture(output: impl AsyncRead + Unpin) -> io::Result<String> {
 }
 
 #[cfg(unix)]
-struct ProcessGroup(Option<u32>);
+pub(super) struct ProcessGroup(pub(super) Option<u32>);
 
 #[cfg(unix)]
 impl Drop for ProcessGroup {

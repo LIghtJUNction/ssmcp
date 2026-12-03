@@ -105,6 +105,9 @@ pub async fn run() -> Result<ExitCode> {
 async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
     let plan = config.mounts_for(destination, host)?;
+    for notice in plan.notices {
+        eprintln!("ssmcp: {notice}");
+    }
     for conflict in plan.conflicts {
         eprintln!("ssmcp: {conflict}");
     }
@@ -123,7 +126,7 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     let (mut mcp, mut meta, mut skill, mut skills, mut cli) = (0, 0, 0, 0, 0);
     for mount in mounts.values() {
         match mount {
-            Mount::Http { .. } | Mount::Stdio(_) => mcp += 1,
+            Mount::Http { .. } | Mount::Stdio(_) | Mount::Imported(_) => mcp += 1,
             Mount::Meta => meta += 1,
             Mount::Skill(_) => skill += 1,
             Mount::Skills => skills += 1,

@@ -58,7 +58,7 @@ FocusScope {
     const claimed = Object.create(null)
     return entries.sort((a, b) => a.order - b.order || Number(b.editable) - Number(a.editable)).filter(row => {
       if (claimed[row.path]) return false
-      if (!row.editable) {
+      if (!row.editable && row.kind === "skill") {
         const parent = claimed[row.key.replace(/\/$/, "")]
         if (!parent || parent.order !== row.order || parent.host !== row.host) return false
       }

@@ -41,7 +41,10 @@ fn revision(contents: Option<&str>) -> String {
 }
 
 fn describe(path: String, declaration: &Value) -> Source {
-    let (kind, source) = if let Some(url) = declaration["url"].as_str() {
+    let (kind, source) = if let Some(url) = declaration["httpUrl"]
+        .as_str()
+        .or(declaration["url"].as_str())
+    {
         ("http", url)
     } else {
         ("stdio", declaration["command"].as_str().unwrap_or_default())
@@ -104,12 +107,24 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
     let config = Config::parse(path, contents.as_deref().unwrap_or_default())?;
     let base = path.parent().unwrap_or_else(|| Path::new(""));
     let mut resources = BTreeMap::new();
+    let mut automatic = Vec::new();
     let mut unavailable = 0;
     for import in &config.imports {
         match imports::load(base, std::slice::from_ref(import)) {
             Ok(catalog) => {
                 for (name, resource) in catalog {
-                    resources.insert(name.clone(), describe(name, resource.declaration()));
+                    let description = describe(name.clone(), resource.declaration());
+                    if let Some(order) = import.mount_order() {
+                        automatic.push(Mount {
+                            path: name.clone(),
+                            key: name.clone(),
+                            source: format!("resource:{name}"),
+                            kind: description.kind,
+                            editable: false,
+                            order,
+                        });
+                    }
+                    resources.insert(name, description);
                 }
             }
             Err(_) => unavailable += 1,
@@ -136,7 +151,8 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
             "mounts": mount_rows(base, &host.mounts, &resources),
         }));
     }
-    let shared = mount_rows(base, &config.mounts, &resources);
+    let mut shared = mount_rows(base, &config.mounts, &resources);
+    shared.extend(automatic);
     let mut local: Vec<_> = resources.into_values().collect();
     let reusable =
         std::iter::once(&config.mounts).chain(config.hosts.values().map(|host| &host.mounts));

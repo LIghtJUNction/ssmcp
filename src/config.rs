@@ -10,6 +10,7 @@ use std::{
     env, fs,
     net::Ipv6Addr,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::Result;
@@ -22,6 +23,10 @@ pub(crate) struct Config {
     imports: Vec<imports::Import>,
     #[serde(skip)]
     catalog: imports::Catalog,
+    #[serde(skip)]
+    automatic_mounts: Vec<AutomaticMount>,
+    #[serde(skip)]
+    import_notices: Vec<String>,
     #[serde(skip)]
     base: PathBuf,
     #[serde(default)]
@@ -62,10 +67,23 @@ const DEFAULT_HOST: Host = Host {
 type MountConfig = BTreeMap<String, toml::Spanned<String>>;
 pub(crate) type Mounts = BTreeMap<String, Mount>;
 
+struct AutomaticMount {
+    order: usize,
+    path: String,
+    source: String,
+    resource: Arc<imports::Resource>,
+}
+
+enum MountTarget<'a> {
+    Reference(&'a str),
+    Imported(&'a Arc<imports::Resource>),
+}
+
 #[derive(Default)]
 pub(crate) struct MountPlan {
     pub(crate) routes: Mounts,
     pub(crate) conflicts: Vec<String>,
+    pub(crate) notices: Vec<String>,
     origins: BTreeMap<String, String>,
 }
 
@@ -91,6 +109,7 @@ pub(crate) enum Mount {
     Meta,
     Http { uri: Uri, headers: HeaderMap },
     Stdio(Stdio),
+    Imported(Arc<imports::Resource>),
     Cli { program: PathBuf, cwd: PathBuf },
     Skill(PathBuf),
     Skills,
@@ -99,6 +118,13 @@ pub(crate) enum Mount {
 impl Mount {
     pub(crate) fn is_meta(&self) -> bool {
         matches!(self, Self::Meta | Self::Skills)
+    }
+
+    pub(crate) fn resolve(&self) -> Result<&Self> {
+        match self {
+            Self::Imported(resource) => resource.resolve(),
+            _ => Ok(self),
+        }
     }
 }
 
@@ -271,7 +297,29 @@ impl Config {
                 *ca = config.base.join(&*ca);
             }
         }
-        config.catalog = imports::load(&config.base, &config.imports)?;
+        for import in &config.imports {
+            let order = import.mount_order();
+            match imports::load(&config.base, std::slice::from_ref(import)) {
+                Ok(catalog) => {
+                    if let Some(order) = order {
+                        let source = import.source();
+                        config
+                            .automatic_mounts
+                            .extend(catalog.iter().map(|(path, resource)| AutomaticMount {
+                                order,
+                                path: path.clone(),
+                                source: source.clone(),
+                                resource: resource.clone(),
+                            }));
+                    }
+                    config.catalog.extend(catalog);
+                }
+                Err(error) if order.is_some() => config
+                    .import_notices
+                    .push(format!("skipping import {}: {error}", import.source(),)),
+                Err(error) => return Err(error),
+            }
+        }
         Ok(config)
     }
 
@@ -320,7 +368,7 @@ impl Config {
     /// Resolve the selected host's mounts in configuration order.
     pub(crate) fn mounts_for(&self, destination: &str, host: &Host) -> Result<MountPlan> {
         let host_section = format!("[hosts.{destination:?}.mounts]");
-        let mut mounts: Vec<_> = self
+        let configured = self
             .mounts
             .iter()
             .map(|(path, value)| ("[mounts]", path, value))
@@ -329,17 +377,42 @@ impl Config {
                     .iter()
                     .map(|(path, value)| (host_section.as_str(), path, value)),
             )
-            .collect();
-        mounts.sort_unstable_by_key(|(_, _, value)| value.span().start);
+            .map(|(section, key, value)| {
+                let reference = value.get_ref();
+                (
+                    value.span().start,
+                    canonical_mount(key),
+                    format!("{section} {key:?} = {reference:?}"),
+                    MountTarget::Reference(reference),
+                )
+            });
+        let automatic = self.automatic_mounts.iter().map(|mount| {
+            (
+                mount.order,
+                mount.path.as_str(),
+                mount.source.clone(),
+                MountTarget::Imported(&mount.resource),
+            )
+        });
+        let mut mounts: Vec<_> = configured.chain(automatic).collect();
+        mounts.sort_unstable_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
 
-        let mut plan = MountPlan::default();
-        for (section, configured_path, reference) in mounts {
-            let path = canonical_mount(configured_path);
-            let reference = reference.get_ref();
-            let source = format!("{section} {configured_path:?} = {reference:?}");
+        let mut plan = MountPlan {
+            notices: self.import_notices.clone(),
+            ..MountPlan::default()
+        };
+        for (_, path, source, target) in mounts {
             if !plan.claim(path, source.clone()) {
                 continue;
             }
+            let reference = match target {
+                MountTarget::Reference(reference) => reference,
+                MountTarget::Imported(resource) => {
+                    plan.routes
+                        .insert(path.to_owned(), Mount::Imported(resource.clone()));
+                    continue;
+                }
+            };
             let mount = self.resolve_mount(path, reference)?;
             if matches!(mount, Mount::Skills) {
                 let directory = skill_directory(&self.base, reference)?;

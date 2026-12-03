@@ -6,6 +6,7 @@ use std::{
     env, fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
 };
 
 use super::{Mount, Stdio, home_dir, valid_mount, valid_upstream};
@@ -16,13 +17,36 @@ use crate::Result;
 pub(super) struct Import {
     path: PathBuf,
     prefix: String,
+    mount: Option<toml::Spanned<bool>>,
 }
 
-pub(super) type Catalog = BTreeMap<String, Resource>;
+impl Import {
+    pub(super) fn mount_order(&self) -> Option<usize> {
+        let enabled = self.mount.as_ref().filter(|value| *value.get_ref())?;
+        Some(enabled.span().start)
+    }
 
-pub(super) struct Resource {
+    pub(super) fn source(&self) -> String {
+        format!("[[imports]] path={:?} prefix={:?}", self.path, self.prefix)
+    }
+}
+
+pub(super) type Catalog = BTreeMap<String, Arc<Resource>>;
+
+pub(crate) struct Resource {
     declaration: Value,
     directory: PathBuf,
+    resolved: OnceLock<Mount>,
+}
+
+impl Resource {
+    pub(crate) fn resolve(&self) -> Result<&Mount> {
+        if let Some(mount) = self.resolved.get() {
+            return Ok(mount);
+        }
+        let mount = read_mount(&self.declaration, &self.directory)?;
+        Ok(self.resolved.get_or_init(|| mount))
+    }
 }
 
 impl Resource {
@@ -55,10 +79,11 @@ pub(super) fn load(base: &Path, imports: &[Import]) -> Result<Catalog> {
             if !name.contains('/') && valid_mount(&resource) && enabled(&server) {
                 catalog.insert(
                     resource,
-                    Resource {
+                    Arc::new(Resource {
                         declaration: server,
                         directory: directory.to_owned(),
-                    },
+                        resolved: OnceLock::new(),
+                    }),
                 );
             }
         }
@@ -70,7 +95,7 @@ pub(super) fn resolve(catalog: &Catalog, resource: &str) -> Result<Mount> {
     let server = catalog
         .get(resource)
         .ok_or_else(|| format!("unknown imported resource {resource:?}"))?;
-    read_mount(&server.declaration, &server.directory)
+    Ok(Mount::Imported(server.clone()))
 }
 
 fn enabled(server: &Value) -> bool {
@@ -129,7 +154,8 @@ pub(super) fn read_mount(server: &Value, directory: &Path) -> Result<Mount> {
         return Err("command-based header helpers are unsupported".into());
     }
     let url = server
-        .get("url")
+        .get("httpUrl")
+        .or_else(|| server.get("url"))
         .and_then(Value::as_str)
         .ok_or("missing HTTP URL")?;
     let url = expand(url)?;
