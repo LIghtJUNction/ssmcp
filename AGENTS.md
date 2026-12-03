@@ -10,7 +10,7 @@ Worker-to-coordinator reports use collaboration messages and the exact worker cl
 
 ## Returning to work and requesting voluntary offline
 
-A main or worker with new human work or a claim returns to `working` immediately. Wait for the real idle deadline (default five minutes) before Dreaming. Verify 30 continuous minutes of the same Dreaming episode before asking to go offline. The default 30-second maintenance action has its own budget. Keep a single pending request and block quietly; after a Human No wait a full new 30 minutes before asking again. Only the explicit local Human Yes for this member and episode permits voluntary offline. Main uses its verified finish receipt. Workers use the coordinator's specifically addressed human question and original answer reference, remaining available if that evidence is missing. Do not bypass this policy with retirement, release, leave or lease expiration. See [worker lifecycle](docs/workers.md#voluntary-offline-requests).
+A main or worker with new human work or a claim returns to `working` immediately. Wait for the real idle deadline (default five minutes) before Dreaming. Verify 30 continuous minutes of the same Dreaming episode before asking to go offline. The default 30-second maintenance action has its own budget. Keep a single pending request and block quietly; after a Human No wait a full new 30 minutes before asking again. Only the explicit local Human Yes for this member and episode permits voluntary offline. Main uses its verified finish receipt. Workers use the coordinator's specifically addressed human question and original answer reference, remaining available if that evidence is missing. Do not bypass this policy with retirement, release, leave or lease expiration. See [worker lifecycle](https://github.com/LIghtJUNction/ssmcp/blob/b50d98d6b4baabc0e89a4f0aa422f66461c8c0f9/docs/workers.md#voluntary-offline-requests).
 
 ## Generated artifacts
 
@@ -20,7 +20,7 @@ Text evidence records should include the source commit, exact checks performed, 
 
 After a coordinated history cleanup, create new work from the cleaned branch. Transfer unpublished changes as reviewed text patches or new commits on that branch; do not merge or push the old ancestry back into the repository.
 
-Generated documentation media under `docs/assets`, `docs/qa`, and `docs/reports` follow the same external-storage rule. Preserve `src/portal/brand-mark.png`, which is an actual runtime input; a file's binary format alone is not grounds for deletion. Keep historical build commits and artifact hashes truthful when Git history changes; use a reviewed source-equivalence mapping instead of rewriting old release manifests.
+Generated documentation media under `docs/assets`, `docs/qa`, and `docs/reports` follow the same external-storage rule. Preserve runtime inputs in their owning projects. The portal brand mark is a source asset in the standalone SSHarness repository. Keep historical build commits and artifact hashes truthful when Git history changes; use a reviewed source-equivalence mapping instead of rewriting old release manifests.
 
 ## Main branch workflow
 

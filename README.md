@@ -1,11 +1,16 @@
 # SSMCP
 
-Mount local MCP services at HTTP paths and forward them over HTTPS.
+SSMCP is a command-line-only MCP mount and forwarding tool. It ships two standalone foreground processes.
+
+- `ssmcp` mounts local MCP services at HTTP paths and can forward them to a server.
+- `ssmcpd` accepts HTTPS tunnels and serves the mounted endpoints on server loopback.
+
+Run either process from a terminal or a supervisor. The project ships no GUI, browser portal, or desktop or mobile app.
 
 English · [简体中文](README.zh-CN.md)
 
 ```sh
-cargo install --path crates/ssmcp --locked
+cargo install --path . --locked
 ```
 
 Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
@@ -52,15 +57,10 @@ Set the user's token environment variable to the same random value on the client
 
 The tunnel uses WebSocket over TLS. The client validates the certificate and hostname, and `ssmcpd` validates the token. Use `ca_file` in the client's host profile for a private CA in PEM format. Other server processes can access loopback, so enable upstream authentication if they should have no access.
 
-## SSHarness
+## Development
 
-[SSHarness](https://github.com/LIghtJUNction/ssharness) provides terminal and development tools as a separate local MCP service on Linux. Install it from its own repository and start it in your workspace.
+Run `cargo test --locked` for the Rust tests. `make test` also exercises both binaries end to end with real TLS using Python and OpenSSL test fixtures.
 
-```sh
-cargo install --git https://github.com/LIghtJUNction/ssharness --locked --bin ssharness
-ssharness local --listen 127.0.0.1:8765
-```
-
-Connect your MCP client to the address shown by SSHarness and authorize it with the one-time code. [SSHarness local setup](docs/local-mode.md)
+[SSHarness](https://github.com/LIghtJUNction/ssharness) is the separate project for terminal and development tools. It can be run as an upstream MCP service.
 
 [MIT license](LICENSE)
