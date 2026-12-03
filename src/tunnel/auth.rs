@@ -1,6 +1,6 @@
 use axum::http::{HeaderMap, header};
 use data_encoding::BASE64URL_NOPAD;
-use ring::hmac;
+use ring::{digest, hmac};
 use std::{
     borrow::Cow,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -14,19 +14,34 @@ const TOKEN_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub(super) enum Account<'a> {
     Local(&'a str),
     Github(&'a str),
+    OAuthGithub(&'a str),
 }
 
 impl<'a> Account<'a> {
-    pub(super) fn name(self) -> &'a str {
-        match self {
-            Self::Local(name) | Self::Github(name) => name,
-        }
+    pub(super) fn matches_name(self, username: &str) -> bool {
+        matches!(self, Self::Local(name) | Self::Github(name) if name == username)
     }
 
     pub(super) fn key(self) -> Cow<'a, str> {
         match self {
             Self::Local(name) => Cow::Borrowed(name),
             Self::Github(name) => Cow::Owned(format!("github:{name}")),
+            Self::OAuthGithub(subject) => Cow::Owned(format!("github:github-{subject}")),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Scope {
+    Mcp,
+    Publish,
+}
+
+impl Scope {
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+            Self::Publish => "publish",
         }
     }
 }
@@ -75,20 +90,36 @@ impl Credentials {
         Some((kind, value))
     }
 
-    pub(super) fn api_token<'a>(&self, token: &'a str) -> Option<Account<'a>> {
-        match self.verify(token)? {
-            ("v1", name) => Some(Account::Local(name)),
-            ("gh1", name) => Some(Account::Github(name)),
-            _ => None,
-        }
-    }
-
-    pub(super) fn bearer<'a>(&self, headers: &'a HeaderMap) -> Option<Account<'a>> {
+    pub(super) fn bearer<'a>(
+        &self,
+        headers: &'a HeaderMap,
+        scope: Scope,
+        resource: Option<&str>,
+    ) -> Option<Account<'a>> {
         let mut values = headers.get_all(header::AUTHORIZATION).iter();
         let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
         if values.next().is_some() || !scheme.eq_ignore_ascii_case("Bearer") {
             return None;
         }
-        self.api_token(token)
+        match self.verify(token)? {
+            ("v1", name) => Some(Account::Local(name)),
+            ("gh1", name) => Some(Account::Github(name)),
+            ("gh-oauth1", claims) => {
+                let (subject, scope_and_hash) = claims.split_once('~')?;
+                let (token_scope, resource_hash) = scope_and_hash.split_once('~')?;
+                let hash = digest::digest(&digest::SHA256, resource?.as_bytes());
+                if token_scope != scope.name()
+                    || resource_hash != BASE64URL_NOPAD.encode(hash.as_ref())
+                    || !subject.bytes().all(|byte| byte.is_ascii_digit())
+                    || !subject
+                        .parse::<u64>()
+                        .is_ok_and(|id| id > 0 && id.to_string() == subject)
+                {
+                    return None;
+                }
+                Some(Account::OAuthGithub(subject))
+            }
+            _ => None,
+        }
     }
 }

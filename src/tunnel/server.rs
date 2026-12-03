@@ -35,7 +35,7 @@ use tokio_tungstenite::{
 use super::{
     CHUNK_SIZE, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER,
     START,
-    auth::Credentials,
+    auth::{Credentials, Scope},
     bridge,
     meter::{Meter, MeterConfig},
     websocket_config,
@@ -196,6 +196,31 @@ impl Server {
 }
 
 impl Relay {
+    fn resource(&self, path: &str) -> Option<String> {
+        let origin = self.meter.as_ref()?.public_url()?;
+        Some(format!("{origin}{path}"))
+    }
+
+    fn challenge(&self, path: &str, scope: Scope) -> Response {
+        let challenge = self
+            .meter
+            .as_ref()
+            .and_then(Meter::public_url)
+            .and_then(|origin| {
+                HeaderValue::from_str(&format!(
+                    "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource{path}\", scope=\"{}\"",
+                    scope.name(),
+                ))
+                .ok()
+            })
+            .unwrap_or_else(|| HeaderValue::from_static("Bearer"));
+        (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, challenge)],
+        )
+            .into_response()
+    }
+
     async fn route(&self, mut request: Request, permit: Arc<OwnedSemaphorePermit>) -> Response {
         let path = request.uri().path();
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
@@ -215,12 +240,13 @@ impl Relay {
         if !same_origin(request.headers()) {
             return StatusCode::FORBIDDEN.into_response();
         }
-        let Some(identity) = self.credentials.bearer(request.headers()) else {
-            return (
-                StatusCode::UNAUTHORIZED,
-                [(header::WWW_AUTHENTICATE, "Bearer")],
-            )
-                .into_response();
+        let mcp_path = super::endpoint(mount);
+        let resource = self.resource(&mcp_path);
+        let Some(identity) =
+            self.credentials
+                .bearer(request.headers(), Scope::Mcp, resource.as_deref())
+        else {
+            return self.challenge(&mcp_path, Scope::Mcp);
         };
         if !matches!(
             *request.method(),
@@ -260,9 +286,6 @@ impl Relay {
         username: &str,
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
-        let Some(identity) = self.credentials.bearer(request.headers()) else {
-            return StatusCode::UNAUTHORIZED.into_response();
-        };
         if request.headers().contains_key(header::ORIGIN)
             || request.uri().query().is_some()
             || !crate::config::valid_name(username)
@@ -270,6 +293,14 @@ impl Relay {
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
+        let path = request.uri().path();
+        let resource = self.resource(path);
+        let Some(identity) =
+            self.credentials
+                .bearer(request.headers(), Scope::Publish, resource.as_deref())
+        else {
+            return self.challenge(path, Scope::Publish);
+        };
         let key = identity.key().into_owned();
         if let Some(meter) = &self.meter {
             let bearer = request
@@ -279,7 +310,7 @@ impl Relay {
             if let Err(status) = meter.authorize_name(bearer, username).await {
                 return status.into_response();
             }
-        } else if identity.name() != username {
+        } else if !identity.matches_name(username) {
             return StatusCode::UNAUTHORIZED.into_response();
         }
         let Ok(reply) = create_response_with_body(request, Body::empty) else {
