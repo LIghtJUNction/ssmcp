@@ -1,0 +1,109 @@
+# SSMCP 商业部署
+
+`ssmcp` 发布本机的 MCP 服务。`ssmcpd` 验证令牌、维护挂载并转发 MCP 流量。**Meter** 是独立项目，负责 GitHub 登录、账号、令牌、Waffo 订单和自然月流量额度。两个服务可以通过同一个 HTTPS 域名对外提供服务。
+
+本指南适用于支持 `[meter]` 配置的 `ssmcpd`。v0.12.1 只能用于独立转发。从支持该配置的 SSMCP 源码构建接收端，并从项目提供方取得独立的 Meter 源码或构建产物。
+
+## 服务配置
+
+在 Linux 主机上构建并安装 SSMCP 与 systemd 单元。
+
+```sh
+make build
+sudo make install-built install-systemd
+```
+
+在 Meter 源码目录构建并安装服务。在 `/etc/meter/meter.toml` 和 `/etc/meter/meter.env` 配置它，环境文件权限设为 `0600`。
+
+```sh
+cargo build --locked --release
+getent passwd meter >/dev/null || sudo useradd --system --user-group --shell /usr/sbin/nologin meter
+sudo install -m 0755 target/release/meter /usr/local/bin/meter
+sudo install -Dm644 packaging/systemd/meter.service /etc/systemd/system/meter.service
+```
+
+使用下面的 `/etc/ssmcpd/tunnel.toml`。示例在一台机器上运行两个服务，Nginx 负责公网 HTTPS。为反向代理到 `ssmcpd` 的连接准备内部 TLS 证书，证书的 SAN 应包含 `localhost`。Nginx 使用对应的信任链验证它。
+
+```toml
+[server]
+listen = "127.0.0.1:18443"
+cert = "/etc/ssmcpd/fullchain.pem"
+key = "/etc/ssmcpd/privkey.pem"
+token_key_env = "SSMCP_TOKEN_KEY"
+
+[meter]
+listen = "127.0.0.1:18444"
+key_env = "METER_INTERNAL_KEY"
+```
+
+从 Meter 提供的 `meter.example.toml` 起步。GitHub OAuth App 的回调地址填写 `https://mcp.example.com/oauth/callback/github`，把示例域名换成真实的公网域名。 [GitHub OAuth App 创建说明](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+
+```toml
+listen = "127.0.0.1:18444"
+public_url = "https://mcp.example.com"
+state_dir = "/var/lib/meter"
+session_key_env = "METER_SESSION_KEY"
+receiver_key_env = "SSMCP_TOKEN_KEY"
+metering_key_env = "METER_INTERNAL_KEY"
+
+[oauth.github]
+client_id = "YOUR_CLIENT_ID"
+client_secret_env = "METER_GITHUB_SECRET"
+redirect_uri = "https://mcp.example.com/oauth/callback/github"
+
+[commerce]
+enabled = false
+environment = "test"
+```
+
+`SSMCP_TOKEN_KEY` 与 `METER_INTERNAL_KEY` 各自生成独立随机值，并写入两个服务各自的环境文件。`METER_SESSION_KEY` 独立生成，只交给 Meter。接收端共享签名密钥，以校验 Meter 签发的账号令牌。配置权限应允许各自的服务读取其所需文件。
+
+## HTTPS 入口
+
+下列 Nginx 片段放入已配置公网 TLS 的 `server` 中。`map` 放在 `http` 层。只有 MCP 和 WebSocket 发布路径进入接收端，其他公网路径由 Meter 处理。内网扣量接口只通过本机监听访问。
+
+```nginx
+map $http_upgrade $ssmcp_upgrade {
+    default upgrade;
+    '' close;
+}
+```
+
+```nginx
+location ^~ /internal/ { return 404; }
+
+location ~ ^/(mcp(?:/|$)|tunnel/) {
+    proxy_pass https://127.0.0.1:18443;
+    proxy_ssl_server_name on;
+    proxy_ssl_name localhost;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/nginx/ssmcp-ca.pem;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $ssmcp_upgrade;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 1h;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:18444;
+    proxy_set_header Host $http_host;
+}
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now meter.service ssmcpd.service
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+用户在 `/account` 用 GitHub 登录并领取令牌，账号为 `github-<数字 ID>`。在发布端的 TOML 中使用该账号和域名，按配置把令牌设置为环境变量，然后运行 `ssmcp github-12345678@mcp.example.com`。MCP 客户端用同一个 Bearer 令牌访问 `https://mcp.example.com/mcp` 或选定的挂载路径。
+
+## 开通收费与迁移旧账本
+
+先在 Waffo 测试环境配置商户、店铺、商品、结账域名和签名密钥。将测试与生产环境的订单状态目录及签名密钥分开。Waffo 回调指向 Meter 的 `/payments/waffo/webhook`。验证签名、币种和金额核对、回调重放、月末订单与额度耗尽，再启用生产支付配置。 [Waffo 开发文档](https://docs.waffo.ai/)
+
+迁移旧部署时，将 Meter 的 `state_dir` 指向原账户目录并设置 `existing_ledger = true`。停止旧账本写入进程后，以原账本文件的属主运行 Meter，保留原 `accounts.json`、`traffic.jsonl` 和 `commerce/orders.json`。Meter 以相同 GitHub 数字 ID 读取配额和订单，校验已入账订单，并对已支付但未入账的订单执行幂等补账。旧浏览器会话和旧协议客户端需重新登录或换装。核对月度额度、未完成订单、回调投递与收银台返回地址，再切换公网流量。

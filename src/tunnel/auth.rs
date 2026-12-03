@@ -9,7 +9,6 @@ use std::{
 use crate::{Result, config::valid_name};
 
 const TOKEN_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const WEB_SESSION_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
 
 #[derive(Clone, Copy)]
 pub(super) enum Account<'a> {
@@ -74,24 +73,6 @@ impl Credentials {
         let signature = BASE64URL_NOPAD.decode(signature.as_bytes()).ok()?;
         hmac::verify(&self.0, payload.as_bytes(), &signature).ok()?;
         Some((kind, value))
-    }
-
-    pub(super) fn issue_github_session(&self, id: u64) -> Result<String> {
-        self.sign("gh-web1", &format!("github-{id}"), WEB_SESSION_LIFETIME)
-    }
-
-    pub(super) fn github_session<'a>(&self, token: &'a str) -> Option<Account<'a>> {
-        let ("gh-web1", name) = self.verify(token)? else {
-            return None;
-        };
-        Some(Account::Github(name))
-    }
-
-    pub(super) fn issue_github_token(&self, session: &str) -> Result<String> {
-        let account = self
-            .github_session(session)
-            .ok_or("invalid GitHub session")?;
-        self.sign("gh1", account.name(), TOKEN_LIFETIME)
     }
 
     pub(super) fn api_token<'a>(&self, token: &'a str) -> Option<Account<'a>> {

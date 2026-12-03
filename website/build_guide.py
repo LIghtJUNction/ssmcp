@@ -45,34 +45,29 @@ def readme_snippet(name: str, language: str) -> str:
     return next(block.rstrip() for block in blocks if name in block)
 
 
-def install_commands(version: str, directory: str) -> tuple[str, str]:
-    download = "latest/download" if version == "latest" else f"download/{version}"
-    release = f"{REPO}/releases/{download}"
+def install_commands() -> tuple[str, str]:
+    release = f"{REPO}/releases/latest/download"
     unix = (
-        f'curl -fsSL {release}/install.sh | sh -s -- --version {version}'
-        f' --dir "$HOME/.local/opt/{directory}/bin"'
-        f' && export PATH="$HOME/.local/opt/{directory}/bin:$PATH"'
+        f'curl -fsSL {release}/install.sh | sh -s -- --version latest'
+        ' --dir "$HOME/.local/opt/ssmcp/bin"'
+        ' && export PATH="$HOME/.local/opt/ssmcp/bin:$PATH"'
     )
     windows = (
-        f"$bin = Join-Path $env:LOCALAPPDATA '{directory}\\bin'; "
+        "$bin = Join-Path $env:LOCALAPPDATA 'ssmcp\\bin'; "
         f"& ([scriptblock]::Create((irm '{release}/install.ps1'))) "
-        f'-Version {version} -InstallDir $bin -NoModifyPath; '
+        '-Version latest -InstallDir $bin -NoModifyPath; '
         '$env:Path = "$bin;$env:Path"'
     )
     return unix, windows
 
 
-def guide(language: str, hosted_version: str) -> str:
-    hosted_unix, hosted_windows = install_commands(hosted_version, "ssmcp-hosted")
-    unix, windows = install_commands("latest", "ssmcp")
+def guide(language: str) -> str:
+    unix, windows = install_commands()
     lang = "zh" if language == "zh-CN" else "en"
     config = readme_snippet('[resources."/local/notes"]', language)
     # Keep a compact first mount. The README holds the full import and alias examples.
     config = "\n".join(line for line in config.splitlines() if line and not line.startswith("#"))
     content = Template((ROOT / "website" / f"guide-{lang}.html").read_text()).substitute(
-        version=escape(hosted_version),
-        hosted_unix=escape(hosted_unix),
-        hosted_windows=escape(hosted_windows),
         install_unix=escape(unix),
         install_windows=escape(windows),
         build=escape(readme_snippet('sudo make install-built install-systemd', language)),
@@ -86,8 +81,8 @@ def guide(language: str, hosted_version: str) -> str:
     return PAGE.substitute(
         language=language,
         title="使用指南" if lang == "zh" else "User guide",
-        description="托管中继与新版 MCP 转发自建指南" if lang == "zh"
-        else "Set up the hosted relay client or run your own SSMCP receiver.",
+        description="安装 SSMCP 客户端并发布本机 MCP 服务" if lang == "zh"
+        else "Install SSMCP and publish your local MCP services.",
         current_en='aria-current="page"' if lang == "en" else "",
         current_zh='aria-current="page"' if lang == "zh" else "",
         content=content,
@@ -102,47 +97,27 @@ def homepage_filters(unix: str, windows: str) -> str:
     # Encode dollar signs as HTML so nginx does not interpret shell variables.
     def command(text: str) -> str:
         return escape(text).replace("$", "&#36;")
-    heading = '<h2 id="install-title">安装客户端</h2>'
-    changes = [
-        (
-            heading,
-            heading + '<p class="section-description">安装命令会下载用于 MCP 直连的最新正式版。'
-            '<a href="/guide/zh#self-hosted">查看自建接收端教程</a>。'
-            '要连接本站现有账户，请使用<a href="/guide/zh#hosted">托管兼容客户端</a>。</p>',
-        ),
-        (
-            '<h2 id="connect-title">连接你的工作目录</h2>'
-            '<p class="section-description">安装客户端后，在需要操作的项目目录运行。</p>',
-            '<h2 id="connect-title">连接本站托管账户</h2>'
-            '<p class="section-description">先按<a href="/guide/zh#hosted">托管兼容指南</a>安装客户端，'
-            '再在需要操作的项目目录运行。自建接收端请使用上方的最新版。</p>',
-        ),
-        (
-            '<code id="install-unix">curl -fsSL '
-            + f'{REPO}/releases/latest/download/install.sh | sh</code>',
-            '<code id="install-unix">' + command(unix) + '</code>',
-        ),
-        (
-            f'<code id="install-windows">irm {REPO}/releases/latest/download/install.ps1 | iex</code>',
-            '<code id="install-windows">' + command(windows) + '</code>',
-        ),
-    ]
-    return "# Managed by the SSMCP guide build.\n" + "".join(
-        f"sub_filter {nginx_quote(before)} {nginx_quote(after)};\n" for before, after in changes
+    install = (
+        '<section aria-labelledby="install-title"><h2 id="install-title">安装客户端</h2>'
+        '<h3>Linux / macOS</h3><pre><code id="install-unix">' + command(unix)
+        + '</code></pre><h3>Windows PowerShell</h3><pre><code id="install-windows">'
+        + command(windows) + '</code></pre>'
+        '<p><a href="/guide/zh">使用指南</a> · <a href="/guide/en">English guide</a></p>'
+        '</section></main>'
+    )
+    return "# Managed by the SSMCP guide build.\n" + (
+        f"sub_filter {nginx_quote('</main>')} {nginx_quote(install)};\n"
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--hosted-version", required=True)
     args = parser.parse_args()
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.hosted_version):
-        parser.error("--hosted-version must use vMAJOR.MINOR.PATCH")
     args.output.mkdir(parents=True, exist_ok=True)
-    unix, windows = install_commands("latest", "ssmcp")
-    en = guide("en", args.hosted_version)
-    zh = guide("zh-CN", args.hosted_version)
+    unix, windows = install_commands()
+    en = guide("en")
+    zh = guide("zh-CN")
     files = {
         "index.html": en,
         "en.html": en,

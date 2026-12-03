@@ -3,7 +3,9 @@
 SSMCP mounts and forwards MCP services. It ships two independent commands.
 
 - `ssmcp` reads local resources and publishes them directly to the selected host over HTTPS.
-- `ssmcpd` runs on the receiving host, where it serves the account homepage and mounted MCP endpoints.
+- `ssmcpd` runs on the receiving host, where it verifies bearer tokens and forwards requests to mounted MCP endpoints.
+
+**Meter** is the separate account and billing project. It handles GitHub sign-in, token issuance, Waffo orders, and traffic quotas. Run `ssmcpd` on its own for self-hosting, or connect it to Meter for commercial deployments. [Commercial deployment guide](docs/commercial.md)
 
 English · [简体中文](README.zh-CN.md)
 
@@ -59,7 +61,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 Set `SSMCP_ALICE_TOKEN` and any imported resource variables in the shell that runs `ssmcp`. Use `ssmcp alice@localhost` or its alias `ssmcp dev` to publish to the same host. To publish to another machine, use its hostname in the profile and command. The resources always come from the machine running `ssmcp`.
 
-While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account. Sign in at `https://localhost/` to see your own mount directory.
+While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account.
 
 On connection, the publisher shows its hostname, the local resource and the receiving endpoint.
 
@@ -95,7 +97,7 @@ sudoedit /etc/ssmcpd/tunnel.toml
 
 ```toml
 [server]
-# One HTTPS listener for the homepage, MCP requests, and tunnels.
+# One HTTPS listener for MCP requests and publishing tunnels.
 listen = "0.0.0.0:443"
 # PEM files for the TLS certificate chain and private key.
 cert = "/etc/ssmcpd/fullchain.pem"
@@ -120,33 +122,6 @@ systemctl status ssmcpd.service
 
 Use `journalctl -u ssmcpd.service -f` to follow the logs. After editing the configuration or environment file, run `sudo systemctl restart ssmcpd.service` to apply the changes.
 
-### Sign in with GitHub
-
-For `ssmcp.lmm.best`, register a GitHub OAuth App with these URLs. [GitHub OAuth App setup](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
-
-| GitHub OAuth App field | Value |
-| --- | --- |
-| Homepage URL | `https://ssmcp.lmm.best/` |
-| Authorization callback URL | `https://ssmcp.lmm.best/oauth/github/callback` |
-
-Append this section to the server configuration.
-
-```toml
-[oauth.github]
-# Client ID from the GitHub OAuth App.
-client_id = "YOUR_GITHUB_CLIENT_ID"
-# Put the GitHub Client Secret in this environment variable on the server.
-client_secret_env = "SSMCP_GITHUB_CLIENT_SECRET"
-# Use the same callback URL in GitHub and ssmcpd.
-redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
-# Optional sign-in restriction. Omit it to allow any GitHub account.
-# allowed_user_ids = [12345678]
-```
-
-Set `SSMCP_GITHUB_CLIENT_SECRET` in `/etc/ssmcpd/ssmcpd.env` and restart `ssmcpd.service`. Open the homepage, choose **Sign in with GitHub**, then **Get SSMCP token**. The homepage shows your SSMCP account, such as `github-12345678`. Use that account in your publisher profile, for example `ssmcp github-12345678@ssmcp.lmm.best`. Put the issued SSMCP token in the configured `token_env` in the shell running `ssmcp` and supply the same token as the MCP client’s Bearer credential. The token is valid for 30 days.
-
-GitHub accounts keep their mounts if their GitHub handle changes. SSMCP uses GitHub’s stable numeric user ID to identify them. [GitHub’s OAuth best practices](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
-
 ### Issue a token manually
 
 On the receiving host, load the service’s signing key and issue a 30-day SSMCP credential for Alice.
@@ -155,7 +130,7 @@ On the receiving host, load the service’s signing key and issue a 30-day SSMCP
 sudo sh -c 'set -a; . /etc/ssmcpd/ssmcpd.env; set +a; exec ssmcpd token alice'
 ```
 
-Alice can use it to sign in to the homepage, authenticate the publisher, and connect her MCP client to her own mounts.
+Alice can use it to authenticate the publisher and connect her MCP client to her own mounts. Use Meter for account sign-in and billing.
 
 The tunnel uses WebSocket over TLS. The publisher validates the certificate and hostname, including `localhost`. Use `ca_file` in the host profile for a private CA in PEM format.
 

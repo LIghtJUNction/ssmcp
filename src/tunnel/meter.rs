@@ -1,0 +1,110 @@
+use std::{io, net::SocketAddr, time::Duration};
+
+use axum::{
+    body::{Body, Bytes},
+    http::{HeaderValue, Request, StatusCode, Uri, header},
+};
+use futures_util::{StreamExt, stream};
+use hyper_util::{
+    client::legacy::{Client, connect::HttpConnector},
+    rt::TokioExecutor,
+};
+use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
+
+use crate::Result;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MeterConfig {
+    listen: SocketAddr,
+    key_env: String,
+}
+
+#[derive(Clone)]
+pub(super) struct Meter {
+    client: Client<HttpConnector, Body>,
+    endpoint: Uri,
+    key: HeaderValue,
+}
+
+#[derive(Serialize)]
+struct Usage {
+    uploaded: bool,
+    bytes: usize,
+}
+
+impl Meter {
+    pub(super) fn new(config: MeterConfig) -> Result<Self> {
+        if !config.listen.ip().is_loopback() || config.listen.port() == 0 {
+            return Err("meter.listen must be a loopback address with a nonzero port".into());
+        }
+        Ok(Self {
+            client: Client::builder(TokioExecutor::new())
+                .retry_canceled_requests(false)
+                .build_http(),
+            endpoint: format!("http://{}/internal/reserve", config.listen).parse()?,
+            key: super::token(&config.key_env)?.parse()?,
+        })
+    }
+
+    pub(super) async fn reserve(
+        &self,
+        bearer: &HeaderValue,
+        uploaded: bool,
+        bytes: usize,
+    ) -> std::result::Result<(), StatusCode> {
+        let json = serde_json::to_vec(&Usage { uploaded, bytes })
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let request = Request::post(self.endpoint.clone())
+            .header(header::AUTHORIZATION, bearer)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-meter-key", &self.key)
+            .body(Body::from(json))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let Ok(Ok(reply)) = timeout(Duration::from_secs(3), self.client.request(request)).await
+        else {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        match reply.status() {
+            StatusCode::NO_CONTENT => Ok(()),
+            StatusCode::PAYMENT_REQUIRED => Err(StatusCode::PAYMENT_REQUIRED),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
+            _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    }
+
+    pub(super) async fn body(
+        &self,
+        body: Body,
+        bearer: HeaderValue,
+        uploaded: bool,
+    ) -> std::result::Result<Body, StatusCode> {
+        let mut data = body.into_data_stream();
+        let first = match data.next().await {
+            Some(Ok(bytes)) => bytes,
+            Some(Err(_)) => return Err(StatusCode::BAD_GATEWAY),
+            None => return Ok(Body::empty()),
+        };
+        self.reserve(&bearer, uploaded, first.len()).await?;
+        let meter = self.clone();
+        let tail = stream::unfold(Some(data), move |state| {
+            let meter = meter.clone();
+            let bearer = bearer.clone();
+            async move {
+                let mut data = state?;
+                let chunk = match data.next().await? {
+                    Ok(chunk) => chunk,
+                    Err(error) => return Some((Err(io::Error::other(error)), None)),
+                };
+                match meter.reserve(&bearer, uploaded, chunk.len()).await {
+                    Ok(()) => Some((Ok(chunk), Some(data))),
+                    Err(status) => Some((Err(io::Error::other(status.to_string())), None)),
+                }
+            }
+        });
+        Ok(Body::from_stream(
+            stream::once(async move { Ok::<Bytes, io::Error>(first) }).chain(tail),
+        ))
+    }
+}

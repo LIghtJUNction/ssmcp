@@ -1,8 +1,7 @@
   <h1>SSMCP 使用指南</h1>
-  <p class="intro">在托管中继连接现有账户，或自建接收端，把本机 MCP 服务发布到指定机器。</p>
+  <p class="intro">把本机 MCP 服务发布到 ssmcp.lmm.best 或自建接收端。</p>
   <nav class="sections" aria-label="指南目录">
     <a href="#self-hosted">自建接收端</a>
-    <a href="#hosted">使用托管中继</a>
     <a href="#help">连接排查</a>
   </nav>
   <section id="self-hosted">
@@ -13,6 +12,7 @@
     <pre><code>$install_unix</code></pre>
     <h4>Windows PowerShell</h4>
     <pre><code>$install_windows</code></pre>
+    <p>使用 <code>ssmcp.lmm.best</code> 时，在<a href="/account">Meter 账号页</a>用 GitHub 登录并领取 MCP 令牌。发布端填写令牌对应的账号名，接收端填写 <code>ssmcp.lmm.best</code>。</p>
     <h3>安装接收端</h3>
     <p>在运行 systemd 的接收机器上构建源码并安装服务单元。</p>
     <pre><code>$build</code></pre>
@@ -23,7 +23,7 @@ $signing_key</code></pre>
     <p>把证书链和私钥放在配置指定的位置，会用浏览器和客户端访问的域名需与证书匹配。启用接收服务后可在 <code>journalctl -u ssmcpd.service -f</code> 查看日志。</p>
     <pre><code>$systemd</code></pre>
     <h3>发布本机资源</h3>
-    <p>在接收端为账号签发令牌。也可以按<a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md#用-github-登录">GitHub OAuth 示例</a>开启首页登录。</p>
+    <p>私用部署可以直接由接收端签发令牌。需要 GitHub 登录和付费流量时，使用<a href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md">Meter 商业部署指南</a>。</p>
     <pre><code>$token</code></pre>
     <p>在 MCP 服务所在的机器用上面的命令安装 <code>ssmcp</code>，用下面的示例配置 <code>~/.config/ssmcp/config.toml</code>。把域名和本机端口换成实际值。</p>
     <pre><code>$mounts</code></pre>
@@ -31,26 +31,12 @@ $signing_key</code></pre>
     <pre><code>ssmcp alice@mcp.example.com</code></pre>
     <p>挂载在线时，MCP 客户端连接 <code>https://mcp.example.com/mcp/notes</code>，使用该账号的 Bearer 令牌。不同账号可以在同一个地址看到各自的挂载。完整的导入、stdio 和别名配置见<a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md">配置文档</a>。</p>
   </section>
-  <section id="hosted">
-    <h2 id="start">使用 ssmcp.lmm.best</h2>
-    <p>此站点运行托管版 <code>$version</code>。在<a href="/#account">账户门户</a>登录并查看用户名，然后在要连接的电脑上安装同版本的客户端。命令将托管版放在单独目录，并在当前终端优先使用它。</p>
-    <h3>Linux 和 macOS</h3>
-    <pre><code>$hosted_unix</code></pre>
-    <h3>Windows PowerShell</h3>
-    <pre><code>$hosted_windows</code></pre>
-    <p id="devices">在需要操作的项目目录运行下面的命令，把 <code>alice</code> 换成账户门户显示的用户名。连接期间保留这个终端。</p>
-    <pre><code>ssmcp alice@ssmcp.lmm.best</code></pre>
-    <p id="tools">在 MCP 客户端添加 <code>https://ssmcp.lmm.best/mcp</code> 并完成授权。托管版通过 <code>list</code> 刷新在线设备，再通过 <code>code_mode</code> 使用所选设备的工具。</p>
-    <p id="basics">请求中写清楚设备、工作目录和预期结果。涉及命令执行或文件修改时，核对授权账号和操作范围。</p>
-  </section>
   <section id="help">
     <h2>连接排查</h2>
     <dl>
       <dt>提示找不到本机 ssmcpd</dt>
       <dd>这是 <code>v0.12.0</code> 发布包的行为。使用上面的命令安装 最新正式版 即可直连。</dd>
-      <dt>连接托管站时返回 404</dt>
-      <dd>托管站当前提供的是上面的托管版流程。发布自建 MCP 资源时请连接自己的接收端。</dd>
       <dt>已有 ssmcp 版本和安装后的版本不同</dt>
-      <dd>用 <code>type -a ssmcp</code> 查看命令来源。托管版安装目录与自建客户端目录分开。</dd>
+      <dd>用 <code>type -a ssmcp</code> 查看命令来源。安装命令会让当前终端优先使用最新版。</dd>
     </dl>
   </section>
