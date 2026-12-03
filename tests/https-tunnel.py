@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlencode
 
 
 @contextlib.contextmanager
@@ -193,6 +194,7 @@ session_key_env = "METER_SESSION_KEY"
 receiver_key_env = "SSMCP_TOKEN_KEY"
 metering_key_env = "METER_INTERNAL_KEY"
 banned_github_ids = [456]
+admin_github_ids = [123]
 
 [oauth.github]
 client_id = "test-client-id"
@@ -231,6 +233,39 @@ key_env = "METER_INTERNAL_KEY"
         wait_for_listener(billing, meter_port)
         origin = f"https://localhost:{tls_port}"
         web = {"Cookie": f"__Host-meter={browser}", "Origin": origin}
+        normal_session = fresh_token("gh-web1", "github-789", session_key)
+        normal = {"Cookie": f"__Host-meter={normal_session}", "Origin": origin}
+
+        def submit(path, fields, headers=web):
+            return request(local(), "POST", path,
+                           dict(headers, **{"Content-Type": "application/x-www-form-urlencoded"}),
+                           urlencode(fields))
+
+        assert request(local(), "GET", "/account/admin", normal)[0] == 403
+        assert request(local(), "GET", "/account/admin")[0] == 401
+        assert request(local(), "GET", "/account", normal)[0] == 200
+        assert request(local(), "GET", "/account", web)[0] == 200
+        assert request(local(), "GET", "/account/admin", web)[0] == 200
+        assert submit("/account/settings/name", {"name": "fixture-admin"})[0] == 303
+        assert submit("/account/settings/name", {"name": "fixture-admin"}, normal)[0] == 409
+        assert submit("/account/settings/name", {"name": "fixture-user"}, normal)[0] == 303
+        assert submit("/account/settings/name", {"name": "fixture-rename"}, normal)[0] == 303
+        assert submit("/account/settings/name", {"name": "fixture-again"}, normal)[0] == 409
+        assert submit("/account/settings/name", {"name": "fixture-user"})[0] == 409
+        assert submit("/account/admin/announcement", {"text": "<global-notice>"})[0] == 303
+        assert submit("/account/admin/announcement", {"text": "deny"}, normal)[0] == 403
+        assert submit("/account/settings/welcome", {"text": "<private-welcome>"})[0] == 303
+        _, root = request(local(), "GET", "/")
+        assert b"&lt;global-notice&gt;" in root and b"private-welcome" not in root
+        _, own = request(local(), "GET", "/account", web)
+        assert b"&lt;private-welcome&gt;" in own
+        assert b"private-welcome" not in request(local(), "GET", "/account", normal)[1]
+        assert submit("/account/admin/users/789/quota", {"bytes": "2048"})[0] == 303
+        assert b"2048" in request(local(), "GET", "/account", normal)[1]
+        assert submit("/account/admin/users/789/ban", {"banned": "yes"})[0] == 303
+        assert request(local(), "POST", "/account/token", normal)[0] == 401
+        assert submit("/account/admin/users/789/ban", {"banned": "no"})[0] == 303
+
         status, body = request(local(), "POST", "/account/token", web)
         assert status == 200 and b"gh1.github-123." in body
         token = body.split(b"</textarea>")[0].rsplit(b">", 1)[1].decode()
@@ -243,10 +278,16 @@ key_env = "METER_INTERNAL_KEY"
         assert request(local(), "POST", "/internal/reserve", denied, authorized)[0] == 401
         assert request(local(), "POST", "/account/token", dict(web, Origin="https://foreign.test"))[0] == 403
         publisher_file = scratch / "github-publisher.toml"
-        publisher_file.write_text(config.read_text().replace("alice@localhost", f"{account}@localhost"))
+        publisher_file.write_text(config.read_text().replace("alice@localhost", "fixture-admin@localhost"))
         publisher_env = dict(env, ALICE_TOKEN=token)
         with running([daemon, "-F", settings], metered_env) as (process, _):
             wait_for_listener(process, tls_port)
+            foreign_headers = dict(reserve_headers, Authorization=f"Bearer {fresh_token('gh1', 'github-789', token_key)}")
+            ownership = json.dumps({"uploaded": True, "bytes": 0, "username": "fixture-admin"})
+            assert request(local(), "POST", "/internal/reserve", foreign_headers, ownership)[0] == 403
+            foreign = dict(publisher_env, ALICE_TOKEN=fresh_token("gh1", "github-789", token_key))
+            rejected = subprocess.run([client, "-F", publisher_file, "dev"], env=foreign, timeout=6, capture_output=True)
+            assert rejected.returncode and b"403" in rejected.stderr
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_publisher(connect, publisher, token)
                 verify_mount(connect, token, "/mcp/notes", 128)
@@ -256,7 +297,13 @@ key_env = "METER_INTERNAL_KEY"
                 billing.terminate()
                 billing.wait(timeout=5)
                 assert request(connect(), "GET", "/mcp/notes", bearer)[0] == 503
-    print("PASS independent account tokens, metered HTTPS forwarding, bans, and fail-closed metering")
+    with running([binary, meter_settings], metered_env) as (reopened, _):
+        wait_for_listener(reopened, meter_port)
+        response, body = request(local(), "GET", "/account/settings", web)
+        assert response == 200 and b"fixture-admin" in body and b"&lt;private-welcome&gt;" in body
+        assert b"&lt;global-notice&gt;" in request(local(), "GET", "/")[1]
+        assert b"2048" in request(local(), "GET", "/account", normal)[1]
+    print("PASS Meter settings, account administration, announcements, publisher alias, and metering")
 
 
 def main():
