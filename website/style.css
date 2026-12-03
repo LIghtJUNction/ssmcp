@@ -43,3 +43,44 @@ dt { font-weight: 700; }
 dd { margin: 0 0 1rem; color: var(--muted); }
 
 #pricing { max-width: 54rem; margin: auto; padding: 0 1.25rem 2rem; }
+
+html[lang="zh-CN"] {
+  --paper: #fff;
+  --surface: #f6f7f8;
+  --ink: #17181a;
+  --muted: #565b63;
+  --accent: #2459a6;
+  --line: #e0e3e7;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[lang="zh-CN"] {
+    --paper: #131416;
+    --surface: #1c1e21;
+    --ink: #eceef1;
+    --muted: #aeb4bd;
+    --accent: #a5c7ff;
+    --line: #34373d;
+  }
+}
+
+html[lang="zh-CN"] .wrap { max-width: 43rem; }
+html[lang="zh-CN"] main { padding-block: clamp(2rem, 6vw, 4rem); }
+html[lang="zh-CN"] h1 { font-size: clamp(1.9rem, 6vw, 2.85rem); }
+html[lang="zh-CN"] h2 { margin: 0 0 0.8rem; font-size: 1.3rem; }
+html[lang="zh-CN"] .intro { margin: 0.65rem 0 0; font-size: 1rem; }
+html[lang="zh-CN"] section { margin-top: 1.75rem; padding-top: 1.25rem; }
+html[lang="zh-CN"] section p { margin: 0.7rem 0; }
+html[lang="zh-CN"] pre { margin: 0.7rem 0; border-radius: 0.25rem; }
+html[lang="zh-CN"] summary { width: fit-content; cursor: pointer; }
+html[lang="zh-CN"] details + details { margin-top: 0.6rem; }
+html[lang="zh-CN"] .install-command { white-space: pre-wrap; }
+html[lang="zh-CN"] .install-command code { overflow-wrap: anywhere; }
+html[lang="zh-CN"] .guide-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}

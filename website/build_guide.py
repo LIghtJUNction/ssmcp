@@ -65,19 +65,32 @@ def guide(language: str) -> str:
     unix, windows = install_commands()
     lang = "zh" if language == "zh-CN" else "en"
     config = readme_snippet('[resources."/local/notes"]', language)
-    # Keep a compact first mount. The README holds the full import and alias examples.
-    config = "\n".join(line for line in config.splitlines() if line and not line.startswith("#"))
-    content = Template((ROOT / "website" / f"guide-{lang}.html").read_text()).substitute(
-        install_unix=escape(unix),
-        install_windows=escape(windows),
-        build=escape(readme_snippet('sudo make install-built install-systemd', language)),
-        config=escape(readme_snippet('[server]', language)),
-        prepare_receiver=escape(readme_snippet('sudo mkdir -p /etc/ssmcpd', language)),
-        signing_key=escape(readme_snippet('openssl rand -hex 32', language)),
-        systemd=escape(readme_snippet('sudo systemctl enable --now ssmcpd.service', language)),
-        token=escape(readme_snippet('exec ssmcpd token alice', language)),
-        mounts=escape(config.replace("localhost", "mcp.example.com")),
-    )
+    # Use the first HTTP resource and mount from the README example.
+    lines = [line for line in config.splitlines() if line and not line.startswith("#")]
+    substitutions = dict(install_unix=escape(unix), install_windows=escape(windows))
+    if lang == "zh":
+        sample = (
+            "\n".join(line for line in lines if not line.startswith("alias ="))
+            .replace("alice@localhost", "github-12345678@ssmcp.lmm.best")
+            .replace("SSMCP_ALICE_TOKEN", "SSMCP_TOKEN")
+            .replace("[mounts]", "\n[mounts]")
+            .replace('[hosts."', '\n[hosts."')
+        )
+        substitutions["mounts"] = escape(sample)
+    else:
+        snippets = {
+            "build": "sudo make install-built install-systemd",
+            "config": "[server]",
+            "prepare_receiver": "sudo mkdir -p /etc/ssmcpd",
+            "signing_key": "openssl rand -hex 32",
+            "systemd": "sudo systemctl enable --now ssmcpd.service",
+            "token": "exec ssmcpd token alice",
+        }
+        substitutions.update(
+            {key: escape(readme_snippet(marker, language)) for key, marker in snippets.items()}
+        )
+        substitutions["mounts"] = escape("\n".join(lines).replace("localhost", "mcp.example.com"))
+    content = Template((ROOT / "website" / f"guide-{lang}.html").read_text()).substitute(substitutions)
     return PAGE.substitute(
         language=language,
         title="使用指南" if lang == "zh" else "User guide",

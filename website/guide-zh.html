@@ -1,42 +1,33 @@
   <h1>SSMCP 使用指南</h1>
-  <p class="intro">把本机 MCP 服务发布到 ssmcp.lmm.best 或自建接收端。</p>
-  <nav class="sections" aria-label="指南目录">
-    <a href="#self-hosted">自建接收端</a>
-    <a href="#help">连接排查</a>
-  </nav>
-  <section id="self-hosted">
-    <h2>自建接收端并发布本机 MCP</h2>
-    <p>下面的直连流程使用 <a href="https://github.com/LIghtJUNction/ssmcp/releases/latest">最新正式版</a>。<code>ssmcp</code> 读取本机的 MCP 资源，直接连接 <code>user@host</code> 指定的 <code>ssmcpd</code>。资源在本机运行，<code>host</code> 可以是远端，也可以是 <code>localhost</code>。</p>
-    <h3>安装客户端</h3>
-    <h4>Linux 和 macOS</h4>
-    <pre><code>$install_unix</code></pre>
-    <h4>Windows PowerShell</h4>
-    <pre><code>$install_windows</code></pre>
-    <p>使用 <code>ssmcp.lmm.best</code> 时，在<a href="/account">Meter 账号页</a>用 GitHub 登录并领取 MCP 令牌。发布端填写令牌对应的账号名，接收端填写 <code>ssmcp.lmm.best</code>。</p>
-    <h3>安装接收端</h3>
-    <p>在运行 systemd 的接收机器上构建源码并安装服务单元。</p>
-    <pre><code>$build</code></pre>
-    <p>创建服务签名密钥，再将接收配置写到 <code>/etc/ssmcpd/tunnel.toml</code>。</p>
-    <pre><code>$prepare_receiver
-$signing_key</code></pre>
-    <pre><code>$config</code></pre>
-    <p>把证书链和私钥放在配置指定的位置，会用浏览器和客户端访问的域名需与证书匹配。启用接收服务后可在 <code>journalctl -u ssmcpd.service -f</code> 查看日志。</p>
-    <pre><code>$systemd</code></pre>
-    <h3>发布本机资源</h3>
-    <p>私用部署可以直接由接收端签发令牌。需要 GitHub 登录和付费流量时，使用<a href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md">Meter 商业部署指南</a>。</p>
-    <pre><code>$token</code></pre>
-    <p>在 MCP 服务所在的机器用上面的命令安装 <code>ssmcp</code>，用下面的示例配置 <code>~/.config/ssmcp/config.toml</code>。把域名和本机端口换成实际值。</p>
+  <p class="intro">把本机 MCP 服务发布到 <code>ssmcp.lmm.best</code>。</p>
+
+  <section id="install">
+    <h2>安装</h2>
+    <details open>
+      <summary>Linux / macOS</summary>
+      <pre class="install-command"><code>$install_unix</code></pre>
+    </details>
+    <details>
+      <summary>Windows PowerShell</summary>
+      <pre class="install-command"><code>$install_windows</code></pre>
+    </details>
+  </section>
+
+  <section id="publish">
+    <h2>发布</h2>
+    <p>在 <a href="/account">Meter 账号页</a>用 GitHub 登录，领取 MCP 令牌并记下账号名。</p>
+    <p>创建 <code>~/.config/ssmcp/config.toml</code>。把示例账号和本机 MCP 地址换成你的实际值。</p>
     <pre><code>$mounts</code></pre>
-    <p>在运行 <code>ssmcp</code> 的终端设置配置里的令牌环境变量，然后发起连接。</p>
-    <pre><code>ssmcp alice@mcp.example.com</code></pre>
-    <p>挂载在线时，MCP 客户端连接 <code>https://mcp.example.com/mcp/notes</code>，使用该账号的 Bearer 令牌。不同账号可以在同一个地址看到各自的挂载。完整的导入、stdio 和别名配置见<a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md">配置文档</a>。</p>
+    <p>在运行 <code>ssmcp</code> 的终端设置 <code>SSMCP_TOKEN</code>，然后保持发布命令运行。</p>
+    <pre><code>ssmcp github-12345678@ssmcp.lmm.best</code></pre>
   </section>
-  <section id="help">
-    <h2>连接排查</h2>
-    <dl>
-      <dt>提示找不到本机 ssmcpd</dt>
-      <dd>这是 <code>v0.12.0</code> 发布包的行为。使用上面的命令安装 最新正式版 即可直连。</dd>
-      <dt>已有 ssmcp 版本和安装后的版本不同</dt>
-      <dd>用 <code>type -a ssmcp</code> 查看命令来源。安装命令会让当前终端优先使用最新版。</dd>
-    </dl>
+
+  <section id="connect">
+    <h2>连接</h2>
+    <p>在 MCP 客户端添加 <code>https://ssmcp.lmm.best/mcp/notes</code>，使用同一个 Bearer 令牌。</p>
   </section>
+
+  <nav class="guide-links" id="self-hosted" aria-label="完整文档">
+    <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md">完整配置与自建</a>
+    <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md">Meter 商业部署</a>
+  </nav>
