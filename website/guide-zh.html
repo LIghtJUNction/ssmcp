@@ -9,9 +9,9 @@
     <h2 id="start">使用 ssmcp.lmm.best</h2>
     <p>此站点运行托管版 <code>$version</code>。在<a href="/#account">账户门户</a>登录并查看用户名，然后在要连接的电脑上安装同版本的客户端。命令将托管版放在单独目录，并在当前终端优先使用它。</p>
     <h3>Linux 和 macOS</h3>
-    <pre><code>$install_unix</code></pre>
+    <pre><code>$hosted_unix</code></pre>
     <h3>Windows PowerShell</h3>
-    <pre><code>$install_windows</code></pre>
+    <pre><code>$hosted_windows</code></pre>
     <p id="devices">在需要操作的项目目录运行下面的命令，把 <code>alice</code> 换成账户门户显示的用户名。连接期间保留这个终端。</p>
     <pre><code>ssmcp alice@ssmcp.lmm.best</code></pre>
     <p id="tools">在 MCP 客户端添加 <code>https://ssmcp.lmm.best/mcp</code> 并完成授权。托管版通过 <code>list</code> 刷新在线设备，再通过 <code>code_mode</code> 使用所选设备的工具。</p>
@@ -19,7 +19,12 @@
   </section>
   <section id="self-hosted">
     <h2>自建接收端并发布本机 MCP</h2>
-    <p>下面的直连流程使用 <a href="https://github.com/LIghtJUNction/ssmcp">当前源码</a>。<code>ssmcp</code> 读取本机的 MCP 资源，直接连接 <code>user@host</code> 指定的 <code>ssmcpd</code>。资源在本机运行，<code>host</code> 可以是远端，也可以是 <code>localhost</code>。</p>
+    <p>下面的直连流程使用 <a href="https://github.com/LIghtJUNction/ssmcp/releases/tag/$release">$release 发布版</a>。<code>ssmcp</code> 读取本机的 MCP 资源，直接连接 <code>user@host</code> 指定的 <code>ssmcpd</code>。资源在本机运行，<code>host</code> 可以是远端，也可以是 <code>localhost</code>。</p>
+    <h3>安装客户端</h3>
+    <h4>Linux 和 macOS</h4>
+    <pre><code>$install_unix</code></pre>
+    <h4>Windows PowerShell</h4>
+    <pre><code>$install_windows</code></pre>
     <h3>安装接收端</h3>
     <p>在运行 systemd 的接收机器上构建源码并安装服务单元。</p>
     <pre><code>$build</code></pre>
@@ -32,7 +37,7 @@ $signing_key</code></pre>
     <h3>发布本机资源</h3>
     <p>在接收端为账号签发令牌。也可以按<a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md#用-github-登录">GitHub OAuth 示例</a>开启首页登录。</p>
     <pre><code>$token</code></pre>
-    <p>在 MCP 服务所在的机器构建或安装 <code>ssmcp</code>，用下面的示例配置 <code>~/.config/ssmcp/config.toml</code>。把域名和本机端口换成实际值。</p>
+    <p>在 MCP 服务所在的机器用上面的命令安装 <code>ssmcp</code>，用下面的示例配置 <code>~/.config/ssmcp/config.toml</code>。把域名和本机端口换成实际值。</p>
     <pre><code>$mounts</code></pre>
     <p>在运行 <code>ssmcp</code> 的终端设置配置里的令牌环境变量，然后发起连接。</p>
     <pre><code>ssmcp alice@mcp.example.com</code></pre>
@@ -42,7 +47,7 @@ $signing_key</code></pre>
     <h2>连接排查</h2>
     <dl>
       <dt>提示找不到本机 ssmcpd</dt>
-      <dd>这是 <code>v0.12.0</code> 发布包的行为。自建直连请使用上面从当前源码构建的版本。</dd>
+      <dd>这是 <code>v0.12.0</code> 发布包的行为。使用上面的命令安装 <code>$release</code> 即可直连。</dd>
       <dt>连接托管站时返回 404</dt>
       <dd>托管站当前提供的是上面的托管版流程。发布自建 MCP 资源时请连接自己的接收端。</dd>
       <dt>已有 ssmcp 版本和安装后的版本不同</dt>

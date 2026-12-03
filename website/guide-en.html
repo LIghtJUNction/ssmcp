@@ -9,9 +9,9 @@
     <h2 id="start">Use ssmcp.lmm.best</h2>
     <p>The hosted relay runs <code>$version</code>. Sign in to the <a href="/#account">account portal</a> to find your username, then install the matching client on the computer you want to connect. These commands use a separate directory and put it first on the current shell’s path.</p>
     <h3>Linux and macOS</h3>
-    <pre><code>$install_unix</code></pre>
+    <pre><code>$hosted_unix</code></pre>
     <h3>Windows PowerShell</h3>
-    <pre><code>$install_windows</code></pre>
+    <pre><code>$hosted_windows</code></pre>
     <p id="devices">In your project directory, run the following command with the username from the portal. Keep the terminal open while connected.</p>
     <pre><code>ssmcp alice@ssmcp.lmm.best</code></pre>
     <p id="tools">Add <code>https://ssmcp.lmm.best/mcp</code> to your MCP client and authorize it. Use <code>list</code> to refresh online devices and <code>code_mode</code> to use the selected device’s tools.</p>
@@ -19,7 +19,12 @@
   </section>
   <section id="self-hosted">
     <h2>Run a receiver and publish local MCP services</h2>
-    <p>The direct publisher uses the <a href="https://github.com/LIghtJUNction/ssmcp">current source</a>. The resources run on the machine where you run <code>ssmcp</code>. The <code>host</code> in <code>user@host</code> selects the receiving <code>ssmcpd</code>, whether it is remote or on <code>localhost</code>.</p>
+    <p>The direct publisher uses the <a href="https://github.com/LIghtJUNction/ssmcp/releases/tag/$release">$release release</a>. The resources run on the machine where you run <code>ssmcp</code>. The <code>host</code> in <code>user@host</code> selects the receiving <code>ssmcpd</code>, whether it is remote or on <code>localhost</code>.</p>
+    <h3>Install the client</h3>
+    <h4>Linux and macOS</h4>
+    <pre><code>$install_unix</code></pre>
+    <h4>Windows PowerShell</h4>
+    <pre><code>$install_windows</code></pre>
     <h3>Install the receiver</h3>
     <p>On the receiving machine, build from the source checkout and install the systemd unit.</p>
     <pre><code>$build</code></pre>
@@ -32,7 +37,7 @@ $signing_key</code></pre>
     <h3>Publish a local resource</h3>
     <p>Issue a token on your receiver or configure <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.md#sign-in-with-github">GitHub OAuth</a> for browser sign-in.</p>
     <pre><code>$token</code></pre>
-    <p>On the machine running the MCP service, install <code>ssmcp</code> from the current source. Write <code>~/.config/ssmcp/config.toml</code> using your real host and local port.</p>
+    <p>On the machine running the MCP service, install <code>ssmcp</code> using the command above. Write <code>~/.config/ssmcp/config.toml</code> using your real host and local port.</p>
     <pre><code>$mounts</code></pre>
     <p>Set the token environment variable named in the profile and run the client from that shell.</p>
     <pre><code>ssmcp alice@mcp.example.com</code></pre>
@@ -42,7 +47,7 @@ $signing_key</code></pre>
     <h2>Troubleshooting</h2>
     <dl>
       <dt>The client cannot connect to a local ssmcpd</dt>
-      <dd>This is the behavior of the <code>v0.12.0</code> binaries. For direct publication, build the current source as described above.</dd>
+      <dd>This is the behavior of the <code>v0.12.0</code> binaries. Install <code>$release</code> using the commands above.</dd>
       <dt>The hosted site returns 404 during a direct publish</dt>
       <dd>Use the hosted flow above for ssmcp.lmm.best. Publish direct mounts to your own receiving daemon.</dd>
       <dt>The shell runs a different ssmcp version</dt>
