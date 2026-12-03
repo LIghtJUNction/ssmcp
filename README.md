@@ -102,6 +102,8 @@ The only MCP tool is `shell`. Pass one command as its `command` argument.
 
 For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
 
+A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
+
 ## Sign in with OAuth
 
 On a [Meter-enabled deployment](docs/commercial.md), use the connection name shown on your account page in `[hosts."user@mcp.example.com"]` and omit `token_env`. If the alias is `work`, authorize the publisher once and start publishing:

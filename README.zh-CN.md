@@ -102,6 +102,8 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
 
+可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
+
 ## 使用 OAuth 登录
 
 如果接收端已[接入 Meter](docs/commercial.md)，使用账号页显示的连接名配置 `[hosts."user@mcp.example.com"]`，省略 `token_env`。假设别名为 `work`，先授权，再发布：
