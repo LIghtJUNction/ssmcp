@@ -47,6 +47,8 @@ url = "http://127.0.0.1:4100/mcp"
 # "/!zrun" = "!zrun" # Execute shell commands efficiently.
 # "/!bash" = "!bash"
 # "/!zsh" = "!zsh"
+# "/!python3" = "!python3"
+# "/!system-python" = "!/usr/bin/python3"
 # Publish a local skill directory at /mcp/$skills-x.
 # "/$skills-x" = "~/.agents/skills/xxx-skill"
 # Publish all skills in a local directory at /mcp/$$skills/<name>.
