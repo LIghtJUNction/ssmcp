@@ -9,8 +9,8 @@ use futures_util::{SinkExt, StreamExt};
 use std::{env, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
-    time::{Instant, interval_at, sleep, timeout},
+    sync::oneshot,
+    time::{Instant, interval_at, timeout},
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -44,48 +44,110 @@ fn token(name: &str) -> Result<String> {
     Ok(value)
 }
 
-async fn bridge<S>(mut socket: WebSocketStream<S>, tcp: TcpStream) -> Result<()>
+async fn bridge<S, T>(socket: WebSocketStream<S>, tcp: T) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
+    T: AsyncRead + AsyncWrite + Unpin,
 {
-    let (mut read, mut write) = tcp.into_split();
-    let mut buffer = vec![0; CHUNK_SIZE];
-    let mut sent_fin = false;
-    let mut received_fin = false;
-    let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
-    let peer_deadline = sleep(PEER_TIMEOUT);
-    tokio::pin!(peer_deadline);
+    let (mut sink, mut stream) = socket.split();
+    let (mut read, mut write) = tokio::io::split(tcp);
+    let (sent_fin, mut finished_sending) = oneshot::channel();
 
-    while !(sent_fin && received_fin) {
-        tokio::select! {
-            frame = socket.next() => {
-                peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
-                match frame.transpose()? {
-                    Some(Message::Binary(bytes)) if !received_fin => {
-                        if bytes.is_empty() {
-                            write.shutdown().await?;
-                            received_fin = true;
-                        } else {
-                            timeout(IO_TIMEOUT, write.write_all(&bytes)).await??;
-                        }
+    // A blocked write in either direction must leave the other direction runnable.
+    let outgoing = async {
+        let mut sent_fin = Some(sent_fin);
+        let mut buffer = vec![0; CHUNK_SIZE];
+        let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+        loop {
+            tokio::select! {
+                count = read.read(&mut buffer), if sent_fin.is_some() => {
+                    let count = count?;
+                    // An empty frame half-closes TCP while allowing the reply to finish.
+                    timeout(IO_TIMEOUT, sink.send(Message::binary(buffer[..count].to_vec()))).await??;
+                    if count == 0 && let Some(finished) = sent_fin.take() {
+                        let _ = finished.send(());
                     }
-                    Some(Message::Ping(_)) => timeout(IO_TIMEOUT, socket.flush()).await??,
-                    Some(Message::Pong(_)) => {},
-                    Some(Message::Close(_)) | None => return Ok(()),
-                    _ => return Err("unexpected tunnel frame".into()),
+                }
+                _ = ping.tick() => {
+                    timeout(IO_TIMEOUT, sink.send(Message::Ping(Default::default()))).await??;
                 }
             }
-            count = read.read(&mut buffer), if !sent_fin => {
-                let count = count?;
-                // An empty frame half-closes TCP while allowing the reply to finish.
-                sent_fin = count == 0;
-                timeout(IO_TIMEOUT, socket.send(Message::binary(buffer[..count].to_vec()))).await??;
-            }
-            _ = ping.tick() => {
-                timeout(IO_TIMEOUT, socket.send(Message::Ping(Default::default()))).await??;
-            }
-            _ = &mut peer_deadline => return Err("tunnel peer timed out".into()),
         }
+    };
+
+    let incoming = async {
+        let mut sent_fin = false;
+        let mut received_fin = false;
+        while !(sent_fin && received_fin) {
+            tokio::select! {
+                finished = &mut finished_sending, if !sent_fin => {
+                    finished?;
+                    sent_fin = true;
+                }
+                frame = timeout(PEER_TIMEOUT, stream.next()) => {
+                    match frame?.transpose()? {
+                        Some(Message::Binary(bytes)) if !received_fin => {
+                            if bytes.is_empty() {
+                                write.shutdown().await?;
+                                received_fin = true;
+                            } else {
+                                timeout(IO_TIMEOUT, write.write_all(&bytes)).await??;
+                            }
+                        }
+                        // Tungstenite flushes its automatic pong on the next read or write.
+                        Some(Message::Ping(_) | Message::Pong(_)) => {},
+                        Some(Message::Close(_)) | None => return Ok(()),
+                        _ => return Err("unexpected tunnel frame".into()),
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+
+    tokio::select! {
+        result = outgoing => result,
+        result = incoming => result,
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::duplex;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test]
+    async fn stalled_local_reader_does_not_block_outbound_tunnel_bytes() {
+        let (mut local, tcp) = duplex(64);
+        let (wire, peer) = duplex(16 * 1024);
+        let channel = WebSocketStream::from_raw_socket(wire, Role::Server, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(peer, Role::Client, None).await;
+        let task = tokio::spawn(bridge(channel, tcp));
+
+        peer.send(Message::binary(vec![42; 4096])).await.unwrap();
+        let mut byte = [0];
+        local.read_exact(&mut byte).await.unwrap();
+        assert_eq!(byte, [42]);
+        // The local receive buffer is full with more inbound bytes still pending.
+        local.write_all(b"response").await.unwrap();
+        let frame = timeout(Duration::from_secs(1), peer.next())
+            .await
+            .expect("outbound bytes stalled behind inbound backpressure")
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame, Message::binary(&b"response"[..]));
+
+        let mut rest = vec![0; 4095];
+        local.read_exact(&mut rest).await.unwrap();
+        assert!(rest.iter().all(|byte| *byte == 42));
+        peer.send(Message::binary(Vec::new())).await.unwrap();
+        assert_eq!(local.read(&mut byte).await.unwrap(), 0);
+        local.shutdown().await.unwrap();
+        assert_eq!(
+            peer.next().await.unwrap().unwrap(),
+            Message::binary(Vec::new())
+        );
+        task.await.unwrap().unwrap();
+    }
 }
