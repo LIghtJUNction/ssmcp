@@ -45,8 +45,8 @@ url = "http://127.0.0.1:4100/mcp"
 [hosts."alice@localhost"]
 # Command alias: ssmcp dev selects this profile.
 alias = "dev"
-# HTTPS port on the receiving daemon. Omit this line for the default 443.
-server_port = 8443
+# Optional. Defaults to 443. Set this only if the receiving daemon uses another HTTPS port.
+# server_port = 8443
 # Environment variable in the local publishing daemon with Alice’s account token.
 token_env = "SSMCP_ALICE_TOKEN"
 # For a private CA, use a PEM file relative to this config file.
@@ -65,12 +65,12 @@ ssmcpd publish
 
 In another terminal, connect to the same receiving host with `ssmcp alice@localhost` or its alias `ssmcp dev`. To connect to another machine, change `localhost` in both the profile and the command. Every destination uses HTTPS and authenticates against the receiving `ssmcpd`.
 
-While the publish session is active, use `https://localhost:8443/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account. Sign in at `https://localhost:8443/` to see your own mount directory.
+While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account. Sign in at `https://localhost/` to see your own mount directory.
 
 On connection, the publisher shows its hostname, the local resource and the receiving endpoint.
 
 ```text
-laptop resource /local/notes -> https://localhost:8443/mcp/notes (alice)
+laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 ```
 
 Existing mount values such as `"/local/notes"` also work.
@@ -88,7 +88,7 @@ The source install above provides both `ssmcp` and `ssmcpd`. On the destination 
 ```toml
 [server]
 # One HTTPS listener for the homepage, MCP requests, and tunnels.
-listen = "0.0.0.0:8443"
+listen = "0.0.0.0:443"
 # PEM files for the TLS certificate chain and private key.
 cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
