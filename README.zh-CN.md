@@ -134,10 +134,13 @@ Alice 把令牌交给发布端和 MCP 客户端，就可以发布和使用自己
 
 连接使用 TLS 上的 WebSocket。发布端校验目标主机的证书和主机名，包括 `localhost`。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。
 
+## MCP 资源
+
+- [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) 是社区维护的 MCP 服务目录，可以从中找到适合在本机运行并通过 SSMCP 发布的服务。
+- [SSHarness](https://github.com/LIghtJUNction/ssharness) 是独立的本地 MCP 服务，提供终端会话、命令任务和开发工具。在需要共享的工作目录中启动后，它监听本机回环地址，并用一次性连接码授权直连的 MCP 客户端。SSMCP 可以挂载并转发它的 MCP 端点。
+
 ## 开发验证
 
 `cargo test --locked` 运行 Rust 测试。`make test` 还会使用 Python 和 OpenSSL 测试夹具，启动两个程序验证真实 TLS 转发。
-
-[SSHarness](https://github.com/LIghtJUNction/ssharness) 是独立的终端与开发工具项目，可以作为上游 MCP 服务使用。
 
 [MIT 许可证](LICENSE)
