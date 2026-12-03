@@ -2,13 +2,13 @@
 
 mod config;
 mod proxy;
+mod publisher_oauth;
 mod tunnel;
 
 pub mod client;
 pub mod daemon;
 
-const CLIENT_USAGE: &str =
-    "Usage: ssmcp [-F FILE] <user@host | alias>\n       ssmcp [-F FILE] --background";
+const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] <user@host | alias>\n       ssmcp [-F FILE] --background\n       ssmcp [-F FILE] login <user@host | alias>";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;

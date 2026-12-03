@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -170,6 +171,25 @@ pub(super) fn read_mount(server: &Value, directory: &Path) -> Result<Mount> {
             }
         }
     }
+    let token_file = server.get("bearer_token_file");
+    if token_file.is_some() && server.get("bearer_token_env_var").is_some() {
+        return Err("choose either bearer_token_file or bearer_token_env_var".into());
+    }
+    if let Some(path) = token_file {
+        let path = PathBuf::from(expanded_string(path)?);
+        let path = if let Ok(relative) = path.strip_prefix("~") {
+            home_dir()
+                .ok_or("cannot determine the bearer token home directory")?
+                .join(relative)
+        } else {
+            directory.join(path)
+        };
+        insert_header(
+            &mut headers,
+            header::AUTHORIZATION,
+            &format!("Bearer {}", private_token(&path)?),
+        )?;
+    }
     if let Some(token) = server.get("bearer_token_env_var") {
         let name = token
             .as_str()
@@ -182,6 +202,43 @@ pub(super) fn read_mount(server: &Value, directory: &Path) -> Result<Mount> {
         )?;
     }
     Ok(Mount::Http { uri, headers })
+}
+
+fn private_token(path: &Path) -> Result<String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|error| {
+        format!(
+            "could not open bearer token file {}: {error}",
+            path.display()
+        )
+    })?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err("bearer token file must be a regular file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid takes no arguments and has no side effects.
+        let uid = unsafe { libc::geteuid() };
+        if metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+            return Err("bearer token file must be private and owned by the publisher user".into());
+        }
+    }
+    let mut token = String::new();
+    file.take(4097).read_to_string(&mut token)?;
+    let token = token.strip_suffix('\n').unwrap_or(&token);
+    let token = token.strip_suffix('\r').unwrap_or(token);
+    if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("invalid bearer token file contents".into());
+    }
+    Ok(token.to_owned())
 }
 
 fn read_stdio(server: &Value, directory: &Path) -> Result<Stdio> {

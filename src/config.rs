@@ -290,7 +290,7 @@ pub(crate) fn default_path() -> Result<PathBuf> {
     Ok(home.join(".config/ssmcp/config.toml"))
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)

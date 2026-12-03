@@ -43,6 +43,25 @@ pub async fn run() -> Result<ExitCode> {
         return publish(&config, config.background_target()?).await;
     }
 
+    if let Some((path, target)) = match args.as_slice() {
+        [verb, target] if verb == "login" => Some((config::default_path()?, target)),
+        [flag, file, verb, target] if flag == "-F" && verb == "login" => {
+            Some((PathBuf::from(file), target))
+        }
+        _ => None,
+    } {
+        let config = config::Config::load(&path)?;
+        let (destination, host) = config.host(target.to_str().ok_or(CLIENT_USAGE)?)?;
+        if host.token_env.is_some() {
+            return Err("remove token_env from this host profile to use OAuth".into());
+        }
+        crate::publisher_oauth::Session::new(destination, host)?
+            .login()
+            .await?;
+        eprintln!("Publisher authorization saved for {destination}.");
+        return Ok(ExitCode::SUCCESS);
+    }
+
     let (path, target) = match args.as_slice() {
         [flag, file, target] if flag == "-F" => (PathBuf::from(file), target),
         [target] => (config::default_path()?, target),
