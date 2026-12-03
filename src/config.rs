@@ -12,17 +12,8 @@ use crate::Result;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
-    local: Option<Local>,
     #[serde(default)]
     hosts: BTreeMap<String, Host>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Local {
-    pub(crate) port: u16,
-    #[serde(deserialize_with = "deserialize_mounts")]
-    pub(crate) mounts: Mounts,
 }
 
 #[derive(Deserialize)]
@@ -121,9 +112,6 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
-        if let Some(local) = &self.local {
-            validate_mounts("local", local.port, &local.mounts)?;
-        }
         let mut aliases = BTreeSet::new();
         for (destination, host) in &self.hosts {
             if !valid_destination(destination) {
@@ -140,12 +128,6 @@ impl Config {
             validate_mounts(destination, host.port, &host.mounts)?;
         }
         Ok(())
-    }
-
-    pub(crate) fn local(&self) -> Result<&Local> {
-        self.local
-            .as_ref()
-            .ok_or_else(|| "missing [local] configuration".into())
     }
 
     pub(crate) fn host(&self, target: &str) -> Result<(&str, &Host)> {
