@@ -1,6 +1,6 @@
 //! Local connection form. Editing a destination never opens a relay connection.
 use ssmcp::connection_form::{self, DEFAULT_RELAY};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use zgpui::native::{ButtonStyle, Canvas, Rect, Ui};
 
 pub use zgpui::native::colors::BG;
@@ -80,18 +80,23 @@ impl FormFocus {
 }
 
 pub fn executable() -> Result<PathBuf, String> {
-    let name = if cfg!(windows) { "ssmcp.exe" } else { "ssmcp" };
     let this = std::env::current_exe().map_err(|e| e.to_string())?;
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    this.parent()
+    let directories: Vec<_> = this
+        .parent()
+        .map(Path::to_owned)
         .into_iter()
-        .map(|p| p.join(name))
-        .chain(
-            std::env::split_paths(&paths)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(name)),
-        )
-        .find(|p| p.is_file())
+        .chain(std::env::split_paths(&paths).filter(|p| p.is_absolute()))
+        .collect();
+    let executable = |name: &str| {
+        let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        directories
+            .iter()
+            .map(|p| p.join(&filename))
+            .find(|p| p.is_file())
+    };
+    executable("ssharness")
+        .or_else(|| executable("ssmcp"))
         .ok_or_else(|| "缺少连接组件。请重新安装完整的 SSMCP 桌面版。".to_owned())
 }
 

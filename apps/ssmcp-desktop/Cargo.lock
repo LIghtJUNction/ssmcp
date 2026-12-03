@@ -2760,7 +2760,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssmcp"
+name = "ssharness"
 version = "0.10.65"
 dependencies = [
  "axum",
@@ -2815,7 +2815,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "serde_json",
- "ssmcp",
+ "ssharness",
  "tokio",
  "unicode-width",
  "vt100",

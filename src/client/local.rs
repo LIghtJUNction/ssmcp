@@ -23,7 +23,7 @@ use tokio::{
     time::timeout,
 };
 
-pub(super) const HELP: &str = r#"Usage: ssmcp local [options]
+pub(super) const HELP: &str = r#"Usage: ssharness local [options]
 
 Run this Linux session without a remote server or GitHub login. Keep the
 terminal open. The displayed MCP URL uses one-time connection-code OAuth.
@@ -37,7 +37,7 @@ terminal open. The displayed MCP URL uses one-time connection-code OAuth.
                          requires a fixed nonzero --listen port; excludes --socket
   --input MODE           Chat input (terminal by default; none disables chat)
   --agent RECIPIENT      Chat recipient (next-caller by default)
-  --load-harness NAME    Preload one native harness; see ssmcp --list-harnesses
+  --load-harness NAME    Preload one native harness; see ssharness --list-harnesses
   --name NAME            Device name
   --title TEXT           Session title
   --context-root PATH    Additional local context directory

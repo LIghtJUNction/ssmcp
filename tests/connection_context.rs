@@ -31,7 +31,7 @@ impl Home {
     }
 
     fn command(&self, args: &[&str], selected: Option<&OsStr>) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ssmcp"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ssharness"));
         command
             .args(args)
             .env("SSMCP_CLIENT_CONFIG", self.0.join("config.toml"))

@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 
-from e2e_local import Local, sha256
+from e2e_local import Local, local_binary, sha256
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -158,7 +158,7 @@ def main():
     if args.report.exists():
         parser.error("use a fresh report path to preserve earlier results")
     report = {"schema_version": 1, "ok": False, "transport": "HTTP/MCP over AF_UNIX",
-              "source": sha256(__file__), "binary_sha256": sha256(args.bin_dir / "ssmcp"),
+              "source": sha256(__file__), "binary_sha256": sha256(local_binary(args.bin_dir)),
               "decoder_sha256": sha256(args.decoder), "cases": [],
               "external_account_used": False, "models_started": False}
     started = time.monotonic()
@@ -176,7 +176,7 @@ def main():
                 finally:
                     case["checks"] = list(harness.checks)
                     harness.close()
-        assert sha256(args.bin_dir / "ssmcp") == report["binary_sha256"]
+        assert sha256(local_binary(args.bin_dir)) == report["binary_sha256"]
         report["ok"] = True
     finally:
         report["seconds"] = round(time.monotonic() - started, 2)

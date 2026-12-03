@@ -100,9 +100,9 @@ Start
   ssmcp alice@relay.example --gui     Open the desktop app for this target
   ssmcp gui                           Open the desktop connection form
   ssmcp webui                         Open the browser connection form
-  ssmcp local                   Start a same-machine MCP session on Linux
-  ssmcp mcp                     Start local MCP for your harness on Linux
-  ssmcp mcp install             Register that control endpoint in Codex
+  ssharness local                Start a same-machine MCP session on Linux
+  ssharness mcp                  Start local MCP for your harness on Linux
+  ssharness mcp install          Register that control endpoint in Codex
   ssmcp alice@relay.example     Make this device available to that account
   ssmcp USERNAME@SERVER --control-only Open a shell and show agent commands
   ssmcp list [--json]           List this OS user's saved local sessions
@@ -139,13 +139,13 @@ Background sessions
   See ssmcp sessions --help for session management and --help-full for background options.
 
 Same machine (Linux)
-  1. Run ssmcp local in the directory you want to control.
+  1. Run ssharness local in the directory you want to control.
   2. Open /logs in that session. Add its MCP URL to your local MCP client
      (Codex: codex mcp add ssmcp-local --url URL), then authorize with the
      one-time code from /logs if prompted.
   3. Call list to select the live session, then discover tools with code_mode.
      Keep the MCP entry to reconnect to the running session.
-  Tip: use ssmcp local --listen 127.0.0.1:8765 for a stable URL across restarts.
+  Tip: use ssharness local --listen 127.0.0.1:8765 for a stable URL across restarts.
   For a relay session, connect your MCP client to the URL in /logs and sign in
   on the controller as the account named by username@server.
 
@@ -164,8 +164,8 @@ const HELP_FULL: &str = concat!(
     r#"
        ssmcp username@server [options] --daemon [--name NAME]
        ssmcp username@server [options] --worker N [--daemon]
-       ssmcp mcp [local options]                       (Linux)
-       ssmcp mcp install [--harness codex] [--listen IP:PORT]  (Linux)
+       ssharness mcp [local options]                       (Linux)
+       ssharness mcp install [--harness codex] [--listen IP:PORT]  (Linux)
        ssmcp login USERNAME@SERVER [--no-browser]
        ssmcp join USERNAME@SERVER --token-stdin [--no-browser]
        ssmcp whoami [USERNAME@SERVER] [--json]
@@ -2319,7 +2319,10 @@ pub async fn run() -> crate::Result<()> {
     if let Some(result) = crate::worker::child_entry().await {
         return result;
     }
-    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if cfg!(target_os = "linux") && args.is_empty() {
+        args.push("local".into());
+    }
     if args.is_empty() {
         return Err(frontend::missing_target().into());
     }

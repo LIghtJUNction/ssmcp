@@ -47,7 +47,7 @@ impl Home {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     }
     async fn run(&self, args: &[&str]) -> std::process::Output {
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ssmcp"));
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ssharness"));
         command
             .args(args)
             .env("HOME", &self.0)

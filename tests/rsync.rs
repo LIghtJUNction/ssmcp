@@ -24,7 +24,7 @@ impl Fixture {
             std::env::temp_dir().join(format!("ssmcp-rsync-test-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(path.join("left")).unwrap();
         std::fs::create_dir_all(path.join("right")).unwrap();
-        let helper = PathBuf::from(env!("CARGO_BIN_EXE_ssmcp"));
+        let helper = PathBuf::from(env!("CARGO_BIN_EXE_ssharness"));
         let left = Arc::new(Rsync::with_helper(path.join("left"), helper.clone()).unwrap());
         let right = Arc::new(Rsync::with_helper(path.join("right"), helper).unwrap());
         Self { path, left, right }

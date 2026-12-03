@@ -1,9 +1,11 @@
 [package]
-name = "ssmcp"
+name = "ssharness"
 version = "0.10.65"
 edition = "2024"
 rust-version = "1.100"
-description = "Connect local tools and remote terminals through authenticated MCP sessions"
+description = "Local MCP harness for terminal and development tools"
+default-run = "ssharness"
+readme = "docs/local-mode.md"
 license = "MIT"
 repository = "https://github.com/LIghtJUNction/ssmcp"
 include = [
@@ -206,8 +208,12 @@ include = [
     "/packaging/ssmcpd.toml.example",
 ]
 
+[lib]
+name = "ssmcp"
+
 [workspace]
-members = []
+members = ["crates/ssmcp"]
+default-members = [".", "crates/ssmcp"]
 exclude = ["crates/zharness", "crates/zplugin", "crates/ztuio", "crates/zbridge"]
 resolver = "3"
 
