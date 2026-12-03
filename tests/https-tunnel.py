@@ -345,6 +345,33 @@ def verify_cli(connect, token, request, programs):
         assert root.shell(f"call {name} {json.dumps(invocation)}") == direct
     root.close()
 
+    # Some MCP clients close the HTTP session after each tool call.
+    # The next session must be able to continue the selected MCP explicitly.
+    mount = "bash" if "bash" in programs else next(iter(programs))
+    program, args = programs[mount]
+    constructor = Meta(connect, token)
+    context = constructor.structured(f"exec /!{mount}")["context"]
+    constructor.close()
+    assert constructor.request("ping")[0] == 404
+    caller = Meta(connect, token)
+    call = f"call {Path(program).name} {json.dumps({'args': args})}"
+    assert caller.shell(call)["isError"]
+    assert caller.shell(f"resume {context} {call}")["structuredContent"]["stdout"] == "cli;$HOME"
+    child = caller.structured(f"resume {context} enter /meta/empty")
+    assert child["cwd"] == "/meta/empty" and child["active"] is None
+    assert child["context"] == context
+    replacement = caller.structured(f"resume {context} exec /meta/cat/http")
+    assert replacement["active"] == "/meta/cat/http"
+    parent = caller.structured(f"resume {context} exit")
+    assert parent["cwd"] == "/" and parent["active"] == f"/!{mount}"
+    assert caller.shell(f"resume {context} {call}")["structuredContent"]["stdout"] == "cli;$HOME"
+    assert caller.shell(f"resume {context} exit")["isError"]
+    assert caller.shell(f"resume {'0' * 32} {call}")["isError"]
+    nested = Meta(connect, token, "/mcp/meta/cat")
+    assert nested.shell(f"resume {context} {call}")["isError"]
+    nested.close()
+    caller.close()
+
 
 def verify_skill(connect, token, request):
     root = Meta(connect, token)
@@ -354,11 +381,12 @@ def verify_skill(connect, token, request):
     assert root.shell('call read {"path":"../outside.txt"}')["isError"]
     assert root.shell('call read {"path":"outside-link"}')["isError"]
     assert [entry["name"] for entry in root.structured("ls /$$skills")["entries"]] == [
-        "override", "x-skill",
+        "collision", "x-skill",
     ]
     assert root.structured("exec /$$skills/x-skill")["tools"][0]["name"] == "read"
     assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
-    assert root.structured("exec /$$skills/override")["tools"][0]["name"] == "echo"
+    assert root.structured("exec /$$skills/collision")["tools"][0]["name"] == "read"
+    assert root.shell("call read")["content"][0]["text"] == "# First skill\n"
     status, _, body = request(
         "POST", "/mcp/$x-skill",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -1123,10 +1151,14 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     **bearer(alice), "Origin": "https://foreign.test",
                 })[0] == 403
 
-                with running([client, "-F", config, "bob@localhost"], env) as (bob_publisher, _):
+                with running([client, "-F", config, "bob@localhost"], env) as (bob_publisher, bob_log):
                     wait_for_publisher(connect, bob_publisher, bob)
                     verify_mount(connect, bob, "/mcp/search")
-                    verify_mount(connect, bob, "/mcp/notes", upstream_path="/bob-notes")
+                    verify_mount(connect, bob, "/mcp/notes")
+                    bob_log.seek(0)
+                    collision = bob_log.read().decode()
+                    assert 'mount path "/notes" is already occupied' in collision, collision
+                    assert '[hosts."bob@localhost".mounts] "/notes" = "resource:/local/bob-notes"' in collision
                     verify_mount(connect, alice, "/mcp/notes")
                     assert request("GET", "/mcp/search", headers=bearer(alice))[0] == 404
                     with contextlib.closing(connect()) as stream:
@@ -1176,13 +1208,13 @@ ca_file = {json.dumps(str(cert.resolve()))}
             (skill_directory / "outside-link").symlink_to(outside)
             skills = skill_directory.parent
             (skills / "empty").mkdir()
-            (skills / "override").mkdir()
-            (skills / "override" / "SKILL.md").write_text("# Overridden skill\n")
+            (skills / "collision").mkdir()
+            (skills / "collision" / "SKILL.md").write_text("# First skill\n")
             (skills / ".hidden").mkdir()
             (skills / ".hidden" / "SKILL.md").write_text("# Hidden skill\n")
             (skills / "external").symlink_to(scratch, target_is_directory=True)
             skill_mount = '"/$x-skill" = "~/.agents/skills/x-skill"\n'
-            skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/override" = "resource:/local/meta-http"\n'
+            skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/collision" = "resource:/local/meta-http"\n'
             meta_config.write_text(config.read_text().replace(
                 '"/" = "resource:/local/notes"\n', cli_mounts + skill_mount + skill_collection,
             ))
@@ -1195,7 +1227,10 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 verify_skill(connect, alice, request)
                 verify_mount(connect, alice, "/mcp/notes")
                 diagnostics.seek(0)
-                assert f"MCP 7 · Meta MCP 4 · Skill 2 · Skills 1 · CLI2MCP {len(programs)}" in diagnostics.read().decode()
+                summary = diagnostics.read().decode()
+                assert f"MCP 6 · Meta MCP 4 · Skill 3 · Skills 1 · CLI2MCP {len(programs)}" in summary
+                assert 'mount path "/$$skills/collision" is already occupied' in summary
+                assert 'Skipping [mounts] "/$$skills/collision" = "resource:/local/meta-http"' in summary
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
         if args.oauth:

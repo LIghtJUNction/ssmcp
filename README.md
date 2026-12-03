@@ -67,7 +67,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 # For a private CA, use a PEM file relative to this config file.
 # ca_file = "certs/dev-ca.pem"
 
-# Optional host routes. Matching paths override shared routes for this host.
+# Optional host routes share the same namespace as [mounts].
 # [hosts."alice@localhost".mounts]
 # "/notes" = "resource:/codex/notes"
 ```
@@ -86,7 +86,7 @@ Existing mount values such as `"/local/notes"` also work.
 
 Imports and definitions register resources. For example, a server called `notes` imported with the `/codex` prefix becomes `/codex/notes`. Reference a resource from `[mounts]` or a host's `mounts` to expose it.
 
-Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. A host's mounts take precedence over shared mounts at the same path.
+Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. For the selected host, the first mount declared for a path owns it. Later collisions are logged with both sources and skipped. A trailing slash does not create a new path.
 
 Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or `ssmcp` stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
 
@@ -94,7 +94,7 @@ A mount value starting with `!` runs a CLI executable on the publishing host. Ba
 
 A mount whose final path segment begins with `$` serves a local skill directory. Its value is an absolute path, a path relative to the config, or a `~/` path under the publishing account’s home. Use the `read` tool to open `SKILL.md` or pass a relative `path` to read another text file inside the directory.
 
-A path segment beginning with `$$` creates a Meta directory. At publisher startup, each visible immediate subdirectory containing a `SKILL.md` is mounted under its directory name. Explicit mounts at the same paths take precedence.
+A path segment beginning with `$$` creates a Meta directory. At publisher startup, each visible immediate subdirectory containing a `SKILL.md` is mounted under its directory name. Discovered skills claim their paths at the point where the collection is declared.
 
 ## Browse mounts with Meta MCP
 
@@ -120,6 +120,10 @@ The only MCP tool is `shell`. Pass one command as its `command` argument.
 | `call <tool> [JSON object]` | Invoke a tool on the selected downstream MCP. |
 
 For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
+
+Use `enter /bash` to save the current directory and selection, then `exit` to return to them. `exec /bash` replaces the current selection in place.
+
+If the client opens a fresh MCP session per tool call, use the `context` returned by `exec` or `enter`. For example, after `enter /bash`, run `resume <context> call bash {"args":["-c","printf hello"]}`, and then `resume <context> exit`. The context keeps the original shell state for the same endpoint and expires after five minutes of inactivity.
 
 A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
 

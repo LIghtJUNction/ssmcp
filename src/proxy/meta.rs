@@ -32,17 +32,22 @@ use downstream::Downstream;
 
 const SESSION_LIMIT: usize = 64;
 const TOTAL_SESSION_LIMIT: usize = 4096;
+const FRAME_LIMIT: usize = 8;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
 const HELP: &str = "help                         Show this help
 ls [path]                    List immediate children of a directory
 cd [path]                    Change directory; omit path to return to the root
 chroot <path>                Set the session root to a directory and enter it
-exec [path]                  Select a mounted MCP and list its tools; omit path to deselect it
-call <tool> [JSON object]    Call a tool on the selected MCP";
+exec [path]                  Replace the current MCP and list its tools; omit path to deselect it
+enter <path>                 Enter a mounted MCP and keep the current shell for exit
+exit                         Return to the previous shell
+call <tool> [JSON object]    Call a tool on the selected MCP
+resume <context> <command>   Continue a shell in a new MCP session using the context returned by exec";
 
 pub(super) struct Sessions {
     entries: Mutex<HashMap<String, Entry>>,
+    contexts: Mutex<HashMap<String, Entry>>,
 }
 
 struct Entry {
@@ -56,6 +61,7 @@ impl Sessions {
     pub(super) fn new() -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
+            contexts: Mutex::new(HashMap::new()),
         }
     }
 
@@ -172,7 +178,7 @@ impl Sessions {
             "ping" => json!({}),
             "tools/list" => json!({"tools": [{
                 "name": "shell",
-                "description": "Run a command in this mounted MCP directory. Use help to see the commands.",
+                    "description": "Run a command in this mounted MCP directory. Use help to see the commands. If each call uses a fresh session, use resume with the context returned by exec.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"command": {"type": "string", "description": "One shell command"}},
@@ -188,7 +194,7 @@ impl Sessions {
                 let Some(command) = params["arguments"]["command"].as_str() else {
                     return rpc_error(id, -32602, "command must be a string");
                 };
-                match shell.lock().await.run(proxy, command).await {
+                match self.run_shell(proxy, owner, &path, shell, command).await {
                     Ok(result) => result,
                     Err(error) => json!({
                         "content": [{"type": "text", "text": error.to_string()}],
@@ -207,10 +213,82 @@ impl Sessions {
     fn reap(&self, entries: &mut HashMap<String, Entry>) {
         entries.retain(|_, entry| live(entry));
     }
+
+    async fn run_shell(
+        &self,
+        proxy: &Arc<Proxy>,
+        owner: &str,
+        endpoint: &str,
+        mut shared: Arc<AsyncMutex<Shell>>,
+        command: &str,
+    ) -> Result<Value> {
+        let command = command.trim();
+        let (verb, rest) = split(command);
+        let command = if verb == "resume" {
+            let (context, command) = split(rest);
+            if context.is_empty() || command.is_empty() {
+                return Err("usage: resume <context> <command>".into());
+            }
+            let mut contexts = self
+                .contexts
+                .lock()
+                .expect("shell context registry poisoned");
+            let entry = contexts
+                .get_mut(context)
+                .filter(|entry| entry.owner == owner && entry.endpoint == endpoint && live(entry))
+                .ok_or("shell context is unavailable or expired; run exec again")?;
+            entry.activity = Instant::now();
+            shared = entry.shell.clone();
+            command
+        } else {
+            command
+        };
+        let mut shell = shared.lock().await;
+        let mut result = shell.run(proxy, command).await?;
+        if matches!(split(command).0, "exec" | "enter")
+            && (shell.active.is_some() || !shell.frames.is_empty())
+        {
+            let mut contexts = self
+                .contexts
+                .lock()
+                .expect("shell context registry poisoned");
+            self.reap(&mut contexts);
+            if let Some(context) = &shell.context
+                && let Some(entry) = contexts.get_mut(context)
+            {
+                entry.activity = Instant::now();
+                result["structuredContent"]["context"] = json!(context);
+            } else if contexts.len() < TOTAL_SESSION_LIMIT
+                && contexts
+                    .values()
+                    .filter(|entry| entry.owner == owner)
+                    .count()
+                    < SESSION_LIMIT
+            {
+                let context = new_id()?;
+                contexts.insert(
+                    context.clone(),
+                    Entry {
+                        owner: owner.to_owned(),
+                        endpoint: endpoint.to_owned(),
+                        activity: Instant::now(),
+                        shell: shared.clone(),
+                    },
+                );
+                result["structuredContent"]["context"] = json!(context);
+                shell.context = Some(context);
+            } else {
+                return Err("too many shell contexts; retry after an idle context expires".into());
+            }
+            // Meta returns both structured output and its text representation.
+            return Ok(output(result["structuredContent"].take()));
+        }
+        Ok(result)
+    }
 }
 
 fn live(entry: &Entry) -> bool {
-    entry.activity.elapsed() < IDLE_TIMEOUT || Arc::strong_count(&entry.shell) > 1
+    entry.activity.elapsed() < IDLE_TIMEOUT || entry.shell.try_lock().is_err()
 }
 
 pub(super) fn expire_sessions(proxy: Weak<Proxy>) {
@@ -221,11 +299,26 @@ pub(super) fn expire_sessions(proxy: Weak<Proxy>) {
             let Some(proxy) = proxy.upgrade() else { break };
             let mut entries = proxy.meta.entries.lock().expect("meta registry poisoned");
             proxy.meta.reap(&mut entries);
+            drop(entries);
+            let mut contexts = proxy
+                .meta
+                .contexts
+                .lock()
+                .expect("shell context registry poisoned");
+            proxy.meta.reap(&mut contexts);
         }
     });
 }
 
 struct Shell {
+    root: String,
+    cwd: String,
+    active: Option<Downstream>,
+    context: Option<String>,
+    frames: Vec<Frame>,
+}
+
+struct Frame {
     root: String,
     cwd: String,
     active: Option<Downstream>,
@@ -237,6 +330,8 @@ impl Shell {
             cwd: root.clone(),
             root,
             active: None,
+            context: None,
+            frames: Vec::new(),
         }
     }
 
@@ -287,20 +382,41 @@ impl Shell {
                 self.active = None;
                 Ok(output(self.location()))
             }
-            ("exec", target) => {
+            ("enter", "") => Err("usage: enter <path>".into()),
+            ("exec" | "enter", target) => {
+                if verb == "enter" && self.frames.len() >= FRAME_LIMIT {
+                    return Err("shell nesting limit reached; use exit to return one level".into());
+                }
                 let path = self.resolve(target)?;
                 let mount = proxy.mounts.get(&path).ok_or("mount not found")?;
-                if mount.is_meta() {
-                    self.cwd = path;
-                    self.active = None;
-                    return Ok(output(self.location()));
+                let (cwd, active, tools) = if mount.is_meta() {
+                    (path, None, None)
+                } else {
+                    let mut selected = Downstream::connect(proxy, path).await?;
+                    let tools = selected.tools(proxy).await?;
+                    (self.cwd.clone(), Some(selected), Some(tools))
+                };
+                if verb == "enter" {
+                    self.frames.push(Frame {
+                        root: self.root.clone(),
+                        cwd: self.cwd.clone(),
+                        active: self.active.take(),
+                    });
                 }
-                let mut selected = Downstream::connect(proxy, path).await?;
-                let tools = selected.tools(proxy).await?;
-                self.active = Some(selected);
+                self.cwd = cwd;
+                self.active = active;
                 let mut location = self.location();
-                location["tools"] = tools;
+                if let Some(tools) = tools {
+                    location["tools"] = tools;
+                }
                 Ok(output(location))
+            }
+            ("exit", "") => {
+                let frame = self.frames.pop().ok_or("already at the outermost shell")?;
+                self.root = frame.root;
+                self.cwd = frame.cwd;
+                self.active = frame.active;
+                Ok(output(self.location()))
             }
             ("call", arg) => {
                 let (tool, data) = split(arg);
@@ -317,7 +433,7 @@ impl Shell {
                 }
                 self.active
                     .as_mut()
-                    .ok_or("select a mounted MCP with exec first")?
+                    .ok_or("select a mounted MCP with exec first, or use resume <context> call <tool> from a new session")?
                     .call(proxy, tool, arguments)
                     .await
             }

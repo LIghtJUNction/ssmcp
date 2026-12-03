@@ -104,7 +104,11 @@ pub async fn run() -> Result<ExitCode> {
 
 async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
-    let mounts = config.mounts_for(host)?;
+    let plan = config.mounts_for(destination, host)?;
+    for conflict in plan.conflicts {
+        eprintln!("ssmcp: {conflict}");
+    }
+    let mounts = plan.routes;
     let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
     let source = hostname::get()
         .ok()

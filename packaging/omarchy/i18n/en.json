@@ -42,7 +42,7 @@
   "exampleImportCodex": "Import Codex's mcp_servers table from an existing TOML file. A server named notes becomes /codex/notes.",
   "exampleImportClaude": "Import an existing Claude Code .mcp.json or another JSON file with a mcpServers or servers object.",
   "exampleMount": "Publish selected resources. The /notes mount is served at /mcp/notes. If [mounts] already exists, add the entry there.",
-  "exampleHostMounts": "Optional host-specific mount. An entry here overrides the same path in the shared [mounts] table.",
+  "exampleHostMounts": "Optional host-specific mount. Paths are shared with [mounts]. The first declaration owns each path.",
   "exampleMeta": "Nested mounts create Meta directories automatically. Use meta to add an empty directory.",
   "exampleCli": "Uncomment a CLI mount if the publishing host has that executable on PATH.",
   "exampleSkill": "Publish a local skill directory. Change the path before uncommenting.",

@@ -42,7 +42,7 @@
   "exampleImportCodex": "从已有 TOML 文件导入 Codex 的 mcp_servers 表。名为 notes 的服务会登记为 /codex/notes。",
   "exampleImportClaude": "导入已有的 Claude Code .mcp.json，或包含 mcpServers 或 servers 的 JSON 文件。",
   "exampleMount": "选择要发布的资源。/notes 对应 /mcp/notes。如果已有 [mounts]，把挂载行加到现有表里。",
-  "exampleHostMounts": "可选。只对指定主机挂载，同路径的配置会覆盖全局 [mounts]。",
+  "exampleHostMounts": "可选。只对指定主机挂载，与全局 [mounts] 共用路径。重复路径由先声明的挂载占用。",
   "exampleMeta": "嵌套挂载会自动生成 Meta 目录。用 meta 可以显式创建空目录。",
   "exampleCli": "发布端的 PATH 中已有对应程序时，取消注释即可挂载。",
   "exampleSkill": "发布本地技能目录。取消注释前请填写实际路径。",
