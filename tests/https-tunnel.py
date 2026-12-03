@@ -1086,6 +1086,19 @@ ca_file = {ca_file}
                 verify_mount(connect, alice, "/mcp/shared", upstream_path="/claude")
                 verify_stdio(connect, alice, started, unused)
                 denied(["-F", config, "alice@localhost"], env, "HTTP 409")
+                if sys.platform == "linux":
+                    credentials = scratch / "systemd-credentials"
+                    credentials.mkdir()
+                    (credentials / "config.toml").write_text(f"""
+[hosts."alice@localhost"]
+alias = "dev"
+server_port = {tls_port}
+token_env = "ALICE_TOKEN"
+ca_file = {json.dumps(str(cert.resolve()))}
+""")
+                    service_env = dict(env, CREDENTIALS_DIRECTORY=str(credentials))
+                    for target in ("dev", "alice@localhost"):
+                        denied(["--system-background", target], service_env, "HTTP 409")
 
                 def request(method, path, *, headers=None, body=None):
                     with contextlib.closing(connect()) as connection:

@@ -4,6 +4,8 @@ mod meter;
 mod server;
 
 pub(crate) use auth::Credentials;
+#[cfg(target_os = "linux")]
+pub(crate) use client::PublisherConflict;
 pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
 pub(crate) use server::Server;

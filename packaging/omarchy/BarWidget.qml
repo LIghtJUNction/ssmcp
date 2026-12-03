@@ -7,6 +7,9 @@ Ui.BarWidget {
   id: root
   moduleName: "io.github.lightjunction.ssmcp"
   property bool editing: false
+  property bool logging: false
+  property string logScope: "user"
+  property string logUnit: ""
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -38,7 +41,7 @@ Ui.BarWidget {
     anchors.fill: parent
     bar: root.bar
     text: "󰒋"
-    active: systemUnit.running || userUnit.running
+    active: systemUnit.anyRunning || userUnit.anyRunning
     tooltipText: strings.t("statusTooltip")
       .arg(strings.t("system")).arg(strings.t("state." + (systemUnit.activeState || "unknown")))
       .arg(strings.t("user")).arg(strings.t("state." + (userUnit.activeState || "unknown")))
@@ -55,14 +58,16 @@ Ui.BarWidget {
     anchorItem: button
     owner: root
     bar: root.bar
-    centerOnBar: root.editing
-    focusTarget: root.editing ? editor.focusItem : body
-    contentWidth: fittedContentWidth(Commons.Style.space(root.editing ? 760 : 425))
-    contentHeight: root.editing ? fittedContentHeight(Commons.Style.space(500)) : fittedContentHeight(body.implicitHeight)
+    centerOnBar: root.editing || root.logging
+    focusTarget: root.editing ? editor.focusItem : root.logging ? serviceLog : body
+    contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 760 : 480))
+    contentHeight: fittedContentHeight(root.editing || root.logging
+      ? Commons.Style.space(500) : body.implicitHeight)
+    onOpenChanged: if (!open) root.logging = false
 
     ColumnLayout {
       id: body
-      visible: !root.editing
+      visible: !root.editing && !root.logging
       Keys.onEscapePressed: panel.close()
       anchors.left: parent.left
       anchors.right: parent.right
@@ -94,12 +99,24 @@ Ui.BarWidget {
       Keys.onEscapePressed: panel.close()
       onBackRequested: root.editing = false
     }
+
+    ServiceLog {
+      id: serviceLog
+      anchors.fill: parent
+      visible: root.logging
+      opened: root.logging && panel.open
+      scope: root.logScope
+      unit: root.logUnit
+      Keys.onEscapePressed: root.logging = false
+      onBackRequested: root.logging = false
+    }
   }
 
   component ServiceRow: ColumnLayout {
     id: row
     required property Unit unit
     required property Unit other
+    property bool choosingTarget: false
     spacing: Commons.Style.space(4)
 
     RowLayout {
@@ -117,7 +134,8 @@ Ui.BarWidget {
         }
 
         Text {
-          text: row.unit.loadState === "not-found" ? strings.t("missing")
+          text: row.unit.checkingStop ? strings.t("state.deactivating")
+            : row.unit.loadState === "not-found" ? strings.t("missing")
             : strings.t("state." + (row.unit.activeState || "unknown"), row.unit.activeState)
           color: row.unit.running ? Commons.Color.accent : Commons.Color.foreground
           font.pixelSize: Commons.Style.font.body
@@ -134,14 +152,72 @@ Ui.BarWidget {
       }
 
       Ui.Button {
+        text: strings.t("journal")
+        focusable: true
+        onClicked: {
+          root.logScope = row.unit.scope
+          root.logUnit = row.unit.name
+          root.logging = true
+        }
+      }
+
+      Ui.Button {
         text: strings.t(row.unit.running ? "stop" : "start")
+        tooltipText: row.unit.running ? strings.t("stopHint") : ""
         bordered: true
         focusable: true
         enabled: !row.unit.busy && (row.unit.running
           ? row.unit.activeState !== "deactivating"
-          : row.unit.loadState === "loaded" && !row.other.running && !row.other.busy)
+          : row.unit.loadState === "loaded" && !row.unit.anyRunning && !row.other.anyRunning && !row.other.busy)
         opacity: enabled ? 1 : 0.45
         onClicked: row.unit.change(row.unit.running ? "stop" : "start")
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+
+      Ui.Dropdown {
+        Layout.fillWidth: true
+        showLabel: false
+        enabled: !row.unit.busy
+        value: row.unit.name
+        options: row.unit.options
+        onChanged: function(unit) { row.unit.select(unit) }
+      }
+
+      Ui.Button {
+        text: strings.t("chooseTarget")
+        focusable: true
+        enabled: !row.unit.busy
+        onClicked: {
+          row.choosingTarget = !row.choosingTarget
+          if (row.choosingTarget) targetInput.forceActiveFocus()
+        }
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      visible: row.choosingTarget
+
+      Ui.TextField {
+        id: targetInput
+        Layout.fillWidth: true
+        placeholderText: strings.t("targetHint")
+        onAccepted: useTarget.clicked()
+      }
+
+      Ui.Button {
+        id: useTarget
+        focusable: true
+        text: strings.t("useTarget")
+        enabled: targetInput.text.trim() !== "" && !row.unit.busy
+        onClicked: {
+          if (!enabled) return
+          row.unit.selectTarget(targetInput.text)
+          row.choosingTarget = false
+        }
       }
     }
 
@@ -150,8 +226,9 @@ Ui.BarWidget {
       visible: text !== ""
       wrapMode: Text.Wrap
       textFormat: Text.PlainText
-      text: row.unit.error || (row.unit.customUnit ? strings.t("customUnit") : "")
-      color: row.unit.error ? Commons.Color.urgent : Commons.Color.muted
+      text: row.unit.error || (row.unit.restarted ? strings.t("restarted")
+        : row.unit.customUnit ? strings.t("customUnit") : "")
+      color: row.unit.error || row.unit.restarted ? Commons.Color.urgent : Commons.Color.muted
       font.pixelSize: Commons.Style.font.body
     }
   }

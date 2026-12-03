@@ -160,7 +160,16 @@ target = "dev"
 
 环境文件每行写一条 `NAME=value`。修改后重启对应作用域的服务。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布日志。状态显示运行中时，可在日志中确认实际的发布地址。
 
-Omarchy 插件支持两种作用域的状态、启停和 TOML 配置编辑。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
+配置了别名 `dev` 后，可运行 `systemctl --user start ssmcp@dev.service` 来启动模板实例。实例名会直接作为发布目标。完整地址或需要转义的别名，可先生成 unit 名。
+
+```sh
+unit=$(systemd-escape --template=ssmcp@.service 'alice@example.com')
+systemctl --user start "$unit"
+```
+
+系统级对应 `sudo systemctl start "$unit"`，使用系统级配置里的别名或地址。切换同一个账号前，先停止原来的发布服务。
+
+Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
 ## 运行服务器
 
