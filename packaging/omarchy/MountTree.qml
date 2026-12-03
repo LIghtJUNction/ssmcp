@@ -17,6 +17,7 @@ FocusScope {
   property string target: ""
   property string operation: ""
   property string message: ""
+  property string diagnostic: ""
   property var change: null
   property var selected: null
   property var contextEntry: null
@@ -44,6 +45,7 @@ FocusScope {
     if (operation) return
     operation = action
     message = ""
+    diagnostic = ""
     change = payload
     const command = ["/usr/bin/ssmcp", "config", action]
     worker.stdinEnabled = action === "mount"
@@ -169,7 +171,8 @@ FocusScope {
       const action = root.operation
       root.operation = ""
       if (code !== 0) {
-        root.message = errors.text.trim() || strings.t("editorError").arg(code)
+        root.message = strings.t("editorError").arg(code)
+        root.diagnostic = errors.text.trim()
         return
       }
       try {
@@ -219,20 +222,35 @@ FocusScope {
     id: removeDialog
     property string path: ""
     property var entry: null
-    title: strings.t("mountRemove") + " " + path
-    standardButtons: Dialog.Cancel | Dialog.Ok
+    title: strings.t("mountRemovePrompt").arg(path)
     modal: true
     anchors.centerIn: parent
+    footer: DialogButtonBox {
+      Button {
+        text: strings.t("mountCancel")
+        DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+      }
+      Button {
+        text: strings.t("mountRemove")
+        DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+      }
+    }
     onAccepted: root.mount(null, null, null, entry.host, entry.key)
   }
 
   FolderDialog {
     id: folderPicker
+    title: strings.t("mountChooseFolder")
+    acceptLabel: strings.t("mountChoose")
+    rejectLabel: strings.t("mountCancel")
     onAccepted: sourceField.text = localPath(selectedFolder)
   }
 
   FileDialog {
     id: programPicker
+    title: strings.t("mountChooseProgram")
+    acceptLabel: strings.t("mountChoose")
+    rejectLabel: strings.t("mountCancel")
     onAccepted: sourceField.text = localPath(selectedFile)
   }
 
@@ -255,7 +273,7 @@ FocusScope {
         font.pixelSize: Commons.Style.font.body
       }
       Ui.Button { text: strings.t("reload"); focusable: true; enabled: !root.operation; onClicked: root.request("tree") }
-      Ui.Button { text: "TOML"; focusable: true; enabled: !root.operation; onClicked: root.textRequested() }
+      Ui.Button { text: strings.t("mountTextEditor"); focusable: true; enabled: !root.operation; onClicked: root.textRequested() }
     }
 
     Text {
@@ -406,6 +424,9 @@ FocusScope {
       elide: Text.ElideRight
       color: Commons.Color.muted
       font.pixelSize: Commons.Style.font.body
+      ToolTip.visible: diagnosticHover.hovered && root.diagnostic !== ""
+      ToolTip.text: root.diagnostic
+      HoverHandler { id: diagnosticHover }
     }
   }
 

@@ -81,5 +81,10 @@
   "mountSource.stdio": "Program or path",
   "mountSource.cli": "Executable or path",
   "mountSource.skill": "Directory containing SKILL.md",
-  "mountSource.skills": "Directory of skills"
+  "mountSource.skills": "Directory of skills",
+  "mountChoose": "Select",
+  "mountChooseFolder": "Select a skill directory",
+  "mountChooseProgram": "Select an executable",
+  "mountRemovePrompt": "Remove the mount at %1?",
+  "mountTextEditor": "Edit TOML"
 }
