@@ -1,6 +1,5 @@
-"""Check Magisk setup and the boot script against an isolated local publisher."""
+"""Check Magisk setup and the boot script without a local receiving daemon."""
 
-import argparse
 import os
 from pathlib import Path
 import shutil
@@ -20,9 +19,6 @@ MODPATH=$1
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--daemon", type=Path, required=True)
-    daemon = parser.parse_args().daemon.resolve()
     scratch = Path(".ssmcp/tmp")
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
@@ -31,7 +27,6 @@ def main():
         state = base / "state"
         shutil.copytree(MODULE, module, ignore=shutil.ignore_patterns("bin"))
         (module / "bin").mkdir()
-        shutil.copy2(daemon, module / "bin/ssmcpd")
         command = module / "bin/ssmcp"
         command.write_text(
             "#!/bin/sh\n"
@@ -62,7 +57,7 @@ def main():
         assert all(path.read_bytes() == data for path, data in contents.items())
         subprocess.run(["sh", module / "service.sh"], env=env, check=True, timeout=8)
         assert (state / "connected").read_text().strip().endswith("alice@test")
-        assert not (state / "run/ssmcp/publisher.sock").exists()
+        assert not (state / "run").exists()
 
     print("PASS Magisk first-run guide, no unconfigured launch, preserved configuration, and boot command")
 

@@ -1,7 +1,6 @@
 //! Core implementation shared by the SSMCP forwarding commands.
 
 mod config;
-mod local;
 mod proxy;
 mod tunnel;
 

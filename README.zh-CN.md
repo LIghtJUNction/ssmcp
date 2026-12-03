@@ -2,10 +2,8 @@
 
 SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
-- `ssmcp` 是命令行客户端，向本机 daemon 请求发布会话。
-- `ssmcpd publish` 运行本机发布 daemon。接收端运行 `ssmcpd`，通过 HTTPS 提供账号首页和 MCP。
-
-用自己的账号独立启动本机发布 daemon。Linux 和 macOS 使用当前用户的 Unix socket，Windows 使用本机命名管道。CLI 会话退出后，daemon 继续运行。
+- `ssmcp` 读取本机资源，并直接通过 HTTPS 发布到目标机器。
+- `ssmcpd` 在接收端独立运行，提供账号首页和 MCP 挂载入口。
 
 [English](README.md) · 简体中文
 
@@ -49,7 +47,7 @@ url = "http://127.0.0.1:4100/mcp"
 alias = "dev"
 # 默认 443。接收端使用其他 HTTPS 端口时才需要设置。
 # server_port = 8443
-# 本机发布 daemon 中存放 Alice 账号令牌的环境变量。
+# 运行 ssmcp 的终端中存放 Alice 账号令牌的环境变量。
 token_env = "SSMCP_ALICE_TOKEN"
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
 # ca_file = "certs/dev-ca.pem"
@@ -59,13 +57,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 # "/notes" = "resource:/codex/notes"
 ```
 
-在单独的终端或用户服务中启动本机发布 daemon。把 `SSMCP_ALICE_TOKEN` 和导入资源需要的环境变量设在 daemon 的运行环境里。
-
-```sh
-ssmcpd publish
-```
-
-在另一个终端，同机访问用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。访问其他机器时，把配置和命令里的 `localhost` 换成目标主机名。两者都连接目标主机上运行的 `ssmcpd`，走同一套 HTTPS 隧道和认证。
+在运行 `ssmcp` 的终端设置 `SSMCP_ALICE_TOKEN` 和导入资源需要的环境变量。同机发布用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。要发布到另一台机器，把配置和命令里的 `localhost` 换成目标主机名。资源始终从运行 `ssmcp` 的机器读取。
 
 发布会话在线时，MCP 客户端连接 `https://localhost/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。登录 `https://localhost/` 可以查看自己的挂载目录。
 
@@ -81,7 +73,7 @@ laptop resource /local/notes -> https://localhost/mcp/notes (alice)
 
 导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。主机自己的挂载覆盖同路径的全局挂载。
 
-回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或发布端进程退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
+回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或`ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
 
 ## 运行服务器
 
@@ -123,7 +115,7 @@ redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
 # allowed_user_ids = [12345678]
 ```
 
-在接收端 daemon 的运行环境设置 `SSMCP_GITHUB_CLIENT_SECRET`。打开首页，点击 **Sign in with GitHub**，登录后点 **Get SSMCP token**。首页会显示用于连接的账号，形如 `github-12345678`。发布配置和连接命令使用这个账号，例如 `ssmcp github-12345678@ssmcp.lmm.best`。把领取的 SSMCP 令牌放进本机发布 daemon 的 `token_env` 对应环境变量，MCP 客户端也使用同一个令牌作为 Bearer 凭据。令牌有效期为 30 天。
+在接收端 daemon 的运行环境设置 `SSMCP_GITHUB_CLIENT_SECRET`。打开首页，点击 **Sign in with GitHub**，登录后点 **Get SSMCP token**。首页会显示用于连接的账号，形如 `github-12345678`。发布配置和连接命令使用这个账号，例如 `ssmcp github-12345678@ssmcp.lmm.best`。把领取的 SSMCP 令牌放进运行 `ssmcp` 的终端里 `token_env` 对应的环境变量，MCP 客户端也使用同一个令牌作为 Bearer 凭据。令牌有效期为 30 天。
 
 SSMCP 按 GitHub 的数字用户 ID 识别账号，GitHub 用户名改了仍可访问原有挂载。[GitHub OAuth 最佳实践](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
 

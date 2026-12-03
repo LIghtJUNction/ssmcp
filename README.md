@@ -2,10 +2,8 @@
 
 SSMCP mounts and forwards MCP services. It ships two independent commands.
 
-- `ssmcp` is a CLI that requests a publish session from the local daemon.
-- `ssmcpd publish` runs the local publishing daemon. `ssmcpd` on the receiving host serves the account homepage and MCP over HTTPS.
-
-Start the publishing daemon separately under your account. It uses a per-user Unix socket on Linux and macOS or a local named pipe on Windows. It stays running after a CLI session ends.
+- `ssmcp` reads local resources and publishes them directly to the selected host over HTTPS.
+- `ssmcpd` runs on the receiving host, where it serves the account homepage and mounted MCP endpoints.
 
 English · [简体中文](README.zh-CN.md)
 
@@ -49,7 +47,7 @@ url = "http://127.0.0.1:4100/mcp"
 alias = "dev"
 # Optional. Defaults to 443. Set this only if the receiving daemon uses another HTTPS port.
 # server_port = 8443
-# Environment variable in the local publishing daemon with Alice’s account token.
+# Environment variable in the shell running ssmcp with Alice’s account token.
 token_env = "SSMCP_ALICE_TOKEN"
 # For a private CA, use a PEM file relative to this config file.
 # ca_file = "certs/dev-ca.pem"
@@ -59,13 +57,7 @@ token_env = "SSMCP_ALICE_TOKEN"
 # "/notes" = "resource:/codex/notes"
 ```
 
-Start the local publishing daemon in its own terminal or user service. Set `SSMCP_ALICE_TOKEN` and any imported resource environment variables in the daemon’s environment.
-
-```sh
-ssmcpd publish
-```
-
-In another terminal, connect to the same receiving host with `ssmcp alice@localhost` or its alias `ssmcp dev`. To connect to another machine, change `localhost` in both the profile and the command. Every destination uses HTTPS and authenticates against the receiving `ssmcpd`.
+Set `SSMCP_ALICE_TOKEN` and any imported resource variables in the shell that runs `ssmcp`. Use `ssmcp alice@localhost` or its alias `ssmcp dev` to publish to the same host. To publish to another machine, use its hostname in the profile and command. The resources always come from the machine running `ssmcp`.
 
 While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account. Sign in at `https://localhost/` to see your own mount directory.
 
@@ -81,7 +73,7 @@ Imports and definitions register resources. For example, a server called `notes`
 
 Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. A host's mounts take precedence over shared mounts at the same path.
 
-Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or the publishing daemon stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
+Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or `ssmcp` stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
 
 ## Run the server
 
@@ -123,7 +115,7 @@ redirect_uri = "https://ssmcp.lmm.best/oauth/github/callback"
 # allowed_user_ids = [12345678]
 ```
 
-Set `SSMCP_GITHUB_CLIENT_SECRET` in the receiving daemon’s environment. Open the homepage, choose **Sign in with GitHub**, then **Get SSMCP token**. The homepage shows your SSMCP account, such as `github-12345678`. Use that account in your publisher profile, for example `ssmcp github-12345678@ssmcp.lmm.best`. Put the issued SSMCP token in the local publishing daemon’s configured `token_env` and supply the same token as the MCP client’s Bearer credential. The token is valid for 30 days.
+Set `SSMCP_GITHUB_CLIENT_SECRET` in the receiving daemon’s environment. Open the homepage, choose **Sign in with GitHub**, then **Get SSMCP token**. The homepage shows your SSMCP account, such as `github-12345678`. Use that account in your publisher profile, for example `ssmcp github-12345678@ssmcp.lmm.best`. Put the issued SSMCP token in the configured `token_env` in the shell running `ssmcp` and supply the same token as the MCP client’s Bearer credential. The token is valid for 30 days.
 
 GitHub accounts keep their mounts if their GitHub handle changes. SSMCP uses GitHub’s stable numeric user ID to identify them. [GitHub’s OAuth best practices](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app#use-the-durable-unique-id-to-store-the-user)
 

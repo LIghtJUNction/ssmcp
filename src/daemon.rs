@@ -1,14 +1,9 @@
-mod publish;
-
 use std::{env, fs, net::SocketAddr, path::PathBuf};
 
 use serde::Deserialize;
-use tokio::{io::AsyncReadExt, task::JoinSet, time::timeout};
 
 use crate::{
-    Result,
-    local::{self, Listener as LocalListener, Reply},
-    shutdown,
+    Result, shutdown,
     tunnel::{Credentials, OAuthConfig, Server},
 };
 
@@ -30,12 +25,9 @@ struct Listener {
     token_key_env: String,
 }
 
-/// Run the local publisher or the receiving HTTPS daemon.
+/// Run the receiving HTTPS daemon or issue an account token.
 pub async fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if matches!(args.as_slice(), [command] if command == "publish") {
-        return serve_publisher().await;
-    }
     let (path, command) = match args.as_slice() {
         [flag, path, rest @ ..] if flag == "-F" => (PathBuf::from(path), rest),
         args => (PathBuf::from(DEFAULT_CONFIG), args),
@@ -45,7 +37,7 @@ pub async fn run() -> Result<()> {
         [verb, username] if verb == "token" => Some(username),
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE] [token USER]\n       ssmcpd publish\n\nServe MCP over HTTPS or issue an account token. Default receiving config: {DEFAULT_CONFIG}\nUse publish to run the local publishing daemon."
+                "Usage: ssmcpd [-F FILE] [token USER]\n\nReceive MCP mounts over HTTPS or issue an account token. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }
@@ -79,39 +71,5 @@ pub async fn run() -> Result<()> {
     tokio::select! {
         result = server.run() => result,
         result = shutdown() => result,
-    }
-}
-
-async fn serve_publisher() -> Result<()> {
-    let mut listener = LocalListener::bind()?;
-    let mut sessions = JoinSet::new();
-    let shutdown = shutdown();
-    tokio::pin!(shutdown);
-    loop {
-        tokio::select! {
-            result = &mut shutdown => return result,
-            stream = listener.accept() => {
-                let stream = stream?;
-                sessions.spawn(async move {
-                    let (mut reader, mut writer) = tokio::io::split(stream);
-                    let request = match timeout(local::TIMEOUT, local::receive(&mut reader)).await {
-                        Ok(Ok(request)) => request,
-                        Ok(Err(error)) => {
-                            let _ = local::send(&mut writer, &Reply::Error(error.to_string())).await;
-                            return;
-                        }
-                        Err(_) => return,
-                    };
-                    let result = tokio::select! {
-                        result = publish::serve(request, &mut writer) => result,
-                        _ = reader.read_u8() => Ok(()),
-                    };
-                    if let Err(error) = result {
-                        let _ = local::send(&mut writer, &Reply::Error(error.to_string())).await;
-                    }
-                });
-            }
-            Some(result) = sessions.join_next() => result?,
-        }
     }
 }
