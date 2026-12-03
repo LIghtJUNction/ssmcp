@@ -4,7 +4,7 @@ mod meter;
 mod server;
 
 pub(crate) use auth::Credentials;
-pub(crate) use client::Client;
+pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
 pub(crate) use server::Server;
 

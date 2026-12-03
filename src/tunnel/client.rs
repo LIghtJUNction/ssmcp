@@ -1,4 +1,4 @@
-use crate::{Result, config::Host, proxy::Proxy};
+use crate::{Result, config::Host, proxy::Proxy, publisher_oauth::Session};
 use axum::http::{HeaderValue, Request, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
@@ -26,10 +26,31 @@ type Channel = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const IDLE_CONNECTIONS: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 
+pub(crate) fn client_tls(config: &Host) -> Result<ClientConfig> {
+    let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Some(file) = &config.ca_file {
+        for cert in CertificateDer::pem_file_iter(file)? {
+            roots.add(cert?)?;
+        }
+    }
+    Ok(
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+}
+
+#[derive(Clone)]
+enum Authorization {
+    Legacy(HeaderValue),
+    OAuth(Arc<Session>),
+}
+
 #[derive(Clone)]
 pub(crate) struct Client {
     url: Arc<str>,
-    authorization: HeaderValue,
+    authorization: Authorization,
     tls: Arc<ClientConfig>,
     proxy: Arc<Proxy>,
     session: HeaderValue,
@@ -38,24 +59,14 @@ pub(crate) struct Client {
 impl Client {
     pub(crate) fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
-        let name = config
-            .token_env
-            .as_deref()
-            .ok_or("remote forwarding requires token_env")?;
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token(name)?))?;
-        authorization.set_sensitive(true);
-
-        let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if let Some(file) = &config.ca_file {
-            for cert in CertificateDer::pem_file_iter(file)? {
-                roots.add(cert?)?;
-            }
-        }
-        let tls =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let authorization = if let Some(name) = &config.token_env {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", token(name)?))?;
+            value.set_sensitive(true);
+            Authorization::Legacy(value)
+        } else {
+            Authorization::OAuth(Arc::new(Session::new(destination, config)?))
+        };
+        let tls = client_tls(config)?;
         let mut nonce = [0; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
             .map_err(|_| "cannot generate tunnel session identity")?;
@@ -63,8 +74,10 @@ impl Client {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
+        let mut url = url::Url::parse(&format!("wss://{hostname}:{}", config.server_port))?;
+        url.set_path(&format!("/tunnel/{username}"));
         Ok(Self {
-            url: format!("wss://{hostname}:{}/tunnel/{username}", config.server_port).into(),
+            url: url.as_str().into(),
             authorization,
             tls: Arc::new(tls),
             proxy,
@@ -74,9 +87,13 @@ impl Client {
 
     async fn dial(&self) -> Result<Channel> {
         let mut request: Request<()> = self.url.as_ref().into_client_request()?;
+        let authorization = match &self.authorization {
+            Authorization::Legacy(value) => value.clone(),
+            Authorization::OAuth(session) => session.header().await?,
+        };
         request
             .headers_mut()
-            .insert(header::AUTHORIZATION, self.authorization.clone());
+            .insert(header::AUTHORIZATION, authorization);
         request
             .headers_mut()
             .insert(SESSION_HEADER, self.session.clone());
