@@ -115,8 +115,9 @@ In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub
 
 ```sh
 codex mcp add notes --url https://mcp.example.com/mcp/notes
-codex mcp login notes
 ```
+
+If Codex does not prompt for authorization, run `codex mcp login notes`.
 
 A user systemd service uses the same saved authorization when it runs under the user who ran `ssmcp login`. A standalone receiver uses the manually issued credential shown below.
 

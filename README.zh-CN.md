@@ -115,8 +115,9 @@ ssmcp work
 
 ```sh
 codex mcp add notes --url https://mcp.example.com/mcp/notes
-codex mcp login notes
 ```
+
+如果 Codex 没有自动提示授权，执行 `codex mcp login notes`。
 
 使用 systemd 用户服务时，用运行该服务的系统用户执行 `ssmcp login`，后台服务就能读取同一份授权。独立运行的接收端使用下文的手动签发方式。
 

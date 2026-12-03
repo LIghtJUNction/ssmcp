@@ -515,7 +515,7 @@ def verify_mcp_oauth(connect, local, origin, web):
     refreshed.close()
 
 
-def verify_oauth(meter, client, daemon, scratch, cert, key, upstream_port, codex):
+def verify_oauth(meter, client, daemon, scratch, cert, key, upstream_port, codex, ssharness):
     meter_port, receiver_port, port = reserve_ports(3)
     origin = f"https://localhost:{port}"
     env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex(),
@@ -577,6 +577,20 @@ http {{
     secret.touch(mode=0o600)
     secret.write_text("upstream-token\n")
     config = scratch / "oauth-publisher.toml"
+    mount = "/mcp/notes"
+    upstream = f"http://127.0.0.1:{upstream_port}/upstream"
+    if ssharness:
+        harness_port, = reserve_ports(1)
+        harness_runtime = scratch / "run"
+        harness_config = scratch / "harness-config"
+        harness_state = scratch / "harness-state"
+        harness_runtime.mkdir(mode=0o700)
+        (harness_config / "ssharness").mkdir(parents=True)
+        (harness_config / "ssharness/config.toml").write_text(f'listen = "127.0.0.1:{harness_port}"\n')
+        harness_env = dict(os.environ, XDG_RUNTIME_DIR=str(harness_runtime),
+                           XDG_CONFIG_HOME=str(harness_config), XDG_STATE_HOME=str(harness_state))
+        secret = harness_state / "ssharness/mcp.token"
+        upstream = f"http://127.0.0.1:{harness_port}/mcp"
     config.write_text(f"""
 [hosts."github-123@localhost"]
 alias = "work"
@@ -585,8 +599,8 @@ ca_file = "{cert}"
 [hosts."github-123@localhost".mounts]
 "/notes" = "resource:/local/notes"
 [resources."/local/notes"]
-url = "http://127.0.0.1:{upstream_port}/upstream"
-bearer_token_file = "{secret.name}"
+url = "{upstream}"
+bearer_token_file = "{secret.relative_to(scratch)}"
 """)
     state = scratch / "oauth-state"
     state.mkdir(mode=0o700)
@@ -615,8 +629,9 @@ bearer_token_file = "{secret.name}"
         tag = encode(hmac.digest(env["METER_SESSION_KEY"].encode(), payload.encode(), "sha256"))
         session = f"__Host-meter={payload}.{tag}"
         assert url.startswith(origin + "/oauth/authorize?")
-        status, headers, _ = request("GET", url.removeprefix(origin), headers={"Cookie": session})
-        assert (status, headers["Location"]) == (303, "/oauth/consent")
+        status, headers, data = request("GET", url.removeprefix(origin), headers={"Cookie": session})
+        query = parse_qs(urlsplit(url).query)
+        assert (status, headers["Location"]) == (303, "/oauth/consent"), (status, data, query.get("scope"), query.get("resource"))
         cookie = headers["Set-Cookie"].split(";", 1)[0]
         browser = {"Cookie": session + "; " + cookie, "Origin": origin}
         status, _, page = request("GET", "/oauth/consent", headers=browser)
@@ -631,6 +646,9 @@ bearer_token_file = "{secret.name}"
     nginx = shutil.which("nginx")
     assert nginx, "--oauth requires nginx"
     with contextlib.ExitStack() as stack:
+        if ssharness:
+            process, _ = stack.enter_context(running([ssharness, "serve"], harness_env))
+            wait_for_listener(process, harness_port)
         for command, frontend, settings_env in [
             ([meter, settings], meter_port, env),
             ([daemon, "-F", receiver], receiver_port, env),
@@ -656,7 +674,6 @@ bearer_token_file = "{secret.name}"
         cache.write_text(json.dumps(saved))
         publisher, _ = stack.enter_context(running([client, "-F", config, "work"], publisher_env))
 
-        mount = "/mcp/notes"
         status, headers, _ = request("GET", mount)
         metadata = f"/.well-known/oauth-protected-resource{mount}"
         assert (status, headers["WWW-Authenticate"]) == (
@@ -720,14 +737,22 @@ bearer_token_file = "{secret.name}"
         credential = token(fields, 200)["access_token"]
         token(fields, 400)
         assert request("GET", "/mcp", headers={"Authorization": f"Bearer {credential}"})[0] == 401
+        access = {"Authorization": f"Bearer {credential}", "Content-Type": "application/json",
+                  "Accept": "application/json, text/event-stream"}
+        method = "tools/list" if ssharness else "initialize"
+        body = json.dumps({"jsonrpc": "2.0", "method": method, "id": 1})
         for _ in range(50):
-            result = request("POST", mount, json.dumps({"method": "initialize", "id": 1}),
-                             headers={"Authorization": f"Bearer {credential}"})
+            result = request("POST", mount, body, headers=access)
             if result[0] == 200:
                 break
             assert result[0] == 503 and publisher.poll() is None, result[0]
             time.sleep(0.05)
-        verify_mount(connect, credential, mount)
+        assert result[0] == 200, result[0]
+        if ssharness:
+            assert any(tool["name"] == "ssharness.session.list"
+                       for tool in json.loads(result[2])["result"]["tools"])
+        else:
+            verify_mount(connect, credential, mount)
         saved = json.loads(cache.read_text())
         assert saved["expires"] > int(time.time())
         assert request("GET", mount, headers={"Authorization": f"Bearer {saved['access_token']}"})[0] == 401
@@ -739,9 +764,12 @@ def main():
     parser.add_argument("--meter", type=Path)
     parser.add_argument("--oauth", action="store_true", help="test OAuth through nginx (requires --meter)")
     parser.add_argument("--codex", type=Path, help="also test the Codex OAuth client")
+    parser.add_argument("--ssharness", type=Path, help="publish a real SSHarness with OAuth")
     args = parser.parse_args()
     if args.oauth and not args.meter:
         parser.error("--oauth requires --meter")
+    if not args.oauth and (args.codex or args.ssharness):
+        parser.error("--codex and --ssharness require --oauth")
     client = args.bin_dir.resolve() / "ssmcp"
     daemon = args.bin_dir.resolve() / "ssmcpd"
     temporary = Path(".ssmcp/tmp")
@@ -1013,7 +1041,9 @@ ca_file = {ca_file}
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
         if args.oauth:
-            verify_oauth(args.meter.resolve(), client, daemon, scratch.resolve(), cert.resolve(), key.resolve(), upstream.server_port, args.codex)
+            verify_oauth(args.meter.resolve(), client, daemon, scratch.resolve(), cert.resolve(),
+                         key.resolve(), upstream.server_port, args.codex, args.ssharness)
+            print("PASS OAuth publishing, MCP authorization, endpoint isolation, and refresh")
         upstream.shutdown()
         thread.join()
     print("PASS HTTPS publication, account isolation, imports, streaming, Meta shell, and initialization without a publisher")

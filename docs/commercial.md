@@ -110,8 +110,9 @@ sudo systemctl reload nginx
 
 ```sh
 codex mcp add hosted --url https://mcp.example.com/mcp
-codex mcp login hosted
 ```
+
+如果 Codex 没有自动提示授权，执行 `codex mcp login hosted`。
 
 在 `admin_github_ids` 配置的管理员登录后，可进入 `/account/admin` 查看用户、封禁或解封、调整当月剩余额度以及发布服务器公告。个人欢迎词仅对账号本人展示。
 
