@@ -60,12 +60,7 @@ const DEFAULT_HOST: Host = Host {
 };
 
 type MountConfig = BTreeMap<String, String>;
-pub(crate) type Mounts = BTreeMap<String, ResolvedMount>;
-
-pub(crate) struct ResolvedMount {
-    pub(crate) resource: String,
-    pub(crate) service: Mount,
-}
+pub(crate) type Mounts = BTreeMap<String, Mount>;
 
 pub(crate) enum Mount {
     Meta,
@@ -73,14 +68,12 @@ pub(crate) enum Mount {
     Stdio(Stdio),
     Cli { program: PathBuf, cwd: PathBuf },
     Skill(PathBuf),
+    Skills,
 }
 
-impl ResolvedMount {
-    pub(crate) fn meta() -> Self {
-        Self {
-            resource: "meta".to_owned(),
-            service: Mount::Meta,
-        }
+impl Mount {
+    pub(crate) fn is_meta(&self) -> bool {
+        matches!(self, Self::Meta | Self::Skills)
     }
 }
 
@@ -317,18 +310,12 @@ impl Config {
                     let directory = skill_directory(&self.base, reference)?;
                     if skill_collection(path) {
                         collections.push((path, directory));
-                        return Ok((path.to_owned(), ResolvedMount::meta()));
+                        return Ok((path.to_owned(), Mount::Skills));
                     }
-                    return Ok((
-                        path.to_owned(),
-                        ResolvedMount {
-                            resource: reference.clone(),
-                            service: Mount::Skill(directory),
-                        },
-                    ));
+                    return Ok((path.to_owned(), Mount::Skill(directory)));
                 }
                 if reference == "meta" {
-                    return Ok((path.to_owned(), ResolvedMount::meta()));
+                    return Ok((path.to_owned(), Mount::Meta));
                 }
                 if let Some(program) = reference.strip_prefix('!') {
                     let program = Path::new(program);
@@ -342,12 +329,9 @@ impl Config {
                     };
                     return Ok((
                         path.to_owned(),
-                        ResolvedMount {
-                            resource: reference.clone(),
-                            service: Mount::Cli {
-                                program,
-                                cwd: self.base.clone(),
-                            },
+                        Mount::Cli {
+                            program,
+                            cwd: self.base.clone(),
                         },
                     ));
                 }
@@ -358,13 +342,7 @@ impl Config {
                     imports::resolve(&self.catalog, resource)
                 }
                 .map_err(|error| format!("mount {path:?} references {resource:?}: {error}"))?;
-                Ok((
-                    path.to_owned(),
-                    ResolvedMount {
-                        resource: resource.to_owned(),
-                        service,
-                    },
-                ))
+                Ok((path.to_owned(), service))
             })
             .collect::<Result<Mounts>>()?;
         for (prefix, directory) in collections {
@@ -377,10 +355,7 @@ impl Config {
             for (name, path) in skills {
                 routes
                     .entry(format!("{prefix}/{name}"))
-                    .or_insert_with(|| ResolvedMount {
-                        resource: path.display().to_string(),
-                        service: Mount::Skill(path),
-                    });
+                    .or_insert(Mount::Skill(path));
             }
         }
         let mut directories = BTreeSet::from(["/".to_owned()]);
@@ -392,7 +367,7 @@ impl Config {
             );
         }
         for directory in directories {
-            routes.entry(directory).or_insert_with(ResolvedMount::meta);
+            routes.entry(directory).or_insert(Mount::Meta);
         }
         Ok(routes)
     }
@@ -515,18 +490,14 @@ url = "http://127.0.0.1:4200/shared"
         assert_eq!(direct.server_port, 443);
         assert!(direct.token_env.is_none());
         let direct = config.mounts_for(direct).unwrap();
-        assert_eq!(url(&direct["/notes"].service), "/local");
+        assert_eq!(url(&direct["/notes"]), "/local");
         assert!(!direct.contains_key("/remote"));
         let local = config.mounts_for(local).unwrap();
         let remote = config.mounts_for(remote).unwrap();
-        assert_eq!(url(&local["/notes"].service), "/local");
-        assert_eq!(url(&remote["/notes"].service), "/remote");
-        assert_eq!(
-            url(&remote["/shared"].service),
-            url(&local["/shared"].service)
-        );
-        assert_eq!(url(&remote["/remote"].service), "/remote");
-        assert_eq!(remote["/notes"].resource, "/remote-notes");
+        assert_eq!(url(&local["/notes"]), "/local");
+        assert_eq!(url(&remote["/notes"]), "/remote");
+        assert_eq!(url(&remote["/shared"]), url(&local["/shared"]));
+        assert_eq!(url(&remote["/remote"]), "/remote");
         assert!(!local.contains_key("/remote"));
     }
 

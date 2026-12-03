@@ -73,10 +73,10 @@ token_env = "SSMCP_ALICE_TOKEN"
 
 发布会话在线时，MCP 客户端连接 `https://localhost/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。
 
-连接成功后会显示发布机器的 hostname、本机资源和接收地址。
+连接成功后会显示发布机器的主机名、接收地址和各类型的挂载数量。
 
 ```text
-laptop resource /local/notes -> https://localhost/mcp/notes (alice)
+laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 旧配置里的 `"/local/notes"` 也可以继续使用。

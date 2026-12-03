@@ -73,10 +73,10 @@ Set `SSMCP_ALICE_TOKEN` and any imported resource variables in the shell that ru
 
 While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account.
 
-On connection, the publisher shows its hostname, the local resource and the receiving endpoint.
+On connection, the publisher shows its hostname, the receiving endpoint and the mount counts by type.
 
 ```text
-laptop resource /local/notes -> https://localhost/mcp/notes (alice)
+laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 Existing mount values such as `"/local/notes"` also work.

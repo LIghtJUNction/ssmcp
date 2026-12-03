@@ -1,6 +1,11 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
-use crate::{CLIENT_USAGE, Result, config, proxy::Proxy, shutdown, tunnel};
+use crate::{
+    CLIENT_USAGE, Result,
+    config::{self, Mount},
+    proxy::Proxy,
+    shutdown, tunnel,
+};
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
@@ -96,22 +101,24 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
         format!("{hostname}:{}", host.server_port)
     };
     let source = source.to_string_lossy();
-    let routes: Vec<_> = mounts
-        .iter()
-        .map(|(path, mount)| {
-            format!(
-                "{source} resource {} -> https://{authority}{} ({username})",
-                mount.resource,
-                tunnel::endpoint(path)
-            )
-        })
-        .collect();
+    let (mut mcp, mut meta, mut skill, mut skills, mut cli) = (0, 0, 0, 0, 0);
+    for mount in mounts.values() {
+        match mount {
+            Mount::Http { .. } | Mount::Stdio(_) => mcp += 1,
+            Mount::Meta => meta += 1,
+            Mount::Skill(_) => skill += 1,
+            Mount::Skills => skills += 1,
+            Mount::Cli { .. } => cli += 1,
+        }
+    }
+    let endpoint = tunnel::endpoint("/");
     let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
     tokio::select! {
         result = tunnel.run(|| {
-            for route in routes {
-                eprintln!("{route}");
-            }
+            eprintln!(
+                "{source} -> https://{authority}{endpoint} ({username}) | \
+                 MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli}"
+            );
         }) => result?,
         result = shutdown() => result?,
     }

@@ -51,7 +51,7 @@ impl Downstream {
         timeout(NETWORK_TIMEOUT, target.initialize(proxy))
             .await
             .map_err(|_| "MCP initialize timed out")??;
-        if matches!(proxy.mounts[&target.path].service, Mount::Stdio(_)) {
+        if matches!(proxy.mounts[&target.path], Mount::Stdio(_)) {
             let request = target.request(Method::GET, None)?;
             let path = target.path.clone();
             let proxy = Arc::downgrade(proxy);
