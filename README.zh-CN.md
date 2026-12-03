@@ -35,10 +35,10 @@ port = 8080
 
 ## SSHarness
 
-SSHarness 在 Linux 上独立提供终端与开发工具的本地 MCP 服务。在要使用的工作目录启动它。
+[SSHarness](https://github.com/LIghtJUNction/ssharness) 在 Linux 上独立提供终端与开发工具的本地 MCP 服务。从它自己的仓库安装，再在工作目录启动。
 
 ```sh
-cargo install --path . --locked --bin ssharness
+cargo install --git https://github.com/LIghtJUNction/ssharness --locked --bin ssharness
 ssharness local --listen 127.0.0.1:8765
 ```
 
