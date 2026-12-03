@@ -8,7 +8,8 @@ url='https://github.com/LIghtJUNction/ssmcp'
 license=('MIT')
 depends=('glibc' 'libgcc_s.so')
 makedepends=('cargo')
-options=('!debug')
+# Cargo applies Rust LTO. Avoid applying makepkg's C LTO to ring.
+options=('!debug' '!lto')
 source=("$url/releases/download/v$pkgver/ssmcp-$pkgver-source.tar.gz")
 sha256sums=('6a1812475b5623b97f71f603f353ca593f14fe988915fd9c2a897264269a28f2')
 
