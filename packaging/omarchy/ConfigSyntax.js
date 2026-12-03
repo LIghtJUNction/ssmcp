@@ -1,17 +1,43 @@
 .pragma library
 
-function example(strings, scope) {
-  return `# ${strings.t("exampleTarget")}
-[background]
-target = "dev"
+const guideMarker = "# SSMCP · MCP"
 
+function hasGuide(text) {
+  return text.includes(guideMarker)
+}
+
+function resourceGuide(strings) {
+  return `${guideMarker}
+# ${strings.t("exampleResourcesIntro")}
+#
 # ${strings.t("exampleResource")}
-[resources."/local/example"]
-url = "http://127.0.0.1:4100/mcp"
-
+# [resources."/local/notes"]
+# url = "http://127.0.0.1:4100/mcp"
+#
+# ${strings.t("exampleStdio")}
+# [resources."/local/tools"]
+# type = "stdio"
+# command = "python3"
+# args = ["server.py"]
+# cwd = "./tools"
+#
+# ${strings.t("exampleImportCodex")}
+# [[imports]]
+# path = "~/.codex/config.toml"
+# prefix = "/codex"
+#
+# ${strings.t("exampleImportClaude")}
+# [[imports]]
+# path = "~/projects/demo/.mcp.json"
+# prefix = "/claude"
+#
 # ${strings.t("exampleMount")}
-[mounts]
-"/example" = "resource:/local/example"
+# [mounts]
+# "/notes" = "resource:/local/notes"
+# "/tools" = "resource:/local/tools"
+# "/codex-notes" = "resource:/codex/notes"
+# "/search" = "resource:/claude/search"
+#
 # ${strings.t("exampleMeta")}
 # "/empty" = "meta"
 # ${strings.t("exampleCli")}
@@ -24,12 +50,25 @@ url = "http://127.0.0.1:4100/mcp"
 # "/$x-skill" = "~/.agents/skills/x-skill"
 # ${strings.t("exampleSkillCollection")}
 # "/$$skills" = "~/.agents/skills"
+#
+# ${strings.t("exampleHostMounts")}
+# [hosts."alice@example.com".mounts]
+# "/notes" = "resource:/codex/notes"
+`
+}
+
+function example(strings, scope) {
+  return `# ${strings.t("exampleTarget")}
+# [background]
+# target = "dev"
+
+${resourceGuide(strings)}
 
 # ${strings.t("exampleHost")}
-[hosts."alice@example.com"]
-alias = "dev"
+# [hosts."alice@example.com"]
+# alias = "dev"
 # ${strings.t(scope === "system" ? "exampleSystemEnv" : "exampleUserEnv")}
-token_env = "SSMCP_ALICE_TOKEN"
+# token_env = "SSMCP_ALICE_TOKEN"
 # ${strings.t("examplePort")}
 # server_port = 8443
 # ${strings.t("exampleCa")}

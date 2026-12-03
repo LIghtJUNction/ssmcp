@@ -18,11 +18,13 @@ cargo install --path . --locked
 Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
 
 ```toml
-# Optional: uncomment to register resources from Codex and Claude Code.
+# Optional. Uncomment an import for a file that already exists.
+# A server named notes in Codex's mcp_servers table becomes /codex/notes.
 # [[imports]]
 # path = "~/.codex/config.toml"
 # prefix = "/codex"
 #
+# Exported JSON configurations can use either mcpServers or servers.
 # [[imports]]
 # path = "~/projects/demo/.mcp.json"
 # prefix = "/cc"
@@ -43,6 +45,7 @@ url = "http://127.0.0.1:4100/mcp"
 [mounts]
 "/notes" = "resource:/local/notes"
 # "/search" = "resource:/cc/search"
+# "/codex-notes" = "resource:/codex/notes"
 # Uncomment installed CLI tools to publish them on /mcp/!<name>.
 # "/!zrun" = "!zrun" # Execute shell commands efficiently.
 # "/!bash" = "!bash"

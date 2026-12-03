@@ -19,10 +19,12 @@ cargo install --path . --locked
 
 ```toml
 # 可选：取消注释，登记 Codex 或 Claude Code 配置中的资源。
+# Codex 的 mcp_servers 表里名为 notes 的服务会登记为 /codex/notes。
 # [[imports]]
 # path = "~/.codex/config.toml"
 # prefix = "/codex"
 #
+# 导入文件应已存在。JSON 支持 mcpServers 和 servers 两种对象。
 # [[imports]]
 # path = "~/projects/demo/.mcp.json"
 # prefix = "/cc"
@@ -43,6 +45,7 @@ url = "http://127.0.0.1:4100/mcp"
 [mounts]
 "/notes" = "resource:/local/notes"
 # "/search" = "resource:/cc/search"
+# "/codex-notes" = "resource:/codex/notes"
 # 取消注释即可把已安装的命令行工具发布到 /mcp/!<名称>。
 # "/!zrun" = "!zrun" # Execute shell commands efficiently.
 # "/!bash" = "!bash"

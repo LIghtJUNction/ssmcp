@@ -263,11 +263,12 @@ FocusScope {
       Layout.fillWidth: true
 
       Ui.Button {
-        visible: root.loaded && !root.operation && !root.pendingClose && input.text === ""
+        visible: root.loaded && !root.operation && !root.pendingClose && !Syntax.hasGuide(input.text)
         text: strings.t("example")
         focusable: true
         onClicked: {
-          input.insert(0, Syntax.example(strings, root.scope))
+          input.insert(0, input.text.trim() ? Syntax.resourceGuide(strings) + "\n"
+            : Syntax.example(strings, root.scope))
           input.cursorPosition = 0
           input.forceActiveFocus()
         }
