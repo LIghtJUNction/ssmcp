@@ -1,7 +1,7 @@
 //! OAuth authorization for the publisher. Account sign-in is provided by Meter.
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
@@ -309,9 +309,21 @@ impl Session {
             if previous.expires > now()? + 30 {
                 previous
             } else {
-                let refreshed = self.exchange(self.metadata().await?.token_endpoint,previous.client_id, &[
-                    ("grant_type","refresh_token"),("refresh_token",&previous.refresh_token),("resource",&self.resource),
-                ]).await.map_err(|error| format!("could not refresh publishing authorization: {error}; run ssmcp login again"))?;
+                let endpoint = self.metadata().await?.token_endpoint;
+                let refreshed = self
+                    .exchange(
+                        endpoint,
+                        previous.client_id,
+                        &[
+                            ("grant_type", "refresh_token"),
+                            ("refresh_token", &previous.refresh_token),
+                            ("resource", &self.resource),
+                        ],
+                    )
+                    .await
+                    .map_err(|error| {
+                        format!("could not refresh publishing authorization: {error}; run ssmcp login again")
+                    })?;
                 self.save(&refreshed)?;
                 refreshed
             }
@@ -360,15 +372,15 @@ impl Session {
     }
 
     async fn lock(&self) -> Result<File> {
-        let path = self.path.with_extension("lock");
+        let file = open_private(&self.path.with_extension("lock"), true)?;
         timeout(Duration::from_secs(15), async {
             loop {
-                match try_lock(&path) {
-                    Ok(file) => return Ok(file),
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                match file.try_lock() {
+                    Ok(()) => return Ok(file),
+                    Err(TryLockError::WouldBlock) => {
                         tokio::time::sleep(Duration::from_millis(80)).await;
                     }
-                    Err(error) => return Err(error),
+                    Err(TryLockError::Error(error)) => return Err(error),
                 }
             }
         })
@@ -484,11 +496,6 @@ fn open_private(path: &Path, lock: bool) -> io::Result<File> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    #[cfg(windows)]
-    if lock {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(0);
-    }
     let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || !private(&metadata) {
@@ -496,28 +503,6 @@ fn open_private(path: &Path, lock: bool) -> io::Result<File> {
             io::ErrorKind::PermissionDenied,
             "OAuth credential file must be private and owned by you",
         ));
-    }
-    Ok(file)
-}
-
-fn try_lock(path: &Path) -> io::Result<File> {
-    #[cfg(windows)]
-    let file = open_private(path, true).map_err(|error| {
-        if error.raw_os_error() == Some(32) {
-            io::ErrorKind::WouldBlock.into()
-        } else {
-            error
-        }
-    })?;
-    #[cfg(not(windows))]
-    let file = open_private(path, true)?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: the lock is taken on a live, owned file descriptor.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
     }
     Ok(file)
 }
