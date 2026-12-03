@@ -18,16 +18,49 @@ cargo install --path . --locked
 配置文件默认是 `~/.config/ssmcp/config.toml`。设置了 `XDG_CONFIG_HOME` 时，使用该目录下的 `ssmcp/config.toml`。也可以用 `ssmcp -F FILE` 指定文件。
 
 ```toml
-# 可选：取消注释，登记 Codex 或 Claude Code 配置中的资源。
-# Codex 的 mcp_servers 表里名为 notes 的服务会登记为 /codex/notes。
+# 取消一整块注释即可按前缀挂载已有的服务器，路径和前缀都可以自行修改。
+#
+# Codex → /mcp/codex/…
 # [[imports]]
 # path = "~/.codex/config.toml"
 # prefix = "/codex"
+# mount = true
 #
-# 导入文件应已存在。JSON 支持 mcpServers 和 servers 两种对象。
+# Claude Code → /mcp/claude/…
 # [[imports]]
-# path = "~/projects/demo/.mcp.json"
-# prefix = "/cc"
+# path = "~/.claude.json"
+# prefix = "/claude"
+# mount = true
+#
+# Pi → /mcp/pi/…
+# [[imports]]
+# path = "~/.pi/agent/mcp.json"
+# prefix = "/pi"
+# mount = true
+#
+# Pi MCP Adapter → /mcp/pi-adapter/…
+# [[imports]]
+# path = "~/.pi/agent/mcp-adapter.json"
+# prefix = "/pi-adapter"
+# mount = true
+#
+# Gemini CLI → /mcp/gemini/…
+# [[imports]]
+# path = "~/.gemini/settings.json"
+# prefix = "/gemini"
+# mount = true
+#
+# Cursor → /mcp/cursor/…
+# [[imports]]
+# path = "~/.cursor/mcp.json"
+# prefix = "/cursor"
+# mount = true
+#
+# Shared MCP → /mcp/shared/…
+# [[imports]]
+# path = "~/.config/mcp/mcp.json"
+# prefix = "/shared"
+# mount = true
 
 # 定义本机的 HTTP MCP 服务，资源名为 /local/notes。
 [resources."/local/notes"]
@@ -44,18 +77,18 @@ url = "http://127.0.0.1:4100/mcp"
 # 左边写 "/" 可以直接挂到 /mcp。
 [mounts]
 "/notes" = "resource:/local/notes"
-# "/search" = "resource:/cc/search"
 # "/codex-notes" = "resource:/codex/notes"
-# 取消注释即可把已安装的命令行工具发布到 /mcp/!<名称>。
-# "/!zrun" = "!zrun" # Execute shell commands efficiently.
-# "/!bash" = "!bash"
-# "/!zsh" = "!zsh"
-# "/!python3" = "!python3"
-# "/!system-python" = "!/usr/bin/python3"
-# 把本地技能目录发布到 /mcp/$x-skill。
-# "/$x-skill" = "~/.agents/skills/x-skill"
-# 把目录里的所有技能发布到 /mcp/$$skills/<名称>。
-# "/$$skills" = "~/.agents/skills"
+# 取消注释即可把已安装的命令行工具发布到 /mcp/bin/!<名称>。
+# "/bin/!zrun" = "!zrun" # Execute shell commands efficiently.
+# "/bin/!bash" = "!bash"
+# "/bin/!zsh" = "!zsh"
+# "/bin/!ssh" = "!ssh"
+# "/bin/!python3" = "!python3"
+# "/bin/!system-python" = "!/usr/bin/python3"
+# 把本地技能目录发布到 /mcp/skills/$skill_a。
+# "/skills/$skill_a" = "~/.agents/skills/skill_a"
+# 把目录里的所有技能发布到 /mcp/skills/$$skills_a/<名称>。
+# "/skills/$$skills_a/" = "~/.agents/skills"
 
 [hosts."alice@localhost"]
 # 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
@@ -88,7 +121,7 @@ laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skil
 
 导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。同一目标下，配置中首先声明的挂载占用路径。后续重复挂载会被跳过，日志会列出双方来源。路径末尾有无斜杠视为同一路径。
 
-回环 Streamable HTTP 服务由上游自行运行。stdio 服务按 MCP 会话启动，客户端结束会话或 `ssmcp` 退出时回收。已断开且空闲的会话在五分钟后回收。stdio 的相对工作目录以定义所在的文件为基准，未指定 `cwd` 时使用文件所在目录。
+设置 `mount = true` 后，导入的服务按名字挂到指定前缀下。SSMCP 启动时只读配置登记，首次访问时才加载传输。stdio 会话空闲五分钟后自动回收进程，即使事件流仍然打开。回环 HTTP 服务由上游自行管理。
 
 挂载值以 `!` 开头时，SSMCP 在发布端执行对应的命令行程序。程序名从发布端的 `PATH` 查找，`!./bin/formatter` 这类相对路径以 SSMCP 配置目录为基准。每个 CLI 挂载提供一个工具，接收可选的字符串数组 `args`，返回标准输出、标准错误和退出码。例如，调用 `zrun` 可传入 `{"args":["run","printf hello"]}`。
 

@@ -158,6 +158,13 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
 }
 
 async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Response {
+    let mount = match mount.resolve() {
+        Ok(mount) => mount,
+        Err(error) => {
+            eprintln!("ssmcp: cannot load mount {}: {error}", request.uri().path());
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+    };
     let (upstream, upstream_headers) = match mount {
         Mount::Http { uri, headers } => (uri, headers),
         Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
@@ -176,6 +183,7 @@ async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Respons
             return local::forward(local::Tool::Skill(directory), request).await;
         }
         Mount::Meta | Mount::Skills => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        Mount::Imported(_) => unreachable!("an imported resource resolves to HTTP or stdio"),
     };
     let upstream_uri = match request.uri().query() {
         Some(query) => match with_query(upstream, query) {

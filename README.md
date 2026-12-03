@@ -18,16 +18,49 @@ cargo install --path . --locked
 Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
 
 ```toml
-# Optional. Uncomment an import for a file that already exists.
-# A server named notes in Codex's mcp_servers table becomes /codex/notes.
+# Uncomment a complete preset to mount servers under its prefix. Edit path or prefix as needed.
+#
+# Codex → /mcp/codex/…
 # [[imports]]
 # path = "~/.codex/config.toml"
 # prefix = "/codex"
+# mount = true
 #
-# Exported JSON configurations can use either mcpServers or servers.
+# Claude Code → /mcp/claude/…
 # [[imports]]
-# path = "~/projects/demo/.mcp.json"
-# prefix = "/cc"
+# path = "~/.claude.json"
+# prefix = "/claude"
+# mount = true
+#
+# Pi → /mcp/pi/…
+# [[imports]]
+# path = "~/.pi/agent/mcp.json"
+# prefix = "/pi"
+# mount = true
+#
+# Pi MCP Adapter → /mcp/pi-adapter/…
+# [[imports]]
+# path = "~/.pi/agent/mcp-adapter.json"
+# prefix = "/pi-adapter"
+# mount = true
+#
+# Gemini CLI → /mcp/gemini/…
+# [[imports]]
+# path = "~/.gemini/settings.json"
+# prefix = "/gemini"
+# mount = true
+#
+# Cursor → /mcp/cursor/…
+# [[imports]]
+# path = "~/.cursor/mcp.json"
+# prefix = "/cursor"
+# mount = true
+#
+# Shared MCP → /mcp/shared/…
+# [[imports]]
+# path = "~/.config/mcp/mcp.json"
+# prefix = "/shared"
+# mount = true
 
 # Define a loopback HTTP MCP server named /local/notes.
 [resources."/local/notes"]
@@ -44,18 +77,18 @@ url = "http://127.0.0.1:4100/mcp"
 # Use "/" on the left to mount directly at /mcp.
 [mounts]
 "/notes" = "resource:/local/notes"
-# "/search" = "resource:/cc/search"
 # "/codex-notes" = "resource:/codex/notes"
-# Uncomment installed CLI tools to publish them on /mcp/!<name>.
-# "/!zrun" = "!zrun" # Execute shell commands efficiently.
-# "/!bash" = "!bash"
-# "/!zsh" = "!zsh"
-# "/!python3" = "!python3"
-# "/!system-python" = "!/usr/bin/python3"
-# Publish a local skill directory at /mcp/$x-skill.
-# "/$x-skill" = "~/.agents/skills/x-skill"
-# Publish all skills in a local directory at /mcp/$$skills/<name>.
-# "/$$skills" = "~/.agents/skills"
+# Uncomment installed CLI tools to publish them on /mcp/bin/!<name>.
+# "/bin/!zrun" = "!zrun" # Execute shell commands efficiently.
+# "/bin/!bash" = "!bash"
+# "/bin/!zsh" = "!zsh"
+# "/bin/!ssh" = "!ssh"
+# "/bin/!python3" = "!python3"
+# "/bin/!system-python" = "!/usr/bin/python3"
+# Publish a local skill directory at /mcp/skills/$skill_a.
+# "/skills/$skill_a" = "~/.agents/skills/skill_a"
+# Publish all skills in a local directory at /mcp/skills/$$skills_a/<name>.
+# "/skills/$$skills_a/" = "~/.agents/skills"
 
 [hosts."alice@localhost"]
 # Command alias: ssmcp dev selects this profile.
@@ -88,7 +121,7 @@ Imports and definitions register resources. For example, a server called `notes`
 
 Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. For the selected host, the first mount declared for a path owns it. Later collisions are logged with both sources and skipped. A trailing slash does not create a new path.
 
-Loopback Streamable HTTP services run independently. Stdio subprocesses start per MCP session and are cleaned up when the session ends or `ssmcp` stops. Disconnected idle sessions expire after five minutes. Relative working directories resolve from the resource's source file, and the default is that file's directory.
+Set `mount = true` to publish the imported server names below the chosen prefix. SSMCP reads the config at startup and prepares each imported transport on first access. Idle stdio sessions and their processes are reclaimed after five minutes without work, including when an event stream remains open. Loopback HTTP servers manage their own lifecycle.
 
 A mount value starting with `!` runs a CLI executable on the publishing host. Bare names are looked up on its `PATH` and relative paths such as `!./bin/formatter` resolve from the SSMCP config directory. Each CLI mount exposes one tool that takes an optional `args` array of strings and returns stdout, stderr, and the exit code. For example, call `zrun` with `{"args":["run","printf hello"]}`.
 

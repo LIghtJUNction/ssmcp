@@ -1273,9 +1273,23 @@ ca_file = {json.dumps(str(cert.resolve()))}
             (skills / "external").symlink_to(scratch, target_is_directory=True)
             skill_mount = '"/$x-skill" = "~/.agents/skills/x-skill"\n'
             skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/collision" = "resource:/local/meta-http"\n'
+            auto_started = scratch / "autopreset-started"
+            (scratch / "autopreset.json").write_text(json.dumps({"mcpServers": {
+                "native": {"command": sys.executable, "args": [program.name, auto_started.name]},
+                "http": {"httpUrl": f"http://localhost:{upstream.server_port}/preset",
+                         "bearer_token_env_var": "MCP_UPSTREAM_TOKEN"},
+                "unavailable": {"url": f"http://localhost:{upstream.server_port}/unused",
+                                "bearer_token_env_var": "SSMCP_TEST_MISSING_PRESET_TOKEN"},
+                "disabled": {"command": sys.executable, "enabled": False},
+            }}))
+            presets = (
+                '[[imports]]\npath = "autopreset.json"\nprefix = "/preset"\nmount = true\n'
+                '[[imports]]\npath = "missing-preset.json"\nprefix = "/missing"\nmount = true\n'
+            )
             meta_config.write_text(config.read_text().replace(
-                '"/" = "resource:/local/notes"\n', cli_mounts + skill_mount + skill_collection,
-            ))
+                '"/" = "resource:/local/notes"\n',
+                cli_mounts + skill_mount + skill_collection + '"/preset/native" = "resource:/local/notes"\n',
+            ).replace('[[imports]]\n', presets + '[[imports]]\n', 1))
             with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 assert offline.structured("ls")["entries"] == []
@@ -1284,11 +1298,36 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 verify_cli(connect, alice, request, programs)
                 verify_skill(connect, alice, request)
                 verify_mount(connect, alice, "/mcp/notes")
+                preset = Meta(connect, alice)
+                assert not auto_started.exists()
+                assert [entry["name"] for entry in preset.structured("ls /preset")["entries"]] == [
+                    "http", "native", "unavailable",
+                ]
+                assert not auto_started.exists()
+                if sys.platform == "linux":
+                    tree_env = dict(meta_env, XDG_CONFIG_HOME=str(scratch / "preset-inspection"))
+                    tree_path = Path(tree_env["XDG_CONFIG_HOME"]) / "ssmcp" / "config.toml"
+                    tree_path.parent.mkdir(parents=True)
+                    tree_path.write_text(meta_config.read_text().replace('path = "autopreset.json"',
+                        'path = ' + json.dumps(str((scratch / "autopreset.json").resolve()))))
+                    tree = json.loads(subprocess.check_output([client, "config", "tree"], env=tree_env))
+                    automatic = [row for row in tree["shared"] if row["path"] == "/preset/native" and not row["editable"]]
+                    assert len(automatic) == 1 and automatic[0]["kind"] == "stdio"
+                assert preset.structured("exec /preset/native")["tools"][0]["name"] == "read_note"
+                assert auto_started.exists()
+                assert preset.shell("call read_note")["content"][0]["text"] == "stdio note"
+                preset.shell("exec")
+                preset.close()
+                verify_mount(connect, alice, "/mcp/preset/http", upstream_path="/preset")
+                assert request("GET", "/mcp/preset/unavailable", headers=bearer(alice))[0] == 502
                 diagnostics.seek(0)
                 summary = diagnostics.read().decode()
-                assert f"MCP 6 · Meta MCP 4 · Skill 3 · Skills 1 · CLI2MCP {len(programs)}" in summary
+                assert f"MCP 9 · Meta MCP 5 · Skill 3 · Skills 1 · CLI2MCP {len(programs)}" in summary
                 assert 'mount path "/$$skills/collision" is already occupied' in summary
                 assert 'Skipping [mounts] "/$$skills/collision" = "resource:/local/meta-http"' in summary
+                assert 'mount path "/preset/native" is already occupied by [[imports]]' in summary
+                assert 'skipping import [[imports]] path="missing-preset.json"' in summary
+                assert 'cannot load mount /preset/unavailable' in summary
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
         if args.oauth:
