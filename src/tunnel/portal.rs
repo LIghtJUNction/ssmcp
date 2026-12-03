@@ -11,12 +11,13 @@ use tokio::time::timeout;
 
 use super::{
     IO_TIMEOUT, endpoint,
+    oauth::{CALLBACK_PATH, LOGIN_PATH},
     server::{Relay, same_origin},
 };
 use crate::config::valid_mount;
 
 const COOKIE: &str = "__Host-ssmcp";
-const COOKIE_FLAGS: &str = "Path=/; Secure; HttpOnly; SameSite=Strict";
+const COOKIE_FLAGS: &str = "Path=/; Secure; HttpOnly; SameSite=Lax";
 const SIGN_IN: &str = r#"<form method="post" action="/login">
 <label>Account token <input type="password" name="token" required autocomplete="off"></label>
 <button>Sign in</button></form>"#;
@@ -26,9 +27,24 @@ struct Login {
     token: String,
 }
 
+pub(super) fn handles(path: &str) -> bool {
+    matches!(
+        path,
+        "/" | "/login" | "/logout" | "/token" | LOGIN_PATH | CALLBACK_PATH
+    )
+}
+
 pub(super) async fn route(relay: &Relay, request: Request) -> Response {
+    let referrer = match request.uri().path() {
+        LOGIN_PATH | CALLBACK_PATH => "no-referrer",
+        _ => "same-origin",
+    };
     let mut response = match (request.method(), request.uri().path()) {
         (&Method::GET, "/") => home(relay, request.headers()).await,
+        (_, LOGIN_PATH | CALLBACK_PATH) => match &relay.github {
+            Some(github) => github.route(&relay.credentials, request).await,
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
         (&Method::POST, path) if path != "/" && !same_origin(request.headers()) => {
             StatusCode::FORBIDDEN.into_response()
         }
@@ -39,15 +55,17 @@ pub(super) async fn route(relay: &Relay, request: Request) -> Response {
             };
             let request = Request::from_parts(parts, Body::from(body));
             match Form::<Login>::from_request(request, &()).await {
-                Ok(Form(form)) if relay.credentials.verify(&form.token).is_some() => {
+                Ok(Form(form)) if relay.credentials.api_token(&form.token).is_some() => {
                     session(&form.token, "")
                 }
-                _ => page(
+                _ => sign_in(
+                    relay,
                     StatusCode::UNAUTHORIZED,
-                    &format!("<p>Invalid or expired account token.</p>{SIGN_IN}"),
+                    "<p>Invalid or expired account token.</p>",
                 ),
             }
         }
+        (&Method::POST, "/token") => issue_token(relay, request.headers()),
         (&Method::POST, "/logout") => session("", "; Max-Age=0"),
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     };
@@ -61,24 +79,67 @@ pub(super) async fn route(relay: &Relay, request: Request) -> Response {
         ),
     );
     response
+        .headers_mut()
+        .insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
+    response
+}
+
+fn sign_in(relay: &Relay, status: StatusCode, message: &str) -> Response {
+    let github = if relay.github.is_some() {
+        r#"<p><a href="/oauth/github">Sign in with GitHub</a></p>"#
+    } else {
+        ""
+    };
+    page(status, &format!("{message}{github}{SIGN_IN}"))
+}
+
+fn issue_token(relay: &Relay, headers: &HeaderMap) -> Response {
+    if relay.github.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !headers.contains_key(header::ORIGIN) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(session) = cookie(headers, COOKIE) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(token) = relay.credentials.issue_github_token(session) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    page(
+        StatusCode::OK,
+        &format!(
+            "<p>This SSMCP token is valid for 30 days. Use it for the publisher and the MCP client.</p>
+             <label>SSMCP token <textarea readonly rows=3 cols=40>{token}</textarea></label>
+             <p><a href=\"/\">Back to your mounts</a></p>"
+        ),
+    )
 }
 
 async fn home(relay: &Relay, headers: &HeaderMap) -> Response {
-    let Some(username) = cookie(headers).and_then(|token| relay.credentials.verify(token)) else {
-        return page(StatusCode::OK, SIGN_IN);
+    let token = cookie(headers, COOKIE).unwrap_or_default();
+    let github = relay.credentials.github_session(token);
+    let Some(account) = github.or_else(|| relay.credentials.api_token(token)) else {
+        return sign_in(relay, StatusCode::OK, "");
     };
+    let username = account.name();
     let mut body = format!(
         "<p>Signed in as <strong>{username}</strong></p>
-         <form method=\"post\" action=\"/logout\"><button>Sign out</button></form>
-         <h2>MCP mounts</h2>"
+         <form method=\"post\" action=\"/logout\"><button>Sign out</button></form>"
     );
+    if github.is_some() && relay.github.is_some() {
+        body.push_str(
+            r#"<form method="post" action="/token"><button>Get SSMCP token</button></form>"#,
+        );
+    }
+    body.push_str("<h2>MCP mounts</h2>");
     let request = Request::builder()
         .method(Method::OPTIONS)
         .uri("/")
         .body(Body::empty())
         .expect("valid directory request");
     let directory = timeout(IO_TIMEOUT, async {
-        let response = relay.forward(username, request).await;
+        let response = relay.forward(&account.key(), request).await;
         if response.status() != StatusCode::OK {
             return None;
         }
@@ -99,17 +160,17 @@ async fn home(relay: &Relay, headers: &HeaderMap) -> Response {
     page(StatusCode::OK, &body)
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn cookie<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|field| field.trim().split_once('='))
-        .find_map(|(name, token)| (name == COOKIE).then_some(token))
+        .find_map(|(name, token)| (name == key).then_some(token))
 }
 
-fn session(token: &str, lifetime: &str) -> Response {
+pub(super) fn session(token: &str, lifetime: &str) -> Response {
     let mut response = Redirect::to("/").into_response();
     let cookie = format!("{COOKIE}={token}; {COOKIE_FLAGS}{lifetime}");
     response.headers_mut().insert(

@@ -1,12 +1,15 @@
 """Exercise the two shipped binaries, real TLS, and incremental MCP streaming."""
 
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import hmac
 import http.client
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -16,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 
 
 @contextlib.contextmanager
@@ -227,6 +231,11 @@ listen = "127.0.0.1:{tls_port}"
 cert = "cert.pem"
 key = "key.pem"
 token_key_env = "SSMCP_TOKEN_KEY"
+[oauth.github]
+client_id = "test-client-id"
+client_secret_env = "SSMCP_GITHUB_CLIENT_SECRET"
+redirect_uri = "https://localhost:{tls_port}/oauth/github/callback"
+allowed_user_ids = [123456]
 """)
         config = scratch / "client.toml"
         ca_file = json.dumps(cert.name)
@@ -236,6 +245,7 @@ token_key_env = "SSMCP_TOKEN_KEY"
         program.write_text('''
 import json
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -305,7 +315,11 @@ ca_file = {ca_file}
 "/search" = "/local/notes"
 "/notes" = "resource:/local/bob-notes"
 """)
-        server_env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex())
+        server_env = dict(
+            os.environ,
+            SSMCP_TOKEN_KEY=os.urandom(32).hex(),
+            SSMCP_GITHUB_CLIENT_SECRET="test-client-secret",
+        )
 
         def issue(username):
             return subprocess.check_output(
@@ -405,7 +419,38 @@ ca_file = {ca_file}
                         assert "HttpOnly" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
                         return {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
 
-                    assert b"Sign in" in request("GET", "/")[2]
+                    assert b"Sign in with GitHub" in request("GET", "/")[2]
+                    status, headers, _ = request("GET", "/oauth/github")
+                    assert status == 303 and headers["Referrer-Policy"] == "no-referrer"
+                    location = urlsplit(headers["Location"])
+                    assert (location.scheme, location.netloc, location.path) == (
+                        "https", "github.com", "/login/oauth/authorize",
+                    )
+                    query = parse_qs(location.query)
+                    assert query["redirect_uri"] == [f"https://localhost:{tls_port}/oauth/github/callback"]
+                    assert query["code_challenge_method"] == ["S256"] and "client_secret" not in query
+                    assert "SameSite=Lax" in headers["Set-Cookie"]
+                    callback = f'/oauth/github/callback?code=test-code&state={query["state"][0]}'
+                    assert request("GET", callback)[0] == 400
+                    assert request("GET", "/oauth/github", headers={"Host": "foreign.test"})[0] == 421
+
+                    # Simulate the signed browser session produced by the GitHub callback test.
+                    session = f"gh-web1.github-123456.{int(time.time()) + 60}"
+                    signature = hmac.digest(server_env["SSMCP_TOKEN_KEY"].encode(), session.encode(), "sha256")
+                    session += "." + base64.urlsafe_b64encode(signature).decode().rstrip("=")
+                    github_web = {"Cookie": f"__Host-ssmcp={session}"}
+                    assert b"<strong>github-123456</strong>" in request("GET", "/", headers=github_web)[2]
+                    assert request("POST", "/token", headers={
+                        **github_web, "Origin": "https://foreign.test",
+                    })[0] == 403
+                    status, headers, body = request("POST", "/token", headers={
+                        **github_web, "Origin": f"https://localhost:{tls_port}",
+                    })
+                    assert status == 200 and headers["Cache-Control"] == "no-store"
+                    issued_token = re.search(rb"<textarea[^>]*>([^<]+)</textarea>", body)[1].decode()
+                    assert issued_token.startswith("gh1.github-123456.")
+                    assert request("GET", "/mcp/notes", headers=bearer(issued_token))[0] == 503
+                    assert request("GET", "/mcp/notes", headers=bearer(session))[0] == 401
                     assert request("GET", "/mcp/notes")[0] == 401
                     assert request("GET", "/mcp/notes", headers=bearer("invalid-token"))[0] == 401
                     assert request("GET", "/mcp/mcp/notes", headers=bearer(alice))[0] == 404
@@ -425,6 +470,9 @@ ca_file = {ca_file}
                         bob_home = request("GET", "/", headers=bob_web)[2]
                         assert b"<strong>alice</strong>" in alice_home and b"/mcp/notes" in alice_home
                         assert b"/mcp/search" not in alice_home
+                        assert request("POST", "/token", headers={
+                            **alice_web, "Origin": f"https://localhost:{tls_port}",
+                        })[0] == 401
                         assert b"<strong>bob</strong>" in bob_home and b"/mcp/search" in bob_home
                         assert request("GET", "/mcp/notes", headers=alice_web)[0] == 401
                         status, headers, _ = request("POST", "/logout", headers=alice_web)
@@ -455,7 +503,7 @@ ca_file = {ca_file}
         assert not control.exists()
         upstream.shutdown()
         thread.join()
-    print("PASS independent local daemon, single HTTPS port, account isolation, imports, stdio, and streaming")
+    print("PASS GitHub OAuth routes, independent local daemon, account isolation, imports, stdio, and streaming")
 
 
 if __name__ == "__main__":

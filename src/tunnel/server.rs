@@ -34,7 +34,11 @@ use tokio_tungstenite::{
 
 use super::{
     CHUNK_SIZE, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER,
-    START, auth::Credentials, bridge, portal, websocket_config,
+    START,
+    auth::Credentials,
+    bridge,
+    oauth::{Github, OAuthConfig},
+    portal, websocket_config,
 };
 use crate::{Result, config::valid_mount, proxy::strip_hop_headers};
 
@@ -107,6 +111,7 @@ impl Account {
 
 pub(super) struct Relay {
     pub(super) credentials: Credentials,
+    pub(super) github: Option<Github>,
     accounts: Mutex<BTreeMap<String, Weak<Account>>>,
 }
 
@@ -122,6 +127,7 @@ impl Server {
         cert: &Path,
         key: &Path,
         credentials: Credentials,
+        oauth: Option<OAuthConfig>,
     ) -> Result<Self> {
         let certs =
             CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -136,6 +142,7 @@ impl Server {
             tls: TlsAcceptor::from(Arc::new(tls)),
             relay: Arc::new(Relay {
                 credentials,
+                github: oauth.map(Github::new).transpose()?,
                 accounts: Mutex::new(BTreeMap::new()),
             }),
         })
@@ -188,7 +195,7 @@ impl Relay {
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
             return self.upgrade(&mut request, username, permit);
         }
-        if matches!(path, "/" | "/login" | "/logout") {
+        if portal::handles(path) {
             return portal::route(self, request).await;
         }
         let Some(path) = path.strip_prefix(MCP_ROOT) else {
@@ -203,7 +210,7 @@ impl Relay {
         if !same_origin(request.headers()) {
             return StatusCode::FORBIDDEN.into_response();
         }
-        let Some(username) = self.credentials.bearer(request.headers()) else {
+        let Some(identity) = self.credentials.bearer(request.headers()) else {
             return (
                 StatusCode::UNAUTHORIZED,
                 [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -224,12 +231,12 @@ impl Relay {
             .uri()
             .query()
             .map_or_else(|| mount.to_owned(), |query| format!("{mount}?{query}"));
-        let username = username.to_owned();
+        let key = identity.key().into_owned();
         let Ok(uri) = target.parse::<Uri>() else {
             return StatusCode::BAD_REQUEST.into_response();
         };
         *request.uri_mut() = uri;
-        self.forward(&username, request).await
+        self.forward(&key, request).await
     }
 
     fn upgrade(
@@ -238,12 +245,16 @@ impl Relay {
         username: String,
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
+        let Some(identity) = self.credentials.bearer(request.headers()) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
         if request.headers().contains_key(header::ORIGIN)
             || request.uri().query().is_some()
-            || self.credentials.bearer(request.headers()) != Some(username.as_str())
+            || identity.name() != username
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
+        let key = identity.key();
         let Ok(reply) = create_response_with_body(request, Body::empty) else {
             return StatusCode::BAD_REQUEST.into_response();
         };
@@ -258,12 +269,12 @@ impl Relay {
         }
         let account = {
             let mut accounts = self.accounts.lock().expect("accounts poisoned");
-            if let Some(account) = accounts.get(&username).and_then(Weak::upgrade) {
+            if let Some(account) = accounts.get(key.as_ref()).and_then(Weak::upgrade) {
                 account
             } else {
                 accounts.retain(|_, account| account.strong_count() > 0);
                 let account = Arc::new(Account::default());
-                accounts.insert(username, Arc::downgrade(&account));
+                accounts.insert(key.into_owned(), Arc::downgrade(&account));
                 account
             }
         };
@@ -278,12 +289,12 @@ impl Relay {
         reply
     }
 
-    pub(super) async fn forward(&self, username: &str, mut request: Request) -> Response {
+    pub(super) async fn forward(&self, key: &str, mut request: Request) -> Response {
         let account = self
             .accounts
             .lock()
             .expect("accounts poisoned")
-            .get(username)
+            .get(key)
             .and_then(Weak::upgrade);
         let Some(account) = account else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();

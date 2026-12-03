@@ -1,10 +1,12 @@
 mod auth;
 mod client;
+mod oauth;
 mod portal;
 mod server;
 
 pub(crate) use auth::Credentials;
 pub(crate) use client::Client;
+pub(crate) use oauth::OAuthConfig;
 pub(crate) use server::Server;
 
 use crate::Result;
