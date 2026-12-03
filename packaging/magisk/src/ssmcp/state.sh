@@ -3,9 +3,8 @@ prepare_ssmcp_state() {
     umask 077
     owner=$(id -u) || return 1
     SSMCP_STATE=${SSMCP_STATE:-/data/adb/ssmcp}
-    for dir in "$SSMCP_STATE" "$SSMCP_STATE/run"; do
-        [ ! -L "$dir" ] && mkdir -p "$dir" && [ "$(stat -c %u "$dir")" = "$owner" ] && chmod 0700 "$dir" || return 1
-    done
+    [ ! -L "$SSMCP_STATE" ] && mkdir -p "$SSMCP_STATE" &&
+        [ "$(stat -c %u "$SSMCP_STATE")" = "$owner" ] && chmod 0700 "$SSMCP_STATE" || return 1
     for file in start.sh config.toml FIRST-RUN.txt; do
         dest=$SSMCP_STATE/$file
         [ ! -L "$dest" ] || return 1

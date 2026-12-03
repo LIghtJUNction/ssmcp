@@ -100,9 +100,9 @@ impl Client {
         Ok(channel)
     }
 
-    pub(crate) async fn run(self, ready: impl Future<Output = Result<()>>) -> Result<()> {
+    pub(crate) async fn run(self, ready: impl FnOnce()) -> Result<()> {
         let first = self.dial().await?;
-        ready.await?;
+        ready();
 
         let mut waiting = JoinSet::new();
         let mut active = JoinSet::new();

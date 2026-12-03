@@ -15,7 +15,9 @@ export AR_aarch64_linux_android="${cc%/*}/llvm-ar"
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 grep -Fxq "version = \"v$version\"" "$module/kam.toml"
-cargo build --locked --release --target aarch64-linux-android --bins
-for bin in ssmcp ssmcpd; do
-    install -Dm755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/$bin" "$module/src/ssmcp/bin/$bin"
-done
+cargo build --locked --release --target aarch64-linux-android --bin ssmcp
+install -Dm755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/ssmcp" "$module/src/ssmcp/bin/ssmcp"
+legacy="$module/src/ssmcp/bin/ssmcpd"
+if [[ -f "$legacy" ]]; then
+    unlink "$legacy"
+fi
