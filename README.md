@@ -35,10 +35,10 @@ Remote mode uses OpenSSH and its regular SSH configuration. The server must perm
 
 ## SSHarness
 
-SSHarness provides the terminal and development tools as a separate local MCP service on Linux. Build and start it in your workspace.
+[SSHarness](https://github.com/LIghtJUNction/ssharness) provides terminal and development tools as a separate local MCP service on Linux. Install it from its own repository and start it in your workspace.
 
 ```sh
-cargo install --path . --locked --bin ssharness
+cargo install --git https://github.com/LIghtJUNction/ssharness --locked --bin ssharness
 ssharness local --listen 127.0.0.1:8765
 ```
 
