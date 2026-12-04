@@ -78,8 +78,37 @@ fn latest_log(path: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(complete).into_owned())
 }
 
+fn configured_login(path: &Path, contents: &str) -> Result<Option<(String, crate::config::Host)>> {
+    let config = crate::config::Config::parse(path, contents)?;
+    let Ok(target) = config.background_target() else {
+        return Ok(None);
+    };
+    let target = target.to_owned();
+    let (destination, host) = config.resolve_login(path, &target)?;
+    if matches!(
+        destination.split_once('@'),
+        Some(("your-name" | "your-connection-name", _))
+    ) {
+        return Ok(None);
+    }
+    Ok(Some((destination, host)))
+}
+
 const CONFIG_NOTE: &str =
     "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.";
+
+fn without_publisher(document: &mut toml_edit::DocumentMut) {
+    if let Some(hosts) = document
+        .get_mut("hosts")
+        .and_then(|value| value.as_table_like_mut())
+    {
+        for (_, host) in hosts.iter_mut() {
+            if let Some(profile) = host.as_table_like_mut() {
+                profile.remove("publisher");
+            }
+        }
+    }
+}
 
 pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
     use toml_edit::DocumentMut;
@@ -89,12 +118,14 @@ pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
         .lines()
         .filter(|line| {
             !line.trim_start().starts_with("# token_env")
+                && !line.trim_start().starts_with("# publisher")
                 && !line.starts_with("# For a token issued by your receiver")
                 && !line.starts_with("# and uncomment the matching host profile.")
         })
         .collect::<Vec<_>>()
         .join("\n");
     let mut config = cleaned.parse::<DocumentMut>()?;
+    without_publisher(&mut config);
     let stock = original
         .contains("# SSMCP Android publisher. Edit the receiving account in start.sh.")
         && config.as_table().iter().all(|(key, item)| {
@@ -285,6 +316,48 @@ mod runtime {
 
     const GUIDE: &str =
         "https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md";
+    const CONFIG_LIMIT: u64 = 128 * 1024;
+
+    fn read_config(path: &Path) -> Result<String> {
+        let mut config = String::new();
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?
+            .take(CONFIG_LIMIT + 1)
+            .read_to_string(&mut config)?;
+        if config.len() as u64 > CONFIG_LIMIT {
+            return Err("config.toml exceeds 128 KiB".into());
+        }
+        Ok(config)
+    }
+
+    fn control_lock(state: &Path) -> Result<fs::File> {
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(state.join("control.lock"))?;
+        if !lock.metadata()?.is_file() {
+            return Err("invalid Android control lock".into());
+        }
+        lock.try_lock()?;
+        Ok(lock)
+    }
+
+    fn json_response(status: StatusCode, value: Value) -> Response {
+        (
+            status,
+            [
+                (header::CACHE_CONTROL, "no-store"),
+                (header::CONTENT_TYPE, "application/json"),
+            ],
+            value.to_string(),
+        )
+            .into_response()
+    }
 
     #[derive(Clone)]
     pub(crate) struct PublisherStatus(Arc<Mutex<PublisherState>>);
@@ -336,6 +409,7 @@ mod runtime {
         token: String,
         host: String,
         operation: AsyncMutex<()>,
+        login: Mutex<Value>,
     }
 
     impl Menu {
@@ -379,10 +453,102 @@ mod runtime {
                 timeout(Duration::from_secs(12), command.status()).await
             };
             if matches!(result, Ok(Ok(status)) if status.success()) {
+                if reset {
+                    *self.login.lock().expect("Android login state") = Value::Null;
+                }
                 StatusCode::NO_CONTENT.into_response()
             } else {
                 StatusCode::SERVICE_UNAVAILABLE.into_response()
             }
+        }
+
+        fn config(&self, headers: &HeaderMap) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            match read_config(&self.status.state.join("config.toml")) {
+                Ok(contents) => ([(header::CACHE_CONTROL, "no-store")], contents).into_response(),
+                Err(error) => json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"detail": error.to_string()}),
+                ),
+            }
+        }
+
+        fn save_config(&self, headers: &HeaderMap, contents: &str) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            if contents.len() as u64 > CONFIG_LIMIT {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            }
+            let Ok(_lock) = control_lock(&self.status.state) else {
+                return StatusCode::CONFLICT.into_response();
+            };
+            let path = self.status.state.join("config.toml");
+            let result = (|| -> Result<String> {
+                let mut document = contents.parse::<toml_edit::DocumentMut>()?;
+                without_publisher(&mut document);
+                let updated = document.to_string();
+                crate::config::Config::parse(&path, &updated)?;
+                atomic_write(&path, updated.as_bytes(), 0o600)?;
+                Ok(updated)
+            })();
+            match result {
+                Ok(updated) => {
+                    *self.login.lock().expect("Android login state") = Value::Null;
+                    ([(header::CACHE_CONTROL, "no-store")], updated).into_response()
+                }
+                Err(error) => json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"detail": error.to_string()}),
+                ),
+            }
+        }
+
+        fn sign_in(self: Arc<Self>, headers: &HeaderMap) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let Ok(lock) = control_lock(&self.status.state) else {
+                return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
+            };
+            let path = self.status.state.join("config.toml");
+            let (destination, host) =
+                match read_config(&path).and_then(|contents| configured_login(&path, &contents)) {
+                    Ok(Some(login)) => login,
+                    Ok(None) => {
+                        return json_response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"key": "login_config_required"}),
+                        );
+                    }
+                    Err(error) => {
+                        return json_response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"key": "login_config_required", "detail": error.to_string()}),
+                        );
+                    }
+                };
+            *self.login.lock().expect("Android login state") = json!({"key": "login_pending"});
+            tokio::spawn(async move {
+                let _lock = lock;
+                let result = async {
+                    crate::publisher_oauth::Session::for_android(
+                        &destination,
+                        &host,
+                        &self.status.state,
+                    )?
+                    .login_from_menu()
+                    .await
+                }
+                .await;
+                *self.login.lock().expect("Android login state") = match result {
+                    Ok(()) => json!({"key": "login_success"}),
+                    Err(error) => json!({"key": "login_failure", "detail": error.to_string()}),
+                };
+            });
+            StatusCode::ACCEPTED.into_response()
         }
     }
 
@@ -394,6 +560,7 @@ mod runtime {
             token: nonce()?,
             host,
             operation: AsyncMutex::new(()),
+            login: Mutex::new(Value::Null),
         });
         let url = format!("http://{}/#{}", context.host, context.token);
         let router = Router::new()
@@ -421,6 +588,7 @@ mod runtime {
                     return StatusCode::UNAUTHORIZED.into_response();
                 }
                 let mut status = menu.status.read();
+                status["login"] = menu.login.lock().expect("Android login state").clone();
                 let log = menu.status.state.join("service.log");
                 let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
                 match recent {
@@ -431,6 +599,14 @@ mod runtime {
                 ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
                     status.to_string()).into_response()
             }))
+            .route("/config", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+                menu.config(&headers)
+            }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                menu.save_config(&headers, &contents)
+            }))
+            .route("/login", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+                menu.sign_in(&headers)
+            }))
             .route("/start", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("start", &headers).await
             }))
@@ -440,7 +616,7 @@ mod runtime {
             .route("/reset", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("reset", &headers).await
             }))
-            .with_state(context);
+            .with_state(context.clone());
         let browser = Command::new("/system/bin/am")
             .args([
                 "start",
@@ -464,7 +640,12 @@ mod runtime {
                 if !timeout(Duration::from_secs(10), browser.wait()).await??.success() {
                     return Err("cannot open SSMCP action in the Android browser".into());
                 }
-                tokio::time::sleep(Duration::from_mins(5)).await;
+                loop {
+                    tokio::time::sleep(Duration::from_mins(5)).await;
+                    if !context.login.lock().expect("Android login state")["key"].as_str().is_some_and(|key| key == "login_pending") {
+                        break;
+                    }
+                }
                 Ok::<(), crate::Error>(())
             } => result?,
         }
@@ -536,6 +717,19 @@ token_env = "SSMCP_TOKEN"
         fs::write(&path, body).unwrap();
         assert_eq!(latest_log(&path).unwrap(), "connected\n");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_login_requires_a_saved_connection() {
+        let path = Path::new("/data/adb/ssmcp/config.toml");
+        assert!(configured_login(path, "[mounts]").unwrap().is_none());
+        let template = "[background]\ntarget = \"your-name@ssmcp.lmm.best\"";
+        assert!(configured_login(path, template).unwrap().is_none());
+        let updated = template.replace("your-name", "my-new-connection");
+        assert_eq!(
+            configured_login(path, &updated).unwrap().unwrap().0,
+            "my-new-connection@ssmcp.lmm.best"
+        );
     }
 
     #[test]

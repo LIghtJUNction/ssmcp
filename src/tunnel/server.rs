@@ -49,6 +49,7 @@ use crate::{
 const MAX_HTTPS_CONNECTIONS: usize = 4096;
 const MAX_IDLE_PER_USER: usize = 8;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
+const AUTOMATIC_PREFIX: &str = "_auto-";
 
 #[derive(Default)]
 struct Publisher {
@@ -74,6 +75,14 @@ impl Drop for Lease {
 impl Publisher {
     fn connected(&self) -> bool {
         self.owner.lock().expect("tunnel owner poisoned").is_some()
+    }
+
+    fn accepts(&self, session: &HeaderValue) -> bool {
+        self.owner
+            .lock()
+            .expect("tunnel owner poisoned")
+            .as_ref()
+            .is_none_or(|(current, _)| current == session)
     }
 
     fn claim(self: &Arc<Self>, session: HeaderValue) -> Option<Lease> {
@@ -343,10 +352,10 @@ impl Relay {
             return StatusCode::UNAUTHORIZED.into_response();
         };
         let mut names = request.headers().get_all(PUBLISHER_HEADER).iter();
-        let name = match names.next() {
-            None => DEFAULT_PUBLISHER,
+        let requested = match names.next() {
+            None => None,
             Some(value) => match value.to_str() {
-                Ok(name) if valid_publisher(name) && names.next().is_none() => name,
+                Ok(name) if valid_publisher(name) && names.next().is_none() => Some(name),
                 _ => {
                     return (StatusCode::BAD_REQUEST, "invalid SSMCP publisher name")
                         .into_response();
@@ -365,13 +374,34 @@ impl Relay {
         if sessions.next().is_some() {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        let lease = {
+        let fingerprint = ring::digest::digest(&ring::digest::SHA256, session.as_bytes());
+        let automatic = format!(
+            "{AUTOMATIC_PREFIX}{}",
+            data_encoding::HEXLOWER.encode(&fingerprint.as_ref()[..16])
+        );
+        let (lease, name) = {
             let mut accounts = self.accounts.lock().expect("accounts poisoned");
             accounts.retain(|_, publishers| {
                 publishers.retain(|_, peer| peer.strong_count() > 0);
                 !publishers.is_empty()
             });
             let publishers = accounts.entry(key).or_default();
+            let name = requested.unwrap_or_else(|| {
+                if multiple
+                    && (publishers
+                        .get(&automatic)
+                        .and_then(Weak::upgrade)
+                        .is_some_and(|peer| peer.connected())
+                        || publishers
+                            .get(DEFAULT_PUBLISHER)
+                            .and_then(Weak::upgrade)
+                            .is_some_and(|peer| !peer.accepts(session)))
+                {
+                    &automatic
+                } else {
+                    DEFAULT_PUBLISHER
+                }
+            });
             if !multiple
                 && publishers.iter().any(|(other, peer)| {
                     other != name && peer.upgrade().is_some_and(|peer| peer.connected())
@@ -402,10 +432,13 @@ impl Relay {
                     "another connection is already publishing under this name",
                 );
             };
-            lease
+            (lease, name)
         };
-        if let Some(name) = request.headers().get(PUBLISHER_HEADER) {
-            reply.headers_mut().insert(PUBLISHER_HEADER, name.clone());
+        if name != DEFAULT_PUBLISHER {
+            reply.headers_mut().insert(
+                PUBLISHER_HEADER,
+                HeaderValue::from_str(name).expect("validated publisher name"),
+            );
         }
         let upgraded = upgrade::on(request);
         tokio::spawn(async move {
@@ -431,7 +464,8 @@ impl Relay {
                     .and_then(Weak::upgrade)
                     .filter(|peer| peer.connected())
             };
-            let default = get(DEFAULT_PUBLISHER);
+            let primary =
+                get(DEFAULT_PUBLISHER).or_else(|| peers?.keys().find_map(|name| get(name)));
             let is_catalog_session = self.empty_meta.has_meta_session(key, request.headers());
             if let Some(named) = path
                 .strip_prefix(PUBLISHERS_DIR)
@@ -450,35 +484,22 @@ impl Relay {
                 *request.uri_mut() = uri;
                 (publisher, None)
             } else if path == PUBLISHERS_DIR
-                || (path == "/"
-                    && (default.is_none()
-                        || is_catalog_session
-                        || (!request.headers().contains_key("mcp-session-id")
-                            && peers.is_some_and(|peers| {
-                                peers
-                                    .keys()
-                                    .any(|name| name != DEFAULT_PUBLISHER && get(name).is_some())
-                            }))))
+                || (path == "/" && (primary.is_none() || is_catalog_session))
             {
                 let mut mounts = Mounts::from([("/".to_owned(), Mount::Meta)]);
-                let names: Vec<_> = peers
-                    .into_iter()
-                    .flat_map(BTreeMap::keys)
-                    .filter(|name| get(name).is_some())
-                    .collect();
-                if path == PUBLISHERS_DIR
-                    || names.iter().any(|name| name.as_str() != DEFAULT_PUBLISHER)
-                {
+                if path == PUBLISHERS_DIR {
                     mounts.insert(PUBLISHERS_DIR.to_owned(), Mount::Meta);
                     mounts.extend(
-                        names
+                        peers
                             .into_iter()
+                            .flat_map(BTreeMap::keys)
+                            .filter(|name| get(name).is_some())
                             .map(|name| (format!("{PUBLISHERS_DIR}/{name}"), Mount::Meta)),
                     );
                 }
                 (None, Some(Arc::new(mounts)))
             } else {
-                (default, None)
+                (primary, None)
             }
         };
         if publisher.is_none() && catalog.is_none() {

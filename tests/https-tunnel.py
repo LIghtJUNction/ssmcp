@@ -623,28 +623,30 @@ public_url = "https://localhost:{tls_port}"
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_publisher(connect, publisher, token)
                 verify_mount(connect, token, "/mcp/notes", 128)
-                def named_config(username, name):
-                    path = scratch / f"publisher-{name}.toml"
-                    header = f'[hosts."{username}@localhost"]'
-                    derived = config.read_text().replace("github-1@localhost", f"{username}@localhost")
-                    assert header in derived
-                    path.write_text(derived.replace(header, f'{header}\npublisher = "{name}"'))
-                    return path
+                def automatic_endpoint(second, own_token):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        assert second.poll() is None
+                        catalog = Meta(connect, own_token, "/mcp/_hosts")
+                        try:
+                            entries = catalog.structured("ls")["entries"]
+                            for entry in entries:
+                                if entry["name"].startswith("_auto-"):
+                                    return entry["endpoint"]
+                        finally:
+                            catalog.close()
+                        time.sleep(0.1)
+                    raise AssertionError("additional publisher did not receive an internal endpoint")
 
-                edge = named_config("fixture-admin", "edge")
-                with running([client, "-F", edge, "dev"], publisher_env) as (secondary, _):
-                    edge_endpoint = "/mcp/_hosts/edge"
+                with running([client, "-F", publisher_file, "dev"], publisher_env) as (secondary, _):
+                    edge_endpoint = automatic_endpoint(secondary, token)
                     wait_for_publisher(connect, secondary, token, edge_endpoint)
                     verify_mount(connect, token, f"{edge_endpoint}/notes", 128)
-                    root = Meta(connect, token)
-                    assert [entry["name"] for entry in root.structured("ls")["entries"]] == ["_hosts"]
-                    entries = root.structured("ls /_hosts")["entries"]
-                    assert [(entry["name"], entry["endpoint"]) for entry in entries] == [
-                        ("default", "/mcp/_hosts/default"), ("edge", edge_endpoint),
-                    ]
-                    root.close()
-                    duplicate = subprocess.run([client, "-F", edge, "dev"], env=publisher_env, timeout=6, capture_output=True)
-                    assert duplicate.returncode and b"publisher name edge already has a live connection" in duplicate.stderr
+                    verify_mount(connect, token, "/mcp", 128)
+                    nested = Meta(connect, token, f"{edge_endpoint}/meta/cat")
+                    entries = nested.structured("ls")["entries"]
+                    assert any(entry.get("endpoint") == f"{edge_endpoint}/meta/cat/http" for entry in entries)
+                    nested.close()
 
                 manual = fresh_token("gh1", "github-123", token_key)
                 assert request(connect(), "GET", "/mcp", {"Authorization": f"Bearer {manual}"})[0] == 401
@@ -652,15 +654,15 @@ public_url = "https://localhost:{tls_port}"
                 for subject, username, allowed in (("789", "fixture-rename", False), ("321", "github-321", True)):
                     own_token = "fixture-oauth:" + subject
                     own_env = publisher_credentials(subject, username)
-                    one = named_config(username, f"one-{subject}")
-                    two = named_config(username, f"two-{subject}")
+                    one = scratch / f"publisher-{subject}.toml"
+                    one.write_text(config.read_text().replace("github-1@localhost", f"{username}@localhost"))
                     with running([client, "-F", one, "dev"], own_env) as (first, _):
-                        wait_for_publisher(connect, first, own_token, f"/mcp/_hosts/one-{subject}")
+                        wait_for_publisher(connect, first, own_token)
                         if allowed:
-                            with running([client, "-F", two, "dev"], own_env) as (second, _):
-                                wait_for_publisher(connect, second, own_token, f"/mcp/_hosts/two-{subject}")
+                            with running([client, "-F", one, "dev"], own_env) as (second, _):
+                                wait_for_publisher(connect, second, own_token, automatic_endpoint(second, own_token))
                         else:
-                            blocked = subprocess.run([client, "-F", two, "dev"], env=own_env, timeout=6, capture_output=True)
+                            blocked = subprocess.run([client, "-F", one, "dev"], env=own_env, timeout=6, capture_output=True)
                             assert blocked.returncode and b"this account already has a connected publisher" in blocked.stderr
                 traffic=(scratch / "meter-data" / "traffic.jsonl").read_text()
                 assert '"uploaded_bytes":' in traffic and '"downloaded_bytes":' in traffic
@@ -873,11 +875,11 @@ http {{
         secret = harness_state / "ssharness/mcp.token"
         upstream = f"http://127.0.0.1:{harness_port}/mcp"
     config.write_text(f"""
-[hosts."github-123@localhost"]
+[hosts."my-new-connection@localhost"]
 alias = "work"
 server_port = {port}
 ca_file = "{cert}"
-[hosts."github-123@localhost".mounts]
+[hosts."my-new-connection@localhost".mounts]
 "/notes" = "resource:/local/notes"
 [resources."/local/notes"]
 url = "{upstream}"
@@ -937,7 +939,7 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         ]:
             process, _ = stack.enter_context(running(command, settings_env))
             wait_for_listener(process, frontend)
-        with subprocess.Popen([client, "-F", config, "login", "github-123@localhost"], env=publisher_env,
+        with subprocess.Popen([client, "-F", config, "login", "my-new-connection@localhost"], env=publisher_env,
                               stderr=subprocess.PIPE, text=True) as login:
             try:
                 line = login.stderr.readline()
@@ -999,7 +1001,10 @@ bearer_token_file = "{secret.relative_to(scratch)}"
                   "state": "fixture", "code_challenge": encode(hashlib.sha256(verifier.encode()).digest()),
                   "code_challenge_method": "S256", "resource": origin + "/tunnel/github-123",
                   "scope": "publish"}
-        assert consent(origin + "/oauth/authorize?" + urlencode(params), user=789) is None
+        denied = consent(origin + "/oauth/authorize?" + urlencode(params), user=789)
+        assert parse_qs(urlsplit(denied).query)["error"] == ["invalid_connection_name"]
+        taken = consent(origin + "/oauth/authorize?" + urlencode(dict(params, resource=origin + "/tunnel/my-new-connection")), user=789)
+        assert parse_qs(urlsplit(taken).query)["error"] == ["connection_name_taken"]
         params.update(resource=origin + mount, scope="mcp")
         callback = consent(origin + "/oauth/authorize?" + urlencode(params))
         code = parse_qs(urlsplit(callback).query)

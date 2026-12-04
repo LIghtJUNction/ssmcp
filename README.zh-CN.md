@@ -101,8 +101,6 @@ alias = "dev"
 # server_port = 8443
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
 # ca_file = "certs/dev-ca.pem"
-# 具有多设备发布权限的账号可为本机设置独立名称。
-# publisher = "laptop"
 
 # 可选，只对这个主机追加挂载，与全局 [mounts] 共用路径。
 # [hosts."github-12345678@ssmcp.lmm.best".mounts]
@@ -236,7 +234,7 @@ systemctl --user start "$unit"
 
 系统级对应 `sudo systemctl start "$unit"`，使用系统级配置里的别名或地址。切换同一个账号前，先停止原来的发布服务。
 
-用同一个管理员账号或当月已购买流量的账号发布多台机器时，在各机的 `[hosts."user@server"]` 下设置不同的 `publisher = "host-name"`。已命名发布端的入口为 `/mcp/_hosts/host-name`，并可从 Meter 的挂载资源页进入。普通账号同时只能发布一个连接。命名发布端需要接收端支持。
+管理员及当月已购买流量的账号可以发布多台机器。接收端会自动为额外连接分配 `/mcp/_hosts` 下的内部路径。普通账号同时只能发布一个连接。
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 

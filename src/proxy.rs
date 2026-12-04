@@ -16,7 +16,11 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 use tokio::{io::DuplexStream, sync::Semaphore};
 
 use crate::{
@@ -27,7 +31,7 @@ use crate::{
 
 pub(crate) struct Proxy {
     mounts: Mounts,
-    published_prefix: Option<String>,
+    published_prefix: RwLock<Option<String>>,
     meta: meta::Sessions,
     stdio: stdio::Sessions,
     cli_permits: Semaphore,
@@ -35,13 +39,12 @@ pub(crate) struct Proxy {
 }
 
 impl Proxy {
-    pub(crate) fn new(mounts: Mounts, publisher: Option<&str>) -> Arc<Self> {
+    pub(crate) fn new(mounts: Mounts) -> Arc<Self> {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_secs(5)));
         let proxy = Arc::new(Self {
             mounts,
-            published_prefix: publisher
-                .map(|name| format!("{}/{name}", crate::tunnel::PUBLISHERS_DIR)),
+            published_prefix: RwLock::new(None),
             meta: meta::Sessions::new(),
             stdio: stdio::Sessions::new(),
             cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
@@ -66,11 +69,19 @@ impl Proxy {
     }
 
     pub(crate) fn empty_meta() -> Arc<Self> {
-        Self::new(Mounts::from([("/".to_owned(), Mount::Meta)]), None)
+        Self::new(Mounts::from([("/".to_owned(), Mount::Meta)]))
+    }
+
+    pub(crate) fn set_publisher(&self, name: Option<&str>) {
+        *self
+            .published_prefix
+            .write()
+            .expect("publisher prefix lock") =
+            name.map(|name| format!("{}/{name}", crate::tunnel::PUBLISHERS_DIR));
     }
 
     fn published_endpoint(&self, path: &str) -> String {
-        match &self.published_prefix {
+        match &*self.published_prefix.read().expect("publisher prefix lock") {
             Some(prefix) if path == "/" => crate::tunnel::endpoint(prefix),
             Some(prefix) => crate::tunnel::endpoint(&format!("{prefix}{path}")),
             None => crate::tunnel::endpoint(path),

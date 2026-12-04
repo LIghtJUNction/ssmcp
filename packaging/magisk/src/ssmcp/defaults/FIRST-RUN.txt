@@ -1,7 +1,6 @@
 SSMCP first connection
-1. Edit [background] and the host profile in /data/adb/ssmcp/config.toml.
-2. Authorize in the browser from a root shell on the device:
-   HOME=/data/adb/ssmcp /data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml login phone
-3. Open Action and select Start. Check the live status and recent logs below.
-4. Use /mcp/bin/!sh to run the Android shell as the module user.
+1. Open Action → Edit configuration. Set target under [background] to your-name@ssmcp.lmm.best and save.
+2. Select Sign in with GitHub and finish authorization in the browser. Choose an available connection name.
+3. Select Start service and check the status and recent logs.
+4. /mcp/bin/!sh runs the Android shell as the module user.
 Guide: https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md
