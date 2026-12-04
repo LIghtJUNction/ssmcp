@@ -474,6 +474,8 @@ impl Session {
         let callback: Callback = callback?;
         if let Some(error) = callback.error {
             return Err(match error.as_str() {
+                "account_handle_required" => "Choose a handle in the account settings, then run ssmcp with that handle.",
+                "account_handle_mismatch" => "Use your account handle before @ in the ssmcp command.",
                 "connection_name_taken" => "This connection name belongs to another account. Run ssmcp again with a different name.",
                 "invalid_connection_name" => "Choose a valid, unreserved connection name and run ssmcp again.",
                 "connection_name_limit" => {
