@@ -34,7 +34,6 @@ pub(crate) const RELAY_HOST: &str = "ssmcp.internal";
 pub(crate) const RELAY_ORIGIN: &str = "http://ssmcp.internal";
 const SESSION_HEADER: &str = "x-ssmcp-session";
 const PUBLISHER_HEADER: &str = "x-ssmcp-publisher";
-const PUBLISHER_POLICY: &str = "x-ssmcp-publisher-policy";
 const PUBLISHER_ERROR: &str = "x-ssmcp-publisher-error";
 pub(crate) const PUBLISHERS_DIR: &str = "/_hosts";
 

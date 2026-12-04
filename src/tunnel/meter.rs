@@ -12,7 +12,6 @@ use hyper_util::{
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
-use super::PUBLISHER_POLICY;
 use crate::Result;
 
 #[derive(Deserialize)]
@@ -73,14 +72,13 @@ impl Meter {
             },
         )
         .await
-        .map(|_| ())
     }
 
     pub(super) async fn authorize_name(
         &self,
         bearer: &HeaderValue,
         username: &str,
-    ) -> std::result::Result<bool, StatusCode> {
+    ) -> std::result::Result<(), StatusCode> {
         self.submit(
             bearer,
             Usage {
@@ -96,7 +94,7 @@ impl Meter {
         &self,
         bearer: &HeaderValue,
         usage: Usage<'_>,
-    ) -> std::result::Result<bool, StatusCode> {
+    ) -> std::result::Result<(), StatusCode> {
         let json = serde_json::to_vec(&usage).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let request = Request::post(self.endpoint.clone())
             .header(header::AUTHORIZATION, bearer)
@@ -109,10 +107,7 @@ impl Meter {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         };
         match reply.status() {
-            StatusCode::NO_CONTENT => Ok(reply
-                .headers()
-                .get(PUBLISHER_POLICY)
-                .is_some_and(|policy| policy == "multiple")),
+            StatusCode::NO_CONTENT => Ok(()),
             StatusCode::PAYMENT_REQUIRED => Err(StatusCode::PAYMENT_REQUIRED),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
             _ => Err(StatusCode::SERVICE_UNAVAILABLE),

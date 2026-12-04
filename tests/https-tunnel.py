@@ -177,6 +177,22 @@ def seed_publisher(state, secret, subject, origin, username):
     path.chmod(0o600)
 
 
+def automatic_endpoint(connect, process, token):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        assert process.poll() is None
+        catalog = Meta(connect, token, "/mcp/_hosts")
+        try:
+            entries = catalog.structured("ls")["entries"]
+            for entry in entries:
+                if entry["name"].startswith("_auto-"):
+                    return entry["endpoint"]
+        finally:
+            catalog.close()
+        time.sleep(0.1)
+    raise AssertionError("additional publisher did not receive an internal endpoint")
+
+
 def wait_for_publisher(connect, process, token, prefix="/mcp"):
     deadline = time.monotonic() + 5
     while process.poll() is None and time.monotonic() < deadline:
@@ -623,23 +639,8 @@ public_url = "https://localhost:{tls_port}"
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_publisher(connect, publisher, token)
                 verify_mount(connect, token, "/mcp/notes", 128)
-                def automatic_endpoint(second, own_token):
-                    deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        assert second.poll() is None
-                        catalog = Meta(connect, own_token, "/mcp/_hosts")
-                        try:
-                            entries = catalog.structured("ls")["entries"]
-                            for entry in entries:
-                                if entry["name"].startswith("_auto-"):
-                                    return entry["endpoint"]
-                        finally:
-                            catalog.close()
-                        time.sleep(0.1)
-                    raise AssertionError("additional publisher did not receive an internal endpoint")
-
                 with running([client, "-F", publisher_file, "dev"], publisher_env) as (secondary, _):
-                    edge_endpoint = automatic_endpoint(secondary, token)
+                    edge_endpoint = automatic_endpoint(connect, secondary, token)
                     wait_for_publisher(connect, secondary, token, edge_endpoint)
                     verify_mount(connect, token, f"{edge_endpoint}/notes", 128)
                     verify_mount(connect, token, "/mcp", 128)
@@ -651,20 +652,22 @@ public_url = "https://localhost:{tls_port}"
                 manual = fresh_token("gh1", "github-123", token_key)
                 assert request(connect(), "GET", "/mcp", {"Authorization": f"Bearer {manual}"})[0] == 401
 
-                for subject, username, allowed in (("789", "fixture-rename", False), ("321", "github-321", True)):
+                for subject, username in (("789", "fixture-rename"), ("321", "github-321")):
                     own_token = "fixture-oauth:" + subject
                     own_env = publisher_credentials(subject, username)
                     one = scratch / f"publisher-{subject}.toml"
                     one.write_text(config.read_text().replace("github-1@localhost", f"{username}@localhost"))
                     with running([client, "-F", one, "dev"], own_env) as (first, _):
                         wait_for_publisher(connect, first, own_token)
-                        if allowed:
-                            with running([client, "-F", one, "dev"], own_env) as (second, _):
-                                wait_for_publisher(connect, second, own_token, automatic_endpoint(second, own_token))
-                        else:
-                            blocked = subprocess.run([client, "-F", one, "dev"], env=own_env, timeout=6, capture_output=True)
-                            assert blocked.returncode and b"this account already has a connected publisher" in blocked.stderr
-                traffic=(scratch / "meter-data" / "traffic.jsonl").read_text()
+                        with running([client, "-F", one, "dev"], own_env) as (second, _):
+                            endpoint = automatic_endpoint(connect, second, own_token)
+                            wait_for_publisher(connect, second, own_token, endpoint)
+                            verify_mount(connect, own_token, f"{endpoint}/notes", 128)
+                            verify_mount(connect, own_token, "/mcp/notes", 128)
+                _, account_page = request(local(), "GET", "/account", normal)
+                remaining = re.search("剩余 ([0-9]+) 字节".encode(), account_page)
+                assert remaining and 0 < int(remaining[1]) < 2048
+                traffic = (scratch / "meter-data" / "traffic.jsonl").read_text()
                 assert '"uploaded_bytes":' in traffic and '"downloaded_bytes":' in traffic
                 assert request(connect(), "GET", "/account")[0] == 404
                 billing.terminate()
@@ -675,7 +678,7 @@ public_url = "https://localhost:{tls_port}"
         response, body = request(local(), "GET", "/account/settings", web)
         assert response == 200 and b"fixture-admin" in body and b"&lt;private-welcome&gt;" in body
         assert b"&lt;global-notice&gt;" in request(local(), "GET", "/")[1]
-        assert b"2048" in request(local(), "GET", "/account", normal)[1]
+        assert remaining[0] in request(local(), "GET", "/account", normal)[1]
     print("PASS Meter settings, account administration, announcements, publisher alias, and metering")
 
 
@@ -1102,6 +1105,14 @@ bearer_token_file = "{secret.relative_to(scratch)}"
                        for tool in json.loads(result[2])["result"]["tools"])
         else:
             verify_mount(connect, credential, mount)
+        def account_connection():
+            return oauth_fixture_connection(connect(), env["SSMCP_TOKEN_KEY"], origin)
+
+        with running([client, "-F", config, "work"], publisher_env) as (second, _):
+            account_token = "fixture-oauth:123"
+            endpoint = automatic_endpoint(account_connection, second, account_token)
+            wait_for_publisher(account_connection, second, account_token, endpoint)
+            assert publisher.poll() is None
         saved = json.loads(cache.read_text())
         assert saved["expires"] > int(time.time())
         assert saved["refresh_token"] != original_refresh
@@ -1424,7 +1435,10 @@ ca_file = {ca_file}
                 verify_mount(connect, alice, "/mcp/codex", upstream_path="/codex")
                 verify_mount(connect, alice, "/mcp/shared", upstream_path="/claude")
                 verify_stdio(connect, alice, started, unused)
-                denied(["-F", config, "github-1@localhost"], env, "HTTP 409")
+                with running([client, "-F", config, "github-1@localhost"], env) as (secondary, _):
+                    endpoint = automatic_endpoint(connect, secondary, alice)
+                    verify_mount(connect, alice, f"{endpoint}/notes")
+                    verify_mount(connect, alice, "/mcp/notes")
                 if sys.platform == "linux":
                     credentials = scratch / "systemd-credentials"
                     credentials.mkdir()
@@ -1436,7 +1450,9 @@ ca_file = {json.dumps(str(cert.resolve()))}
 """)
                     service_env = dict(env, CREDENTIALS_DIRECTORY=str(credentials))
                     for target in ("dev", "github-1@localhost"):
-                        denied(["--system-background", target], service_env, "HTTP 409")
+                        with running([client, "--system-background", target], service_env) as (secondary, _):
+                            endpoint = automatic_endpoint(connect, secondary, alice)
+                            wait_for_publisher(connect, secondary, alice, endpoint)
 
                 def request(method, path, *, headers=None, body=None):
                     with contextlib.closing(connect()) as connection:
