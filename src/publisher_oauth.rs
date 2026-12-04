@@ -41,6 +41,12 @@ struct Metadata {
 }
 
 #[derive(Deserialize)]
+struct ResourceMetadata {
+    resource: Url,
+    authorization_servers: Vec<Url>,
+}
+
+#[derive(Deserialize)]
 struct Registration {
     client_id: String,
 }
@@ -91,6 +97,14 @@ fn random() -> Result<String> {
     Ok(BASE64URL_NOPAD.encode(&bytes))
 }
 
+fn same_origin_endpoint(origin: &Url, url: &Url) -> bool {
+    url.origin() == origin.origin()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
 impl Session {
     pub(crate) fn new(destination: &str, host: &Host) -> Result<Self> {
         Self::at(destination, host, state_directory(None)?)
@@ -122,12 +136,13 @@ impl Session {
         })
     }
 
-    async fn json<T: DeserializeOwned>(
+    async fn json_response<T: DeserializeOwned>(
         &self,
         method: Method,
         url: Url,
         body: Option<(&str, String)>,
-    ) -> Result<T> {
+        allow_missing: bool,
+    ) -> Result<Option<T>> {
         let bytes = timeout(Duration::from_secs(12), async {
             let host = url
                 .host_str()
@@ -159,12 +174,17 @@ impl Session {
             let request = request.body(body)?;
             let exchange = async {
                 let response = sender.send_request(request).await?;
+                if allow_missing && response.status() == StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
                 if !response.status().is_success() {
                     return Err(
                         format!("OAuth endpoint returned HTTP {}", response.status()).into(),
                     );
                 }
-                Result::Ok(to_bytes(Body::new(response.into_body()), 64 * 1024).await?)
+                Result::Ok(Some(
+                    to_bytes(Body::new(response.into_body()), 64 * 1024).await?,
+                ))
             };
             tokio::pin!(exchange);
             tokio::select! {
@@ -177,31 +197,59 @@ impl Session {
             }
         })
         .await??;
-        Ok(serde_json::from_slice(&bytes)?)
+        bytes
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+            .transpose()
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<(&str, String)>,
+    ) -> Result<T> {
+        self.json_response(method, url, body, false)
+            .await?
+            .ok_or_else(|| "missing OAuth response".into())
     }
 
     async fn metadata(&self) -> Result<Metadata> {
-        let document: Metadata = self
-            .json(
-                Method::GET,
-                self.issuer.join(".well-known/oauth-authorization-server")?,
-                None,
-            )
-            .await?;
-        if document.issuer != self.issuer
+        let resource = Url::parse(&self.resource)?;
+        let discovery = self.issuer.join(&format!(
+            "/.well-known/oauth-protected-resource{}",
+            resource.path()
+        ))?;
+        let issuer = match self
+            .json_response::<ResourceMetadata>(Method::GET, discovery, None, true)
+            .await?
+        {
+            Some(document) => {
+                let [issuer] = document.authorization_servers.as_slice() else {
+                    return Err("publisher resource must advertise one authorization server".into());
+                };
+                if document.resource != resource || !same_origin_endpoint(&self.issuer, issuer) {
+                    return Err(
+                        "publisher resource metadata identifies an unexpected resource or issuer"
+                            .into(),
+                    );
+                }
+                issuer.clone()
+            }
+            None => self.issuer.clone(),
+        };
+        let discovery = self.issuer.join(&format!(
+            "/.well-known/oauth-authorization-server{}",
+            issuer.path().trim_end_matches('/')
+        ))?;
+        let document: Metadata = self.json(Method::GET, discovery, None).await?;
+        if document.issuer != issuer
             || [
                 &document.authorization_endpoint,
                 &document.token_endpoint,
                 &document.registration_endpoint,
             ]
             .into_iter()
-            .any(|url| {
-                url.origin() != self.issuer.origin()
-                    || !url.username().is_empty()
-                    || url.password().is_some()
-                    || url.query().is_some()
-                    || url.fragment().is_some()
-            })
+            .any(|url| !same_origin_endpoint(&self.issuer, url))
         {
             return Err("OAuth metadata must come from the selected host and advertise same-origin HTTPS endpoints".into());
         }
