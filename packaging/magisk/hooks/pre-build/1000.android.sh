@@ -17,6 +17,9 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 grep -Fxq "version = \"v$version\"" "$module/kam.toml"
 cargo build --locked --release --target aarch64-linux-android --bin ssmcp
 install -Dm755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/ssmcp" "$module/src/ssmcp/bin/ssmcp"
+for locale in en zh-CN; do
+    install -Dm644 "src/client/android-$locale.txt" "$module/src/ssmcp/bin/locale-$locale.txt"
+done
 legacy="$module/src/ssmcp/bin/ssmcpd"
 if [[ -f "$legacy" ]]; then
     unlink "$legacy"

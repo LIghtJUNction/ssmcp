@@ -1,10 +1,10 @@
 [prop]
 id = "ssmcp"
 name = "SSMCP"
-version = "v0.12.8"
-versionCode = 1208
+version = "v0.12.9"
+versionCode = 1209
 author = "LIghtJUNction"
-description = "❌ 已停止"
+description = "❌ Stopped"
 
 [kam]
 min_api = 26

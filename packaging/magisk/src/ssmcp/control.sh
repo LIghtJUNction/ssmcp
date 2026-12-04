@@ -2,6 +2,7 @@
 MODDIR=${0%/*}
 # shellcheck source=packaging/magisk/src/ssmcp/state.sh
 . "$MODDIR/state.sh"
+ssmcp_init_locale
 action=${1:-}
 # Reset may only erase the module's private state directory.
 if [ "$action" = reset ] && [ "${SSMCP_STATE:-/data/adb/ssmcp}" != /data/adb/ssmcp ]; then
@@ -42,7 +43,8 @@ case "$action" in
         ;;
     reset)
         for file in start.sh config.toml ssmcp.env FIRST-RUN.txt; do
-            [ -f "$MODDIR/defaults/$file" ] && [ -r "$MODDIR/defaults/$file" ] || exit 1
+            template=$(ssmcp_template "$file")
+            [ -f "$template" ] && [ -r "$template" ] || exit 1
         done
         stop_publisher || exit 1
         # The supervisor drains its logger before releasing this lock.

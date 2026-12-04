@@ -1,4 +1,34 @@
 # Shared by the installer, supervisor, and action menu.
+ssmcp_init_locale() {
+    locale=${SSMCP_LANG:-}
+    if [ -z "$locale" ] && command -v getprop >/dev/null 2>&1; then
+        locale=$(getprop persist.sys.locale)
+        [ -n "$locale" ] || locale=$(getprop ro.product.locale)
+    fi
+    case "${locale:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}" in
+        zh|zh-*|zh_*|zh.*) SSMCP_LANG=zh-CN ;;
+        *) SSMCP_LANG=en ;;
+    esac
+    export SSMCP_LANG
+}
+
+ssmcp_text() (
+    while IFS= read -r line; do
+        case "$line" in
+            "$1="*) printf '%s\n' "${line#*=}"; exit 0 ;;
+        esac
+    done <"$MODDIR/bin/locale-$SSMCP_LANG.txt"
+    exit 1
+)
+
+ssmcp_template() {
+    if [ "$1" = FIRST-RUN.txt ] && [ "$SSMCP_LANG" = zh-CN ]; then
+        printf '%s\n' "$MODDIR/defaults/FIRST-RUN.zh-CN.txt"
+    else
+        printf '%s\n' "$MODDIR/defaults/$1"
+    fi
+}
+
 prepare_ssmcp_directory() {
     umask 077
     owner=$(id -u) || return 1
@@ -13,7 +43,7 @@ prepare_ssmcp_state() {
         dest=$SSMCP_STATE/$file
         [ ! -L "$dest" ] || return 1
         if [ ! -e "$dest" ]; then
-            (set -C; cat "$MODDIR/defaults/$file" >"$dest") || return 1
+            (set -C; cat "$(ssmcp_template "$file")" >"$dest") || return 1
         fi
         [ -f "$dest" ] && [ "$(stat -c %u "$dest")" = "$owner" ] && chmod 0600 "$dest" || return 1
     done
@@ -39,7 +69,7 @@ ssmcp_lock() {
             return
         fi
     done
-    printf '%s\n' 'SSMCP needs flock from Android or the root manager.' >&2
+    ssmcp_text lock_required >&2
     return 1
 }
 

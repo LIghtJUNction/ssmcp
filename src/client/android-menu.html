@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SSMCP</title>
@@ -18,14 +18,20 @@
           padding: .9rem; border: 1px solid GrayText; font-size: .82rem; }
 </style>
 <h1>SSMCP</h1>
-<p id="status" role="status">读取状态…</p>
+<label><span data-i18n="language"></span>
+  <select id="language">
+    <option value="en" lang="en">English</option>
+    <option value="zh-CN" lang="zh-CN">简体中文</option>
+  </select>
+</label>
+<p id="status" role="status"></p>
 <nav aria-label="SSMCP">
-  <a href="SSMCP_GUIDE_URL">使用教程 · GitHub</a>
-  <button id="start">启动服务</button>
-  <button id="stop">停止服务</button>
-  <button id="refresh">查看服务状态</button>
-  <button id="reset">重新初始化</button>
+  <a href="SSMCP_GUIDE_URL" data-i18n="guide"></a>
+  <button id="start" data-i18n="start" disabled></button>
+  <button id="stop" data-i18n="stop" disabled></button>
+  <button id="refresh" data-i18n="refresh" disabled></button>
+  <button id="reset" data-i18n="reset" disabled></button>
 </nav>
 <p id="message" role="status"></p>
-<section aria-labelledby="log-title"><h2 id="log-title">最近日志</h2><pre id="log" tabindex="0">暂无日志</pre></section>
+<section aria-labelledby="log-title"><h2 id="log-title" data-i18n="recent_log"></h2><pre id="log" tabindex="0"></pre></section>
 <script src="/menu.js" defer></script>
