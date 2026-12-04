@@ -1,86 +1,24 @@
-:root {
-  color-scheme: light dark;
-  --paper: #f7f9f8;
-  --surface: #eaf0ed;
-  --ink: #172820;
-  --muted: #40564a;
-  --accent: #125f42;
-  --line: #cfd9d3;
-  font: 16px/1.65 system-ui, sans-serif;
+@import url("/site.css");
+
+.wrap { max-width: 43rem; margin-inline: auto; padding-inline: var(--gutter); }
+.site-header .wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .35rem 1.25rem;
+    max-width: 62rem;
+    padding-top: clamp(1.75rem, 5vw, 3.5rem);
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #101814;
-    --surface: #1a2620;
-    --ink: #e5eee8;
-    --muted: #a9bdb0;
-    --accent: #99e4bb;
-    --line: #37483d;
-  }
-}
-
-body { margin: 0; background: var(--paper); color: var(--ink); }
-a { color: var(--accent); text-underline-offset: 0.2em; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-.wrap { max-width: 54rem; margin: auto; padding-inline: 1.25rem; }
-.site-header { border-bottom: 1px solid var(--line); }
-.site-header .wrap { display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem; gap: 1rem; }
-.brand { color: var(--ink); font-weight: 760; text-decoration: none; }
-.site-header nav, .sections { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
-[aria-current="page"] { color: var(--ink); font-weight: 700; }
-main { padding-block: clamp(1.5rem, 5vw, 4rem); }
-h1, h2, h3 { line-height: 1.18; }
-h1 { font-size: clamp(2.15rem, 5vw, 3.5rem); margin: 0; }
-h2 { font-size: clamp(1.55rem, 3vw, 2rem); }
-.intro { max-width: 65ch; color: var(--muted); font-size: 1.15rem; }
-.sections { margin-block: 1.5rem; }
-section { border-top: 1px solid var(--line); margin-top: 2rem; padding-top: 0.65rem; }
-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
-pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 0.55rem; padding: 0.9rem 1rem; }
-pre code { overflow-wrap: normal; }
-dt { font-weight: 700; }
-dd { margin: 0 0 1rem; color: var(--muted); }
-
-#pricing { max-width: 54rem; margin: auto; padding: 0 1.25rem 2rem; }
-
-html[lang="zh-CN"] {
-  --paper: #fff;
-  --surface: #f6f7f8;
-  --ink: #17181a;
-  --muted: #565b63;
-  --accent: #2459a6;
-  --line: #e0e3e7;
-}
-
-@media (prefers-color-scheme: dark) {
-  html[lang="zh-CN"] {
-    --paper: #131416;
-    --surface: #1c1e21;
-    --ink: #eceef1;
-    --muted: #aeb4bd;
-    --accent: #a5c7ff;
-    --line: #34373d;
-  }
-}
-
-html[lang="zh-CN"] .wrap { max-width: 43rem; }
-html[lang="zh-CN"] main { padding-block: clamp(2rem, 6vw, 4rem); }
-html[lang="zh-CN"] h1 { font-size: clamp(1.9rem, 6vw, 2.85rem); }
-html[lang="zh-CN"] h2 { margin: 0 0 0.8rem; font-size: 1.3rem; }
-html[lang="zh-CN"] .intro { margin: 0.65rem 0 0; font-size: 1rem; }
-html[lang="zh-CN"] section { margin-top: 1.75rem; padding-top: 1.25rem; }
-html[lang="zh-CN"] section p { margin: 0.7rem 0; }
-html[lang="zh-CN"] pre { margin: 0.7rem 0; border-radius: 0.25rem; }
-html[lang="zh-CN"] summary { width: fit-content; cursor: pointer; }
-html[lang="zh-CN"] details + details { margin-top: 0.6rem; }
-html[lang="zh-CN"] .install-command { white-space: pre-wrap; }
-html[lang="zh-CN"] .install-command code { overflow-wrap: anywhere; }
-html[lang="zh-CN"] .guide-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.25rem;
-  margin-top: 1.75rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--line);
-}
+.brand { font: 650 1.12rem var(--mono); letter-spacing: .025em; text-decoration: none; }
+.site-header nav, .sections, .guide-links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.site-header nav a { padding-block: .35rem; color: var(--muted); font-size: .84rem; }
+.site-header nav [aria-current="page"] { color: var(--ink); }
+main.wrap { padding-top: clamp(2.8rem, 7vw, 6rem); }
+main h1 { font-size: clamp(2rem, 5vw, 3rem); }
+.sections { margin-top: 1.45rem; font-size: .88rem; }
+pre { margin-block: .85rem; }
+dt { font-weight: 600; }
+dd { margin: 0 0 1rem; color: var(--text); }
+details + details { margin-top: .6rem; }
+.guide-links { margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
