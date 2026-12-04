@@ -134,24 +134,60 @@ pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum Locale {
+    English,
+    Chinese,
+}
+
+impl Locale {
+    fn for_tag(tag: &str) -> Self {
+        match tag.split(['-', '_', '.']).next() {
+            Some("zh") => Self::Chinese,
+            _ => Self::English,
+        }
+    }
+
+    fn messages(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let text = match self {
+            Self::English => include_str!("android-en.txt"),
+            Self::Chinese => include_str!("android-zh-CN.txt"),
+        };
+        text.lines().filter_map(|line| line.split_once('='))
+    }
+
+    fn text(self, key: &str) -> &'static str {
+        self.messages()
+            .find_map(|(name, value)| (name == key).then_some(value))
+            .expect("missing Android locale key")
+    }
+}
+
 pub(super) struct Status {
     module: PathBuf,
     state: PathBuf,
+    locale: Locale,
 }
 
 impl Status {
     pub(super) fn new(module: PathBuf, state: PathBuf) -> Self {
-        Self { module, state }
+        let language = std::env::var("SSMCP_LANG").unwrap_or_default();
+        Self {
+            module,
+            state,
+            locale: Locale::for_tag(&language),
+        }
     }
 
     pub(super) fn update(&self, state: &str, server: Option<&str>) -> Result<()> {
         let description = match (state, server) {
-            ("connected", Some(server)) if !server.contains(['\r', '\n']) => {
-                format!("✅ 已连接到 {server}")
-            }
-            ("connecting", None) => "⏳ 正在连接".to_owned(),
-            ("stopped", None) => "❌ 已停止".to_owned(),
-            ("failed", None) => "❌ 启动失败，查看日志".to_owned(),
+            ("connected", Some(server)) if !server.contains(['\r', '\n']) => self
+                .locale
+                .text("status_connected")
+                .replace("{server}", server),
+            ("connecting", None) => self.locale.text("status_connecting").to_owned(),
+            ("stopped", None) => self.locale.text("status_stopped").to_owned(),
+            ("failed", None) => self.locale.text("status_failed").to_owned(),
             _ => return Err("invalid Android status".into()),
         };
         let data = json!({"state": state, "server": server, "description": description});
@@ -193,7 +229,7 @@ impl Status {
         {
             return status;
         }
-        json!({"state": "stopped", "server": null, "description": "❌ 已停止"})
+        json!({"state": "stopped", "server": null, "description": self.locale.text("status_stopped")})
     }
 }
 
@@ -345,11 +381,7 @@ mod runtime {
             if matches!(result, Ok(Ok(status)) if status.success()) {
                 StatusCode::NO_CONTENT.into_response()
             } else {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "操作失败。确认模块已启用，再查看日志。",
-                )
-                    .into_response()
+                StatusCode::SERVICE_UNAVAILABLE.into_response()
             }
         }
     }
@@ -379,8 +411,10 @@ mod runtime {
                 if !menu.accepts(&headers) {
                     return StatusCode::FORBIDDEN.into_response();
                 }
+                let catalog = |locale: Locale| locale.messages().collect::<std::collections::BTreeMap<_, _>>();
+                let locales = json!({"en": catalog(Locale::English), "zh-CN": catalog(Locale::Chinese)});
                 ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("android-menu.js")).into_response()
+                    include_str!("android-menu.js").replace("SSMCP_LOCALES", &locales.to_string())).into_response()
             }))
             .route("/status", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 if !menu.authorized(&headers) {
@@ -389,11 +423,11 @@ mod runtime {
                 let mut status = menu.status.read();
                 let log = menu.status.state.join("service.log");
                 let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
-                status["log"] = json!(match recent {
-                    Ok(Ok(text)) => text,
-                    Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => String::new(),
-                    _ => "无法读取服务日志。".to_owned(),
-                });
+                match recent {
+                    Ok(Ok(text)) => status["log"] = json!(text),
+                    Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => {},
+                    _ => status["logError"] = json!(true),
+                }
                 ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
                     status.to_string()).into_response()
             }))
@@ -510,7 +544,8 @@ token_env = "SSMCP_TOKEN"
         fs::create_dir(&directory).unwrap();
         let property = directory.join("module.prop");
         fs::write(&property, "id=ssmcp\nname=SSMCP\ndescription=old\n").unwrap();
-        let status = Status::new(directory.clone(), directory.clone());
+        let mut status = Status::new(directory.clone(), directory.clone());
+        status.locale = Locale::for_tag("zh_TW");
         let stat = fs::read_to_string("/proc/self/stat").unwrap();
         let start = stat
             .rsplit_once(") ")
@@ -539,11 +574,12 @@ token_env = "SSMCP_TOKEN"
         )
         .unwrap();
         assert_eq!(status.read()["state"], "stopped");
+        status.locale = Locale::for_tag("en-US");
         status.update("stopped", None).unwrap();
         assert!(
             fs::read_to_string(property)
                 .unwrap()
-                .ends_with("description=❌ 已停止\n")
+                .ends_with("description=❌ Stopped\n")
         );
         fs::remove_dir_all(directory).unwrap();
     }
