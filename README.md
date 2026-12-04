@@ -93,28 +93,16 @@ url = "http://127.0.0.1:4100/mcp"
 # Share an existing file or a directory from the publishing device.
 # "/files/notes.txt" = "file:~/Documents/notes.txt"
 # "/files/project" = "dir:~/Documents/project"
-
-[hosts."github-12345678@api.lmm.best"]
-# Command alias: ssmcp dev selects this profile.
-alias = "dev"
-# Optional. Defaults to 443. Set this only if the receiving daemon uses another HTTPS port.
-# server_port = 8443
-# For a private CA, use a PEM file relative to this config file.
-# ca_file = "certs/dev-ca.pem"
-
-# Optional host routes share the same namespace as [mounts].
-# [hosts."github-12345678@api.lmm.best".mounts]
-# "/notes" = "resource:/codex/notes"
 ```
 
-Run `ssmcp dev` and approve the first connection in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
+Run `ssmcp your-name@api.lmm.best` with your chosen connection name and approve the first connection in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
 
 While publishing, add `https://ssmcp.lmm.best/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
 
 On connection, the publisher shows its hostname, the receiving endpoint and the mount counts by type.
 
 ```text
-laptop -> https://ssmcp.lmm.best/mcp (github-12345678) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+laptop -> https://ssmcp.lmm.best/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 Existing mount values such as `"/local/notes"` also work.

@@ -93,28 +93,16 @@ url = "http://127.0.0.1:4100/mcp"
 # 原生挂载发布端的文件或文件夹。
 # "/files/notes.txt" = "file:~/Documents/notes.txt"
 # "/files/project" = "dir:~/Documents/project"
-
-[hosts."github-12345678@api.lmm.best"]
-# 命令别名，ssmcp dev 等同于 ssmcp github-12345678@api.lmm.best。
-alias = "dev"
-# 默认 443。接收端使用其他 HTTPS 端口时才需要设置。
-# server_port = 8443
-# 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
-# ca_file = "certs/dev-ca.pem"
-
-# 可选，只对这个主机追加挂载，与全局 [mounts] 共用路径。
-# [hosts."github-12345678@api.lmm.best".mounts]
-# "/notes" = "resource:/codex/notes"
 ```
 
-运行 `ssmcp dev`，首次连接时在浏览器授权，命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
+直接运行 `ssmcp 连接名@api.lmm.best`，首次连接时在浏览器授权，命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
 
 发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://ssmcp.lmm.best/mcp/notes`，并用同一个账号授权。
 
 连接成功后会显示发布机器的主机名、接收地址和各类型的挂载数量。
 
 ```text
-laptop -> https://ssmcp.lmm.best/mcp (github-12345678) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+laptop -> https://ssmcp.lmm.best/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 旧配置里的 `"/local/notes"` 也可以继续使用。

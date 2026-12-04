@@ -44,6 +44,13 @@ struct Metadata {
 struct ResourceMetadata {
     resource: Url,
     authorization_servers: Vec<Url>,
+    ssmcp_connection_name: Option<ConnectionName>,
+}
+
+#[derive(Deserialize)]
+struct ConnectionName {
+    status: String,
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +106,8 @@ pub(crate) struct Session {
     tls: Arc<ClientConfig>,
     issuer: Url,
     resource: Url,
+    requested: Url,
+    name: Option<ConnectionName>,
     path: PathBuf,
 }
 
@@ -206,20 +215,25 @@ fn decode_json<T: DeserializeOwned>(response: Response<Bytes>) -> Result<T> {
     Ok(serde_json::from_slice(response.body())?)
 }
 
-async fn discover_publisher(tls: &Arc<ClientConfig>, mut resource: Url) -> Result<(Url, Url)> {
+async fn discover_publisher(
+    tls: &Arc<ClientConfig>,
+    requested: &Url,
+) -> Result<(Url, Url, Option<ConnectionName>)> {
+    let mut resource = requested.clone();
     let path = format!("/.well-known/oauth-protected-resource{}", resource.path());
     let discovery = resource.join(&path)?;
     let response = request(tls, Method::GET, &discovery, None).await?;
     if response.status() == StatusCode::NOT_FOUND {
         let issuer = resource.join("/")?;
-        return Ok((resource, issuer));
+        return Ok((resource, issuer, None));
     }
     // An HTTPS origin can delegate only its own publisher discovery URL. OAuth
     // requests and the authenticated WebSocket go directly to the relay.
-    let response = if matches!(
+    let delegated = matches!(
         response.status(),
         StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-    ) {
+    );
+    let response = if delegated {
         let location = response
             .headers()
             .get(header::LOCATION)
@@ -237,12 +251,26 @@ async fn discover_publisher(tls: &Arc<ClientConfig>, mut resource: Url) -> Resul
     let [issuer] = document.authorization_servers.as_slice() else {
         return Err("publisher resource must advertise one authorization server".into());
     };
-    if document.resource != resource || !same_origin_endpoint(&resource, issuer) {
+    let valid = if delegated {
+        document.resource == resource && same_origin_endpoint(&resource, issuer)
+    } else {
+        // A direct response may designate an HTTPS relay while retaining this origin
+        // as the authorization server. Only the resource path may identify the account.
+        document.resource.scheme() == "https"
+            && document.resource.path() == resource.path()
+            && plain_endpoint(&document.resource)
+            && same_origin_endpoint(requested, issuer)
+    };
+    if !valid {
         return Err(
             "publisher resource metadata identifies an unexpected resource or issuer".into(),
         );
     }
-    Ok((resource, issuer.clone()))
+    Ok((
+        document.resource,
+        issuer.clone(),
+        document.ssmcp_connection_name,
+    ))
 }
 
 impl Session {
@@ -266,21 +294,29 @@ impl Session {
 
     async fn at(destination: &str, host: &Host, directory: PathBuf) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
-        let resource = Url::parse(&format!(
+        let requested = Url::parse(&format!(
             "https://{hostname}:{}/tunnel/{username}",
             host.server_port
         ))?;
         let tls = Arc::new(tunnel::client_tls(host)?);
-        let (resource, issuer) = discover_publisher(&tls, resource).await.map_err(|error| {
+        let (resource, issuer, name) = discover_publisher(&tls, &requested).await.map_err(|error| {
             format!(
                 "cannot discover SSMCP publishing at {hostname}. Check the relay address: {error}"
             )
         })?;
-        let key = ring::digest::digest(&ring::digest::SHA256, resource.as_str().as_bytes());
+        let mut key = ring::digest::Context::new(&ring::digest::SHA256);
+        key.update(resource.as_str().as_bytes());
+        if issuer.origin() != resource.origin() {
+            key.update(b"\0");
+            key.update(issuer.as_str().as_bytes());
+        }
+        let key = key.finish();
         Ok(Self {
             tls,
             issuer,
             resource,
+            requested,
+            name,
             path: directory.join(format!("{}.json", BASE64URL_NOPAD.encode(key.as_ref()))),
         })
     }
@@ -328,6 +364,33 @@ impl Session {
     }
 
     async fn authorize(&self, browser: Browser) -> Result<Saved> {
+        let name = self.requested.path().trim_start_matches("/tunnel/");
+        if let Some(status) = &self.name
+            && status.status == "invalid"
+        {
+            let reason = status
+                .reason
+                .as_deref()
+                .unwrap_or("the server rejected this connection name");
+            return Err(format!("connection name {name:?} is invalid: {reason}. Choose another name and run ssmcp again").into());
+        }
+        if self.issuer.origin() != self.requested.origin() {
+            return Err(format!(
+                "{} does not provide publishing authorization on this host. Its discovery points to {}. Ask the server operator to configure publishing OAuth on the original host",
+                self.requested.origin().ascii_serialization(),
+                self.issuer.origin().ascii_serialization(),
+            ).into());
+        }
+        if matches!(browser, Browser::Terminal)
+            && self
+                .name
+                .as_ref()
+                .is_some_and(|status| status.status == "available")
+        {
+            eprintln!(
+                "Connection name {name:?} is not registered. Register it in your browser or run ssmcp again with a different name."
+            );
+        }
         let metadata = self.metadata().await?;
         let registration_endpoint = metadata.registration_endpoint.ok_or_else(|| {
             format!(
@@ -405,8 +468,8 @@ impl Session {
         let callback: Callback = callback?;
         if let Some(error) = callback.error {
             return Err(match error.as_str() {
-                "connection_name_taken" => "This connection name belongs to another account.",
-                "invalid_connection_name" => "Choose a valid, unreserved connection name.",
+                "connection_name_taken" => "This connection name belongs to another account. Run ssmcp again with a different name.",
+                "invalid_connection_name" => "Choose a valid, unreserved connection name and run ssmcp again.",
                 "connection_name_limit" => {
                     "This account has reached its limit of connection names."
                 }
