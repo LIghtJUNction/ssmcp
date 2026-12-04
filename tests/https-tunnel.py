@@ -271,6 +271,51 @@ class Meta:
                 assert response.status == 204, response.status
 
 
+def verify_native_files(connect, token, folder, outside):
+    shell = Meta(connect, token)
+    entries = {item["name"]: item for item in shell.structured("ls")["entries"]}
+    assert entries["native-files"]["kind"] == "directory"
+    assert entries["native-note"]["kind"] == "file"
+    assert entries["meta"]["resourceType"] == "meta"
+    assert entries["$$skills"]["resourceType"] == "skills"
+    assert entries["$x-skill"]["resourceType"] == "skill"
+    files = {item["name"]: item for item in shell.structured("ls /native-files")["entries"]}
+    assert files["nested"]["kind"] == "directory"
+    assert "outside-link" not in files
+    assert len(files["text notes.txt"]["permissions"]) > 0
+    assert files["text notes.txt"]["modifiedAt"] > 0
+    assert files["text notes.txt"]["size"] == len("original")
+    assert shell.structured('read {"path":"/native-files/text notes.txt"}')["text"] == "original"
+    assert shell.structured('edit {"path":"/native-note","text":"updated"}')["status"] == "edited"
+    assert (folder / "text notes.txt").read_text() == "updated"
+    assert shell.structured("read /native-note")["text"] == "updated"
+    assert shell.structured('create {"path":"/native-files/nested/新文件.txt","text":"new"}')["status"] == "created"
+    assert (folder / "nested" / "新文件.txt").read_text() == "new"
+    assert shell.structured('create {"path":"/native-files/binary","base64":"AP8="}')["status"] == "created"
+    assert shell.structured('read {"path":"/native-files/binary","encoding":"base64"}')["base64"] == "AP8="
+    assert (folder / "binary").read_bytes() == b"\x00\xff"
+    for command in (
+        'create {"path":"/native-files/nested/新文件.txt","text":"overwrite"}',
+        'edit {"path":"/native-files/does-not-exist","text":"new"}',
+        'create {"path":"/native-files/outside-dir/escape.txt","text":"new"}',
+        'edit {"path":"/read-only/text notes.txt","text":"overwrite"}',
+        'edit {"path":"/native-files/outside-link","text":"overwrite"}',
+        'read /native-files/outside-link',
+        'read /native-files/../outside.txt',
+    ):
+        assert shell.shell(command)["isError"], command
+    assert (folder / "nested" / "新文件.txt").read_text() == "new"
+    assert outside.read_text() == "Outside the skill directory\n"
+    assert not (outside.parent / "escape.txt").exists()
+
+    direct = Meta(connect, token, "/mcp/native-files")
+    assert direct.structured("cd /nested")["cwd"] == "/nested"
+    assert direct.structured('read {"path":"新文件.txt"}')["text"] == "new"
+    assert direct.structured("cd ../..")["cwd"] == "/"
+    direct.close()
+    shell.close()
+
+
 def verify_meta(connect, token, started):
     shell = Meta(connect, token)
     assert "chroot" in shell.shell("help")["content"][0]["text"]
@@ -1263,7 +1308,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 diagnostics.seek(0)
                 line = (
                     f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (alice) | "
-                    "MCP 7 · Meta MCP 3 · Skill 0 · Skills 0 · CLI2MCP 0"
+                    "MCP 7 · Meta MCP 3 · Skill 0 · Skills 0 · CLI2MCP 0 · File 0 · Directory 0"
                 )
                 assert line in diagnostics.read().decode().splitlines()
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
@@ -1307,6 +1352,19 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 '\n[resources."/local/registered-skill"]\ntype = "skill"\npath = "~/.agents/skills/x-skill"\n'
                 '\n[resources."/local/registered-skills"]\ntype = "skills"\npath = "~/.agents/skills"\n'
             )
+            native_folder = scratch / "native"
+            native_folder.mkdir()
+            (native_folder / "nested").mkdir()
+            (native_folder / "text notes.txt").write_text("original")
+            (native_folder / "outside-link").symlink_to(outside)
+            (native_folder / "outside-dir").symlink_to(outside.parent, target_is_directory=True)
+            native_mounts = (
+                '"/native-files" = "dir:native"\n'
+                '"/native-files/nested" = "meta"\n'
+                '"/native-note" = "file:native/text notes.txt"\n'
+                '"/read-only" = "resource:/local/native-read-only"\n'
+            )
+            skill_sources += '\n[resources."/local/native-read-only"]\ntype = "directory"\npath = "native"\nread_only = true\n'
             auto_started = scratch / "autopreset-started"
             (scratch / "autopreset.json").write_text(json.dumps({"mcpServers": {
                 "native": {"command": sys.executable, "args": [program.name, auto_started.name]},
@@ -1322,7 +1380,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             )
             meta_config.write_text(config.read_text().replace(
                 '"/" = "resource:/local/notes"\n',
-                cli_mounts + skill_mount + skill_collection + '"/preset/native" = "resource:/local/notes"\n',
+                cli_mounts + skill_mount + skill_collection + native_mounts + '"/preset/native" = "resource:/local/notes"\n',
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
@@ -1331,6 +1389,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 verify_meta(connect, alice, started)
                 verify_cli(connect, alice, request, programs)
                 verify_skill(connect, alice, request)
+                verify_native_files(connect, alice, native_folder, outside)
                 verify_mount(connect, alice, "/mcp/notes")
                 preset = Meta(connect, alice)
                 assert not auto_started.exists()
@@ -1356,7 +1415,8 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 assert request("GET", "/mcp/preset/unavailable", headers=bearer(alice))[0] == 502
                 diagnostics.seek(0)
                 summary = diagnostics.read().decode()
-                assert f"MCP 9 · Meta MCP 5 · Skill 3 · Skills 1 · CLI2MCP {len(programs)}" in summary
+                assert f"MCP 9 · Meta MCP 5 · Skill 3 · Skills 1 · CLI2MCP {len(programs)} · File 1 · Directory 2" in summary
+                assert 'mount path "/native-files/nested" belongs to a native mount' in summary
                 assert 'mount path "/$$skills/collision" is already occupied' in summary
                 assert 'Skipping [mounts] "/$$skills/collision" = "resource:/local/meta-http"' in summary
                 assert 'mount path "/preset/native" is already occupied by [[imports]]' in summary

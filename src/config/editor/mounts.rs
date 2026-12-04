@@ -11,8 +11,8 @@ use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
 
 use crate::Result;
 use crate::config::{
-    Config, MountConfig, canonical_mount, discover_skills, imports, resource_path,
-    skill_collection, skill_directory, skill_mount, valid_destination, valid_mount,
+    Config, MountConfig, canonical_mount, discover_skills, imports, local_path, native_reference,
+    resource_path, skill_collection, skill_mount, valid_destination, valid_mount,
 };
 
 use super::{MAX_CONFIG_BYTES, Update, read, save};
@@ -46,6 +46,8 @@ fn describe(path: String, declaration: &Value) -> Source {
         Some("cli") => ("cli", declaration["command"].as_str()),
         Some("skill") => ("skill", declaration["path"].as_str()),
         Some("skills") => ("skills", declaration["path"].as_str()),
+        Some("file") => ("file", declaration["path"].as_str()),
+        Some("directory") => ("directory", declaration["path"].as_str()),
         _ => match declaration["httpUrl"]
             .as_str()
             .or(declaration["url"].as_str())
@@ -76,6 +78,8 @@ fn mount_rows(
             .strip_prefix("resource:")
             .and_then(|name| resources.get(name));
         let kind = match (named, source.starts_with("resource:")) {
+            _ if source.starts_with("file:") => "file",
+            _ if source.starts_with("dir:") => "directory",
             (Some(resource), _) => resource.kind,
             (None, true) => "resource",
             _ if skill_collection(path) => "skills",
@@ -88,9 +92,7 @@ fn mount_rows(
         };
         if kind == "skills" {
             let location = named.map_or(source.as_str(), |item| item.source.as_str());
-            if let Ok(skills) =
-                skill_directory(base, location).and_then(|dir| discover_skills(&dir))
-            {
+            if let Ok(skills) = local_path(base, location).and_then(|dir| discover_skills(&dir)) {
                 rows.extend(skills.into_iter().map(|(name, directory)| Mount {
                     path: format!("{path}/{name}"),
                     key: key.clone(),
@@ -175,7 +177,9 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
             if source.starts_with("resource:") {
                 continue;
             }
-            let (kind, source) = if skill_collection(path) {
+            let (kind, source) = if let Some((directory, target)) = native_reference(source) {
+                (if directory { "directory" } else { "file" }, target)
+            } else if skill_collection(path) {
                 ("skills", source.as_str())
             } else if skill_mount(path) {
                 ("skill", source.as_str())
@@ -215,6 +219,8 @@ enum Kind {
     Skill,
     Skills,
     Folder,
+    File,
+    Directory,
 }
 
 #[derive(Deserialize)]
@@ -256,7 +262,7 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
         if !matches!(kind, Kind::Folder) && (source.is_empty() || source.contains('\0')) {
             return Err("missing local source".into());
         }
-        if !matches!(kind, Kind::Resource)
+        if !matches!(kind, Kind::Resource | Kind::File | Kind::Directory)
             && (skill_collection(target) != matches!(kind, Kind::Skills)
                 || (skill_mount(target) && !skill_collection(target))
                     != matches!(kind, Kind::Skill))
@@ -271,6 +277,8 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
                 format!("resource:{source}")
             }
             Kind::Cli => format!("!{source}"),
+            Kind::File => format!("file:{source}"),
+            Kind::Directory => format!("dir:{source}"),
             Kind::Skill | Kind::Skills => source.to_owned(),
             Kind::Folder => "meta".into(),
             Kind::Http | Kind::Stdio => {
@@ -399,6 +407,17 @@ fn insert_resource(
                     "skill"
                 } else {
                     "skills"
+                }),
+            );
+            record.insert("path", value(source));
+        }
+        Kind::File | Kind::Directory => {
+            record.insert(
+                "type",
+                value(if matches!(kind, Kind::File) {
+                    "file"
+                } else {
+                    "directory"
                 }),
             );
             record.insert("path", value(source));

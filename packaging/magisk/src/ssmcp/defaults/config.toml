@@ -19,6 +19,9 @@
 # env = { MODE = "local" }
 #
 [mounts]
+# Share an existing file or folder from the Android publishing device.
+# "/files/notes.txt" = "file:/sdcard/Documents/notes.txt"
+# "/files/project" = "dir:/sdcard/Documents/project"
 "/bin/!sh" = "!/system/bin/sh"
 # "/notes" = "resource:/local/notes"
 # "/tools" = "resource:/local/tools"

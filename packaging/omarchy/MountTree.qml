@@ -28,8 +28,8 @@ FocusScope {
   property var remoteCollapsed: ({})
   readonly property Item focusItem: creating ? nameField : receiver
   readonly property var host: snapshot.hosts.find(item => item.target === target)
-  readonly property var kinds: creatingLocal ? ["http", "stdio", "cli", "skill", "skills"]
-    : ["resource", "http", "stdio", "cli", "skill", "skills", "folder"]
+  readonly property var kinds: creatingLocal ? ["http", "stdio", "cli", "skill", "skills", "file", "directory"]
+    : ["resource", "http", "stdio", "cli", "skill", "skills", "folder", "file", "directory"]
   readonly property var leftRows: treeRows(snapshot.resources, localCollapsed)
   readonly property var rightRows: treeRows(effective(), remoteCollapsed)
 
@@ -148,7 +148,7 @@ FocusScope {
     kindBox.currentIndex = kinds.indexOf(kind)
     nameField.text = row.path
     sourceField.text = kind === "resource" ? row.source.replace(/^resource:/, "")
-      : kind === "cli" ? row.source.slice(1) : row.source
+      : kind === "cli" ? row.source.slice(1) : row.source.replace(/^(file|dir):/, "")
     argsField.text = ""
     sharedBox.checked = row.host === null
     nameField.forceActiveFocus()
@@ -164,7 +164,7 @@ FocusScope {
   function dropAt(parent) {
     if (!root.selected || root.operation || root.snapshot.revision === undefined) return
     const source = root.selected
-    const kind = ["cli", "skill", "skills"].includes(source.kind) ? source.kind : "resource"
+    const kind = ["cli", "skill", "skills", "file", "directory"].includes(source.kind) ? source.kind : "resource"
     const prefix = kind === "skill" ? "$" : kind === "skills" ? "$$" : ""
     const name = source.path.split("/").pop().replace(/^\$+/, "")
     const path = join(parent, prefix + name)
@@ -269,7 +269,7 @@ FocusScope {
 
   FolderDialog {
     id: folderPicker
-    title: strings.t("mountChooseFolder")
+    title: strings.t(root.kinds[kindBox.currentIndex] === "directory" ? "mountChooseNativeFolder" : "mountChooseFolder")
     acceptLabel: strings.t("mountChoose")
     rejectLabel: strings.t("mountCancel")
     onAccepted: sourceField.text = localPath(selectedFolder)
@@ -277,7 +277,7 @@ FocusScope {
 
   FileDialog {
     id: programPicker
-    title: strings.t("mountChooseProgram")
+    title: strings.t(root.kinds[kindBox.currentIndex] === "file" ? "mountChooseFile" : "mountChooseProgram")
     acceptLabel: strings.t("mountChoose")
     rejectLabel: strings.t("mountCancel")
     onAccepted: sourceField.text = localPath(selectedFile)
@@ -408,9 +408,9 @@ FocusScope {
         Ui.Button {
           text: strings.t("mountBrowse")
           focusable: true
-          visible: ["cli", "stdio", "skill", "skills"].includes(root.kinds[kindBox.currentIndex])
+          visible: ["cli", "stdio", "skill", "skills", "file", "directory"].includes(root.kinds[kindBox.currentIndex])
           onClicked: {
-            if (["skill", "skills"].includes(root.kinds[kindBox.currentIndex])) folderPicker.open()
+            if (["skill", "skills", "directory"].includes(root.kinds[kindBox.currentIndex])) folderPicker.open()
             else programPicker.open()
           }
         }
@@ -598,7 +598,7 @@ FocusScope {
               if (pane.local && row.modelData.source && event.button === Qt.LeftButton) {
                 root.selected = row.modelData
                 if (root.creating && root.kinds[kindBox.currentIndex] === "resource"
-                    && ["http", "stdio"].includes(row.modelData.kind)) sourceField.text = row.modelData.path
+                    && row.modelData.registered) sourceField.text = row.modelData.path
                 ghost.x = event.x
                 ghost.y = event.y
               }

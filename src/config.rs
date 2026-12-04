@@ -2,6 +2,7 @@
 pub(crate) mod editor;
 pub(crate) mod environment;
 mod imports;
+pub(crate) mod native;
 
 use axum::http::{HeaderMap, Uri};
 use serde::Deserialize;
@@ -93,6 +94,18 @@ pub(crate) struct MountPlan {
 
 impl MountPlan {
     fn claim(&mut self, path: &str, source: String) -> bool {
+        let ancestor = path.match_indices('/').rev().find_map(|(end, _)| {
+            let parent = if end == 0 { "/" } else { &path[..end] };
+            (parent != path && matches!(self.routes.get(parent), Some(Mount::Native(_))))
+                .then(|| self.origins.get(parent))
+                .flatten()
+        });
+        if let Some(origin) = ancestor {
+            self.conflicts.push(format!(
+                "mount path {path:?} belongs to a native mount from {origin}. Skipping {source}. Use a different mount path."
+            ));
+            return false;
+        }
         match self.origins.entry(path.to_owned()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(source);
@@ -117,11 +130,12 @@ pub(crate) enum Mount {
     Cli { program: PathBuf, cwd: PathBuf },
     Skill(PathBuf),
     Skills,
+    Native(Arc<native::NativeMount>),
 }
 
 impl Mount {
     pub(crate) fn is_meta(&self) -> bool {
-        matches!(self, Self::Meta | Self::Skills)
+        matches!(self, Self::Meta | Self::Skills | Self::Native(_))
     }
 
     pub(crate) fn resolve(&self) -> Result<&Self> {
@@ -197,7 +211,7 @@ fn skill_collection(path: &str) -> bool {
         .is_some_and(|(_, name)| name.starts_with("$$"))
 }
 
-fn skill_directory(base: &Path, reference: &str) -> Result<PathBuf> {
+fn local_path(base: &Path, reference: &str) -> Result<PathBuf> {
     if let Some(relative) = reference.strip_prefix("~/") {
         let home = env::var_os("HOME")
             .filter(|home| !home.is_empty())
@@ -230,6 +244,22 @@ fn discover_skills(directory: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(skills)
 }
 
+fn native_reference(reference: &str) -> Option<(bool, &str)> {
+    reference
+        .strip_prefix("file:")
+        .map(|path| (false, path))
+        .or_else(|| reference.strip_prefix("dir:").map(|path| (true, path)))
+}
+
+fn open_native(base: &Path, path: &str, directory: bool, read_only: bool) -> Result<Mount> {
+    if path.trim().is_empty() || path.contains('\0') {
+        return Err("native mount needs a local path".into());
+    }
+    let mount = native::NativeMount::open(&local_path(base, path)?, directory, read_only)
+        .map_err(|error| format!("cannot mount local path {path:?}: {error}"))?;
+    Ok(Mount::Native(Arc::new(mount)))
+}
+
 fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
     for (path, resource) in mounts {
         let canonical = canonical_mount(path);
@@ -237,7 +267,11 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
         }
-        if let Some(name) = resource.strip_prefix("resource:") {
+        if let Some((_, target)) = native_reference(resource) {
+            if target.trim().is_empty() || target.contains('\0') {
+                return Err(format!("{section} mount {path:?} needs a local path").into());
+            }
+        } else if let Some(name) = resource.strip_prefix("resource:") {
             if !valid_mount(name) {
                 return Err(
                     format!("{section} mount {path:?} has an invalid resource path").into(),
@@ -438,13 +472,34 @@ impl Config {
                 }
             };
             let mount = self.resolve_mount(path, reference)?;
+            if let Mount::Native(native) = &mount {
+                if path == "/" && !native.is_directory() {
+                    return Err("a native file cannot replace the mount root".into());
+                }
+                let prefix = if path == "/" {
+                    "/".to_owned()
+                } else {
+                    format!("{path}/")
+                };
+                let descendant = plan
+                    .origins
+                    .range(prefix.clone()..)
+                    .find(|(key, _)| *key != path);
+                if let Some((key, first)) = descendant.filter(|(key, _)| key.starts_with(&prefix)) {
+                    plan.conflicts.push(format!(
+                        "native mount {path:?} would cover mount path {key:?} already occupied by {first}. Skipping {source}. Use a different mount path."
+                    ));
+                    plan.origins.remove(path);
+                    continue;
+                }
+            }
             if matches!(mount, Mount::Skills) {
                 let location = reference
                     .strip_prefix("resource:")
                     .and_then(|name| self.resources.get(name))
                     .and_then(|resource| resource["path"].as_str())
                     .unwrap_or(reference);
-                let directory = skill_directory(&self.base, location)?;
+                let directory = local_path(&self.base, location)?;
                 let skills = discover_skills(&directory).map_err(|error| {
                     format!(
                         "mount {path:?} cannot scan {}: {error}",
@@ -493,9 +548,23 @@ impl Config {
     }
 
     fn resolve_mount(&self, path: &str, reference: &str) -> Result<Mount> {
+        if let Some((directory, target)) = native_reference(reference) {
+            return open_native(&self.base, target, directory, false);
+        }
         if let Some(name) = reference.strip_prefix("resource:") {
             if let Some(resource) = self.resources.get(name) {
                 match resource["type"].as_str() {
+                    Some(kind @ ("file" | "directory")) => {
+                        let target = resource["path"]
+                            .as_str()
+                            .ok_or("native mount needs a local path")?;
+                        let read_only = resource
+                            .get("read_only")
+                            .map(|value| value.as_bool().ok_or("read_only must be a boolean"))
+                            .transpose()?
+                            .unwrap_or_default();
+                        return open_native(&self.base, target, kind == "directory", read_only);
+                    }
                     Some("cli") => {
                         return Ok(self.cli_mount(
                             resource["command"]
@@ -505,7 +574,7 @@ impl Config {
                         ));
                     }
                     Some("skill") => {
-                        return skill_directory(
+                        return local_path(
                             &self.base,
                             resource["path"]
                                 .as_str()
@@ -523,7 +592,7 @@ impl Config {
                 return Ok(Mount::Skills);
             }
             if skill_mount(path) {
-                return skill_directory(&self.base, reference).map(Mount::Skill);
+                return local_path(&self.base, reference).map(Mount::Skill);
             }
             if reference == "meta" {
                 return Ok(Mount::Meta);

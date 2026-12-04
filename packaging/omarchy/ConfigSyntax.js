@@ -74,6 +74,10 @@ ${cliExamples.map(([path, program]) => `# "${path}" = "${program}"`
 # "/skills/$skill_a" = "~/.agents/skills/skill_a"
 # ${strings.t("exampleSkillCollection")}
 # "/skills/$$skills_a/" = "~/.agents/skills"
+
+# ${strings.t("exampleNative")}
+# "/files/notes.txt" = "file:~/Documents/notes.txt"
+# "/files/project" = "dir:~/Documents/project"
 #
 # ${strings.t("exampleHostMounts")}
 # [hosts."alice@example.com".mounts]
@@ -107,7 +111,8 @@ const sections = [
 const keys = {
   background: ['target = '],
   imports: ['path = ""', 'prefix = "/codex"', 'mount = true'],
-  resources: ['type = "stdio"', 'type = "streamable-http"', 'url = "http://127.0.0.1:4100/mcp"',
+  resources: ['type = "stdio"', 'type = "streamable-http"', 'type = "file"', 'type = "directory"',
+    'path = ""', 'read_only = true', 'url = "http://127.0.0.1:4100/mcp"',
     'command = ""', 'args = []', 'cwd = "."', 'env = {}', 'env_vars = []',
     'headers = {}', 'http_headers = {}', 'env_http_headers = {}',
     'bearer_token_env_var = ""', 'bearer_token_file = ""'],

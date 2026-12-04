@@ -182,7 +182,9 @@ async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Respons
         Mount::Skill(directory) => {
             return local::forward(local::Tool::Skill(directory), request).await;
         }
-        Mount::Meta | Mount::Skills => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        Mount::Meta | Mount::Skills | Mount::Native(_) => {
+            return StatusCode::METHOD_NOT_ALLOWED.into_response();
+        }
         Mount::Imported(_) => unreachable!("an imported resource resolves to HTTP or stdio"),
     };
     let upstream_uri = match request.uri().query() {

@@ -14,6 +14,8 @@ name = "ssmcp_forward"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+cap-fs-ext = "4.0.3"
+cap-std = "4.0.3"
 hostname = "0.4.2"
 libc = "0.2"
 serde_urlencoded = "0.7"
