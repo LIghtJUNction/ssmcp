@@ -802,9 +802,10 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
 
 
 def verify_oauth(meter, client, daemon, scratch, cert, key, upstream_port, codex, ssharness):
-    meter_port, receiver_port, port, other_port, alias_port = reserve_ports(5)
+    meter_port, receiver_port, port, other_port, alias_port, identity_port = reserve_ports(6)
     origin = f"https://localhost:{port}"
     other_origin = f"https://localhost:{other_port}"
+    alias_origin = f"https://localhost:{alias_port}"
     env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex(),
                METER_SESSION_KEY=os.urandom(32).hex(), METER_INTERNAL_KEY=os.urandom(32).hex(),
                METER_GITHUB_SECRET="fixture")
@@ -820,6 +821,18 @@ metering_key_env = "METER_INTERNAL_KEY"
 client_id = "fixture"
 client_secret_env = "METER_GITHUB_SECRET"
 redirect_uri = "{origin}/oauth/callback/github"
+[publisher_frontend]
+origin = "{alias_origin}"
+[publisher_frontend.oidc]
+issuer = "{alias_origin}"
+client_id = "fixture-frontend"
+authorization_endpoint = "{alias_origin}/fixture-idp/authorize"
+token_endpoint = "{alias_origin}/fixture-idp/token"
+userinfo_endpoint = "{alias_origin}/fixture-idp/userinfo"
+jwks_uri = "{alias_origin}/fixture-idp/jwks"
+resource = "{alias_origin}/fixture-idp"
+require_issuer = true
+ca_file = "{cert}"
 """)
     receiver = scratch / "oauth-receiver.toml"
     receiver.write_text(f"""
@@ -872,13 +885,16 @@ http {{
         listen 127.0.0.1:{alias_port} ssl;
         ssl_certificate {cert};
         ssl_certificate_key {key};
+        location ^~ /fixture-idp/ {{
+            proxy_pass http://127.0.0.1:{identity_port};
+        }}
         location = /.well-known/oauth-protected-resource/tunnel/wrong-redirect {{
             return 307 {origin}/.well-known/oauth-protected-resource/tunnel/my-new-connection;
         }}
-        location ^~ /.well-known/oauth-protected-resource/tunnel/ {{
-            return 307 {origin}$uri;
+        location / {{
+            proxy_set_header Host $http_host;
+            proxy_pass http://127.0.0.1:{meter_port};
         }}
-        location / {{ return 404; }}
     }}
 }}
 """)
@@ -916,11 +932,11 @@ bearer_token_file = "{secret.relative_to(scratch)}"
     publisher_env = dict(os.environ, PATH="", XDG_STATE_HOME=str(state))
     tls = ssl.create_default_context(cafile=cert)
 
-    def connect():
-        return http.client.HTTPSConnection("localhost", port, timeout=5, context=tls)
+    def connect(frontend=port):
+        return http.client.HTTPSConnection("localhost", frontend, timeout=5, context=tls)
 
-    def request(method, target, body=None, headers=None):
-        with contextlib.closing(connect()) as conn:
+    def request(method, target, body=None, headers=None, frontend=port):
+        with contextlib.closing(connect(frontend)) as conn:
             conn.request(method, target, body, headers or {})
             with conn.getresponse() as response:
                 return response.status, response.headers, response.read()
@@ -932,23 +948,126 @@ bearer_token_file = "{secret.relative_to(scratch)}"
     def encode(data):
         return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
-    def consent(url, user=123):
-        # Start from an existing GitHub web session. Live GitHub is outside this test.
-        payload = f"gh-web1.github-{user}.{int(time.time()) + 600}"
-        tag = encode(hmac.digest(env["METER_SESSION_KEY"].encode(), payload.encode(), "sha256"))
-        session = f"__Host-meter={payload}.{tag}"
-        assert url.startswith(origin + "/oauth/authorize?")
-        status, headers, data = request("GET", url.removeprefix(origin), headers={"Cookie": session})
-        query = parse_qs(urlsplit(url).query)
-        assert (status, headers["Location"]) == (303, "/oauth/consent"), (status, data, query.get("scope"), query.get("resource"))
-        cookie = headers["Set-Cookie"].split(";", 1)[0]
-        browser = {"Cookie": session + "; " + cookie, "Origin": origin}
-        status, _, page = request("GET", "/oauth/consent", headers=browser)
+    identity_subject = "existing-lmm-account"
+    account_token = "fixture-oauth:oidc-" + hashlib.sha256(
+        (alias_origin + "\0" + identity_subject).encode()).hexdigest()
+    pending_challenges = {}
+    identity_key = scratch / "fixture-oidc-signing.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                    "-pkeyopt", "rsa_keygen_pubexp:65537", "-out", identity_key],
+                   check=True, capture_output=True)
+    modulus = subprocess.check_output(
+        ["openssl", "rsa", "-in", identity_key, "-noout", "-modulus"], text=True
+    ).strip().split("=", 1)[1]
+
+    def id_token(nonce):
+        now = int(time.time())
+        parts = [encode(json.dumps(value).encode()) for value in (
+            {"alg": "RS256", "kid": "fixture"},
+            {"iss": alias_origin, "sub": identity_subject, "aud": "fixture-frontend",
+             "iat": now, "exp": now + 60, "nonce": nonce},
+        )]
+        unsigned = ".".join(parts)
+        signature = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", identity_key],
+            input=unsigned.encode(), capture_output=True, check=True,
+        ).stdout
+        return unsigned + "." + encode(signature)
+
+    class IdentityProvider(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def reply(self, data):
+            payload = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):
+            assert self.path == "/fixture-idp/token"
+            query = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            code = query["code"][0]
+            challenge = encode(hashlib.sha256(query["code_verifier"][0].encode()).digest())
+            expected_challenge, nonce = pending_challenges.pop(code)
+            assert expected_challenge == challenge
+            assert query["client_id"] == ["fixture-frontend"]
+            assert query["resource"] == [alias_origin + "/fixture-idp"]
+            assert query["redirect_uri"] == [alias_origin + "/ssmcp/oauth/identity/callback"]
+            self.reply({"access_token": "fixture-identity-token", "token_type": "Bearer",
+                        "id_token": id_token(nonce)})
+
+        def do_GET(self):
+            if self.path == "/fixture-idp/jwks":
+                self.reply({"keys": [{"kty": "RSA", "kid": "fixture", "use": "sig", "alg": "RS256",
+                                      "n": encode(bytes.fromhex(modulus)), "e": "AQAB"}]})
+                return
+            assert self.path == "/fixture-idp/userinfo"
+            assert self.headers["Authorization"] == "Bearer fixture-identity-token"
+            self.reply({"sub": identity_subject})
+
+    def consent(url, user=123, register=False):
+        parsed = urlsplit(url)
+        frontend = parsed.port
+        hosted = frontend == alias_port
+        session = None
+        if not hosted:
+            # Canonical GitHub OAuth is covered by the legacy fixture. Give
+            # this browser the same signed session it would receive.
+            payload = f"gh-web1.github-{user}.{int(time.time()) + 60}"
+            signature = encode(hmac.digest(env["METER_SESSION_KEY"].encode(), payload.encode(), "sha256"))
+            session = f"__Host-meter={payload}.{signature}"
+        status, headers, _ = request(
+            "GET", parsed.path + "?" + parsed.query,
+            headers={"Cookie": session} if session else {}, frontend=frontend,
+        )
+        assert status == 303, (status, parsed.path)
+        path = headers["Location"]
+        if path.startswith("http://127.0.0.1:"):
+            return path
+        flow_cookie = headers["Set-Cookie"].split(";", 1)[0]
+        if hosted:
+            assert path == "/ssmcp/oauth/identity"
+            status, headers, _ = request("GET", path, headers={"Cookie": flow_cookie}, frontend=frontend)
+            assert status == 303
+            auth = urlsplit(headers["Location"])
+            assert auth.netloc == urlsplit(alias_origin).netloc and auth.path == "/fixture-idp/authorize"
+            fields = parse_qs(auth.query)
+            assert fields["scope"] == ["openid"] and fields["code_challenge_method"] == ["S256"]
+            assert fields["resource"] == [alias_origin + "/fixture-idp"]
+            cookie = headers["Set-Cookie"].split(";", 1)[0]
+            path = urlsplit(fields["redirect_uri"][0]).path
+            code = encode(os.urandom(16))
+            pending_challenges[code] = fields["code_challenge"][0], fields["nonce"][0]
+            callback = {"code": code, "state": fields["state"][0], "iss": alias_origin}
+            browser = {"Cookie": flow_cookie + "; " + cookie}
+            rejected = dict(callback, iss="https://other.example")
+            assert request("GET", path + "?" + urlencode(rejected), headers=browser, frontend=frontend)[0] == 401
+            status, headers, _ = request(
+                "GET", path + "?" + urlencode(callback), headers=browser, frontend=frontend,
+            )
+            assert status == 303
+            session = headers["Set-Cookie"].split(";", 1)[0]
+            path = headers["Location"]
+        assert path == ("/ssmcp/oauth/consent" if hosted else "/oauth/consent")
+        # Simulate a browser whose form submission serializes Origin as null.
+        browser = {
+            "Cookie": session + "; " + flow_cookie,
+            "Origin": "null",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        status, _, page = request("GET", path, headers=browser, frontend=frontend)
         assert status == 200
+        if register:
+            assert "尚未注册".encode() in page and "注册并授权".encode() in page
         flow = re.search(rb'name=flow value="([^"]+)"', page)[1].decode()
-        status, headers, _ = form("/oauth/consent", {"flow": flow}, browser)
-        if status == 403:
-            return None
+        data = urlencode({"flow": flow})
+        headers = dict(browser, **{"Content-Type": "application/x-www-form-urlencoded"})
+        wrong_origin = dict(headers, Origin=("https://other.example" if hosted else alias_origin))
+        assert request("POST", path, data, wrong_origin, frontend=frontend)[0] == 403
+        status, headers, _ = request("POST", path, data, headers, frontend=frontend)
         assert status == 303, status
         return headers["Location"]
 
@@ -958,8 +1077,14 @@ bearer_token_file = "{secret.relative_to(scratch)}"
                               stderr=subprocess.PIPE, text=True) as process:
             try:
                 line = process.stderr.readline()
+                registering = "is not registered" in line
+                if registering:
+                    line = process.stderr.readline()
                 assert "Authorize" in line, line
-                with urlopen(consent(process.stderr.readline().strip()), timeout=5) as response:
+                address = process.stderr.readline().strip()
+                expected = alias_origin if settings == alias else origin
+                assert address.startswith(expected + "/"), address
+                with urlopen(consent(address, register=registering), timeout=5) as response:
                     assert response.status == 200
                 ready = process.stderr.readline()
                 assert f" -> {origin}/mcp (my-new-connection)" in ready, ready
@@ -976,6 +1101,9 @@ bearer_token_file = "{secret.relative_to(scratch)}"
     nginx = shutil.which("nginx")
     assert nginx, "--oauth requires nginx"
     with contextlib.ExitStack() as stack:
+        provider = stack.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", identity_port), IdentityProvider))
+        threading.Thread(target=provider.serve_forever, daemon=True).start()
+        stack.callback(provider.shutdown)
         if ssharness:
             process, _ = stack.enter_context(running([ssharness, "serve"], harness_env))
             wait_for_listener(process, harness_port)
@@ -999,6 +1127,12 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         mismatch = subprocess.run([client, "-F", alias, "wrong-redirect@localhost"],
                                   env=publisher_env, capture_output=True, text=True, timeout=5)
         assert mismatch.returncode != 0 and "must use the same path over HTTPS" in mismatch.stderr
+        invalid = scratch / "invalid-name.toml"
+        invalid.write_text(alias.read_text().replace("my-new-connection@localhost", "xx@localhost"))
+        rejected = subprocess.run([client, "-F", invalid, "xx@localhost"],
+                                  env=publisher_env, capture_output=True, text=True, timeout=5)
+        assert rejected.returncode != 0 and "connection name \"xx\" is invalid" in rejected.stderr
+        assert "3-32" in rejected.stderr and "Authorize this publisher" not in rejected.stderr
         background = subprocess.run([client, "-F", alias, "--background", "work"],
                                     env=publisher_env, capture_output=True, text=True, timeout=5)
         assert background.returncode != 0 and "publishing authorization required" in background.stderr
@@ -1012,7 +1146,7 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         saved["expires"] = 0
         saved["refresh_token"] = "rejected-refresh-token"
         cache.write_text(json.dumps(saved))
-        with connect_publisher("work", config):
+        with connect_publisher("work", alias):
             saved = json.loads(cache.read_text())
             assert saved["refresh_token"] != original_refresh
             assert saved["expires"] > time.time()
@@ -1089,7 +1223,8 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         credential = token(fields, 200)["access_token"]
         token(fields, 400)
         assert request("GET", "/mcp", headers={"Authorization": f"Bearer {credential}"})[0] == 401
-        access = {"Authorization": f"Bearer {credential}", "Content-Type": "application/json",
+        relay_credential = oauth_fixture(env["SSMCP_TOKEN_KEY"], account_token.removeprefix("fixture-oauth:"), "mcp", origin + mount)
+        access = {"Authorization": f"Bearer {relay_credential}", "Content-Type": "application/json",
                   "Accept": "application/json, text/event-stream"}
         method = "tools/list" if ssharness else "initialize"
         body = json.dumps({"jsonrpc": "2.0", "method": method, "id": 1})
@@ -1104,12 +1239,11 @@ bearer_token_file = "{secret.relative_to(scratch)}"
             assert any(tool["name"] == "ssharness.session.list"
                        for tool in json.loads(result[2])["result"]["tools"])
         else:
-            verify_mount(connect, credential, mount)
+            verify_mount(connect, relay_credential, mount)
         def account_connection():
             return oauth_fixture_connection(connect(), env["SSMCP_TOKEN_KEY"], origin)
 
-        with running([client, "-F", config, "work"], publisher_env) as (second, _):
-            account_token = "fixture-oauth:123"
+        with running([client, "-F", alias, "work"], publisher_env) as (second, _):
             endpoint = automatic_endpoint(account_connection, second, account_token)
             wait_for_publisher(account_connection, second, account_token, endpoint)
             assert publisher.poll() is None

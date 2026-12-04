@@ -9,11 +9,15 @@ pub(super) struct Account<'a>(&'a str);
 
 impl Account<'_> {
     pub(super) fn matches_name(&self, username: &str) -> bool {
-        username.strip_prefix("github-") == Some(self.0)
+        !self.0.starts_with("oidc-") && username.strip_prefix("github-") == Some(self.0)
     }
 
     pub(super) fn key(&self) -> String {
-        format!("github:github-{}", self.0)
+        if self.0.starts_with("oidc-") {
+            self.0.to_owned()
+        } else {
+            format!("github:github-{}", self.0)
+        }
     }
 }
 
@@ -66,9 +70,15 @@ impl Credentials {
         let hash = digest::digest(&digest::SHA256, resource.as_bytes());
         if token_scope != scope.name()
             || resource_hash != BASE64URL_NOPAD.encode(hash.as_ref())
-            || !subject
+            || !(subject
                 .parse::<u64>()
                 .is_ok_and(|id| id > 0 && id.to_string() == subject)
+                || subject.strip_prefix("oidc-").is_some_and(|hash| {
+                    hash.len() == 64
+                        && hash
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                }))
         {
             return None;
         }
