@@ -1,10 +1,14 @@
-# Shared by customize.sh and service.sh.
-prepare_ssmcp_state() {
+# Shared by the installer, supervisor, and action menu.
+prepare_ssmcp_directory() {
     umask 077
     owner=$(id -u) || return 1
     SSMCP_STATE=${SSMCP_STATE:-/data/adb/ssmcp}
     [ ! -L "$SSMCP_STATE" ] && mkdir -p "$SSMCP_STATE" &&
-        [ "$(stat -c %u "$SSMCP_STATE")" = "$owner" ] && chmod 0700 "$SSMCP_STATE" || return 1
+        [ "$(stat -c %u "$SSMCP_STATE")" = "$owner" ] && chmod 0700 "$SSMCP_STATE"
+}
+
+prepare_ssmcp_state() {
+    prepare_ssmcp_directory || return 1
     for file in start.sh config.toml ssmcp.env FIRST-RUN.txt; do
         dest=$SSMCP_STATE/$file
         [ ! -L "$dest" ] || return 1

@@ -326,19 +326,22 @@ mod runtime {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
             let _guard = self.operation.lock().await;
-            let result = timeout(
-                Duration::from_secs(12),
-                Command::new("/system/bin/sh")
-                    .arg(self.status.module.join("control.sh"))
-                    .arg(action)
-                    .env("SSMCP_STATE", &self.status.state)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .kill_on_drop(true)
-                    .status(),
-            )
-            .await;
+            let reset = action == "reset";
+            let mut command = Command::new("/system/bin/sh");
+            command
+                .arg(self.status.module.join("control.sh"))
+                .arg(action)
+                .env("SSMCP_STATE", &self.status.state)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                // A state reset must finish even if the browser menu expires.
+                .kill_on_drop(!reset);
+            let result = if reset {
+                Ok(command.status().await)
+            } else {
+                timeout(Duration::from_secs(12), command.status()).await
+            };
             if matches!(result, Ok(Ok(status)) if status.success()) {
                 StatusCode::NO_CONTENT.into_response()
             } else {
@@ -399,6 +402,9 @@ mod runtime {
             }))
             .route("/stop", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("stop", &headers).await
+            }))
+            .route("/reset", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+                menu.control("reset", &headers).await
             }))
             .with_state(context);
         let browser = Command::new("/system/bin/am")
