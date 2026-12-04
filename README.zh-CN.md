@@ -94,8 +94,8 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/notes.txt" = "file:~/Documents/notes.txt"
 # "/files/project" = "dir:~/Documents/project"
 
-[hosts."github-12345678@ssmcp.lmm.best"]
-# 命令别名，ssmcp dev 等同于 ssmcp github-12345678@ssmcp.lmm.best。
+[hosts."github-12345678@api.lmm.best"]
+# 命令别名，ssmcp dev 等同于 ssmcp github-12345678@api.lmm.best。
 alias = "dev"
 # 默认 443。接收端使用其他 HTTPS 端口时才需要设置。
 # server_port = 8443
@@ -103,11 +103,11 @@ alias = "dev"
 # ca_file = "certs/dev-ca.pem"
 
 # 可选，只对这个主机追加挂载，与全局 [mounts] 共用路径。
-# [hosts."github-12345678@ssmcp.lmm.best".mounts]
+# [hosts."github-12345678@api.lmm.best".mounts]
 # "/notes" = "resource:/codex/notes"
 ```
 
-先在账号页确认连接用户名，再运行 `ssmcp login dev` 完成 OAuth 授权，用 `ssmcp dev` 发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
+运行 `ssmcp dev`，首次连接时在浏览器授权，命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
 
 发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://ssmcp.lmm.best/mcp/notes`，并用同一个账号授权。
 
@@ -185,16 +185,15 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
 
-## 使用 OAuth 登录
+## 发布授权
 
-如果接收端已[接入 Meter](docs/commercial.md)，使用账号页显示的连接名配置 `[hosts."user@mcp.example.com"]`。假设别名为 `work`，先授权，再发布：
+如果中继已[接入 Meter](docs/commercial.md)，选一个可用的连接名，或使用账号页上已有的名称，直接连接：
 
 ```sh
-ssmcp login work
-ssmcp work
+ssmcp user@mcp.example.com
 ```
 
-也可以先运行 `ssmcp login user@mcp.example.com` 授权，再添加主机配置和挂载。
+也可以使用已配置的别名，例如 `ssmcp work`。首次连接时，命令会打开浏览器授权，将连接名绑定到账号，并自动继续发布。之后连接时会复用并刷新已保存的凭据。使用公共服务时，可直接运行 `ssmcp 用户名@api.lmm.best`，客户端会自动找到 `ssmcp.lmm.best` 中继。
 
 远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
 
@@ -204,7 +203,7 @@ codex mcp add notes --url https://mcp.example.com/mcp/notes
 
 如果 Codex 没有自动提示授权，执行 `codex mcp login notes`。
 
-使用 systemd 用户服务时，用运行该服务的系统用户执行 `ssmcp login`，后台服务就能读取同一份授权。
+启用 systemd 发布服务前，用运行服务的系统用户执行连接命令并在浏览器授权。连通后退出前台发布进程，后台服务会复用已保存的授权。
 
 ## 后台发布
 
@@ -220,7 +219,7 @@ target = "dev"
 
 每台机器建议只运行一个发布服务。选择一种运行方式。
 
-- **用户级**适合使用当前账号的本地 MCP 服务。配置在 `$XDG_CONFIG_HOME/ssmcp/config.toml`，默认是 `~/.config/ssmcp/config.toml`。把令牌和上游所需的环境变量写进同目录的 `ssmcp.env`，权限设为 `0600`。运行 `systemctl --user enable --now ssmcp.service`。如需退出登录后继续运行，可启用 `loginctl enable-linger "$USER"`。
+- **用户级**适合使用当前账号的本地 MCP 服务。配置在 `$XDG_CONFIG_HOME/ssmcp/config.toml`，默认是 `~/.config/ssmcp/config.toml`。把上游所需的环境变量写进同目录的 `ssmcp.env`，权限设为 `0600`。运行 `systemctl --user enable --now ssmcp.service`。如需退出登录后继续运行，可启用 `loginctl enable-linger "$USER"`。
 - **系统级**适合开机后独立运行。配置在 `/etc/ssmcp/config.toml`，环境文件在 `/etc/ssmcp/ssmcp.env`，两者可设为仅 root 可读的 `0600`。相对路径以 `/etc/ssmcp` 为基准，导入文件、CA 和 stdio 程序须允许服务账号读取或执行。服务的 HOME 为 `/var/lib/ssmcp`。运行 `sudo systemctl enable --now ssmcp.service`。
 
 环境文件每行写一条 `NAME=value`。修改后重启对应作用域的服务。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布日志。状态显示运行中时，可在日志中确认实际的发布地址。

@@ -1,4 +1,9 @@
-use crate::{Result, config::Host, proxy::Proxy, publisher_oauth::Session};
+use crate::{
+    Result,
+    config::Host,
+    proxy::Proxy,
+    publisher_oauth::{Browser, Session},
+};
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
@@ -74,10 +79,9 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    pub(crate) fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
-        let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
-        let authorization = Arc::new(Session::new(destination, config)?);
-        let tls = client_tls(config)?;
+    pub(crate) async fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
+        let authorization = Arc::new(Session::new(destination, config).await?);
+        let tls = authorization.tls();
         let mut nonce = [0; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
             .map_err(|_| "cannot generate tunnel session identity")?;
@@ -85,17 +89,20 @@ impl Client {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        let mut url = url::Url::parse(&format!("wss://{hostname}:{}", config.server_port))?;
-        url.set_path(&format!("/tunnel/{username}"));
+        let url = authorization.tunnel_url();
         Ok(Self {
             url: url.as_str().into(),
             authorization,
-            tls: Arc::new(tls),
+            tls,
             proxy,
             session: HeaderValue::from_str(&session)?,
             #[cfg(target_os = "android")]
             status: None,
         })
+    }
+
+    pub(crate) fn relay_authority(&self) -> &str {
+        self.authorization.relay_authority()
     }
 
     #[cfg(target_os = "android")]
@@ -107,9 +114,9 @@ impl Client {
         self
     }
 
-    async fn dial(&self) -> Result<Channel> {
+    async fn dial(&self, browser: Option<Browser>) -> Result<Channel> {
         let mut request: Request<()> = self.url.as_ref().into_client_request()?;
-        let authorization = self.authorization.header().await?;
+        let authorization = self.authorization.header(browser).await?;
         request
             .headers_mut()
             .insert(header::AUTHORIZATION, authorization);
@@ -167,8 +174,8 @@ impl Client {
         })
     }
 
-    pub(crate) async fn run(self, ready: impl FnOnce()) -> Result<()> {
-        let first = self.dial().await?;
+    pub(crate) async fn run(self, browser: Option<Browser>, ready: impl FnOnce()) -> Result<()> {
+        let first = self.dial(browser).await?;
         ready();
 
         let mut waiting = JoinSet::new();
@@ -220,7 +227,7 @@ impl Client {
         if retry {
             sleep(RETRY_DELAY).await;
         }
-        wait_for_start(self.dial().await?).await
+        wait_for_start(self.dial(None).await?).await
     }
 }
 

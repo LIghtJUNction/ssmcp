@@ -94,7 +94,7 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/notes.txt" = "file:~/Documents/notes.txt"
 # "/files/project" = "dir:~/Documents/project"
 
-[hosts."github-12345678@ssmcp.lmm.best"]
+[hosts."github-12345678@api.lmm.best"]
 # Command alias: ssmcp dev selects this profile.
 alias = "dev"
 # Optional. Defaults to 443. Set this only if the receiving daemon uses another HTTPS port.
@@ -103,11 +103,11 @@ alias = "dev"
 # ca_file = "certs/dev-ca.pem"
 
 # Optional host routes share the same namespace as [mounts].
-# [hosts."github-12345678@ssmcp.lmm.best".mounts]
+# [hosts."github-12345678@api.lmm.best".mounts]
 # "/notes" = "resource:/codex/notes"
 ```
 
-Find your connection name on the account page, then run `ssmcp login dev` to authorize via OAuth and `ssmcp dev` to publish. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
+Run `ssmcp dev` and approve the first connection in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
 
 While publishing, add `https://ssmcp.lmm.best/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
 
@@ -185,16 +185,15 @@ If the client opens a fresh MCP session per tool call, use the `context` returne
 
 A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
 
-## Sign in with OAuth
+## Authorize publishing
 
-On a [Meter-enabled deployment](docs/commercial.md), use the connection name shown on your account page in `[hosts."user@mcp.example.com"]`. If the alias is `work`, authorize the publisher once and start publishing:
+On a [Meter-enabled relay](docs/commercial.md), choose an available connection name or use one from your account page. Connect directly:
 
 ```sh
-ssmcp login work
-ssmcp work
+ssmcp user@mcp.example.com
 ```
 
-You can also run `ssmcp login user@mcp.example.com` before creating a host profile.
+You can also use a configured alias, such as `ssmcp work`. On the first connection, the command opens browser authorization, registers the connection name with your account, and continues publishing. Later connections reuse and refresh the saved credentials. For the public relay, `ssmcp user@api.lmm.best` discovers the publisher at `ssmcp.lmm.best` automatically.
 
 In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
 
@@ -204,7 +203,7 @@ codex mcp add notes --url https://mcp.example.com/mcp/notes
 
 If Codex does not prompt for authorization, run `codex mcp login notes`.
 
-A user systemd service uses the same saved authorization when it runs under the user who ran `ssmcp login`.
+Before enabling a systemd publisher, run the connection command under the service’s user and approve it in your browser. Stop the foreground publisher after it connects so the service can publish with the saved authorization.
 
 ## Background publishing
 

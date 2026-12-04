@@ -6,7 +6,7 @@ StartLimitIntervalSec=0
 Type=exec
 Environment=SSMCP_ENV_LOADED=1
 EnvironmentFile=-%E/ssmcp/ssmcp.env
-ExecStart=/usr/bin/ssmcp -F %E/ssmcp/config.toml "%I"
+ExecStart=/usr/bin/ssmcp -F %E/ssmcp/config.toml --background "%I"
 Restart=on-failure
 RestartSec=5s
 KillMode=mixed

@@ -15,12 +15,11 @@
 
   <section id="publish">
     <h2>发布</h2>
-    <p>在 <a href="/account">Meter 账号页</a>用 GitHub 登录并记下连接用户名。要改用户名或设置欢迎词，打开 <a href="/account/settings">个人设置</a>。</p>
+    <p>选择一个可用的连接名，或在 <a href="/account">Meter 账号页</a>查看已有的连接名。可在 <a href="/account/settings">个人设置</a>修改连接名。</p>
     <p>创建 <code>~/.config/ssmcp/config.toml</code>。把示例账号和本机 MCP 地址换成你的实际值。</p>
     <pre><code>$mounts</code></pre>
-    <p>先在浏览器中完成 OAuth 授权，再运行发布命令。</p>
-    <pre><code>ssmcp login github-12345678@ssmcp.lmm.best
-ssmcp github-12345678@ssmcp.lmm.best</code></pre>
+    <p>直接运行连接命令。首次连接时在浏览器授权，SSMCP 会自动继续发布。</p>
+    <pre><code>ssmcp github-12345678@api.lmm.best</code></pre>
   </section>
 
   <section id="connect">

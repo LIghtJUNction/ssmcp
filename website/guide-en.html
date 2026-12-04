@@ -12,7 +12,7 @@
     <pre><code>$install_unix</code></pre>
     <h4>Windows PowerShell</h4>
     <pre><code>$install_windows</code></pre>
-    <p>To use <code>ssmcp.lmm.best</code>, sign in on the <a href="/account">Meter account page</a> using GitHub OAuth. Use the account name in your publishing configuration and set <code>ssmcp.lmm.best</code> as the receiver host.</p>
+    <p>For the public relay, use <code>api.lmm.best</code> as the publisher address. SSMCP discovers the relay at <code>ssmcp.lmm.best</code>. Pick an available connection name or find your existing name on the <a href="/account">Meter account page</a>.</p>
     <h3>Install the receiver</h3>
     <p>On the receiving machine, build from the source checkout and install the systemd unit.</p>
     <pre><code>$build</code></pre>
@@ -26,9 +26,8 @@ $signing_key</code></pre>
     <p>For a private deployment, configure GitHub OAuth and the shared internal signing key using the <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md">Meter deployment guide</a>.</p>
     <p>On the machine running the MCP service, install <code>ssmcp</code> using the command above. Write <code>~/.config/ssmcp/config.toml</code> using your real host and local port.</p>
     <pre><code>$mounts</code></pre>
-    <p>Run the login command to authorize in your browser, then start publishing.</p>
-    <pre><code>ssmcp login github-12345678@mcp.example.com
-ssmcp github-12345678@mcp.example.com</code></pre>
+    <p>Run the connection command. On your first connection, approve it in your browser and SSMCP will start publishing.</p>
+    <pre><code>ssmcp github-12345678@mcp.example.com</code></pre>
     <p>While publishing, connect your MCP client to <code>https://mcp.example.com/mcp/notes</code> and sign in via OAuth with the same account. Each account sees its own mounts at that URL. See the <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.md">configuration reference</a> for imports, stdio, and aliases.</p>
   </section>
   <section id="help">

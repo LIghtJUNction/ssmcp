@@ -7,7 +7,6 @@ const language = document.querySelector("#language");
 const status = document.querySelector("#status");
 const log = document.querySelector("#log");
 const message = document.querySelector("#message");
-const loginMessage = document.querySelector("#login-message");
 const config = document.querySelector("#config");
 const editor = document.querySelector("#config-text");
 const save = document.querySelector("#save");
@@ -20,7 +19,7 @@ language.value = /^zh/i.test(preferred || "") ? "zh-CN" : "en";
 let view;
 let messageKey;
 let messageDetail;
-let loginFeedback;
+let startFeedback;
 let savedConfig;
 let disconnected = false;
 let busy = false;
@@ -34,8 +33,8 @@ function render() {
   for (const item of document.querySelectorAll("[data-i18n]")) {
     item.textContent = text(item.dataset.i18n);
   }
-  message.textContent = messageKey ? describe({ key: messageKey, detail: messageDetail }) : "";
-  loginMessage.textContent = describe(loginFeedback || view?.login);
+  message.textContent = describe(messageKey ? { key: messageKey, detail: messageDetail }
+    : startFeedback || view?.start);
   status.dataset.state = view?.state || "";
   if (disconnected) {
     status.textContent = text("menu_disconnected");
@@ -52,10 +51,10 @@ function render() {
     log.textContent = content;
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
-  const loginPending = (loginFeedback || view?.login)?.key === "login_pending";
-  for (const button of buttons) button.disabled = !view || disconnected || busy || loginPending;
+  const startPending = view?.start?.key === "start_pending";
+  for (const button of buttons) button.disabled = !view || disconnected || busy || startPending;
   save.disabled ||= config.hidden || editor.value === savedConfig;
-  editor.readOnly = busy || loginPending;
+  editor.readOnly = busy || startPending;
 }
 
 function describe(feedback) {
@@ -88,7 +87,7 @@ async function control(action) {
     if (action === "reset" && response.ok) {
       config.hidden = true;
       savedConfig = undefined;
-      loginFeedback = null;
+      startFeedback = null;
     }
   } catch {
     messageKey = "module_disconnected";
@@ -132,7 +131,7 @@ async function saveConfig() {
     messageKey = response.ok ? "config_saved" : response.status === 409 ? "config_busy" : "config_save_failure";
     if (response.ok) {
       editor.value = savedConfig = await response.text();
-      loginFeedback = null;
+      startFeedback = null;
     } else {
       messageDetail = (await response.json().catch(() => null))?.detail;
     }
@@ -144,25 +143,25 @@ async function saveConfig() {
   }
 }
 
-async function signIn() {
+async function startPublisher() {
+  messageKey = null;
   if (!config.hidden && editor.value !== savedConfig) {
-    loginFeedback = { key: "login_save_required" };
+    startFeedback = { key: "start_save_required" };
     render();
     return;
   }
   busy = true;
-  loginFeedback = null;
+  startFeedback = null;
   render();
   try {
-    const response = await fetch("/login", { method: "POST", headers });
+    const response = await fetch("/start", { method: "POST", headers });
     if (!response.ok) {
-      loginFeedback = await response.json().catch(() => ({ key: "login_failure" }));
-    } else {
-      await refresh();
+      startFeedback = await response.json().catch(() => ({ key: "start_failure" }));
     }
   } catch {
-    loginFeedback = { key: "module_disconnected" };
+    startFeedback = { key: "module_disconnected" };
   } finally {
+    await refresh();
     busy = false;
     render();
   }
@@ -172,8 +171,7 @@ language.onchange = render;
 editor.oninput = render;
 save.onclick = saveConfig;
 document.querySelector("#edit").onclick = editConfig;
-document.querySelector("#login").onclick = signIn;
-document.querySelector("#start").onclick = () => control("start");
+document.querySelector("#start").onclick = startPublisher;
 document.querySelector("#stop").onclick = () => control("stop");
 document.querySelector("#refresh").onclick = refresh;
 document.querySelector("#reset").onclick = () => {
