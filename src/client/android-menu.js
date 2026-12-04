@@ -7,6 +7,11 @@ const log = document.querySelector("#log");
 const message = document.querySelector("#message");
 const buttons = Array.from(document.querySelectorAll("button"));
 const headers = { Authorization: "Bearer " + token };
+const operations = {
+  start: ["正在请求启动…", "已请求启动。", "启动失败，请查看下方日志和配置。"],
+  stop: ["正在停止…", "已停止。", "停止失败，请查看下方日志。"],
+  reset: ["正在重新初始化…", "已恢复内置模板。请重新配置并授权。", "重新初始化失败，请检查状态目录和模块文件。"],
+};
 
 async function refresh() {
   try {
@@ -33,11 +38,11 @@ async function control(action) {
   if (busy) return;
   busy = true;
   for (const button of buttons) button.disabled = true;
-  message.textContent = action === "start" ? "正在请求启动…" : "正在停止…";
+  const [pending, success, failure] = operations[action];
+  message.textContent = pending;
   try {
     const response = await fetch("/" + action, { method: "POST", headers });
-    message.textContent = response.ok ? (action === "start" ? "已请求启动。" : "已停止。")
-      : "操作未完成，请查看下方日志和配置。";
+    message.textContent = response.ok ? success : failure;
   } catch {
     message.textContent = "无法连接模块。";
   } finally {
@@ -50,5 +55,10 @@ async function control(action) {
 document.querySelector("#start").onclick = () => control("start");
 document.querySelector("#stop").onclick = () => control("stop");
 document.querySelector("#refresh").onclick = refresh;
+document.querySelector("#reset").onclick = () => {
+  if (window.confirm("将停止服务并清除配置、OAuth 登录和日志，然后恢复模块内置模板。确认重新初始化？")) {
+    return control("reset");
+  }
+};
 const poll = setInterval(refresh, 1500);
 refresh();

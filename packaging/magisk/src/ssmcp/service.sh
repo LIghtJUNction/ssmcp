@@ -4,10 +4,12 @@ MODDIR=${0%/*}
 
 # shellcheck source=packaging/magisk/src/ssmcp/state.sh
 . "$MODDIR/state.sh"
-prepare_ssmcp_state || exit 1
-exec 9>"$SSMCP_STATE/supervisor.lock"
+prepare_ssmcp_directory || exit 1
+[ ! -L "$SSMCP_STATE/supervisor.lock" ] || exit 1
+exec 9>>"$SSMCP_STATE/supervisor.lock"
 ssmcp_lock 9 || exit 0
 [ ! -e "$SSMCP_STATE/paused" ] || exit 0
+prepare_ssmcp_state || exit 1
 
 export SSMCP_STATE
 export SSMCP_ANDROID_MODULE="$MODDIR"
