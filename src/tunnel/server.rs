@@ -337,20 +337,17 @@ impl Relay {
             return self.challenge(path, Scope::Publish);
         };
         let key = identity.key();
-        let multiple = if let Some(meter) = &self.meter {
+        if let Some(meter) = &self.meter {
             let bearer = request
                 .headers()
                 .get(header::AUTHORIZATION)
                 .expect("verified bearer");
-            match meter.authorize_name(bearer, username).await {
-                Ok(multiple) => multiple,
-                Err(status) => return status.into_response(),
+            if let Err(status) = meter.authorize_name(bearer, username).await {
+                return status.into_response();
             }
-        } else if identity.matches_name(username) {
-            false
-        } else {
+        } else if !identity.matches_name(username) {
             return StatusCode::UNAUTHORIZED.into_response();
-        };
+        }
         let mut names = request.headers().get_all(PUBLISHER_HEADER).iter();
         let requested = match names.next() {
             None => None,
@@ -387,31 +384,20 @@ impl Relay {
             });
             let publishers = accounts.entry(key).or_default();
             let name = requested.unwrap_or_else(|| {
-                if multiple
-                    && (publishers
-                        .get(&automatic)
+                if publishers
+                    .get(&automatic)
+                    .and_then(Weak::upgrade)
+                    .is_some_and(|peer| peer.connected())
+                    || publishers
+                        .get(DEFAULT_PUBLISHER)
                         .and_then(Weak::upgrade)
-                        .is_some_and(|peer| peer.connected())
-                        || publishers
-                            .get(DEFAULT_PUBLISHER)
-                            .and_then(Weak::upgrade)
-                            .is_some_and(|peer| !peer.accepts(session)))
+                        .is_some_and(|peer| !peer.accepts(session))
                 {
                     &automatic
                 } else {
                     DEFAULT_PUBLISHER
                 }
             });
-            if !multiple
-                && publishers.iter().any(|(other, peer)| {
-                    other != name && peer.upgrade().is_some_and(|peer| peer.connected())
-                })
-            {
-                return conflict(
-                    "account-limit",
-                    "this account can publish one connection at a time",
-                );
-            }
             let publisher = publishers
                 .get(name)
                 .and_then(Weak::upgrade)
@@ -421,12 +407,6 @@ impl Relay {
                     publisher
                 });
             let Some(lease) = publisher.claim(session.clone()) else {
-                if !multiple {
-                    return conflict(
-                        "account-limit",
-                        "this account can publish one connection at a time",
-                    );
-                }
                 return conflict(
                     "name-in-use",
                     "another connection is already publishing under this name",

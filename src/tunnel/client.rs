@@ -38,13 +38,15 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub(crate) enum PublisherConflict {
     AccountLimit,
+    NameInUse,
     Legacy,
 }
 
 impl std::fmt::Display for PublisherConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AccountLimit => f.write_str("this account already has a connected publisher (HTTP 409). Administrators and accounts with paid traffic can publish from multiple devices"),
+            Self::AccountLimit => f.write_str("the relay is running a version that limits this account to one publisher (HTTP 409)"),
+            Self::NameInUse => f.write_str("another publisher already uses this name (HTTP 409)"),
             Self::Legacy => f.write_str("another publisher is already connected (HTTP 409 Conflict)"),
         }
     }
@@ -145,6 +147,7 @@ impl Client {
                         .and_then(|value| value.to_str().ok())
                     {
                         Some("account-limit") => PublisherConflict::AccountLimit,
+                        Some("name-in-use") => PublisherConflict::NameInUse,
                         _ => PublisherConflict::Legacy,
                     }
                     .into()

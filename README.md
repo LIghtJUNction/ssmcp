@@ -217,7 +217,7 @@ Select a configured host alias or `user@host` in the publisher TOML:
 target = "dev"
 ```
 
-Run one publisher service per machine. Choose the scope that fits the resources it publishes.
+Choose the service scope that fits the resources each publisher serves.
 
 - **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put resource environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
 - **System service.** Put the configuration in `/etc/ssmcp/config.toml` and environment variables in `/etc/ssmcp/ssmcp.env`. Both files can be root-owned with mode `0600`. Relative paths resolve from `/etc/ssmcp`. The service account needs access to imported files, CA certificates and stdio programs. Its home is `/var/lib/ssmcp`. Run `sudo systemctl enable --now ssmcp.service`.
@@ -237,7 +237,7 @@ The Omarchy widget shows both service scopes, selects template instances, follow
 
 Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
 
-Administrators and accounts with paid traffic credited for the current month can publish from multiple machines. The receiver assigns additional publishers internal paths under `/mcp/_hosts` automatically. Ordinary accounts can run one publisher at a time.
+Each account can publish multiple connections at once, from one machine or several. The receiver assigns additional publishers internal paths under `/mcp/_hosts` automatically.
 
 
 ## Run the server
