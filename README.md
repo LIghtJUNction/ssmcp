@@ -94,29 +94,29 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/notes.txt" = "file:~/Documents/notes.txt"
 # "/files/project" = "dir:~/Documents/project"
 
-[hosts."alice@localhost"]
+[hosts."github-12345678@ssmcp.lmm.best"]
 # Command alias: ssmcp dev selects this profile.
 alias = "dev"
 # Optional. Defaults to 443. Set this only if the receiving daemon uses another HTTPS port.
 # server_port = 8443
-# Environment variable in the shell running ssmcp with Alice’s account token.
-token_env = "SSMCP_ALICE_TOKEN"
 # For a private CA, use a PEM file relative to this config file.
 # ca_file = "certs/dev-ca.pem"
+# Accounts with multi-device publishing can assign this machine a distinct name.
+# publisher = "laptop"
 
 # Optional host routes share the same namespace as [mounts].
-# [hosts."alice@localhost".mounts]
+# [hosts."github-12345678@ssmcp.lmm.best".mounts]
 # "/notes" = "resource:/codex/notes"
 ```
 
-Set `SSMCP_ALICE_TOKEN` and resource variables in the publisher's `ssmcp.env`. Use `ssmcp alice@localhost` or its alias `ssmcp dev` to publish to the same host. To publish to another machine, use its hostname in the profile and command. The resources always come from the machine running `ssmcp`.
+Find your connection name on the account page, then run `ssmcp login dev` to authorize via OAuth and `ssmcp dev` to publish. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
 
-While the publish session is active, use `https://localhost/mcp/notes` in your MCP client and provide Alice’s token as `Authorization: Bearer <token>`. The same URL resolves to a different mount when authenticated as another account.
+While publishing, add `https://ssmcp.lmm.best/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
 
 On connection, the publisher shows its hostname, the receiving endpoint and the mount counts by type.
 
 ```text
-laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+laptop -> https://ssmcp.lmm.best/mcp (github-12345678) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 Existing mount values such as `"/local/notes"` also work.
@@ -152,7 +152,7 @@ Use one `NAME=value` assignment per line and set the file to mode `0600`. Quotes
 
 ## Browse mounts with Meta MCP
 
-Connect to `https://<receiver>/mcp` with your account's bearer token. The root and any directories implied by nested mounts automatically serve the built-in Meta MCP. Use `"meta"` in a mount entry to create an empty directory. An explicit resource mount at any path takes precedence. To use your own Meta MCP implementation, mount it as a regular resource.
+Connect to `https://<receiver>/mcp` and authorize via OAuth. The root and any directories implied by nested mounts automatically serve the built-in Meta MCP. Use `"meta"` in a mount entry to create an empty directory. An explicit resource mount at any path takes precedence. To use your own Meta MCP implementation, mount it as a regular resource.
 
 ```toml
 [mounts]
@@ -169,14 +169,15 @@ The only MCP tool is `shell`. Pass one command as its `command` argument.
 | `help` | Show command syntax. |
 | `ls [path]` | List immediate children or inspect a file. With no path, list the current directory. |
 | `read [path]` | Read a mounted UTF-8 text file. |
-| `edit {"path":"/files/notes.txt","text":"new contents"}` | Replace an existing text file. |
+| `edit {"path":"/files/notes.txt","old_text":"draft","new_text":"updated"}` | Change one matching fragment in a text file. |
+| `write {"path":"/files/notes.txt","text":"new contents"}` | Overwrite an existing file. |
 | `create {"path":"/files/project/new.txt","text":"hello"}` | Create a text file in a mounted directory without overwriting an existing entry. |
 | `cd [path]` | Change directory. Use `cd ..` for the parent or `cd` to return to the session root. |
 | `chroot <path>` | Use a directory as the new session root. Absolute paths start at that root. |
 | `exec [path]` | Select a mounted MCP and see its tool definitions. For a built-in Meta directory, enter the directory. Omit the path to clear the selection. |
 | `call <tool> [JSON object]` | Invoke a tool on the selected downstream MCP. |
 
-File and directory rows include modification time (Unix seconds) and permissions. Use a JSON path such as `read {"path":"/files/project/my notes.txt"}` when the filename contains spaces. File operations support up to 256 KiB per file. Use `"encoding":"base64"` when reading binary data, or provide a `base64` field instead of `text` when writing. A native mount owns its subtree, and the first configured mount wins on overlap. To disable writes, define a resource with `type = "file"` or `type = "directory"`, `path`, and `read_only = true`, then mount its `resource:/...` name. Meter's **Mounted resources** page can browse directories and preview text.
+File and directory rows include modification time (Unix seconds) and permissions. Use a JSON path such as `read {"path":"/files/project/my notes.txt"}` when the filename contains spaces. File operations support up to 256 KiB per file. Use `"encoding":"base64"` when reading binary data, or provide a `base64` field instead of `text` with `write` or `create`. `edit` requires one exact match. Include surrounding text to make repeated text unique, or set `new_text` to an empty string to delete the match. A native mount owns its subtree, and the first configured mount wins on overlap. To disable writes, define a resource with `type = "file"` or `type = "directory"`, `path`, and `read_only = true`, then mount its `resource:/...` name. Meter's **Mounted resources** page can browse directories and preview text.
 
 For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
 
@@ -188,7 +189,7 @@ A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 
 
 ## Sign in with OAuth
 
-On a [Meter-enabled deployment](docs/commercial.md), use the connection name shown on your account page in `[hosts."user@mcp.example.com"]` and omit `token_env`. If the alias is `work`, authorize the publisher once and start publishing:
+On a [Meter-enabled deployment](docs/commercial.md), use the connection name shown on your account page in `[hosts."user@mcp.example.com"]`. If the alias is `work`, authorize the publisher once and start publishing:
 
 ```sh
 ssmcp login work
@@ -205,7 +206,7 @@ codex mcp add notes --url https://mcp.example.com/mcp/notes
 
 If Codex does not prompt for authorization, run `codex mcp login notes`.
 
-A user systemd service uses the same saved authorization when it runs under the user who ran `ssmcp login`. A standalone receiver uses the manually issued credential shown below.
+A user systemd service uses the same saved authorization when it runs under the user who ran `ssmcp login`.
 
 ## Background publishing
 
@@ -221,7 +222,7 @@ target = "dev"
 
 Run one publisher service per machine. Choose the scope that fits the resources it publishes.
 
-- **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put tokens and other required environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
+- **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put resource environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
 - **System service.** Put the configuration in `/etc/ssmcp/config.toml` and environment variables in `/etc/ssmcp/ssmcp.env`. Both files can be root-owned with mode `0600`. Relative paths resolve from `/etc/ssmcp`. The service account needs access to imported files, CA certificates and stdio programs. Its home is `/var/lib/ssmcp`. Run `sudo systemctl enable --now ssmcp.service`.
 
 Use one `NAME=value` per line in the environment file. Restart the chosen service to apply configuration changes. Check the published addresses with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
@@ -238,6 +239,9 @@ For the system scope, use `sudo systemctl start "$unit"` with the alias or desti
 The Omarchy widget shows both service scopes, selects template instances, follows the selected unit’s journal, and edits TOML with completion and theme colors. Stop also disables an enabled unit. Copy the contents of `/usr/share/ssmcp/omarchy` into `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/` and run `omarchy plugin enable io.github.lightjunction.ssmcp`. Editing system configuration uses Polkit authorization. Use `systemctl cat ssmcp.service` to check paths selected by a custom unit or drop-in.
 
 Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
+
+Administrators and accounts with paid traffic credited for the current month can publish from multiple machines. Set a different `publisher = "host-name"` in each machine's `[hosts."user@server"]` profile. Named publishers are available at `/mcp/_hosts/host-name` and in Meter's mounted resources page. Ordinary accounts can run one publisher at a time. Update the receiver to use named publishers.
+
 
 ## Run the server
 
@@ -266,6 +270,11 @@ cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
 # Server-only key used to sign and verify account tokens.
 token_key_env = "SSMCP_TOKEN_KEY"
+
+[meter]
+listen = "127.0.0.1:18444"
+key_env = "METER_INTERNAL_KEY"
+public_url = "https://mcp.example.com"
 ```
 
 Create the server signing key once. Systemd reads it from the root-only `/etc/ssmcpd/ssmcpd.env` file. This command preserves an existing file.
@@ -273,6 +282,8 @@ Create the server signing key once. Systemd reads it from the root-only `/etc/ss
 ```sh
 sudo sh -c 'umask 077; set -C; key=$(openssl rand -hex 32) && printf "SSMCP_TOKEN_KEY=%s\n" "$key" > /etc/ssmcpd/ssmcpd.env'
 ```
+
+Configure Meter and the shared `METER_INTERNAL_KEY` before starting the receiver. See the [Meter deployment guide](docs/commercial.md).
 
 Enable the service and start it.
 
@@ -283,18 +294,6 @@ systemctl status ssmcpd.service
 ```
 
 Use `journalctl -u ssmcpd.service -f` to follow the logs. After editing the configuration or environment file, run `sudo systemctl restart ssmcpd.service` to apply the changes.
-
-### Issue a token manually
-
-On the receiving host, load the service’s signing key and issue a 30-day SSMCP credential for Alice.
-
-```sh
-sudo sh -c 'set -a; . /etc/ssmcpd/ssmcpd.env; set +a; exec ssmcpd token alice'
-```
-
-Alice can use it to authenticate the publisher and connect her MCP client to her own mounts. Use Meter for account sign-in and billing.
-
-The tunnel uses WebSocket over TLS. The publisher validates the certificate and hostname, including `localhost`. Use `ca_file` in the host profile for a private CA in PEM format.
 
 ## MCP resources
 

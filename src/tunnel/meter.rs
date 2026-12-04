@@ -12,6 +12,7 @@ use hyper_util::{
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
+use super::PUBLISHER_POLICY;
 use crate::Result;
 
 #[derive(Deserialize)]
@@ -43,21 +44,6 @@ impl Meter {
         if !config.listen.ip().is_loopback() || config.listen.port() == 0 {
             return Err("meter.listen must be a loopback address with a nonzero port".into());
         }
-        if let Some(url) = &config.public_url {
-            let uri = url.parse::<Uri>()?;
-            let authority = uri
-                .authority()
-                .ok_or("meter.public_url needs an HTTPS authority")?;
-            if uri.scheme_str() != Some("https")
-                || authority.as_str().contains('@')
-                || authority.host().is_empty()
-                || url != &format!("https://{authority}")
-            {
-                return Err(
-                    "meter.public_url must be an HTTPS origin without a trailing slash".into(),
-                );
-            }
-        }
         Ok(Self {
             client: Client::builder(TokioExecutor::new())
                 .retry_canceled_requests(false)
@@ -87,13 +73,14 @@ impl Meter {
             },
         )
         .await
+        .map(|_| ())
     }
 
     pub(super) async fn authorize_name(
         &self,
         bearer: &HeaderValue,
         username: &str,
-    ) -> std::result::Result<(), StatusCode> {
+    ) -> std::result::Result<bool, StatusCode> {
         self.submit(
             bearer,
             Usage {
@@ -109,7 +96,7 @@ impl Meter {
         &self,
         bearer: &HeaderValue,
         usage: Usage<'_>,
-    ) -> std::result::Result<(), StatusCode> {
+    ) -> std::result::Result<bool, StatusCode> {
         let json = serde_json::to_vec(&usage).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let request = Request::post(self.endpoint.clone())
             .header(header::AUTHORIZATION, bearer)
@@ -122,7 +109,10 @@ impl Meter {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         };
         match reply.status() {
-            StatusCode::NO_CONTENT => Ok(()),
+            StatusCode::NO_CONTENT => Ok(reply
+                .headers()
+                .get(PUBLISHER_POLICY)
+                .is_some_and(|policy| policy == "multiple")),
             StatusCode::PAYMENT_REQUIRED => Err(StatusCode::PAYMENT_REQUIRED),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
             _ => Err(StatusCode::SERVICE_UNAVAILABLE),

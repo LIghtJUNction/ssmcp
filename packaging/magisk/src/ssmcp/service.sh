@@ -17,11 +17,13 @@ cd "$SSMCP_STATE" || exit 1
 
 running=
 logger_pid=
+log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 stop() {
     if [ -n "$running" ]; then
         kill "$running" 2>/dev/null || true
         wait "$running" 2>/dev/null || true
     fi
+    log "Publisher supervisor stopped."
     "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" stopped || true
     rm -f "$SSMCP_STATE/supervisor.pid"
     if [ -n "$logger_pid" ]; then
@@ -41,6 +43,7 @@ start_time=$(ssmcp_process_start "$$") || exit 1
 printf '%s %s\n' "$$" "$start_time" >"$SSMCP_STATE/supervisor.pid" || exit 1
 [ ! -e "$SSMCP_STATE/paused" ] || exit 0
 
+log "Starting publisher supervisor."
 set --
 # shellcheck disable=SC1091
 . "$SSMCP_STATE/start.sh" || exit 1
@@ -51,15 +54,18 @@ fi
 "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" connecting || exit 1
 
 while [ ! -e "$SSMCP_STATE/paused" ]; do
+    log "Starting publisher."
     "$@" </dev/null 9>&- &
     running=$!
     wait "$running"
     result=$?
     running=
     [ "$result" -ne 0 ] || break
-    "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" connecting || break
+    log "Publisher exited with status $result. Retrying in 15 seconds."
+    "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" failed || break
     sleep 15 9>&- &
     running=$!
     wait "$running"
     running=
+    "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" connecting || break
 done

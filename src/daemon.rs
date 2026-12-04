@@ -23,6 +23,7 @@ struct Listener {
     cert: PathBuf,
     key: PathBuf,
     token_key_env: String,
+    public_url: Option<String>,
 }
 
 /// Run the receiving HTTPS daemon or issue a self-hosted bearer token.
@@ -32,12 +33,11 @@ pub async fn run() -> Result<()> {
         [flag, path, rest @ ..] if flag == "-F" => (PathBuf::from(path), rest),
         args => (PathBuf::from(DEFAULT_CONFIG), args),
     };
-    let issue = match command {
-        [] => None,
-        [verb, username] if verb == "token" => Some(username),
+    match command {
+        [] => {}
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE] [token USER]\n\nReceive MCP mounts over HTTPS or issue an account token. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE]\n\nReceive OAuth-authorized MCP mounts over HTTPS. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }
@@ -45,19 +45,17 @@ pub async fn run() -> Result<()> {
             println!("ssmcpd {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        _ => return Err("usage: ssmcpd [-F FILE] [token USER]".into()),
-    };
+        [verb, ..] if verb == "token" || verb == "token-publisher" => {
+            return Err(
+                "manual token login is disabled; authorize publishers with ssmcp login".into(),
+            );
+        }
+        _ => return Err("usage: ssmcpd [-F FILE]".into()),
+    }
     let data = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let config: Config =
         toml::from_str(&data).map_err(|error| format!("{}: {error}", path.display()))?;
     let credentials = Credentials::load(&config.server.token_key_env)?;
-    if let Some(username) = issue {
-        println!(
-            "{}",
-            credentials.issue(username.to_str().ok_or("account name must be UTF-8")?)?
-        );
-        return Ok(());
-    }
     let base = path
         .parent()
         .ok_or("config file needs a parent directory")?;
@@ -67,6 +65,7 @@ pub async fn run() -> Result<()> {
         &base.join(config.server.key),
         credentials,
         config.meter,
+        config.server.public_url,
     )?;
     tokio::select! {
         result = server.run() => result,

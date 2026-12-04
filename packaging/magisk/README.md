@@ -4,17 +4,22 @@ Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps
 
 ## Configure the publisher
 
-1. As root, edit `/data/adb/ssmcp/start.sh`. Uncomment the `set --` line and replace the example account and hostname.
-2. Put a receiver-issued token in `/data/adb/ssmcp/ssmcp.env`, then enable the matching profile's `token_env` in `config.toml`. For OAuth, leave `token_env` commented and authorize the publisher first.
-3. Open the module's **Action** button and select **启动服务**. The same publisher runs at boot unless you stopped it from the menu.
+1. As root, edit `/data/adb/ssmcp/config.toml`. Uncomment `[background]` and the host profile and use the connection name shown in your SSMCP account.
+2. Authorize on the device. Use the configured alias in place of `phone` if needed.
 
-The default `config.toml` publishes `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell has the module user's root privileges on the device. To add resources or change paths, edit `/data/adb/ssmcp/config.toml`. Updates preserve your existing configuration, environment, and startup script.
+   ```sh
+   HOME=/data/adb/ssmcp /data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml login phone
+   ```
+
+3. Open **Action**, select **启动服务**, and watch the state and recent logs. The publisher also starts at boot unless paused from the menu.
+
+The bundled config mounts `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell runs with the module user's root privileges. An upgrade refreshes stock configs and removes obsolete manual-login fields from customized configs while preserving their mounts, environment, and startup commands.
 
 ## Action menu
 
 Action opens a local browser menu with four choices: the GitHub guide, start, stop, and service status. Run `action.sh` in an interactive root terminal for the same choices without a browser. The module description shows the connected receiver when its tunnel is online, the connecting state while it retries, and a red ❌ when stopped.
 
-The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The module does not expose log contents through its browser menu.
+The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The local Action menu shows recent logs and refreshes them while the menu is open.
 
 ## Build
 

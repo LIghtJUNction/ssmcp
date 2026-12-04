@@ -71,8 +71,6 @@ def guide(language: str) -> str:
     if lang == "zh":
         sample = (
             "\n".join(line for line in lines if not line.startswith("alias ="))
-            .replace("alice@localhost", "github-12345678@ssmcp.lmm.best")
-            .replace("SSMCP_ALICE_TOKEN", "SSMCP_TOKEN")
             .replace("[mounts]", "\n[mounts]")
             .replace('[hosts."', '\n[hosts."')
         )
@@ -84,12 +82,11 @@ def guide(language: str) -> str:
             "prepare_receiver": "sudo mkdir -p /etc/ssmcpd",
             "signing_key": "openssl rand -hex 32",
             "systemd": "sudo systemctl enable --now ssmcpd.service",
-            "token": "exec ssmcpd token alice",
         }
         substitutions.update(
             {key: escape(readme_snippet(marker, language)) for key, marker in snippets.items()}
         )
-        substitutions["mounts"] = escape("\n".join(lines).replace("localhost", "mcp.example.com"))
+        substitutions["mounts"] = escape("\n".join(lines).replace("ssmcp.lmm.best", "mcp.example.com"))
     content = Template((ROOT / "website" / f"guide-{lang}.html").read_text()).substitute(substitutions)
     return PAGE.substitute(
         language=language,

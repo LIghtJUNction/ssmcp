@@ -96,7 +96,7 @@ ${resourceGuide(strings)}
 # [hosts."alice@example.com"]
 # alias = "dev"
 # ${strings.t(scope === "system" ? "exampleSystemEnv" : "exampleUserEnv")}
-# token_env = "SSMCP_ALICE_TOKEN"
+# publisher = "laptop"
 # ${strings.t("examplePort")}
 # server_port = 8443
 # ${strings.t("exampleCa")}
@@ -116,7 +116,7 @@ const keys = {
     'command = ""', 'args = []', 'cwd = "."', 'env = {}', 'env_vars = []',
     'headers = {}', 'http_headers = {}', 'env_http_headers = {}',
     'bearer_token_env_var = ""', 'bearer_token_file = ""'],
-  hosts: ['alias = ""', 'token_env = "SSMCP_ALICE_TOKEN"', 'server_port = 443', 'ca_file = ""']
+  hosts: ['alias = ""', 'publisher = ""', 'server_port = 443', 'ca_file = ""']
 }
 
 function matches(text, pattern) {

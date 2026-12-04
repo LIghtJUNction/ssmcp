@@ -27,6 +27,7 @@ use crate::{
 
 pub(crate) struct Proxy {
     mounts: Mounts,
+    published_prefix: Option<String>,
     meta: meta::Sessions,
     stdio: stdio::Sessions,
     cli_permits: Semaphore,
@@ -34,11 +35,13 @@ pub(crate) struct Proxy {
 }
 
 impl Proxy {
-    pub(crate) fn new(mounts: Mounts) -> Arc<Self> {
+    pub(crate) fn new(mounts: Mounts, publisher: Option<&str>) -> Arc<Self> {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_secs(5)));
         let proxy = Arc::new(Self {
             mounts,
+            published_prefix: publisher
+                .map(|name| format!("{}/{name}", crate::tunnel::PUBLISHERS_DIR)),
             meta: meta::Sessions::new(),
             stdio: stdio::Sessions::new(),
             cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
@@ -63,19 +66,28 @@ impl Proxy {
     }
 
     pub(crate) fn empty_meta() -> Arc<Self> {
-        Self::new(Mounts::from([("/".to_owned(), Mount::Meta)]))
+        Self::new(Mounts::from([("/".to_owned(), Mount::Meta)]), None)
+    }
+
+    fn published_endpoint(&self, path: &str) -> String {
+        match &self.published_prefix {
+            Some(prefix) if path == "/" => crate::tunnel::endpoint(prefix),
+            Some(prefix) => crate::tunnel::endpoint(&format!("{prefix}{path}")),
+            None => crate::tunnel::endpoint(path),
+        }
     }
 
     pub(crate) fn has_meta_session(&self, owner: &str, headers: &HeaderMap) -> bool {
         self.meta.contains(owner, headers)
     }
 
-    pub(crate) async fn serve_empty_meta(
+    pub(crate) async fn serve_catalog(
         self: &Arc<Self>,
         owner: &str,
         request: Request,
+        mounts: Arc<Mounts>,
     ) -> Response {
-        self.meta.forward(self, owner, request).await
+        self.meta.forward(self, owner, request, Some(&mounts)).await
     }
 }
 
@@ -152,7 +164,7 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     if mount.is_meta() {
-        return proxy.meta.forward(proxy, "", request).await;
+        return proxy.meta.forward(proxy, "", request, None).await;
     }
     upstream(proxy, mount, request).await
 }

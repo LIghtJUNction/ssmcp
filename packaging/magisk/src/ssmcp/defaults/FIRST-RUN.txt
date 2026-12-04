@@ -1,7 +1,7 @@
 SSMCP first connection
-1. Set the receiving account and server in /data/adb/ssmcp/start.sh.
-2. If using a receiver-issued token, set it in /data/adb/ssmcp/ssmcp.env
-   and enable token_env for that host in config.toml.
-3. Open the module Action menu and choose Start.
+1. Edit [background] and the host profile in /data/adb/ssmcp/config.toml.
+2. Authorize in the browser from a root shell on the device:
+   HOME=/data/adb/ssmcp /data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml login phone
+3. Open Action and select Start. Check the live status and recent logs below.
 4. Use /mcp/bin/!sh to run the Android shell as the module user.
 Guide: https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

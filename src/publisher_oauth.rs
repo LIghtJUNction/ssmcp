@@ -421,14 +421,25 @@ async fn receive_callback(
 }
 
 fn open_browser(url: &Url) {
-    let program = if cfg!(target_os = "macos") {
-        "open"
+    let mut command = if cfg!(target_os = "android") {
+        let mut command = tokio::process::Command::new("/system/bin/am");
+        command.args([
+            "start",
+            "--user",
+            "current",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+        ]);
+        command
+    } else if cfg!(target_os = "macos") {
+        tokio::process::Command::new("open")
     } else if cfg!(windows) {
         return;
     } else {
-        "xdg-open"
+        tokio::process::Command::new("xdg-open")
     };
-    let _ = tokio::process::Command::new(program)
+    let _ = command
         .arg(url.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::null())

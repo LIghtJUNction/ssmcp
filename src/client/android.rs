@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
@@ -57,6 +57,83 @@ pub(super) fn rotate_log(path: &Path, mut input: impl Read, limit: u64) -> Resul
     }
 }
 
+fn latest_log(path: &Path) -> io::Result<String> {
+    const LOG_VIEW_BYTES: u64 = 16 * 1024;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let start = file.metadata()?.len().saturating_sub(LOG_VIEW_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(LOG_VIEW_BYTES).read_to_end(&mut bytes)?;
+    let complete = if start == 0 {
+        &bytes
+    } else {
+        bytes
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.as_slice(), |newline| &bytes[newline + 1..])
+    };
+    Ok(String::from_utf8_lossy(complete).into_owned())
+}
+
+const CONFIG_NOTE: &str =
+    "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.";
+
+pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
+    use toml_edit::DocumentMut;
+
+    let original = fs::read_to_string(path)?;
+    let cleaned = original
+        .lines()
+        .filter(|line| {
+            !line.trim_start().starts_with("# token_env")
+                && !line.starts_with("# For a token issued by your receiver")
+                && !line.starts_with("# and uncomment the matching host profile.")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut config = cleaned.parse::<DocumentMut>()?;
+    let stock = original
+        .contains("# SSMCP Android publisher. Edit the receiving account in start.sh.")
+        && config.as_table().iter().all(|(key, item)| {
+            key == "mounts"
+                && item.as_table_like().is_some_and(|mounts| {
+                    mounts.iter().all(|(path, value)| {
+                        path == "/bin/!sh" && value.as_str() == Some("!/system/bin/sh")
+                    })
+                })
+        });
+    let updated = if stock {
+        fs::read_to_string(defaults)?
+    } else {
+        if let Some(hosts) = config
+            .get_mut("hosts")
+            .and_then(|item| item.as_table_like_mut())
+        {
+            for (_, host) in hosts.iter_mut() {
+                if let Some(profile) = host.as_table_like_mut() {
+                    profile.remove("token_env");
+                }
+            }
+        }
+        let mut updated = config.to_string();
+        if !updated.contains(CONFIG_NOTE) {
+            updated.insert(0, '\n');
+            updated.insert_str(0, CONFIG_NOTE);
+        }
+        if !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated
+    };
+    if updated != original {
+        atomic_write(path, updated.as_bytes(), 0o600)?;
+    }
+    Ok(())
+}
+
 pub(super) struct Status {
     module: PathBuf,
     state: PathBuf,
@@ -74,6 +151,7 @@ impl Status {
             }
             ("connecting", None) => "⏳ 正在连接".to_owned(),
             ("stopped", None) => "❌ 已停止".to_owned(),
+            ("failed", None) => "❌ 启动失败，查看日志".to_owned(),
             _ => return Err("invalid Android status".into()),
         };
         let data = json!({"state": state, "server": server, "description": description});
@@ -264,7 +342,11 @@ mod runtime {
             if matches!(result, Ok(Ok(status)) if status.success()) {
                 StatusCode::NO_CONTENT.into_response()
             } else {
-                StatusCode::SERVICE_UNAVAILABLE.into_response()
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "操作失败。确认模块已启用，再查看日志。",
+                )
+                    .into_response()
             }
         }
     }
@@ -301,8 +383,16 @@ mod runtime {
                 if !menu.authorized(&headers) {
                     return StatusCode::UNAUTHORIZED.into_response();
                 }
+                let mut status = menu.status.read();
+                let log = menu.status.state.join("service.log");
+                let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
+                status["log"] = json!(match recent {
+                    Ok(Ok(text)) => text,
+                    Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => String::new(),
+                    _ => "无法读取服务日志。".to_owned(),
+                });
                 ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
-                    menu.status.read().to_string()).into_response()
+                    status.to_string()).into_response()
             }))
             .route("/start", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("start", &headers).await
@@ -356,6 +446,55 @@ mod tests {
         assert_eq!(fs::read(&log).unwrap(), b"q");
         assert_eq!(fs::read(directory.join("service.log.1")).unwrap(), b"mnop");
         assert_eq!(fs::read(directory.join("service.log.2")).unwrap(), b"ijkl");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn upgrade_refreshes_stock_but_keeps_custom_mounts_and_removes_manual_login() {
+        let directory = std::env::temp_dir().join(format!("ssmcp-config-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let config = directory.join("config.toml");
+        let defaults = directory.join("defaults.toml");
+        fs::write(
+            &config,
+            "# SSMCP Android publisher. Edit the receiving account in start.sh.\n[mounts]\n",
+        )
+        .unwrap();
+        let bundled = "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.\n[mounts]\n\"/bin/!sh\" = \"!/system/bin/sh\"\n";
+        fs::write(&defaults, bundled).unwrap();
+        upgrade_config(&config, &defaults).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), bundled);
+        fs::write(
+            &config,
+            r#"[hosts."me@example.org"]
+alias = "phone"
+token_env = "SSMCP_TOKEN"
+[mounts]
+"/custom" = "meta" # keep
+"#,
+        )
+        .unwrap();
+        upgrade_config(&config, &defaults).unwrap();
+        let updated = fs::read_to_string(&config).unwrap();
+        assert!(updated.contains("alias = \"phone\"") && updated.contains(" # keep"));
+        assert!(
+            updated.contains(CONFIG_NOTE)
+                && !updated.contains("token_env")
+                && !updated.contains("/bin/!sh")
+        );
+        upgrade_config(&config, &defaults).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), updated);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn log_view_only_reads_recent_complete_lines() {
+        let directory = std::env::temp_dir().join(format!("ssmcp-log-view-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("service.log");
+        let body = format!("{}\nconnected\n", "x".repeat(17_000));
+        fs::write(&path, body).unwrap();
+        assert_eq!(latest_log(&path).unwrap(), "connected\n");
         fs::remove_dir_all(directory).unwrap();
     }
 
