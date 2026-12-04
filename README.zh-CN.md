@@ -90,6 +90,10 @@ url = "http://127.0.0.1:4100/mcp"
 # 把目录里的所有技能发布到 /mcp/skills/$$skills_a/<名称>。
 # "/skills/$$skills_a/" = "~/.agents/skills"
 
+# 原生挂载发布端的文件或文件夹。
+# "/files/notes.txt" = "file:~/Documents/notes.txt"
+# "/files/project" = "dir:~/Documents/project"
+
 [hosts."alice@localhost"]
 # 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
 alias = "dev"
@@ -163,11 +167,16 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 | 命令 | 用途 |
 | --- | --- |
 | `help` | 查看帮助。 |
-| `ls [路径]` | 列出指定目录的当前层，省略路径时列出当前目录。 |
+| `ls [路径]` | 列出目录当前层，或查看文件信息。省略路径时列出当前目录。 |
+| `read [路径]` | 读取挂载的 UTF-8 文本。 |
+| `edit {"path":"/files/notes.txt","text":"新内容"}` | 替换现有文件的文本。 |
+| `create {"path":"/files/project/new.txt","text":"你好"}` | 在挂载的文件夹中创建文件，遇到同名文件时报错。 |
 | `cd [路径]` | 切换目录，`cd ..` 回到上一级，`cd` 回到会话的根。 |
 | `chroot <路径>` | 把目录设为会话的新根，从此以该目录为绝对路径的起点。 |
 | `exec [路径]` | 选中挂载的 MCP 并返回工具定义。目标是内置 Meta 目录时直接进入，省略路径时清除选中的 MCP。 |
 | `call <工具名> [JSON 对象]` | 调用当前选中的 MCP 工具。 |
+
+文件和文件夹会显示修改时间（Unix 秒）和权限。文件名含空格时可以写成 `read {"path":"/files/project/my notes.txt"}`。单个文件读写上限为 256 KiB。二进制文件读取时加 `"encoding":"base64"`，写入时用 `base64` 字段代替 `text`。原生挂载占用整个子树，与显式挂载路径重叠时先配置的生效。若只开放读取，可以定义资源的 `type = "file"` 或 `type = "directory"`，设置 `path` 和 `read_only = true`，再通过 `resource:/...` 挂载。Meter 登录后可在「挂载资源」浏览文件夹和预览文本。
 
 例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
 

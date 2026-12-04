@@ -155,6 +155,7 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
     };
     let source = source.to_string_lossy();
     let (mut mcp, mut meta, mut skill, mut skills, mut cli) = (0, 0, 0, 0, 0);
+    let (mut files, mut directories) = (0, 0);
     for mount in mounts.values() {
         match mount {
             Mount::Http { .. } | Mount::Stdio(_) | Mount::Imported(_) => mcp += 1,
@@ -162,6 +163,8 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
             Mount::Skill(_) => skill += 1,
             Mount::Skills => skills += 1,
             Mount::Cli { .. } => cli += 1,
+            Mount::Native(mount) if mount.is_directory() => directories += 1,
+            Mount::Native(_) => files += 1,
         }
     }
     let endpoint = tunnel::endpoint("/");
@@ -172,7 +175,7 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
         result = tunnel.run(|| {
             eprintln!(
                 "{source} -> https://{authority}{endpoint} ({username}) | \
-                 MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli}"
+                 MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli} · File {files} · Directory {directories}"
             );
         }) => result,
         result = shutdown() => result,

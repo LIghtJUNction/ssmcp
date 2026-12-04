@@ -90,6 +90,10 @@ url = "http://127.0.0.1:4100/mcp"
 # Publish all skills in a local directory at /mcp/skills/$$skills_a/<name>.
 # "/skills/$$skills_a/" = "~/.agents/skills"
 
+# Share an existing file or a directory from the publishing device.
+# "/files/notes.txt" = "file:~/Documents/notes.txt"
+# "/files/project" = "dir:~/Documents/project"
+
 [hosts."alice@localhost"]
 # Command alias: ssmcp dev selects this profile.
 alias = "dev"
@@ -163,11 +167,16 @@ The only MCP tool is `shell`. Pass one command as its `command` argument.
 | Command | Action |
 | --- | --- |
 | `help` | Show command syntax. |
-| `ls [path]` | List immediate children. With no path, list the current directory. |
+| `ls [path]` | List immediate children or inspect a file. With no path, list the current directory. |
+| `read [path]` | Read a mounted UTF-8 text file. |
+| `edit {"path":"/files/notes.txt","text":"new contents"}` | Replace an existing text file. |
+| `create {"path":"/files/project/new.txt","text":"hello"}` | Create a text file in a mounted directory without overwriting an existing entry. |
 | `cd [path]` | Change directory. Use `cd ..` for the parent or `cd` to return to the session root. |
 | `chroot <path>` | Use a directory as the new session root. Absolute paths start at that root. |
 | `exec [path]` | Select a mounted MCP and see its tool definitions. For a built-in Meta directory, enter the directory. Omit the path to clear the selection. |
 | `call <tool> [JSON object]` | Invoke a tool on the selected downstream MCP. |
+
+File and directory rows include modification time (Unix seconds) and permissions. Use a JSON path such as `read {"path":"/files/project/my notes.txt"}` when the filename contains spaces. File operations support up to 256 KiB per file. Use `"encoding":"base64"` when reading binary data, or provide a `base64` field instead of `text` when writing. A native mount owns its subtree, and the first configured mount wins on overlap. To disable writes, define a resource with `type = "file"` or `type = "directory"`, `path`, and `read_only = true`, then mount its `resource:/...` name. Meter's **Mounted resources** page can browse directories and preview text.
 
 For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
 

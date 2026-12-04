@@ -14,6 +14,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
@@ -25,7 +26,10 @@ use super::{
 };
 use crate::{
     Result,
-    config::{Mount, valid_mount_segment},
+    config::{
+        Mount,
+        native::{self, NativeMount, WriteAction},
+    },
     tunnel::endpoint,
 };
 use downstream::Downstream;
@@ -36,7 +40,12 @@ const FRAME_LIMIT: usize = 8;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
 const HELP: &str = "help                         Show this help
-ls [path]                    List immediate children of a directory
+ls [path]                    List immediate children or show file metadata
+read [path]                  Read a mounted UTF-8 text file
+edit {\"path\":\"…\",\"text\":\"…\"}      Replace an existing mounted text file
+create {\"path\":\"…\",\"text\":\"…\"}    Create a file inside a mounted directory
+Use {\"path\":\"…\"} with ls, cd, chroot or read to preserve whitespace in filenames.
+Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" for writes.
 cd [path]                    Change directory; omit path to return to the root
 chroot <path>                Set the session root to a directory and enter it
 exec [path]                  Replace the current MCP and list its tools; omit path to deselect it
@@ -337,42 +346,77 @@ impl Shell {
 
     async fn run(&mut self, proxy: &Arc<Proxy>, command: &str) -> Result<Value> {
         let (verb, arg) = split(command.trim());
-        if verb != "call" && arg.chars().any(char::is_whitespace) {
-            return Err("expected one path; run help for syntax".into());
-        }
         match (verb, arg) {
             ("help", "") => Ok(json!({"content": [{"type": "text", "text": HELP}]})),
-            ("ls", path) => {
-                let path = self.resolve(path)?;
-                self.require_directory(proxy, &path)?;
-                let prefix = prefix(&path);
-                let children: Vec<_> = proxy
-                    .mounts
-                    .range(prefix.clone()..)
-                    .map_while(|(path, _)| path.strip_prefix(&prefix).map(|name| (path, name)))
-                    .filter(|(_, name)| !name.is_empty() && !name.contains('/'))
-                    .map(|(path, name)| {
-                        let kind = if is_directory(proxy, path) { "directory" } else { "mcp" };
-                        json!({"name": name, "kind": kind, "path": self.relative(path), "endpoint": endpoint(path)})
-                    })
-                    .collect();
+            ("ls", input) => {
+                let path = self.resolve(&path_arg(input)?)?;
+                let proxy = proxy.clone();
+                let root = self.root.clone();
+                tokio::task::spawn_blocking(move || list(&proxy, &root, &path)).await?
+            }
+            ("read", input) => {
+                let query = if input.starts_with('{') {
+                    serde_json::from_str::<ReadFile>(input)?
+                } else {
+                    ReadFile {
+                        path: input.to_owned(),
+                        encoding: ReadEncoding::Text,
+                    }
+                };
+                let path = self.resolve(&query.path)?;
+                let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
+                let mount = mount.clone();
+                let relative = relative.to_owned();
+                let bytes = tokio::task::spawn_blocking(move || mount.read(&relative)).await??;
+                let (field, content) = match query.encoding {
+                    ReadEncoding::Text => (
+                        "text",
+                        String::from_utf8(bytes).map_err(|_| "not UTF-8; use base64 encoding")?,
+                    ),
+                    ReadEncoding::Base64 => ("base64", data_encoding::BASE64.encode(&bytes)),
+                };
+                let mut structured = json!({ "path": self.relative(&path) });
+                structured[field] = json!(content);
+                Ok(json!({
+                    "content": [{"type": "text", "text": content}],
+                    "structuredContent": structured
+                }))
+            }
+            (verb @ ("edit" | "create"), input) => {
+                let arguments: WriteFile = serde_json::from_str(input)?;
+                let bytes = match (arguments.text, arguments.base64) {
+                    (Some(text), None) => text.into_bytes(),
+                    (None, Some(base64)) => data_encoding::BASE64.decode(base64.as_bytes())?,
+                    _ => return Err("provide exactly one of text or base64".into()),
+                };
+                let path = self.resolve(&arguments.path)?;
+                let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
+                let mount = mount.clone();
+                let relative = relative.to_owned();
+                let (action, status) = if verb == "create" {
+                    (WriteAction::Create, "created")
+                } else {
+                    (WriteAction::Edit, "edited")
+                };
+                tokio::task::spawn_blocking(move || mount.write(&relative, &bytes, action))
+                    .await??;
                 Ok(output(
-                    json!({"path": self.relative(&path), "entries": children}),
+                    json!({"path": self.relative(&path), "status": status}),
                 ))
             }
             ("cd", path) => {
                 let directory = if path.is_empty() {
                     self.root.clone()
                 } else {
-                    self.resolve(path)?
+                    self.resolve(&path_arg(path)?)?
                 };
-                self.require_directory(proxy, &directory)?;
+                require_directory(proxy, &directory).await?;
                 self.cwd = directory;
                 Ok(output(self.location()))
             }
             ("chroot", path) if !path.is_empty() => {
-                let directory = self.resolve(path)?;
-                self.require_directory(proxy, &directory)?;
+                let directory = self.resolve(&path_arg(path)?)?;
+                require_directory(proxy, &directory).await?;
                 self.cwd = directory.clone();
                 self.root = directory;
                 self.active = None;
@@ -389,6 +433,9 @@ impl Shell {
                 }
                 let path = self.resolve(target)?;
                 let mount = proxy.mounts.get(&path).ok_or("mount not found")?;
+                if matches!(mount, Mount::Native(native) if !native.is_directory()) {
+                    return Err("use read for a mounted file".into());
+                }
                 let (cwd, active, tools) = if mount.is_meta() {
                     (path, None, None)
                 } else {
@@ -475,7 +522,7 @@ impl Shell {
                     result.truncate(end.max(1));
                 }
                 ".." => {}
-                segment if valid_mount_segment(segment) => {
+                segment if native::valid_segment(segment) => {
                     if result != "/" {
                         result.push('/');
                     }
@@ -486,14 +533,151 @@ impl Shell {
         }
         Ok(result)
     }
+}
 
-    fn require_directory(&self, proxy: &Proxy, path: &str) -> Result<()> {
-        if is_directory(proxy, path) {
-            Ok(())
-        } else {
-            Err("directory not found".into())
-        }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilePath {
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteFile {
+    path: String,
+    text: Option<String>,
+    base64: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadFile {
+    path: String,
+    #[serde(default)]
+    encoding: ReadEncoding,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum ReadEncoding {
+    #[default]
+    Text,
+    Base64,
+}
+
+fn path_arg(input: &str) -> Result<String> {
+    if input.starts_with('{') {
+        return Ok(serde_json::from_str::<FilePath>(input)?.path);
     }
+    Ok(input.to_owned())
+}
+
+fn native_target<'a, 'p>(
+    proxy: &'a Proxy,
+    path: &'p str,
+) -> Option<(&'a Arc<NativeMount>, &'p str)> {
+    let mut parent = path;
+    loop {
+        match proxy.mounts.get(parent) {
+            Some(Mount::Native(mount)) => {
+                return Some((mount, path[parent.len()..].trim_start_matches('/')));
+            }
+            Some(_) => return None,
+            None => {}
+        }
+        if parent == "/" {
+            return None;
+        }
+        parent = &parent[..parent.rfind('/')?.max(1)];
+    }
+}
+
+async fn require_directory(proxy: &Proxy, path: &str) -> Result<()> {
+    let directory = if let Some((mount, tail)) = native_target(proxy, path) {
+        let mount = mount.clone();
+        let tail = tail.to_owned();
+        tokio::task::spawn_blocking(move || {
+            mount.info(&tail).is_ok_and(|info| info.kind == "directory")
+        })
+        .await?
+    } else {
+        is_virtual_directory(proxy, path)
+    };
+    if directory {
+        Ok(())
+    } else {
+        Err("directory not found".into())
+    }
+}
+
+fn list(proxy: &Proxy, root: &str, path: &str) -> Result<Value> {
+    let relative = |path: &str| {
+        let local = &path[if root == "/" { 0 } else { root.len() }..];
+        if local.is_empty() {
+            "/".to_owned()
+        } else {
+            local.to_owned()
+        }
+    };
+    let make_native = |entry: &str, name: &str, info: native::Info| {
+        let mut data = json!(info);
+        data["name"] = json!(name);
+        data["path"] = json!(relative(entry));
+        data["resourceType"] = data["kind"].clone();
+        data
+    };
+    let entries = if let Some((mount, tail)) = native_target(proxy, path) {
+        let info = mount.info(tail).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "directory not found".into()
+            } else {
+                crate::Error::from(error)
+            }
+        })?;
+        if info.kind == "file" {
+            vec![make_native(
+                path,
+                path.rsplit('/').next().unwrap_or(path),
+                info,
+            )]
+        } else {
+            let prefix = prefix(path);
+            mount
+                .entries(tail)?
+                .into_iter()
+                .map(|(name, info)| make_native(&format!("{prefix}{name}"), &name, info))
+                .collect()
+        }
+    } else {
+        if !is_virtual_directory(proxy, path) {
+            return Err("directory not found".into());
+        }
+        let prefix = prefix(path);
+        proxy.mounts.range(prefix.clone()..)
+            .map_while(|(path, mount)| path.strip_prefix(&prefix).map(|name| (path, name, mount)))
+            .filter(|(_, name, _)| !name.is_empty() && !name.contains('/'))
+            .map(|(path, name, mount)| {
+                if let Mount::Native(native) = mount {
+                    return match native.info("") {
+                        Ok(info) => make_native(path, name, info),
+                        Err(_) => {
+                            let kind = if native.is_directory() { "directory" } else { "file" };
+                            json!({"name": name, "kind": kind, "resourceType": kind, "path": relative(path)})
+                        }
+                    };
+                }
+                let kind = if is_virtual_directory(proxy, path) { "directory" } else { "mcp" };
+                let resource_type = match mount {
+                    Mount::Meta => "meta",
+                    Mount::Skills => "skills",
+                    Mount::Skill(_) => "skill",
+                    Mount::Cli { .. } => "cli2mcp",
+                    _ => "mcp",
+                };
+                json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": endpoint(path)})
+            }).collect()
+    };
+    Ok(output(json!({"path": relative(path), "entries": entries})))
 }
 
 fn split(value: &str) -> (&str, &str) {
@@ -510,7 +694,7 @@ fn prefix(path: &str) -> String {
     }
 }
 
-fn is_directory(proxy: &Proxy, path: &str) -> bool {
+fn is_virtual_directory(proxy: &Proxy, path: &str) -> bool {
     if proxy.mounts.get(path).is_some_and(Mount::is_meta) {
         return true;
     }
