@@ -166,6 +166,12 @@ async fn request(
             )
             .header(header::ACCEPT, "application/json")
             .header(header::CONNECTION, "close");
+        if url
+            .path()
+            .starts_with("/.well-known/oauth-protected-resource/tunnel/")
+        {
+            builder = builder.header("x-ssmcp-discovery", "2");
+        }
         let body = match body {
             Some((kind, body)) => {
                 builder = builder.header(header::CONTENT_TYPE, kind);
