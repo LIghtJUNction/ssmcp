@@ -11,9 +11,9 @@ use std::{
 
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     extract::State,
-    http::{HeaderValue, Method, Request, StatusCode, Uri, header},
+    http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header},
     routing::get,
 };
 use data_encoding::BASE64URL_NOPAD;
@@ -37,7 +37,7 @@ struct Metadata {
     issuer: Url,
     authorization_endpoint: Url,
     token_endpoint: Url,
-    registration_endpoint: Url,
+    registration_endpoint: Option<Url>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +58,22 @@ struct Token {
     expires_in: u64,
     token_type: String,
 }
+
+#[derive(Deserialize)]
+struct OAuthFailure {
+    error: String,
+}
+
+#[derive(Debug)]
+struct CredentialsRejected;
+
+impl std::fmt::Display for CredentialsRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("authorization server rejected the publisher credentials")
+    }
+}
+
+impl std::error::Error for CredentialsRejected {}
 
 #[derive(Deserialize, Serialize)]
 struct Saved {
@@ -82,8 +98,15 @@ struct Listener {
 pub(crate) struct Session {
     tls: Arc<ClientConfig>,
     issuer: Url,
-    resource: String,
+    resource: Url,
     path: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Browser {
+    Terminal,
+    #[cfg(target_os = "android")]
+    AndroidMenu,
 }
 
 fn now() -> Result<u64> {
@@ -98,20 +121,137 @@ fn random() -> Result<String> {
 }
 
 fn same_origin_endpoint(origin: &Url, url: &Url) -> bool {
-    url.origin() == origin.origin()
-        && url.username().is_empty()
+    url.origin() == origin.origin() && plain_endpoint(url)
+}
+
+fn plain_endpoint(url: &Url) -> bool {
+    url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
 }
 
+async fn request(
+    tls: &Arc<ClientConfig>,
+    method: Method,
+    url: &Url,
+    body: Option<(&str, String)>,
+) -> Result<Response<Bytes>> {
+    timeout(Duration::from_secs(12), async {
+        let host = url
+            .host_str()
+            .ok_or("missing OAuth host")?
+            .trim_matches(['[', ']']);
+        let port = url.port_or_known_default().ok_or("missing OAuth port")?;
+        let stream = TcpStream::connect((host, port)).await?;
+        let stream = TlsConnector::from(tls.clone())
+            .connect(ServerName::try_from(host.to_owned())?, stream)
+            .await?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(&url[Position::BeforePath..Position::AfterQuery])
+            .header(
+                header::HOST,
+                &url[Position::BeforeHost..Position::AfterPort],
+            )
+            .header(header::ACCEPT, "application/json")
+            .header(header::CONNECTION, "close");
+        let body = match body {
+            Some((kind, body)) => {
+                builder = builder.header(header::CONTENT_TYPE, kind);
+                Body::from(body)
+            }
+            None => Body::empty(),
+        };
+        let request = builder.body(body)?;
+        let exchange = async {
+            let (parts, body) = sender.send_request(request).await?.into_parts();
+            let bytes = to_bytes(Body::new(body), 64 * 1024).await?;
+            Ok(Response::from_parts(parts, bytes))
+        };
+        tokio::pin!(exchange);
+        tokio::select! {
+            biased;
+            result = &mut exchange => result,
+            result = connection => match result {
+                Ok(()) => exchange.await,
+                Err(error) => Err(error.into()),
+            },
+        }
+    })
+    .await?
+}
+
+fn decode_json<T: DeserializeOwned>(response: Response<Bytes>) -> Result<T> {
+    let status = response.status();
+    if !status.is_success() {
+        if matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED)
+            && let Ok(failure) = serde_json::from_slice::<OAuthFailure>(response.body())
+            && matches!(failure.error.as_str(), "invalid_grant" | "invalid_client")
+        {
+            return Err(CredentialsRejected.into());
+        }
+        return Err(format!("OAuth endpoint returned HTTP {status}").into());
+    }
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|content_type| content_type.to_str().ok())
+        .and_then(|content_type| content_type.split(';').next())
+        .is_some_and(|content_type| content_type.trim().eq_ignore_ascii_case("text/html"))
+    {
+        return Err("server returned an HTML page instead of OAuth metadata".into());
+    }
+    Ok(serde_json::from_slice(response.body())?)
+}
+
+async fn discover_publisher(tls: &Arc<ClientConfig>, mut resource: Url) -> Result<(Url, Url)> {
+    let path = format!("/.well-known/oauth-protected-resource{}", resource.path());
+    let discovery = resource.join(&path)?;
+    let response = request(tls, Method::GET, &discovery, None).await?;
+    if response.status() == StatusCode::NOT_FOUND {
+        let issuer = resource.join("/")?;
+        return Ok((resource, issuer));
+    }
+    // An HTTPS origin can delegate only its own publisher discovery URL. OAuth
+    // requests and the authenticated WebSocket go directly to the relay.
+    let response = if matches!(
+        response.status(),
+        StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+    ) {
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .ok_or("missing publisher discovery redirect location")?;
+        let relay = Url::parse(location.to_str()?)?;
+        if relay.scheme() != "https" || relay.path() != path || !plain_endpoint(&relay) {
+            return Err("publisher discovery redirect must use the same path over HTTPS".into());
+        }
+        resource = relay.join(resource.path())?;
+        request(tls, Method::GET, &relay, None).await?
+    } else {
+        response
+    };
+    let document: ResourceMetadata = decode_json(response)?;
+    let [issuer] = document.authorization_servers.as_slice() else {
+        return Err("publisher resource must advertise one authorization server".into());
+    };
+    if document.resource != resource || !same_origin_endpoint(&resource, issuer) {
+        return Err(
+            "publisher resource metadata identifies an unexpected resource or issuer".into(),
+        );
+    }
+    Ok((resource, issuer.clone()))
+}
+
 impl Session {
-    pub(crate) fn new(destination: &str, host: &Host) -> Result<Self> {
-        Self::at(destination, host, state_directory(None)?)
+    pub(crate) async fn new(destination: &str, host: &Host) -> Result<Self> {
+        Self::at(destination, host, state_directory(None)?).await
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn for_android(
+    pub(crate) async fn for_android(
         destination: &str,
         host: &Host,
         state: &std::path::Path,
@@ -121,85 +261,43 @@ impl Session {
             host,
             state_directory(Some(state.join(".local/state")))?,
         )
+        .await
     }
 
-    fn at(destination: &str, host: &Host, directory: PathBuf) -> Result<Self> {
+    async fn at(destination: &str, host: &Host, directory: PathBuf) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
-        let issuer = Url::parse(&format!("https://{hostname}:{}", host.server_port))?;
-        let resource = issuer.join(&format!("tunnel/{username}"))?.to_string();
-        let key = ring::digest::digest(&ring::digest::SHA256, resource.as_bytes());
+        let resource = Url::parse(&format!(
+            "https://{hostname}:{}/tunnel/{username}",
+            host.server_port
+        ))?;
+        let tls = Arc::new(tunnel::client_tls(host)?);
+        let (resource, issuer) = discover_publisher(&tls, resource).await.map_err(|error| {
+            format!(
+                "cannot discover SSMCP publishing at {hostname}. Check the relay address: {error}"
+            )
+        })?;
+        let key = ring::digest::digest(&ring::digest::SHA256, resource.as_str().as_bytes());
         Ok(Self {
-            tls: Arc::new(tunnel::client_tls(host)?),
+            tls,
             issuer,
             resource,
             path: directory.join(format!("{}.json", BASE64URL_NOPAD.encode(key.as_ref()))),
         })
     }
 
-    async fn json_response<T: DeserializeOwned>(
-        &self,
-        method: Method,
-        url: Url,
-        body: Option<(&str, String)>,
-        allow_missing: bool,
-    ) -> Result<Option<T>> {
-        let bytes = timeout(Duration::from_secs(12), async {
-            let host = url
-                .host_str()
-                .ok_or("missing OAuth host")?
-                .trim_matches(['[', ']']);
-            let port = url.port_or_known_default().ok_or("missing OAuth port")?;
-            let stream = TcpStream::connect((host, port)).await?;
-            let tls = TlsConnector::from(self.tls.clone());
-            let stream = tls
-                .connect(ServerName::try_from(host.to_owned())?, stream)
-                .await?;
-            let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-            let mut request = Request::builder()
-                .method(method)
-                .uri(&url[Position::BeforePath..Position::AfterQuery])
-                .header(
-                    header::HOST,
-                    &url[Position::BeforeHost..Position::AfterPort],
-                )
-                .header(header::ACCEPT, "application/json")
-                .header(header::CONNECTION, "close");
-            let body = match body {
-                Some((kind, body)) => {
-                    request = request.header(header::CONTENT_TYPE, kind);
-                    Body::from(body)
-                }
-                None => Body::empty(),
-            };
-            let request = request.body(body)?;
-            let exchange = async {
-                let response = sender.send_request(request).await?;
-                if allow_missing && response.status() == StatusCode::NOT_FOUND {
-                    return Ok(None);
-                }
-                if !response.status().is_success() {
-                    return Err(
-                        format!("OAuth endpoint returned HTTP {}", response.status()).into(),
-                    );
-                }
-                Result::Ok(Some(
-                    to_bytes(Body::new(response.into_body()), 64 * 1024).await?,
-                ))
-            };
-            tokio::pin!(exchange);
-            tokio::select! {
-                biased;
-                result = &mut exchange => result,
-                result = connection => match result {
-                    Ok(()) => exchange.await,
-                    Err(error) => Err(error.into()),
-                },
-            }
-        })
-        .await??;
-        bytes
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
-            .transpose()
+    pub(crate) fn tls(&self) -> Arc<ClientConfig> {
+        self.tls.clone()
+    }
+
+    pub(crate) fn relay_authority(&self) -> &str {
+        &self.resource[Position::BeforeHost..Position::AfterPort]
+    }
+
+    pub(crate) fn tunnel_url(&self) -> Url {
+        let mut url = self.resource.clone();
+        url.set_scheme("wss")
+            .expect("HTTPS and WSS are special URL schemes");
+        url
     }
 
     async fn json<T: DeserializeOwned>(
@@ -208,68 +306,39 @@ impl Session {
         url: Url,
         body: Option<(&str, String)>,
     ) -> Result<T> {
-        self.json_response(method, url, body, false)
-            .await?
-            .ok_or_else(|| "missing OAuth response".into())
+        decode_json(request(&self.tls, method, &url, body).await?)
     }
 
     async fn metadata(&self) -> Result<Metadata> {
-        let resource = Url::parse(&self.resource)?;
-        let discovery = self.issuer.join(&format!(
-            "/.well-known/oauth-protected-resource{}",
-            resource.path()
-        ))?;
-        let issuer = match self
-            .json_response::<ResourceMetadata>(Method::GET, discovery, None, true)
-            .await?
-        {
-            Some(document) => {
-                let [issuer] = document.authorization_servers.as_slice() else {
-                    return Err("publisher resource must advertise one authorization server".into());
-                };
-                if document.resource != resource || !same_origin_endpoint(&self.issuer, issuer) {
-                    return Err(
-                        "publisher resource metadata identifies an unexpected resource or issuer"
-                            .into(),
-                    );
-                }
-                issuer.clone()
-            }
-            None => self.issuer.clone(),
-        };
-        let discovery = self.issuer.join(&format!(
+        let issuer = &self.issuer;
+        let discovery = issuer.join(&format!(
             "/.well-known/oauth-authorization-server{}",
             issuer.path().trim_end_matches('/')
         ))?;
         let document: Metadata = self.json(Method::GET, discovery, None).await?;
-        if document.issuer != issuer
-            || [
-                &document.authorization_endpoint,
-                &document.token_endpoint,
-                &document.registration_endpoint,
-            ]
-            .into_iter()
-            .any(|url| !same_origin_endpoint(&self.issuer, url))
+        if document.issuer != *issuer
+            || [&document.authorization_endpoint, &document.token_endpoint]
+                .into_iter()
+                .chain(document.registration_endpoint.iter())
+                .any(|url| !same_origin_endpoint(issuer, url))
         {
             return Err("OAuth metadata must come from the selected host and advertise same-origin HTTPS endpoints".into());
         }
         Ok(document)
     }
 
-    pub(crate) async fn login(&self) -> Result<()> {
-        self.authorize(true).await
-    }
-
-    #[cfg(target_os = "android")]
-    pub(crate) async fn login_from_menu(&self) -> Result<()> {
-        self.authorize(false).await
-    }
-
-    async fn authorize(&self, show_url: bool) -> Result<()> {
+    async fn authorize(&self, browser: Browser) -> Result<Saved> {
         let metadata = self.metadata().await?;
+        let registration_endpoint = metadata.registration_endpoint.ok_or_else(|| {
+            format!(
+                "{} does not advertise OAuth client registration for SSMCP publishing. Use your SSMCP relay address",
+                self.issuer.origin().ascii_serialization(),
+            )
+        })?;
+        let show_url = matches!(browser, Browser::Terminal);
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let redirect = format!("http://{}/callback", listener.local_addr()?);
-        let registration: Registration = self.json(Method::POST, metadata.registration_endpoint,
+        let registration: Registration = self.json(Method::POST, registration_endpoint,
             Some(("application/json", serde_json::json!({
                 "client_name":"SSMCP Publisher","redirect_uris":[redirect],
                 "token_endpoint_auth_method":"none",
@@ -287,7 +356,7 @@ impl Session {
             ("response_type", "code"),
             ("client_id", &registration.client_id),
             ("redirect_uri", &redirect),
-            ("resource", &self.resource),
+            ("resource", self.resource.as_str()),
             ("scope", "publish"),
             ("state", &state),
             ("code_challenge", &challenge),
@@ -313,17 +382,18 @@ impl Session {
         }
         let callback: Result<Callback> = async {
             let browser = open_browser(&authorization);
-            if !show_url
-                && let Some(mut opener) = browser?
-                && !timeout(Duration::from_secs(10), opener.wait())
+            if !show_url {
+                let mut opener = browser?;
+                if !timeout(Duration::from_secs(10), opener.wait())
                     .await??
                     .success()
-            {
-                return Err("could not open the authorization page in the browser".into());
+                {
+                    return Err("could not open the authorization page in the browser".into());
+                }
             }
             timeout(Duration::from_secs(300), receive)
                 .await
-                .map_err(|_| "OAuth login timed out")?
+                .map_err(|_| "browser authorization timed out")?
                 .map_err(Into::into)
         }
         .await;
@@ -346,22 +416,18 @@ impl Session {
             .into());
         }
         let code = callback.code.ok_or("OAuth authorization was declined")?;
-        let saved = self
-            .exchange(
-                metadata.token_endpoint,
-                registration.client_id,
-                &[
-                    ("grant_type", "authorization_code"),
-                    ("code", &code),
-                    ("redirect_uri", &redirect),
-                    ("code_verifier", &verifier),
-                    ("resource", &self.resource),
-                ],
-            )
-            .await?;
-        let _lock = self.lock().await?;
-        self.save(&saved)?;
-        Ok(())
+        self.exchange(
+            metadata.token_endpoint,
+            registration.client_id,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", &redirect),
+                ("code_verifier", &verifier),
+                ("resource", self.resource.as_str()),
+            ],
+        )
+        .await
     }
 
     async fn exchange(
@@ -397,54 +463,80 @@ impl Session {
         })
     }
 
-    pub(crate) async fn header(&self) -> Result<HeaderValue> {
-        let initial = self.load()?;
-        let saved = if initial.expires > now()? + 30 {
-            initial
-        } else {
-            let _lock = self.lock().await?;
-            let previous = self.load()?;
+    #[cfg(target_os = "android")]
+    pub(crate) async fn ensure_authorized(&self, browser: Browser) -> Result<()> {
+        self.credentials(Some(browser)).await?;
+        Ok(())
+    }
+
+    async fn credentials(&self, browser: Option<Browser>) -> Result<Saved> {
+        if let Some(saved) = self.load()?
+            && saved.expires > now()? + 30
+        {
+            return Ok(saved);
+        }
+        let lock_budget = if browser.is_some() { 360 } else { 15 };
+        let _lock = self.lock(Duration::from_secs(lock_budget)).await?;
+        if let Some(previous) = self.load()? {
             if previous.expires > now()? + 30 {
-                previous
-            } else {
-                let endpoint = self.metadata().await?.token_endpoint;
-                let refreshed = self
-                    .exchange(
-                        endpoint,
-                        previous.client_id,
-                        &[
-                            ("grant_type", "refresh_token"),
-                            ("refresh_token", &previous.refresh_token),
-                            ("resource", &self.resource),
-                        ],
-                    )
-                    .await
-                    .map_err(|error| {
-                        format!("could not refresh publishing authorization: {error}; run ssmcp login again")
-                    })?;
-                self.save(&refreshed)?;
-                refreshed
+                return Ok(previous);
             }
-        };
+            let endpoint = self
+                .metadata()
+                .await
+                .map_err(|error| format!("could not discover the OAuth token endpoint: {error}"))?
+                .token_endpoint;
+            let refreshed = self
+                .exchange(
+                    endpoint,
+                    previous.client_id,
+                    &[
+                        ("grant_type", "refresh_token"),
+                        ("refresh_token", &previous.refresh_token),
+                        ("resource", self.resource.as_str()),
+                    ],
+                )
+                .await;
+            match refreshed {
+                Ok(saved) => {
+                    self.save(&saved)?;
+                    return Ok(saved);
+                }
+                Err(error) if error.is::<CredentialsRejected>() => (),
+                Err(error) => {
+                    return Err(
+                        format!("could not refresh publishing authorization: {error}").into(),
+                    );
+                }
+            }
+        }
+        let browser = browser.ok_or(
+            "publishing authorization required; run ssmcp with this address or alias in a terminal",
+        )?;
+        let saved = self.authorize(browser).await?;
+        self.save(&saved)?;
+        Ok(saved)
+    }
+
+    pub(crate) async fn header(&self, browser: Option<Browser>) -> Result<HeaderValue> {
+        let saved = self.credentials(browser).await?;
         let mut header = HeaderValue::from_str(&format!("Bearer {}", saved.access_token))?;
         header.set_sensitive(true);
         Ok(header)
     }
 
-    fn load(&self) -> Result<Saved> {
-        let file = open_private(&self.path, false).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                "no publishing authorization saved; run ssmcp login with this host or alias".into()
-            } else {
-                error.to_string()
-            }
-        })?;
+    fn load(&self) -> Result<Option<Saved>> {
+        let file = match open_private(&self.path, false) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         let mut bytes = Vec::new();
         file.take(16 * 1024 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > 16 * 1024 {
             return Err("OAuth credential file exceeds its size limit".into());
         }
-        Ok(serde_json::from_slice(&bytes)?)
+        Ok(Some(serde_json::from_slice(&bytes)?))
     }
 
     fn save(&self, saved: &Saved) -> Result<()> {
@@ -469,9 +561,9 @@ impl Session {
         result
     }
 
-    async fn lock(&self) -> Result<File> {
+    async fn lock(&self, budget: Duration) -> Result<File> {
         let file = open_private(&self.path.with_extension("lock"), true)?;
-        timeout(Duration::from_secs(15), async {
+        timeout(budget, async {
             loop {
                 match file.try_lock() {
                     Ok(()) => return Ok(file),
@@ -518,7 +610,7 @@ async fn receive_callback(
     }
 }
 
-fn open_browser(url: &Url) -> io::Result<Option<tokio::process::Child>> {
+fn open_browser(url: &Url) -> io::Result<tokio::process::Child> {
     let mut command = if cfg!(target_os = "android") {
         let mut command = tokio::process::Command::new("/system/bin/am");
         command.args([
@@ -533,7 +625,9 @@ fn open_browser(url: &Url) -> io::Result<Option<tokio::process::Child>> {
     } else if cfg!(target_os = "macos") {
         tokio::process::Command::new("open")
     } else if cfg!(windows) {
-        return Ok(None);
+        let mut command = tokio::process::Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
     } else {
         tokio::process::Command::new("xdg-open")
     };
@@ -543,7 +637,6 @@ fn open_browser(url: &Url) -> io::Result<Option<tokio::process::Child>> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(Some)
 }
 
 fn state_directory(explicit: Option<PathBuf>) -> Result<PathBuf> {

@@ -337,12 +337,8 @@ impl Config {
         Self::load_contents(&path, &contents, environment)
     }
 
-    pub(crate) fn login_host(path: Option<&Path>, target: &str) -> Result<(String, Host)> {
-        let (config_path, contents) = read_config(path)?;
-        Self::parse(&config_path, &contents)?.resolve_login(&config_path, target)
-    }
-
-    pub(crate) fn resolve_login(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    pub(crate) fn resolve_publisher(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
         let destination = self.host(target)?.0.to_owned();
         let mut host = self.hosts.remove(&destination).unwrap_or(DEFAULT_HOST);
         if let Some(ca) = &mut host.ca_file
@@ -426,7 +422,7 @@ impl Config {
                 return Err(format!("invalid or duplicate host alias {alias:?}").into());
             }
             if host.token_env.is_some() {
-                return Err(format!("{destination}: manual token login is disabled; remove token_env and run ssmcp login").into());
+                return Err(format!("{destination}: remove token_env and run ssmcp {destination} to authorize publishing in your browser").into());
             }
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());

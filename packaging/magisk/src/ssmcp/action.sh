@@ -20,7 +20,7 @@ if [ -t 0 ]; then
         IFS= read -r choice || exit 0
         case "$choice" in
             1) /system/bin/am start --user current -a android.intent.action.VIEW -d "$GUIDE" ;;
-            2) if /system/bin/sh "$CONTROL" start; then ssmcp_text start_success; else ssmcp_text start_failure; fi ;;
+            2) if "$MODDIR/bin/ssmcp" --android-start "$MODDIR" "$SSMCP_STATE"; then ssmcp_text start_success; else ssmcp_text start_failure; fi ;;
             3) if /system/bin/sh "$CONTROL" stop; then ssmcp_text stop_success; else ssmcp_text stop_failure; fi ;;
             4) /system/bin/sh "$CONTROL" status ;;
             5) if [ -f "$SSMCP_STATE/service.log" ]; then tail -n 80 "$SSMCP_STATE/service.log"; else ssmcp_text no_log; fi ;;

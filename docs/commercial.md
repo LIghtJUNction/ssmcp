@@ -104,7 +104,7 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-用户在 `/account` 用 GitHub 登录，查看连接名。默认是 `github-<数字 ID>`，可以在「个人设置」改名。用此名称配置 `[hosts."github-123@mcp.example.com"]`。假设别名是 `work`，运行 `ssmcp login work` 完成浏览器授权，再执行 `ssmcp work` 发布。改名后原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
+用户在 `/account` 用 GitHub 登录，查看连接名。默认是 `github-<数字 ID>`，可以在「个人设置」改名。用此名称配置 `[hosts."github-123@mcp.example.com"]`。假设别名是 `work`，运行 `ssmcp work`，首次连接时在浏览器授权，随后命令会自动继续发布。改名后原连接名仍归同一账号，额度和订单继续按 GitHub 数字 ID 归属。
 
 在 Codex 中添加账号的 MCP 根目录，再用同一个 GitHub 账号授权。发布端离线时，仍可登录并打开空的 Meta MCP。也可以用某一个挂载地址，例如 `https://mcp.example.com/mcp/notes`。
 

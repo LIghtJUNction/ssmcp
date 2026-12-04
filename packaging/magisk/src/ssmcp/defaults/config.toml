@@ -1,4 +1,4 @@
-# Set a connection name and server, then use Sign in with GitHub in the Action menu.
+# Set a connection name and server, then select Start service in the Action menu.
 [background]
 target = "your-name@ssmcp.lmm.best"
 

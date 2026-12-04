@@ -799,8 +799,9 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
 
 
 def verify_oauth(meter, client, daemon, scratch, cert, key, upstream_port, codex, ssharness):
-    meter_port, receiver_port, port = reserve_ports(3)
+    meter_port, receiver_port, port, other_port, alias_port = reserve_ports(5)
     origin = f"https://localhost:{port}"
+    other_origin = f"https://localhost:{other_port}"
     env = dict(os.environ, SSMCP_TOKEN_KEY=os.urandom(32).hex(),
                METER_SESSION_KEY=os.urandom(32).hex(), METER_INTERNAL_KEY=os.urandom(32).hex(),
                METER_GITHUB_SECRET="fixture")
@@ -853,6 +854,28 @@ http {{
             proxy_buffering off;
         }}
         location / {{ proxy_pass http://127.0.0.1:{meter_port}; }}
+    }}
+    server {{
+        listen 127.0.0.1:{other_port} ssl;
+        ssl_certificate {cert};
+        ssl_certificate_key {key};
+        location = /.well-known/oauth-authorization-server {{
+            default_type application/json;
+            return 200 '{{"issuer":"{other_origin}","authorization_endpoint":"{other_origin}/authorize","token_endpoint":"{other_origin}/token"}}';
+        }}
+        location / {{ return 404; }}
+    }}
+    server {{
+        listen 127.0.0.1:{alias_port} ssl;
+        ssl_certificate {cert};
+        ssl_certificate_key {key};
+        location = /.well-known/oauth-protected-resource/tunnel/wrong-redirect {{
+            return 307 {origin}/.well-known/oauth-protected-resource/tunnel/my-new-connection;
+        }}
+        location ^~ /.well-known/oauth-protected-resource/tunnel/ {{
+            return 307 {origin}$uri;
+        }}
+        location / {{ return 404; }}
     }}
 }}
 """)
@@ -926,6 +949,27 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         assert status == 303, status
         return headers["Location"]
 
+    @contextlib.contextmanager
+    def connect_publisher(target, settings):
+        with subprocess.Popen([client, "-F", settings, target], env=publisher_env,
+                              stderr=subprocess.PIPE, text=True) as process:
+            try:
+                line = process.stderr.readline()
+                assert "Authorize" in line, line
+                with urlopen(consent(process.stderr.readline().strip()), timeout=5) as response:
+                    assert response.status == 200
+                ready = process.stderr.readline()
+                assert f" -> {origin}/mcp (my-new-connection)" in ready, ready
+                yield process
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
     nginx = shutil.which("nginx")
     assert nginx, "--oauth requires nginx"
     with contextlib.ExitStack() as stack:
@@ -939,23 +983,42 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         ]:
             process, _ = stack.enter_context(running(command, settings_env))
             wait_for_listener(process, frontend)
-        with subprocess.Popen([client, "-F", config, "login", "my-new-connection@localhost"], env=publisher_env,
-                              stderr=subprocess.PIPE, text=True) as login:
-            try:
-                line = login.stderr.readline()
-                assert "Authorize" in line, line
-                with urlopen(consent(login.stderr.readline().strip()), timeout=5) as response:
-                    assert response.status == 200
-                assert login.wait(timeout=5) == 0, login.stderr.read()
-            finally:
-                if login.poll() is None:
-                    login.kill()
+        unrelated = scratch / "unrelated-oauth.toml"
+        unrelated.write_text(f'[hosts."my-new-connection@localhost"]\nserver_port = {other_port}\nca_file = "{cert}"\n')
+        wrong_host = subprocess.run([client, "-F", unrelated, "my-new-connection@localhost"],
+                                    env=publisher_env, capture_output=True, text=True, timeout=5)
+        assert wrong_host.returncode != 0
+        assert "does not advertise OAuth client registration for SSMCP publishing" in wrong_host.stderr
+        alias = scratch / "alias-oauth.toml"
+        alias.write_text(config.read_text().replace(f"server_port = {port}", f"server_port = {alias_port}"))
+        with alias.open("a") as file:
+            file.write(f'\n[hosts."wrong-redirect@localhost"]\nserver_port = {alias_port}\nca_file = "{cert}"\n')
+        mismatch = subprocess.run([client, "-F", alias, "wrong-redirect@localhost"],
+                                  env=publisher_env, capture_output=True, text=True, timeout=5)
+        assert mismatch.returncode != 0 and "must use the same path over HTTPS" in mismatch.stderr
+        background = subprocess.run([client, "-F", alias, "--background", "work"],
+                                    env=publisher_env, capture_output=True, text=True, timeout=5)
+        assert background.returncode != 0 and "publishing authorization required" in background.stderr
+        assert "Authorize this publisher" not in background.stderr
+        with connect_publisher("my-new-connection@localhost", alias):
+            cache, = state.glob("ssmcp/oauth/*.json")
+            saved = json.loads(cache.read_text())
+            assert saved["expires"] > time.time()
 
-        cache, = state.glob("ssmcp/oauth/*.json")
-        saved = json.loads(cache.read_text())
+        original_refresh = saved["refresh_token"]
+        saved["expires"] = 0
+        saved["refresh_token"] = "rejected-refresh-token"
+        cache.write_text(json.dumps(saved))
+        with connect_publisher("work", config):
+            saved = json.loads(cache.read_text())
+            assert saved["refresh_token"] != original_refresh
+            assert saved["expires"] > time.time()
+
+        original_refresh = saved["refresh_token"]
         saved["expires"] = 0
         cache.write_text(json.dumps(saved))
-        publisher, _ = stack.enter_context(running([client, "-F", config, "work"], publisher_env))
+        publisher, _ = stack.enter_context(
+            running([client, "-F", alias, "--background", "work"], publisher_env))
 
         status, headers, _ = request("GET", mount)
         metadata = f"/.well-known/oauth-protected-resource{mount}"
@@ -1041,6 +1104,7 @@ bearer_token_file = "{secret.relative_to(scratch)}"
             verify_mount(connect, credential, mount)
         saved = json.loads(cache.read_text())
         assert saved["expires"] > int(time.time())
+        assert saved["refresh_token"] != original_refresh
         assert request("GET", mount, headers={"Authorization": f"Bearer {saved['access_token']}"})[0] == 401
 
 
@@ -1337,7 +1401,7 @@ ca_file = {ca_file}
             denied(["-F", config, "dev"], dict(env, XDG_STATE_HOME=str(invalid_state)), "HTTP 401")
             manual = scratch / "manual.toml"
             manual.write_text(config.read_text().replace('alias = "dev"', 'alias = "dev"\ntoken_env = "UNUSED"'))
-            denied(["-F", manual, "dev"], env, "manual token login is disabled")
+            denied(["-F", manual, "dev"], env, "remove token_env")
             untrusted = scratch / "untrusted.toml"
             untrusted.write_text(config.read_text().replace(f"ca_file = {ca_file}\n", ""))
             denied(["-F", untrusted, "dev"], env, "certificate")

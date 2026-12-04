@@ -1,6 +1,6 @@
 SSMCP first connection
 1. Open Action → Edit configuration. Set target under [background] to your-name@ssmcp.lmm.best and save.
-2. Select Sign in with GitHub and finish authorization in the browser. Choose an available connection name.
-3. Select Start service and check the status and recent logs.
+2. Select Start service and approve GitHub authorization in the browser when prompted.
+3. Check the connection status and recent logs.
 4. /mcp/bin/!sh runs the Android shell as the module user.
 Guide: https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

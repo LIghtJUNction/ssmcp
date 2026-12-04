@@ -15,6 +15,7 @@ prepare_ssmcp_state || exit 1
 export SSMCP_STATE
 export SSMCP_ANDROID_MODULE="$MODDIR"
 export HOME="$SSMCP_STATE"
+export XDG_STATE_HOME="$SSMCP_STATE/.local/state"
 export PATH="$MODDIR/bin:/system/bin:/system/xbin:$PATH"
 cd "$SSMCP_STATE" || exit 1
 

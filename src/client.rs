@@ -9,13 +9,15 @@ use crate::{
     CLIENT_USAGE, Result,
     config::{self, Mount},
     proxy::Proxy,
+    publisher_oauth::Browser,
     shutdown, tunnel,
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
+On first connection, approve publishing in your browser. SSMCP then continues automatically.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
---background publishes the target from [background] for the systemd service.
+--background uses saved authorization and defaults to the target from [background].
 ssmcp@.service instances publish the alias or user@host specified by the instance name.
 ";
 
@@ -44,6 +46,15 @@ pub async fn run() -> Result<ExitCode> {
     if let [command, module, state, rest @ ..] = args.as_slice() {
         if command == "--android-menu" && rest.is_empty() {
             android::menu(PathBuf::from(module), PathBuf::from(state)).await?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if command == "--android-start" && rest.is_empty() {
+            android::start(
+                &PathBuf::from(module),
+                &PathBuf::from(state),
+                Browser::Terminal,
+            )
+            .await?;
             return Ok(ExitCode::SUCCESS);
         }
         if command == "--android-state"
@@ -98,46 +109,35 @@ pub async fn run() -> Result<ExitCode> {
             Some(target) => target,
             None => config.background_target()?,
         };
-        return publish(&config, target).await;
+        return publish(&config, target, None).await;
     }
 
-    if let Some((path, target)) = match args.as_slice() {
-        [verb, target] if verb == "login" => Some((None, target)),
-        [flag, file, verb, target] if flag == "-F" && verb == "login" => {
-            Some((Some(PathBuf::from(file)), target))
-        }
-        _ => None,
-    } {
-        let (destination, host) =
-            config::Config::login_host(path.as_deref(), target.to_str().ok_or(CLIENT_USAGE)?)?;
-        crate::publisher_oauth::Session::new(&destination, &host)?
-            .login()
-            .await?;
-        eprintln!("Publisher authorization saved for {destination}.");
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    let (path, target) = match args.as_slice() {
-        [flag, file, target] if flag == "-F" => (Some(PathBuf::from(file)), target),
-        [target] => (None, target),
+    let (path, args) = match args.as_slice() {
+        [flag, file, rest @ ..] if flag == "-F" => (Some(PathBuf::from(file)), rest),
+        args => (None, args),
+    };
+    let (target, browser) = match args {
+        [flag] if flag == "--background" => (None, None),
+        [flag, target] if flag == "--background" => (Some(target), None),
+        [target] => (Some(target), Some(Browser::Terminal)),
         _ => return Err(CLIENT_USAGE.into()),
     };
-    let target = target
-        .to_str()
-        .filter(|target| {
-            *target == "--background" || (!target.is_empty() && !target.starts_with('-'))
-        })
-        .ok_or(CLIENT_USAGE)?;
     let config = config::Config::load(path.as_deref())?;
-    let target = if target == "--background" {
-        config.background_target()?
-    } else {
-        target
+    let target = match target {
+        Some(target) => target
+            .to_str()
+            .filter(|target| !target.is_empty() && !target.starts_with('-'))
+            .ok_or(CLIENT_USAGE)?,
+        None => config.background_target()?,
     };
-    publish(&config, target).await
+    publish(&config, target, browser).await
 }
 
-async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
+async fn publish(
+    config: &config::Config,
+    target: &str,
+    browser: Option<Browser>,
+) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
     let plan = config.mounts_for(destination, host)?;
     for notice in plan.notices {
@@ -147,16 +147,11 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
         eprintln!("ssmcp: {conflict}");
     }
     let mounts = plan.routes;
-    let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
+    let (username, _) = destination.split_once('@').ok_or("expected user@server")?;
     let source = hostname::get()
         .ok()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "local".into());
-    let authority = if host.server_port == 443 {
-        hostname.to_owned()
-    } else {
-        format!("{hostname}:{}", host.server_port)
-    };
     let source = source.to_string_lossy();
     let (mut mcp, mut meta, mut skill, mut skills, mut cli) = (0, 0, 0, 0, 0);
     let (mut files, mut directories) = (0, 0);
@@ -172,11 +167,12 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
         }
     }
     let endpoint = tunnel::endpoint("/");
-    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
+    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts)).await?;
+    let authority = tunnel.relay_authority().to_owned();
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
     let result = tokio::select! {
-        result = tunnel.run(|| {
+        result = tunnel.run(browser, || {
             eprintln!(
                 "{source} -> https://{authority}{endpoint} ({username}) | \
                  MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli} · File {files} · Directory {directories}"

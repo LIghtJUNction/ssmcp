@@ -47,7 +47,7 @@ pub async fn run() -> Result<()> {
         }
         [verb, ..] if verb == "token" || verb == "token-publisher" => {
             return Err(
-                "manual token login is disabled; authorize publishers with ssmcp login".into(),
+                "remove manual publisher tokens and connect with ssmcp user@host to authorize publishing".into(),
             );
         }
         _ => return Err("usage: ssmcpd [-F FILE]".into()),

@@ -78,13 +78,16 @@ fn latest_log(path: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(complete).into_owned())
 }
 
-fn configured_login(path: &Path, contents: &str) -> Result<Option<(String, crate::config::Host)>> {
+fn configured_publisher(
+    path: &Path,
+    contents: &str,
+) -> Result<Option<(String, crate::config::Host)>> {
     let config = crate::config::Config::parse(path, contents)?;
     let Ok(target) = config.background_target() else {
         return Ok(None);
     };
     let target = target.to_owned();
-    let (destination, host) = config.resolve_login(path, &target)?;
+    let (destination, host) = config.resolve_publisher(path, &target)?;
     if matches!(
         destination.split_once('@'),
         Some(("your-name" | "your-connection-name", _))
@@ -94,8 +97,7 @@ fn configured_login(path: &Path, contents: &str) -> Result<Option<(String, crate
     Ok(Some((destination, host)))
 }
 
-const CONFIG_NOTE: &str =
-    "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.";
+const CONFIG_NOTE: &str = "# Starting the service opens browser authorization when needed.";
 
 fn without_publisher(document: &mut toml_edit::DocumentMut) {
     if let Some(hosts) = document
@@ -121,6 +123,7 @@ pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
                 && !line.trim_start().starts_with("# publisher")
                 && !line.starts_with("# For a token issued by your receiver")
                 && !line.starts_with("# and uncomment the matching host profile.")
+                && *line != "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting."
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -291,9 +294,9 @@ fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
 }
 
 #[cfg(target_os = "android")]
-pub(super) use runtime::menu;
-#[cfg(target_os = "android")]
 pub(crate) use runtime::{Connection, PublisherStatus};
+#[cfg(target_os = "android")]
+pub(super) use runtime::{menu, start};
 
 #[cfg(target_os = "android")]
 mod runtime {
@@ -305,6 +308,7 @@ mod runtime {
     };
 
     use super::*;
+    use crate::publisher_oauth::{Browser, Session};
     use axum::{
         Router,
         extract::State,
@@ -408,8 +412,8 @@ mod runtime {
         status: Status,
         token: String,
         host: String,
-        operation: AsyncMutex<()>,
-        login: Mutex<Value>,
+        operation: Arc<AsyncMutex<()>>,
+        start: Mutex<Value>,
     }
 
     impl Menu {
@@ -454,7 +458,7 @@ mod runtime {
             };
             if matches!(result, Ok(Ok(status)) if status.success()) {
                 if reset {
-                    *self.login.lock().expect("Android login state") = Value::Null;
+                    *self.start.lock().expect("Android start status") = Value::Null;
                 }
                 StatusCode::NO_CONTENT.into_response()
             } else {
@@ -496,7 +500,7 @@ mod runtime {
             })();
             match result {
                 Ok(updated) => {
-                    *self.login.lock().expect("Android login state") = Value::Null;
+                    *self.start.lock().expect("Android start status") = Value::Null;
                     ([(header::CACHE_CONTROL, "no-store")], updated).into_response()
                 }
                 Err(error) => json_response(
@@ -506,50 +510,64 @@ mod runtime {
             }
         }
 
-        fn sign_in(self: Arc<Self>, headers: &HeaderMap) -> Response {
+        fn start(self: Arc<Self>, headers: &HeaderMap) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
-            let Ok(lock) = control_lock(&self.status.state) else {
+            let Ok(operation) = self.operation.clone().try_lock_owned() else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
             };
-            let path = self.status.state.join("config.toml");
-            let (destination, host) =
-                match read_config(&path).and_then(|contents| configured_login(&path, &contents)) {
-                    Ok(Some(login)) => login,
-                    Ok(None) => {
-                        return json_response(
-                            StatusCode::BAD_REQUEST,
-                            json!({"key": "login_config_required"}),
-                        );
-                    }
-                    Err(error) => {
-                        return json_response(
-                            StatusCode::BAD_REQUEST,
-                            json!({"key": "login_config_required", "detail": error.to_string()}),
-                        );
-                    }
-                };
-            *self.login.lock().expect("Android login state") = json!({"key": "login_pending"});
+            *self.start.lock().expect("Android start status") = json!({"key": "start_pending"});
             tokio::spawn(async move {
-                let _lock = lock;
-                let result = async {
-                    crate::publisher_oauth::Session::for_android(
-                        &destination,
-                        &host,
-                        &self.status.state,
-                    )?
-                    .login_from_menu()
-                    .await
-                }
+                let _operation = operation;
+                let result = start(
+                    &self.status.module,
+                    &self.status.state,
+                    Browser::AndroidMenu,
+                )
                 .await;
-                *self.login.lock().expect("Android login state") = match result {
-                    Ok(()) => json!({"key": "login_success"}),
-                    Err(error) => json!({"key": "login_failure", "detail": error.to_string()}),
+                *self.start.lock().expect("Android start status") = match result {
+                    Ok(()) => json!({"key": "start_success"}),
+                    Err(error) => json!({"key": "start_failure", "detail": error.to_string()}),
                 };
             });
             StatusCode::ACCEPTED.into_response()
         }
+    }
+
+    pub(in crate::client) async fn start(
+        module: &Path,
+        state: &Path,
+        browser: Browser,
+    ) -> Result<()> {
+        {
+            let _lock =
+                control_lock(state).map_err(|_| "another module operation is in progress")?;
+            let path = state.join("config.toml");
+            if let Some((destination, host)) = configured_publisher(&path, &read_config(&path)?)? {
+                Session::for_android(&destination, &host, state)
+                    .await?
+                    .ensure_authorized(browser)
+                    .await?;
+            }
+        }
+        let mut command = Command::new("/system/bin/sh");
+        command
+            .arg(module.join("control.sh"))
+            .arg("start")
+            .env("SSMCP_STATE", state)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        if matches!(browser, Browser::AndroidMenu) {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+        if !timeout(Duration::from_secs(12), command.status())
+            .await??
+            .success()
+        {
+            return Err("Android publisher could not be started".into());
+        }
+        Ok(())
     }
 
     pub(in crate::client) async fn menu(module: PathBuf, state: PathBuf) -> Result<()> {
@@ -559,8 +577,8 @@ mod runtime {
             status: Status::new(module, state),
             token: nonce()?,
             host,
-            operation: AsyncMutex::new(()),
-            login: Mutex::new(Value::Null),
+            operation: Arc::new(AsyncMutex::new(())),
+            start: Mutex::new(Value::Null),
         });
         let url = format!("http://{}/#{}", context.host, context.token);
         let router = Router::new()
@@ -588,7 +606,7 @@ mod runtime {
                     return StatusCode::UNAUTHORIZED.into_response();
                 }
                 let mut status = menu.status.read();
-                status["login"] = menu.login.lock().expect("Android login state").clone();
+                status["start"] = menu.start.lock().expect("Android start status").clone();
                 let log = menu.status.state.join("service.log");
                 let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
                 match recent {
@@ -604,11 +622,8 @@ mod runtime {
             }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
                 menu.save_config(&headers, &contents)
             }))
-            .route("/login", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
-                menu.sign_in(&headers)
-            }))
             .route("/start", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
-                menu.control("start", &headers).await
+                menu.start(&headers)
             }))
             .route("/stop", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("stop", &headers).await
@@ -642,7 +657,7 @@ mod runtime {
                 }
                 loop {
                     tokio::time::sleep(Duration::from_mins(5)).await;
-                    if !context.login.lock().expect("Android login state")["key"].as_str().is_some_and(|key| key == "login_pending") {
+                    if !context.start.lock().expect("Android start status")["key"].as_str().is_some_and(|key| key == "start_pending") {
                         break;
                     }
                 }
@@ -681,7 +696,7 @@ mod tests {
             "# SSMCP Android publisher. Edit the receiving account in start.sh.\n[mounts]\n",
         )
         .unwrap();
-        let bundled = "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.\n[mounts]\n\"/bin/!sh\" = \"!/system/bin/sh\"\n";
+        let bundled = "# Starting the service opens browser authorization when needed.\n[mounts]\n\"/bin/!sh\" = \"!/system/bin/sh\"\n";
         fs::write(&defaults, bundled).unwrap();
         upgrade_config(&config, &defaults).unwrap();
         assert_eq!(fs::read_to_string(&config).unwrap(), bundled);
@@ -720,14 +735,14 @@ token_env = "SSMCP_TOKEN"
     }
 
     #[test]
-    fn android_login_requires_a_saved_connection() {
+    fn android_start_requires_a_saved_connection() {
         let path = Path::new("/data/adb/ssmcp/config.toml");
-        assert!(configured_login(path, "[mounts]").unwrap().is_none());
+        assert!(configured_publisher(path, "[mounts]").unwrap().is_none());
         let template = "[background]\ntarget = \"your-name@ssmcp.lmm.best\"";
-        assert!(configured_login(path, template).unwrap().is_none());
+        assert!(configured_publisher(path, template).unwrap().is_none());
         let updated = template.replace("your-name", "my-new-connection");
         assert_eq!(
-            configured_login(path, &updated).unwrap().unwrap().0,
+            configured_publisher(path, &updated).unwrap().unwrap().0,
             "my-new-connection@ssmcp.lmm.best"
         );
     }
