@@ -387,7 +387,12 @@ mod tests {
             fs::read_to_string(&property).unwrap(),
             "id=ssmcp\nname=SSMCP\ndescription=✅ 已连接到 example.org:8443\n"
         );
-        fs::write(directory.join("supervisor.pid"), "2 1\n").unwrap();
+        let stale_start = start.parse::<u64>().unwrap() + 1;
+        fs::write(
+            directory.join("supervisor.pid"),
+            format!("{} {stale_start}\n", std::process::id()),
+        )
+        .unwrap();
         assert_eq!(status.read()["state"], "stopped");
         status.update("stopped", None).unwrap();
         assert!(
