@@ -93,11 +93,27 @@ fn random() -> Result<String> {
 
 impl Session {
     pub(crate) fn new(destination: &str, host: &Host) -> Result<Self> {
+        Self::at(destination, host, state_directory(None)?)
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn for_android(
+        destination: &str,
+        host: &Host,
+        state: &std::path::Path,
+    ) -> Result<Self> {
+        Self::at(
+            destination,
+            host,
+            state_directory(Some(state.join(".local/state")))?,
+        )
+    }
+
+    fn at(destination: &str, host: &Host, directory: PathBuf) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
         let issuer = Url::parse(&format!("https://{hostname}:{}", host.server_port))?;
         let resource = issuer.join(&format!("tunnel/{username}"))?.to_string();
         let key = ring::digest::digest(&ring::digest::SHA256, resource.as_bytes());
-        let directory = state_directory()?;
         Ok(Self {
             tls: Arc::new(tunnel::client_tls(host)?),
             issuer,
@@ -193,6 +209,15 @@ impl Session {
     }
 
     pub(crate) async fn login(&self) -> Result<()> {
+        self.authorize(true).await
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) async fn login_from_menu(&self) -> Result<()> {
+        self.authorize(false).await
+    }
+
+    async fn authorize(&self, show_url: bool) -> Result<()> {
         let metadata = self.metadata().await?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let redirect = format!("http://{}/callback", listener.local_addr()?);
@@ -235,19 +260,44 @@ impl Session {
                 })
                 .await
         });
-        eprintln!("Authorize this publisher in your browser:\n{authorization}");
-        open_browser(&authorization);
-        let callback = timeout(Duration::from_secs(300), receive).await;
+        if show_url {
+            eprintln!("Authorize this publisher in your browser:\n{authorization}");
+        }
+        let callback: Result<Callback> = async {
+            let browser = open_browser(&authorization);
+            if !show_url
+                && let Some(mut opener) = browser?
+                && !timeout(Duration::from_secs(10), opener.wait())
+                    .await??
+                    .success()
+            {
+                return Err("could not open the authorization page in the browser".into());
+            }
+            timeout(Duration::from_secs(300), receive)
+                .await
+                .map_err(|_| "OAuth login timed out")?
+                .map_err(Into::into)
+        }
+        .await;
         let _ = stop.send(());
         let mut server = server;
         if timeout(Duration::from_secs(1), &mut server).await.is_err() {
             server.abort();
         }
-        let callback = callback.map_err(|_| "OAuth login timed out")??;
-        let code = callback
-            .code
-            .filter(|_| callback.error.is_none())
-            .ok_or("OAuth authorization was declined")?;
+        let callback: Callback = callback?;
+        if let Some(error) = callback.error {
+            return Err(match error.as_str() {
+                "connection_name_taken" => "This connection name belongs to another account.",
+                "invalid_connection_name" => "Choose a valid, unreserved connection name.",
+                "connection_name_limit" => {
+                    "This account has reached its limit of connection names."
+                }
+                "server_error" => "The server could not register this connection name.",
+                _ => "OAuth authorization was declined.",
+            }
+            .into());
+        }
+        let code = callback.code.ok_or("OAuth authorization was declined")?;
         let saved = self
             .exchange(
                 metadata.token_endpoint,
@@ -413,14 +463,14 @@ async fn receive_callback(
         let _ = sender.send(callback);
         (
             StatusCode::OK,
-            "Authorization response received. Return to your terminal.",
+            "Authorization response received. Return to SSMCP.",
         )
     } else {
         (StatusCode::GONE, "Authorization is already complete.")
     }
 }
 
-fn open_browser(url: &Url) {
+fn open_browser(url: &Url) -> io::Result<Option<tokio::process::Child>> {
     let mut command = if cfg!(target_os = "android") {
         let mut command = tokio::process::Command::new("/system/bin/am");
         command.args([
@@ -435,22 +485,26 @@ fn open_browser(url: &Url) {
     } else if cfg!(target_os = "macos") {
         tokio::process::Command::new("open")
     } else if cfg!(windows) {
-        return;
+        return Ok(None);
     } else {
         tokio::process::Command::new("xdg-open")
     };
-    let _ = command
+    command
         .arg(url.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+        .map(Some)
 }
 
-fn state_directory() -> Result<PathBuf> {
-    let dir = env::var_os("XDG_STATE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+fn state_directory(explicit: Option<PathBuf>) -> Result<PathBuf> {
+    let dir = explicit
+        .or_else(|| {
+            env::var_os("XDG_STATE_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
         .or_else(|| {
             crate::config::home_dir().map(|home| {
                 home.join(if cfg!(windows) {

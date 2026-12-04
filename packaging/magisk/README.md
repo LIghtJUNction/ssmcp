@@ -4,14 +4,9 @@ Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps
 
 ## Configure the publisher
 
-1. As root, edit `/data/adb/ssmcp/config.toml`. Uncomment `[background]` and the host profile and use the connection name shown in your SSMCP account.
-2. Authorize on the device. Use the configured alias in place of `phone` if needed.
-
-   ```sh
-   HOME=/data/adb/ssmcp /data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml login phone
-   ```
-
-3. Open **Action**, select **启动服务**, and watch the state and recent logs. The publisher also starts at boot unless paused from the menu.
+1. Open **Action → Edit configuration**. Set `target` under `[background]` to `your-connection-name@ssmcp.lmm.best` and save. Pick an available connection name.
+2. Select **Sign in with GitHub** and approve the request in your browser. The receiver registers an available name to your GitHub account.
+3. Select **Start service** and check the status and recent logs. The publisher also starts at boot unless paused from the menu.
 
 The bundled config mounts `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell runs with the module user's root privileges. An upgrade refreshes stock configs and removes obsolete manual-login fields from customized configs while preserving their mounts, environment, and startup commands.
 

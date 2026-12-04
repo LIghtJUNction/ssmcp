@@ -101,8 +101,6 @@ alias = "dev"
 # server_port = 8443
 # For a private CA, use a PEM file relative to this config file.
 # ca_file = "certs/dev-ca.pem"
-# Accounts with multi-device publishing can assign this machine a distinct name.
-# publisher = "laptop"
 
 # Optional host routes share the same namespace as [mounts].
 # [hosts."github-12345678@ssmcp.lmm.best".mounts]
@@ -240,7 +238,7 @@ The Omarchy widget shows both service scopes, selects template instances, follow
 
 Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
 
-Administrators and accounts with paid traffic credited for the current month can publish from multiple machines. Set a different `publisher = "host-name"` in each machine's `[hosts."user@server"]` profile. Named publishers are available at `/mcp/_hosts/host-name` and in Meter's mounted resources page. Ordinary accounts can run one publisher at a time. Update the receiver to use named publishers.
+Administrators and accounts with paid traffic credited for the current month can publish from multiple machines. The receiver assigns additional publishers internal paths under `/mcp/_hosts` automatically. Ordinary accounts can run one publisher at a time.
 
 
 ## Run the server

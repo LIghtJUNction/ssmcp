@@ -54,7 +54,8 @@ pub(crate) struct Host {
     #[serde(default)]
     alias: Option<String>,
     pub(crate) token_env: Option<String>,
-    pub(crate) publisher: Option<String>,
+    #[serde(rename = "publisher")]
+    _legacy_publisher: Option<serde::de::IgnoredAny>,
     #[serde(default = "https_port")]
     pub(crate) server_port: u16,
     pub(crate) ca_file: Option<PathBuf>,
@@ -65,7 +66,7 @@ pub(crate) struct Host {
 const DEFAULT_HOST: Host = Host {
     alias: None,
     token_env: None,
-    publisher: None,
+    _legacy_publisher: None,
     server_port: https_port(),
     ca_file: None,
     mounts: BTreeMap::new(),
@@ -338,11 +339,14 @@ impl Config {
 
     pub(crate) fn login_host(path: Option<&Path>, target: &str) -> Result<(String, Host)> {
         let (config_path, contents) = read_config(path)?;
-        let mut config = Self::parse(&config_path, &contents)?;
-        let destination = config.host(target)?.0.to_owned();
-        let mut host = config.hosts.remove(&destination).unwrap_or(DEFAULT_HOST);
+        Self::parse(&config_path, &contents)?.resolve_login(&config_path, target)
+    }
+
+    pub(crate) fn resolve_login(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
+        let destination = self.host(target)?.0.to_owned();
+        let mut host = self.hosts.remove(&destination).unwrap_or(DEFAULT_HOST);
         if let Some(ca) = &mut host.ca_file
-            && let Some(parent) = config_path.parent()
+            && let Some(parent) = path.parent()
         {
             *ca = parent.join(&*ca);
         }
@@ -397,7 +401,7 @@ impl Config {
         Ok(config)
     }
 
-    fn parse(path: &Path, contents: &str) -> Result<Self> {
+    pub(crate) fn parse(path: &Path, contents: &str) -> Result<Self> {
         let config: Self =
             toml::from_str(contents).map_err(|error| format!("{}: {error}", path.display()))?;
         config.validate()?;
@@ -420,16 +424,6 @@ impl Config {
                 && (!valid_name(alias) || !aliases.insert(alias))
             {
                 return Err(format!("invalid or duplicate host alias {alias:?}").into());
-            }
-            if host
-                .publisher
-                .as_deref()
-                .is_some_and(|name| !valid_publisher(name))
-            {
-                return Err(format!(
-                    "{destination}: publisher must be a valid name other than default"
-                )
-                .into());
             }
             if host.token_env.is_some() {
                 return Err(format!("{destination}: manual token login is disabled; remove token_env and run ssmcp login").into());

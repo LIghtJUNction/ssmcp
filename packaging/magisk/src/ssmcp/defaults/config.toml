@@ -1,12 +1,7 @@
-# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.
-# Replace the connection name before enabling the background publisher.
-# [background]
-# target = "phone"
-#
-# [hosts."your-connection-name@ssmcp.lmm.best"]
-# alias = "phone"
-# publisher = "android-phone" # Optional for accounts with multiple publishers.
-#
+# Set a connection name and server, then use Sign in with GitHub in the Action menu.
+[background]
+target = "your-name@ssmcp.lmm.best"
+
 # Optional Streamable HTTP resource on this device.
 # [resources."/local/notes"]
 # type = "streamable-http"

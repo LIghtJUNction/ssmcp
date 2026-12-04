@@ -1,7 +1,6 @@
 SSMCP 首次连接
-1. 编辑 /data/adb/ssmcp/config.toml，填写 [background] 和对应的主机配置。
-2. 在设备的 root 终端执行以下命令，然后在浏览器中授权：
-   HOME=/data/adb/ssmcp /data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml login phone
-3. 打开模块的「操作」菜单，选择「启动服务」，查看连接状态和日志。
+1. 打开「操作」→「编辑配置」。将 [background] 的 target 改成 连接名@ssmcp.lmm.best，然后保存。
+2. 点击「用 GitHub 登录」，在浏览器完成授权。连接名可自选，请使用尚未被占用的名称。
+3. 点击「启动服务」，查看连接状态和日志。
 4. /mcp/bin/!sh 使用 Android 模块用户的权限运行 shell。
 教程：https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

@@ -171,15 +171,8 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
             Mount::Native(_) => files += 1,
         }
     }
-    let endpoint = host.publisher.as_deref().map_or_else(
-        || tunnel::endpoint("/"),
-        |publisher| tunnel::endpoint(&format!("{}/{publisher}", tunnel::PUBLISHERS_DIR)),
-    );
-    let tunnel = tunnel::Client::new(
-        destination,
-        host,
-        Proxy::new(mounts, host.publisher.as_deref()),
-    )?;
+    let endpoint = tunnel::endpoint("/");
+    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts))?;
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
     let result = tokio::select! {

@@ -33,15 +33,13 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub(crate) enum PublisherConflict {
     AccountLimit,
-    NameTaken(Option<HeaderValue>),
     Legacy,
 }
 
 impl std::fmt::Display for PublisherConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AccountLimit => f.write_str("this account already has a connected publisher (HTTP 409). Administrators and accounts with paid traffic can connect multiple named publishers"),
-            Self::NameTaken(name) => write!(f, "publisher name {} already has a live connection (HTTP 409). Choose a different publisher name or stop the existing service", name.as_ref().and_then(|v| v.to_str().ok()).unwrap_or("default")),
+            Self::AccountLimit => f.write_str("this account already has a connected publisher (HTTP 409). Administrators and accounts with paid traffic can publish from multiple devices"),
             Self::Legacy => f.write_str("another publisher is already connected (HTTP 409 Conflict)"),
         }
     }
@@ -71,7 +69,6 @@ pub(crate) struct Client {
     tls: Arc<ClientConfig>,
     proxy: Arc<Proxy>,
     session: HeaderValue,
-    publisher: Option<HeaderValue>,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
 }
@@ -96,11 +93,6 @@ impl Client {
             tls: Arc::new(tls),
             proxy,
             session: HeaderValue::from_str(&session)?,
-            publisher: config
-                .publisher
-                .as_deref()
-                .map(HeaderValue::from_str)
-                .transpose()?,
             #[cfg(target_os = "android")]
             status: None,
         })
@@ -124,11 +116,6 @@ impl Client {
         request
             .headers_mut()
             .insert(SESSION_HEADER, self.session.clone());
-        if let Some(publisher) = &self.publisher {
-            request
-                .headers_mut()
-                .insert(PUBLISHER_HEADER, publisher.clone());
-        }
         // Avoid reporting peer-provided response bodies or headers in diagnostics.
         let (channel, response) = timeout(
             IO_TIMEOUT,
@@ -151,7 +138,6 @@ impl Client {
                         .and_then(|value| value.to_str().ok())
                     {
                         Some("account-limit") => PublisherConflict::AccountLimit,
-                        Some("name-in-use") => PublisherConflict::NameTaken(self.publisher.clone()),
                         _ => PublisherConflict::Legacy,
                     }
                     .into()
@@ -159,7 +145,7 @@ impl Client {
                 tokio_tungstenite::tungstenite::Error::Http(response) => {
                     let status = response.status();
                     let detail = match status {
-                        StatusCode::UNAUTHORIZED => ". Check that the credential is current and belongs to this connection and publisher name",
+                        StatusCode::UNAUTHORIZED => ". Check that the credential is current and belongs to this connection",
                         StatusCode::FORBIDDEN => ". This account is not authorized to publish under the configured connection name",
                         _ => "",
                     };
@@ -168,13 +154,12 @@ impl Client {
                 other => other.to_string().into(),
             }
         })?;
-        if self
-            .publisher
-            .as_ref()
-            .is_some_and(|expected| response.headers().get(PUBLISHER_HEADER) != Some(expected))
-        {
-            return Err("receiver does not support named publishers; update ssmcpd".into());
-        }
+        let assigned = response
+            .headers()
+            .get(PUBLISHER_HEADER)
+            .and_then(|header| header.to_str().ok())
+            .filter(|name| crate::config::valid_publisher(name));
+        self.proxy.set_publisher(assigned);
         Ok(Channel {
             socket: channel,
             #[cfg(target_os = "android")]
