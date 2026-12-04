@@ -1,9 +1,11 @@
-# SSMCP Android publisher. Edit the receiving account in start.sh.
-# For a token issued by your receiver, set SSMCP_TOKEN in ssmcp.env
-# and uncomment the matching host profile. For OAuth, leave token_env commented.
+# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting.
+# Replace the connection name before enabling the background publisher.
+# [background]
+# target = "phone"
 #
-# [hosts."alice@ssmcp.lmm.best"]
-# token_env = "SSMCP_TOKEN"
+# [hosts."your-connection-name@ssmcp.lmm.best"]
+# alias = "phone"
+# publisher = "android-phone" # Optional for accounts with multiple publishers.
 #
 # Optional Streamable HTTP resource on this device.
 # [resources."/local/notes"]
@@ -19,9 +21,8 @@
 # env = { MODE = "local" }
 #
 [mounts]
-# Share an existing file or folder from the Android publishing device.
+"/bin/!sh" = "!/system/bin/sh"
 # "/files/notes.txt" = "file:/sdcard/Documents/notes.txt"
 # "/files/project" = "dir:/sdcard/Documents/project"
-"/bin/!sh" = "!/system/bin/sh"
 # "/notes" = "resource:/local/notes"
 # "/tools" = "resource:/local/tools"

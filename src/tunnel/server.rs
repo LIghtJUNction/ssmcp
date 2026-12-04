@@ -33,8 +33,8 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    CHUNK_SIZE, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER,
-    START,
+    CHUNK_SIZE, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, PUBLISHER_ERROR, PUBLISHER_HEADER,
+    PUBLISHERS_DIR, RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER, START,
     auth::{Credentials, Scope},
     bridge,
     meter::{Meter, MeterConfig},
@@ -42,7 +42,7 @@ use super::{
 };
 use crate::{
     Result,
-    config::{canonical_mount, valid_mount},
+    config::{Mount, Mounts, canonical_mount, valid_mount, valid_publisher},
     proxy::{Proxy, strip_hop_headers},
 };
 
@@ -51,13 +51,13 @@ const MAX_IDLE_PER_USER: usize = 8;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
-struct Account {
+struct Publisher {
     idle: Mutex<Vec<oneshot::Sender<DuplexStream>>>,
     available: Notify,
     owner: Mutex<Option<(HeaderValue, usize)>>,
 }
 
-struct Lease(Arc<Account>);
+struct Lease(Arc<Publisher>);
 
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -71,7 +71,11 @@ impl Drop for Lease {
     }
 }
 
-impl Account {
+impl Publisher {
+    fn connected(&self) -> bool {
+        self.owner.lock().expect("tunnel owner poisoned").is_some()
+    }
+
     fn claim(self: &Arc<Self>, session: HeaderValue) -> Option<Lease> {
         let mut owner = self.owner.lock().expect("tunnel owner poisoned");
         match owner.as_mut() {
@@ -113,10 +117,18 @@ impl Account {
     }
 }
 
+const DEFAULT_PUBLISHER: &str = "default";
+type Publishers = BTreeMap<String, Weak<Publisher>>;
+
+fn conflict(code: &'static str, message: &'static str) -> Response {
+    (StatusCode::CONFLICT, [(PUBLISHER_ERROR, code)], message).into_response()
+}
+
 pub(super) struct Relay {
     pub(super) credentials: Credentials,
     meter: Option<Meter>,
-    accounts: Mutex<BTreeMap<String, Weak<Account>>>,
+    public_url: String,
+    accounts: Mutex<BTreeMap<String, Publishers>>,
     empty_meta: Arc<Proxy>,
 }
 
@@ -133,7 +145,29 @@ impl Server {
         key: &Path,
         credentials: Credentials,
         meter: Option<MeterConfig>,
+        public_url: Option<String>,
     ) -> Result<Self> {
+        let meter = meter.map(Meter::new).transpose()?;
+        let meter_url = meter.as_ref().and_then(Meter::public_url);
+        if let (Some(server), Some(meter)) = (public_url.as_deref(), meter_url)
+            && server != meter
+        {
+            return Err("server.public_url must match meter.public_url".into());
+        }
+        let public_url = public_url
+            .or_else(|| meter_url.map(str::to_owned))
+            .ok_or("set meter.public_url or server.public_url for OAuth")?;
+        let origin: Uri = public_url.parse()?;
+        let authority = origin
+            .authority()
+            .ok_or("public_url must have an HTTPS authority")?;
+        if origin.scheme_str() != Some("https")
+            || authority.as_str().contains('@')
+            || authority.host().is_empty()
+            || public_url != format!("https://{authority}")
+        {
+            return Err("public_url must be an HTTPS origin without a trailing slash".into());
+        }
         let certs =
             CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(key)?;
@@ -147,7 +181,8 @@ impl Server {
             tls: TlsAcceptor::from(Arc::new(tls)),
             relay: Arc::new(Relay {
                 credentials,
-                meter: meter.map(Meter::new).transpose()?,
+                meter,
+                public_url,
                 accounts: Mutex::new(BTreeMap::new()),
                 empty_meta: Proxy::empty_meta(),
             }),
@@ -196,24 +231,15 @@ impl Server {
 }
 
 impl Relay {
-    fn resource(&self, path: &str) -> Option<String> {
-        let origin = self.meter.as_ref()?.public_url()?;
-        Some(format!("{origin}{path}"))
+    fn resource(&self, path: &str) -> String {
+        format!("{}{path}", self.public_url)
     }
 
     fn challenge(&self, path: &str, scope: Scope) -> Response {
-        let challenge = self
-            .meter
-            .as_ref()
-            .and_then(Meter::public_url)
-            .and_then(|origin| {
-                HeaderValue::from_str(&format!(
-                    "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource{path}\", scope=\"{}\"",
-                    scope.name(),
-                ))
-                .ok()
-            })
-            .unwrap_or_else(|| HeaderValue::from_static("Bearer"));
+        let challenge = HeaderValue::from_str(&format!(
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{path}\", scope=\"{}\"",
+            self.public_url, scope.name(),
+        )).unwrap_or_else(|_| HeaderValue::from_static("Bearer"));
         (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, challenge)],
@@ -242,9 +268,9 @@ impl Relay {
         }
         let mcp_path = super::endpoint(mount);
         let resource = self.resource(&mcp_path);
-        let Some(identity) =
-            self.credentials
-                .bearer(request.headers(), Scope::Mcp, resource.as_deref())
+        let Some(identity) = self
+            .credentials
+            .bearer(request.headers(), Scope::Mcp, &resource)
         else {
             return self.challenge(&mcp_path, Scope::Mcp);
         };
@@ -262,7 +288,7 @@ impl Relay {
             .uri()
             .query()
             .map_or_else(|| mount.to_owned(), |query| format!("{mount}?{query}"));
-        let key = identity.key().into_owned();
+        let key = identity.key();
         let Ok(uri) = target.parse::<Uri>() else {
             return StatusCode::BAD_REQUEST.into_response();
         };
@@ -295,25 +321,39 @@ impl Relay {
         }
         let path = request.uri().path();
         let resource = self.resource(path);
-        let Some(identity) =
-            self.credentials
-                .bearer(request.headers(), Scope::Publish, resource.as_deref())
+        let Some(identity) = self
+            .credentials
+            .bearer(request.headers(), Scope::Publish, &resource)
         else {
             return self.challenge(path, Scope::Publish);
         };
-        let key = identity.key().into_owned();
-        if let Some(meter) = &self.meter {
+        let key = identity.key();
+        let multiple = if let Some(meter) = &self.meter {
             let bearer = request
                 .headers()
                 .get(header::AUTHORIZATION)
                 .expect("verified bearer");
-            if let Err(status) = meter.authorize_name(bearer, username).await {
-                return status.into_response();
+            match meter.authorize_name(bearer, username).await {
+                Ok(multiple) => multiple,
+                Err(status) => return status.into_response(),
             }
-        } else if !identity.matches_name(username) {
+        } else if identity.matches_name(username) {
+            false
+        } else {
             return StatusCode::UNAUTHORIZED.into_response();
-        }
-        let Ok(reply) = create_response_with_body(request, Body::empty) else {
+        };
+        let mut names = request.headers().get_all(PUBLISHER_HEADER).iter();
+        let name = match names.next() {
+            None => DEFAULT_PUBLISHER,
+            Some(value) => match value.to_str() {
+                Ok(name) if valid_publisher(name) && names.next().is_none() => name,
+                _ => {
+                    return (StatusCode::BAD_REQUEST, "invalid SSMCP publisher name")
+                        .into_response();
+                }
+            },
+        };
+        let Ok(mut reply) = create_response_with_body(request, Body::empty) else {
             return StatusCode::BAD_REQUEST.into_response();
         };
         let mut sessions = request.headers().get_all(SESSION_HEADER).iter();
@@ -325,20 +365,48 @@ impl Relay {
         if sessions.next().is_some() {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        let account = {
+        let lease = {
             let mut accounts = self.accounts.lock().expect("accounts poisoned");
-            if let Some(account) = accounts.get(&key).and_then(Weak::upgrade) {
-                account
-            } else {
-                accounts.retain(|_, account| account.strong_count() > 0);
-                let account = Arc::new(Account::default());
-                accounts.insert(key, Arc::downgrade(&account));
-                account
+            accounts.retain(|_, publishers| {
+                publishers.retain(|_, peer| peer.strong_count() > 0);
+                !publishers.is_empty()
+            });
+            let publishers = accounts.entry(key).or_default();
+            if !multiple
+                && publishers.iter().any(|(other, peer)| {
+                    other != name && peer.upgrade().is_some_and(|peer| peer.connected())
+                })
+            {
+                return conflict(
+                    "account-limit",
+                    "this account can publish one connection at a time",
+                );
             }
+            let publisher = publishers
+                .get(name)
+                .and_then(Weak::upgrade)
+                .unwrap_or_else(|| {
+                    let publisher = Arc::new(Publisher::default());
+                    publishers.insert(name.to_owned(), Arc::downgrade(&publisher));
+                    publisher
+                });
+            let Some(lease) = publisher.claim(session.clone()) else {
+                if !multiple {
+                    return conflict(
+                        "account-limit",
+                        "this account can publish one connection at a time",
+                    );
+                }
+                return conflict(
+                    "name-in-use",
+                    "another connection is already publishing under this name",
+                );
+            };
+            lease
         };
-        let Some(lease) = account.claim(session.clone()) else {
-            return StatusCode::CONFLICT.into_response();
-        };
+        if let Some(name) = request.headers().get(PUBLISHER_HEADER) {
+            reply.headers_mut().insert(PUBLISHER_HEADER, name.clone());
+        }
         let upgraded = upgrade::on(request);
         tokio::spawn(async move {
             let _permit = permit;
@@ -353,15 +421,67 @@ impl Relay {
         mut request: Request,
         billing: Option<(&Meter, HeaderValue)>,
     ) -> Response {
-        let account = self
-            .accounts
-            .lock()
-            .expect("accounts poisoned")
-            .get(key)
-            .and_then(Weak::upgrade);
-        let empty_root = request.uri().path() == "/"
-            && (account.is_none() || self.empty_meta.has_meta_session(key, request.headers()));
-        if account.is_none() && !empty_root {
+        let (publisher, catalog) = {
+            let path = request.uri().path();
+            let accounts = self.accounts.lock().expect("accounts poisoned");
+            let peers = accounts.get(key);
+            let get = |name| {
+                peers
+                    .and_then(|peers| peers.get(name))
+                    .and_then(Weak::upgrade)
+                    .filter(|peer| peer.connected())
+            };
+            let default = get(DEFAULT_PUBLISHER);
+            let is_catalog_session = self.empty_meta.has_meta_session(key, request.headers());
+            if let Some(named) = path
+                .strip_prefix(PUBLISHERS_DIR)
+                .and_then(|tail| tail.strip_prefix('/'))
+            {
+                let (name, tail) = named.split_once('/').unwrap_or((named, ""));
+                let local = format!("/{tail}");
+                let local = request
+                    .uri()
+                    .query()
+                    .map_or(local.clone(), |query| format!("{local}?{query}"));
+                let Ok(uri) = local.parse::<Uri>() else {
+                    return StatusCode::BAD_REQUEST.into_response();
+                };
+                let publisher = get(name);
+                *request.uri_mut() = uri;
+                (publisher, None)
+            } else if path == PUBLISHERS_DIR
+                || (path == "/"
+                    && (default.is_none()
+                        || is_catalog_session
+                        || (!request.headers().contains_key("mcp-session-id")
+                            && peers.is_some_and(|peers| {
+                                peers
+                                    .keys()
+                                    .any(|name| name != DEFAULT_PUBLISHER && get(name).is_some())
+                            }))))
+            {
+                let mut mounts = Mounts::from([("/".to_owned(), Mount::Meta)]);
+                let names: Vec<_> = peers
+                    .into_iter()
+                    .flat_map(BTreeMap::keys)
+                    .filter(|name| get(name).is_some())
+                    .collect();
+                if path == PUBLISHERS_DIR
+                    || names.iter().any(|name| name.as_str() != DEFAULT_PUBLISHER)
+                {
+                    mounts.insert(PUBLISHERS_DIR.to_owned(), Mount::Meta);
+                    mounts.extend(
+                        names
+                            .into_iter()
+                            .map(|name| (format!("{PUBLISHERS_DIR}/{name}"), Mount::Meta)),
+                    );
+                }
+                (None, Some(Arc::new(mounts)))
+            } else {
+                (default, None)
+            }
+        };
+        if publisher.is_none() && catalog.is_none() {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
         if let Some((meter, bearer)) = &billing {
@@ -372,13 +492,13 @@ impl Relay {
             };
             request = Request::from_parts(parts, body);
         }
-        if empty_root {
-            let response = self.empty_meta.serve_empty_meta(key, request).await;
+        if let Some(catalog) = catalog {
+            let response = self.empty_meta.serve_catalog(key, request, catalog).await;
             return public_response(response, billing).await;
         }
-        let account = account.expect("checked for a publisher or the empty root");
+        let publisher = publisher.expect("checked for a publisher or the catalog");
         let (local, remote) = duplex(CHUNK_SIZE);
-        if !account.give(remote).await {
+        if !publisher.give(remote).await {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
         *request.version_mut() = Version::HTTP_11;

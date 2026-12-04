@@ -54,6 +54,7 @@ pub(crate) struct Host {
     #[serde(default)]
     alias: Option<String>,
     pub(crate) token_env: Option<String>,
+    pub(crate) publisher: Option<String>,
     #[serde(default = "https_port")]
     pub(crate) server_port: u16,
     pub(crate) ca_file: Option<PathBuf>,
@@ -64,6 +65,7 @@ pub(crate) struct Host {
 const DEFAULT_HOST: Host = Host {
     alias: None,
     token_env: None,
+    publisher: None,
     server_port: https_port(),
     ca_file: None,
     mounts: BTreeMap::new(),
@@ -160,6 +162,10 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+pub(crate) fn valid_publisher(name: &str) -> bool {
+    name.len() <= 64 && name != "default" && valid_name(name)
 }
 
 const fn https_port() -> u16 {
@@ -266,6 +272,16 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         let resource = resource.get_ref();
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
+        }
+        if canonical == crate::tunnel::PUBLISHERS_DIR
+            || canonical
+                .strip_prefix(crate::tunnel::PUBLISHERS_DIR)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return Err(format!(
+                "{section} mount {path:?}: /_hosts is reserved for publisher names"
+            )
+            .into());
         }
         if let Some((_, target)) = native_reference(resource) {
             if target.trim().is_empty() || target.contains('\0') {
@@ -404,6 +420,19 @@ impl Config {
                 && (!valid_name(alias) || !aliases.insert(alias))
             {
                 return Err(format!("invalid or duplicate host alias {alias:?}").into());
+            }
+            if host
+                .publisher
+                .as_deref()
+                .is_some_and(|name| !valid_publisher(name))
+            {
+                return Err(format!(
+                    "{destination}: publisher must be a valid name other than default"
+                )
+                .into());
+            }
+            if host.token_env.is_some() {
+                return Err(format!("{destination}: manual token login is disabled; remove token_env and run ssmcp login").into());
             }
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());

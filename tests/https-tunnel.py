@@ -137,11 +137,51 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
 
 
-def wait_for_publisher(connect, process, token):
+def oauth_fixture(secret, subject, scope, resource):
+    def encode(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+    audience = encode(hashlib.sha256(resource.encode()).digest())
+    payload = f"gh-oauth1.{subject}~{scope}~{audience}.{int(time.time()) + 600}"
+    signature = encode(hmac.digest(secret.encode(), payload.encode(), "sha256"))
+    return f"{payload}.{signature}"
+
+
+def oauth_fixture_connection(connection, secret, origin):
+    original = connection.request
+
+    def request(method, url, body=None, headers=None, *, encode_chunked=False):
+        headers = dict(headers or {})
+        token = headers.get("Authorization", "")
+        if token.startswith("Bearer fixture-oauth:"):
+            subject = token.removeprefix("Bearer fixture-oauth:")
+            path = url.split("?", 1)[0].rstrip("/")
+            headers["Authorization"] = "Bearer " + oauth_fixture(secret, subject, "mcp", origin + path)
+        return original(method, url, body, headers, encode_chunked=encode_chunked)
+
+    connection.request = request
+    return connection
+
+
+def seed_publisher(state, secret, subject, origin, username):
+    resource = f"{origin}/tunnel/{username}"
+    key = base64.urlsafe_b64encode(hashlib.sha256(resource.encode()).digest()).decode().rstrip("=")
+    directory = state / "ssmcp" / "oauth"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / f"{key}.json"
+    path.write_text(json.dumps({
+        "client_id": "fixture",
+        "refresh_token": "fixture",
+        "access_token": oauth_fixture(secret, subject, "publish", resource),
+        "expires": int(time.time()) + 600,
+    }))
+    path.chmod(0o600)
+
+
+def wait_for_publisher(connect, process, token, prefix="/mcp"):
     deadline = time.monotonic() + 5
     while process.poll() is None and time.monotonic() < deadline:
         with contextlib.closing(connect()) as connection:
-            connection.request("GET", "/mcp/unknown", headers={"Authorization": f"Bearer {token}"})
+            connection.request("GET", f"{prefix}/unknown", headers={"Authorization": f"Bearer {token}"})
             with connection.getresponse() as response:
                 if response.status == 404:
                     return
@@ -286,9 +326,17 @@ def verify_native_files(connect, token, folder, outside):
     assert files["text notes.txt"]["modifiedAt"] > 0
     assert files["text notes.txt"]["size"] == len("original")
     assert shell.structured('read {"path":"/native-files/text notes.txt"}')["text"] == "original"
-    assert shell.structured('edit {"path":"/native-note","text":"updated"}')["status"] == "edited"
-    assert (folder / "text notes.txt").read_text() == "updated"
-    assert shell.structured("read /native-note")["text"] == "updated"
+    assert shell.structured('edit {"path":"/native-note","old_text":"gin","new_text":"XYZ"}')["status"] == "edited"
+    assert (folder / "text notes.txt").read_text() == "oriXYZal"
+    assert shell.structured("read /native-note")["text"] == "oriXYZal"
+    assert shell.structured('write {"path":"/native-note","text":"top / aaaa / bottom"}')["status"] == "written"
+    for old_text in ("missing", "aaa", ""):
+        command = "edit " + json.dumps({"path": "/native-note", "old_text": old_text, "new_text": "bad"})
+        assert shell.shell(command)["isError"], command
+    assert shell.shell('edit {"path":"/native-note","text":"old write syntax"}')["isError"]
+    assert shell.structured("read /native-note")["text"] == "top / aaaa / bottom"
+    assert shell.structured('edit {"path":"/native-note","old_text":" / aaaa","new_text":""}')["status"] == "edited"
+    assert shell.structured("read /native-note")["text"] == "top / bottom"
     assert shell.structured('create {"path":"/native-files/nested/新文件.txt","text":"new"}')["status"] == "created"
     assert (folder / "nested" / "新文件.txt").read_text() == "new"
     assert shell.structured('create {"path":"/native-files/binary","base64":"AP8="}')["status"] == "created"
@@ -296,10 +344,11 @@ def verify_native_files(connect, token, folder, outside):
     assert (folder / "binary").read_bytes() == b"\x00\xff"
     for command in (
         'create {"path":"/native-files/nested/新文件.txt","text":"overwrite"}',
-        'edit {"path":"/native-files/does-not-exist","text":"new"}',
+        'edit {"path":"/native-files/does-not-exist","old_text":"original","new_text":"new"}',
         'create {"path":"/native-files/outside-dir/escape.txt","text":"new"}',
-        'edit {"path":"/read-only/text notes.txt","text":"overwrite"}',
-        'edit {"path":"/native-files/outside-link","text":"overwrite"}',
+        'edit {"path":"/read-only/text notes.txt","old_text":"original","new_text":"overwrite"}',
+        'edit {"path":"/native-files/outside-link","old_text":"original","new_text":"overwrite"}',
+        'edit {"path":"/native-files/binary","old_text":"x","new_text":"y"}',
         'read /native-files/outside-link',
         'read /native-files/../outside.txt',
     ):
@@ -477,6 +526,17 @@ public_url = "https://localhost:{tls_port}"
         tag = hmac.digest(secret.encode(), payload.encode(), "sha256")
         return f"{payload}.{base64.urlsafe_b64encode(tag).decode().rstrip('=')}"
 
+    upstream_connect = connect
+    origin = f"https://localhost:{tls_port}"
+
+    def connect():
+        return oauth_fixture_connection(upstream_connect(), token_key, origin)
+
+    def publisher_credentials(subject, username):
+        state = (scratch / f"meter-oauth-{subject}-{username}").resolve()
+        seed_publisher(state, token_key, subject, origin, username)
+        return dict(env, XDG_STATE_HOME=str(state))
+
     def request(connection, method, path, headers=None, body=None):
         with contextlib.closing(connection) as conn:
             conn.request(method, path, headers=headers or {}, body=body)
@@ -489,6 +549,15 @@ public_url = "https://localhost:{tls_port}"
     account = "github-123"
     browser = fresh_token("gh-web1", account, session_key)
     old_client, old_refresh = stage_legacy_oauth(scratch, f"https://localhost:{tls_port}")
+    period = time.strftime("%Y-%m", time.gmtime())
+    fixture_ledger = scratch / "meter-data" / "traffic.jsonl"
+    fixture_ledger.write_text(
+        json.dumps({"type": "snapshot", "version": 2, "state": {"periods": {}, "orders": {}}}) + "\n"
+        + json.dumps({"type": "paid", "order_id": "publisher-paid-fixture", "grant": {
+            "subject": "321", "period": period, "bytes": 4096,
+        }}) + "\n"
+    )
+    fixture_ledger.chmod(0o600)
     with running([binary, meter_settings], metered_env) as (billing, _):
         wait_for_listener(billing, meter_port)
         origin = f"https://localhost:{tls_port}"
@@ -523,23 +592,21 @@ public_url = "https://localhost:{tls_port}"
         assert submit("/account/admin/users/789/quota", {"bytes": "2048"})[0] == 303
         assert b"2048" in request(local(), "GET", "/account", normal)[1]
         assert submit("/account/admin/users/789/ban", {"banned": "yes"})[0] == 303
-        assert request(local(), "POST", "/account/token", normal)[0] == 401
         assert submit("/account/admin/users/789/ban", {"banned": "no"})[0] == 303
 
-        status, body = request(local(), "POST", "/account/token", web)
-        assert status == 200 and b"gh1.github-123." in body
-        token = body.split(b"</textarea>")[0].rsplit(b">", 1)[1].decode()
+        assert request(local(), "POST", "/account/token", web)[0] == 404
+        token = "fixture-oauth:123"
         bearer = {"Authorization": f"Bearer {token}"}
-        reserve_headers = dict(bearer, **{"X-Meter-Key": usage_key, "Content-Type": "application/json"})
-        assert request(local(), "POST", "/internal/reserve", bearer, b"{}")[0] in (401, 415)
+        internal = {"Authorization": "Bearer " + oauth_fixture(token_key, "123", "mcp", origin + "/mcp")}
+        reserve_headers = dict(internal, **{"X-Meter-Key": usage_key, "Content-Type": "application/json"})
+        assert request(local(), "POST", "/internal/reserve", internal, b"{}")[0] in (401, 415)
         authorized = json.dumps({"uploaded": True, "bytes": 0})
         assert request(local(), "POST", "/internal/reserve", reserve_headers, authorized)[0] == 204
-        denied = dict(reserve_headers, Authorization=f"Bearer {fresh_token('gh1', 'github-456', token_key)}")
+        denied = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(token_key, "456", "mcp", origin + "/mcp"))
         assert request(local(), "POST", "/internal/reserve", denied, authorized)[0] == 401
-        assert request(local(), "POST", "/account/token", dict(web, Origin="https://foreign.test"))[0] == 403
         publisher_file = scratch / "github-publisher.toml"
-        publisher_file.write_text(config.read_text().replace("alice@localhost", "fixture-admin@localhost"))
-        publisher_env = dict(env, ALICE_TOKEN=token)
+        publisher_file.write_text(config.read_text().replace("github-1@localhost", "fixture-admin@localhost"))
+        publisher_env = publisher_credentials("123", "fixture-admin")
         with running([daemon, "-F", settings], metered_env) as (process, _):
             wait_for_listener(process, tls_port)
             assert request(connect(), "GET", "/mcp")[0] == 401
@@ -547,15 +614,54 @@ public_url = "https://localhost:{tls_port}"
             assert offline.structured("ls")["entries"] == []
             offline.close()
             verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh)
-            foreign_headers = dict(reserve_headers, Authorization=f"Bearer {fresh_token('gh1', 'github-789', token_key)}")
+            foreign_headers = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(token_key, "789", "publish", origin + "/tunnel/fixture-admin"))
             ownership = json.dumps({"uploaded": True, "bytes": 0, "username": "fixture-admin"})
             assert request(local(), "POST", "/internal/reserve", foreign_headers, ownership)[0] == 403
-            foreign = dict(publisher_env, ALICE_TOKEN=fresh_token("gh1", "github-789", token_key))
+            foreign = publisher_credentials("789", "fixture-admin")
             rejected = subprocess.run([client, "-F", publisher_file, "dev"], env=foreign, timeout=6, capture_output=True)
             assert rejected.returncode and b"403" in rejected.stderr
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_publisher(connect, publisher, token)
                 verify_mount(connect, token, "/mcp/notes", 128)
+                def named_config(username, name):
+                    path = scratch / f"publisher-{name}.toml"
+                    header = f'[hosts."{username}@localhost"]'
+                    derived = config.read_text().replace("github-1@localhost", f"{username}@localhost")
+                    assert header in derived
+                    path.write_text(derived.replace(header, f'{header}\npublisher = "{name}"'))
+                    return path
+
+                edge = named_config("fixture-admin", "edge")
+                with running([client, "-F", edge, "dev"], publisher_env) as (secondary, _):
+                    edge_endpoint = "/mcp/_hosts/edge"
+                    wait_for_publisher(connect, secondary, token, edge_endpoint)
+                    verify_mount(connect, token, f"{edge_endpoint}/notes", 128)
+                    root = Meta(connect, token)
+                    assert [entry["name"] for entry in root.structured("ls")["entries"]] == ["_hosts"]
+                    entries = root.structured("ls /_hosts")["entries"]
+                    assert [(entry["name"], entry["endpoint"]) for entry in entries] == [
+                        ("default", "/mcp/_hosts/default"), ("edge", edge_endpoint),
+                    ]
+                    root.close()
+                    duplicate = subprocess.run([client, "-F", edge, "dev"], env=publisher_env, timeout=6, capture_output=True)
+                    assert duplicate.returncode and b"publisher name edge already has a live connection" in duplicate.stderr
+
+                manual = fresh_token("gh1", "github-123", token_key)
+                assert request(connect(), "GET", "/mcp", {"Authorization": f"Bearer {manual}"})[0] == 401
+
+                for subject, username, allowed in (("789", "fixture-rename", False), ("321", "github-321", True)):
+                    own_token = "fixture-oauth:" + subject
+                    own_env = publisher_credentials(subject, username)
+                    one = named_config(username, f"one-{subject}")
+                    two = named_config(username, f"two-{subject}")
+                    with running([client, "-F", one, "dev"], own_env) as (first, _):
+                        wait_for_publisher(connect, first, own_token, f"/mcp/_hosts/one-{subject}")
+                        if allowed:
+                            with running([client, "-F", two, "dev"], own_env) as (second, _):
+                                wait_for_publisher(connect, second, own_token, f"/mcp/_hosts/two-{subject}")
+                        else:
+                            blocked = subprocess.run([client, "-F", two, "dev"], env=own_env, timeout=6, capture_output=True)
+                            assert blocked.returncode and b"this account already has a connected publisher" in blocked.stderr
                 traffic=(scratch / "meter-data" / "traffic.jsonl").read_text()
                 assert '"uploaded_bytes":' in traffic and '"downloaded_bytes":' in traffic
                 assert request(connect(), "GET", "/account")[0] == 404
@@ -946,7 +1052,7 @@ def verify_mount_editor(client, scratch, env):
     doc = config / "config.toml"
     doc.write_text(
         '# keep this comment\n[[imports]]\npath = "codex.toml"\nprefix = "/codex"\n'
-        '[hosts."alice@localhost"]\nalias = "dev"\nserver_port = 9443\n'
+        '[hosts."github-1@localhost"]\nalias = "dev"\nserver_port = 9443\n'
         '[mounts]\n"/keep" = "meta" # keep this entry\n')
     node = json.loads(subprocess.check_output([client, "config", "tree"], env=env))
     assert node["hosts"][0]["address"] == "localhost:9443"
@@ -971,7 +1077,7 @@ def verify_mount_editor(client, scratch, env):
     assert register(node, "/codex/notes", "http", "http://127.0.0.1:4100/mcp").returncode != 0
 
     def edit(current, path, kind=None, source=None, previous=None):
-        request = dict(revision=current["revision"], host="alice@localhost",
+        request = dict(revision=current["revision"], host="github-1@localhost",
                        previous=previous, path=path, kind=kind, source=source,
                        args=["--version"])
         return subprocess.run([client, "config", "mount"], env=env,
@@ -1038,9 +1144,11 @@ def main():
         ], check=True, capture_output=True)
         tls_port, = reserve_ports(1)
         tls = ssl.create_default_context(cafile=cert)
+        origin = f"https://localhost:{tls_port}"
 
         def connect():
-            return http.client.HTTPSConnection("localhost", tls_port, timeout=7, context=tls)
+            connection = http.client.HTTPSConnection("localhost", tls_port, timeout=7, context=tls)
+            return oauth_fixture_connection(connection, server_env["SSMCP_TOKEN_KEY"], origin)
 
         server = scratch / "server.toml"
         server.write_text(f"""
@@ -1049,6 +1157,7 @@ listen = "127.0.0.1:{tls_port}"
 cert = "cert.pem"
 key = "key.pem"
 token_key_env = "SSMCP_TOKEN_KEY"
+public_url = "{origin}"
 """)
         config = scratch / "client.toml"
         ca_file = json.dumps(cert.name)
@@ -1130,16 +1239,14 @@ headers = {{ Authorization = "Bearer upstream-token" }}
 "/meta/cat/stdio" = "resource:/codex/stdio"
 "/meta/cat/http" = "resource:/local/meta-http"
 "/meta/empty/" = "meta"
-[hosts."alice@localhost"]
+[hosts."github-1@localhost"]
 alias = "dev"
 server_port = {tls_port}
-token_env = "ALICE_TOKEN"
 ca_file = {ca_file}
-[hosts."bob@localhost"]
+[hosts."github-2@localhost"]
 server_port = {tls_port}
-token_env = "BOB_TOKEN"
 ca_file = {ca_file}
-[hosts."bob@localhost".mounts]
+[hosts."github-2@localhost".mounts]
 "/search" = "/local/notes"
 "/notes" = "resource:/local/bob-notes"
 """)
@@ -1148,19 +1255,18 @@ ca_file = {ca_file}
             SSMCP_TOKEN_KEY=os.urandom(32).hex(),
         )
 
-        def issue(username):
-            return subprocess.check_output(
-                [daemon, "-F", server, "token", username], env=server_env, text=True,
-            ).strip()
-
-        alice, bob = issue("alice"), issue("bob")
+        alice, bob = "fixture-oauth:1", "fixture-oauth:2"
+        state = (scratch / "publisher-state").resolve()
+        secret = server_env["SSMCP_TOKEN_KEY"]
+        seed_publisher(state, secret, "1", origin, "github-1")
+        seed_publisher(state, secret, "2", origin, "github-2")
+        seed_publisher(state, secret, "1", f"https://127.0.0.1:{tls_port}", "github-1")
         (scratch / "ssmcp.env").write_text(
-            f"ALICE_TOKEN={alice}\n"
             "MCP_UPSTREAM_TOKEN=upstream-token\n"
             "SSMCP_TEST_WORKSPACE_SOURCE='my workspace'\n"
             "SSMCP_TEST_PASSTHROUGH=\"from the companion file\"\n"
         )
-        env = dict(os.environ, ALICE_TOKEN=alice, BOB_TOKEN=bob,
+        env = dict(os.environ, XDG_STATE_HOME=str(state),
                    MCP_UPSTREAM_TOKEN="upstream-token", PATH="", XDG_RUNTIME_DIR=str(scratch / "missing-runtime"))
         env.pop("SSMCP_TOKEN_KEY", None)
         env.pop("UPSTREAM_HTTP", None)
@@ -1221,18 +1327,21 @@ ca_file = {ca_file}
                 with connection.getresponse() as response:
                     assert response.status == 404
 
-            wrong_token = scratch / "wrong-token.toml"
-            wrong_token.write_text(config.read_text().replace('token_env = "ALICE_TOKEN"', 'token_env = "BOB_TOKEN"'))
-            denied(["-F", wrong_token, "dev"], env, "HTTP 401")
+            invalid_state = (scratch / "invalid-publisher-state").resolve()
+            seed_publisher(invalid_state, secret, "2", origin, "github-1")
+            denied(["-F", config, "dev"], dict(env, XDG_STATE_HOME=str(invalid_state)), "HTTP 401")
+            manual = scratch / "manual.toml"
+            manual.write_text(config.read_text().replace('alias = "dev"', 'alias = "dev"\ntoken_env = "UNUSED"'))
+            denied(["-F", manual, "dev"], env, "manual token login is disabled")
             untrusted = scratch / "untrusted.toml"
             untrusted.write_text(config.read_text().replace(f"ca_file = {ca_file}\n", ""))
             denied(["-F", untrusted, "dev"], env, "certificate")
             wrong_name = scratch / "wrong-name.toml"
-            wrong_name.write_text(config.read_text().replace("alice@localhost", "alice@127.0.0.1"))
+            wrong_name.write_text(config.read_text().replace("github-1@localhost", "github-1@127.0.0.1"))
             denied(["-F", wrong_name, "dev"], env, "certificate")
 
             file_env = {key: value for key, value in env.items()
-                        if key not in ("ALICE_TOKEN", "MCP_UPSTREAM_TOKEN", "SSMCP_ENV_LOADED")}
+                        if key not in ("MCP_UPSTREAM_TOKEN", "SSMCP_ENV_LOADED")}
             with running([client, "-F", config, "--background"], file_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 with ThreadPoolExecutor(max_workers=6) as requests:
@@ -1246,19 +1355,18 @@ ca_file = {ca_file}
                 verify_mount(connect, alice, "/mcp/codex", upstream_path="/codex")
                 verify_mount(connect, alice, "/mcp/shared", upstream_path="/claude")
                 verify_stdio(connect, alice, started, unused)
-                denied(["-F", config, "alice@localhost"], env, "HTTP 409")
+                denied(["-F", config, "github-1@localhost"], env, "HTTP 409")
                 if sys.platform == "linux":
                     credentials = scratch / "systemd-credentials"
                     credentials.mkdir()
                     (credentials / "config.toml").write_text(f"""
-[hosts."alice@localhost"]
+[hosts."github-1@localhost"]
 alias = "dev"
 server_port = {tls_port}
-token_env = "ALICE_TOKEN"
 ca_file = {json.dumps(str(cert.resolve()))}
 """)
                     service_env = dict(env, CREDENTIALS_DIRECTORY=str(credentials))
-                    for target in ("dev", "alice@localhost"):
+                    for target in ("dev", "github-1@localhost"):
                         denied(["--system-background", target], service_env, "HTTP 409")
 
                 def request(method, path, *, headers=None, body=None):
@@ -1284,14 +1392,14 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     **bearer(alice), "Origin": "https://foreign.test",
                 })[0] == 403
 
-                with running([client, "-F", config, "bob@localhost"], env) as (bob_publisher, bob_log):
+                with running([client, "-F", config, "github-2@localhost"], env) as (bob_publisher, bob_log):
                     wait_for_publisher(connect, bob_publisher, bob)
                     verify_mount(connect, bob, "/mcp/search")
                     verify_mount(connect, bob, "/mcp/notes")
                     bob_log.seek(0)
                     collision = bob_log.read().decode()
                     assert 'mount path "/notes" is already occupied' in collision, collision
-                    assert '[hosts."bob@localhost".mounts] "/notes" = "resource:/local/bob-notes"' in collision
+                    assert '[hosts."github-2@localhost".mounts] "/notes" = "resource:/local/bob-notes"' in collision
                     verify_mount(connect, alice, "/mcp/notes")
                     assert request("GET", "/mcp/search", headers=bearer(alice))[0] == 404
                     with contextlib.closing(connect()) as stream:
@@ -1307,7 +1415,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 publisher.wait(timeout=5)
                 diagnostics.seek(0)
                 line = (
-                    f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (alice) | "
+                    f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (github-1) | "
                     "MCP 7 · Meta MCP 3 · Skill 0 · Skills 0 · CLI2MCP 0 · File 0 · Directory 0"
                 )
                 assert line in diagnostics.read().decode().splitlines()
@@ -1382,7 +1490,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 '"/" = "resource:/local/notes"\n',
                 cli_mounts + skill_mount + skill_collection + native_mounts + '"/preset/native" = "resource:/local/notes"\n',
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
-            with running([client, "-F", meta_config, "alice@localhost"], meta_env) as (publisher, diagnostics):
+            with running([client, "-F", meta_config, "github-1@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 assert offline.structured("ls")["entries"] == []
                 offline.close()

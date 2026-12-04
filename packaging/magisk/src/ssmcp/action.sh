@@ -9,15 +9,16 @@ GUIDE=https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.m
 
 if [ -t 0 ]; then
     while :; do
-        printf '\nSSMCP\n1) 使用教程 · GitHub\n2) 启动服务\n3) 停止服务\n4) 查看服务状态\n0) 退出\n> '
+        printf '\nSSMCP\n1) 使用教程 · GitHub\n2) 启动服务\n3) 停止服务\n4) 查看服务状态\n5) 查看最近日志\n0) 退出\n> '
         IFS= read -r choice || exit 0
         case "$choice" in
             1) /system/bin/am start --user current -a android.intent.action.VIEW -d "$GUIDE" ;;
-            2) /system/bin/sh "$CONTROL" start ;;
+            2) /system/bin/sh "$CONTROL" start && printf '已请求启动。可用 4 查看状态、5 查看日志。\n' ;;
             3) /system/bin/sh "$CONTROL" stop ;;
             4) /system/bin/sh "$CONTROL" status ;;
+            5) if [ -f "$SSMCP_STATE/service.log" ]; then tail -n 80 "$SSMCP_STATE/service.log"; else printf '暂无日志。\n'; fi ;;
             0) exit 0 ;;
-            *) printf '%s\n' '请选择 0–4。' ;;
+            *) printf '%s\n' '请选择 0–5。' ;;
         esac
     done
 fi

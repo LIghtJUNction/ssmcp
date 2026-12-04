@@ -1,9 +1,4 @@
-use crate::{
-    Result,
-    config::{Host, environment::Environment},
-    proxy::Proxy,
-    publisher_oauth::Session,
-};
+use crate::{Result, config::Host, proxy::Proxy, publisher_oauth::Session};
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
@@ -23,8 +18,8 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    CHUNK_SIZE, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, SESSION_HEADER, START,
-    bridge, validate_token, websocket_config,
+    CHUNK_SIZE, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
+    PUBLISHER_HEADER, SESSION_HEADER, START, bridge, websocket_config,
 };
 
 struct Channel {
@@ -36,11 +31,19 @@ const IDLE_CONNECTIONS: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
-pub(crate) struct PublisherConflict;
+pub(crate) enum PublisherConflict {
+    AccountLimit,
+    NameTaken(Option<HeaderValue>),
+    Legacy,
+}
 
 impl std::fmt::Display for PublisherConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("another publisher is already connected (HTTP 409 Conflict)")
+        match self {
+            Self::AccountLimit => f.write_str("this account already has a connected publisher (HTTP 409). Administrators and accounts with paid traffic can connect multiple named publishers"),
+            Self::NameTaken(name) => write!(f, "publisher name {} already has a live connection (HTTP 409). Choose a different publisher name or stop the existing service", name.as_ref().and_then(|v| v.to_str().ok()).unwrap_or("default")),
+            Self::Legacy => f.write_str("another publisher is already connected (HTTP 409 Conflict)"),
+        }
     }
 }
 
@@ -62,39 +65,21 @@ pub(crate) fn client_tls(config: &Host) -> Result<ClientConfig> {
 }
 
 #[derive(Clone)]
-enum Authorization {
-    Legacy(HeaderValue),
-    OAuth(Arc<Session>),
-}
-
-#[derive(Clone)]
 pub(crate) struct Client {
     url: Arc<str>,
-    authorization: Authorization,
+    authorization: Arc<Session>,
     tls: Arc<ClientConfig>,
     proxy: Arc<Proxy>,
     session: HeaderValue,
+    publisher: Option<HeaderValue>,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
 }
 
 impl Client {
-    pub(crate) fn new(
-        destination: &str,
-        config: &Host,
-        proxy: Arc<Proxy>,
-        environment: &Environment,
-    ) -> Result<Self> {
+    pub(crate) fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
-        let authorization = if let Some(name) = &config.token_env {
-            let token = environment.read(name, None)?;
-            validate_token(name, &token)?;
-            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))?;
-            value.set_sensitive(true);
-            Authorization::Legacy(value)
-        } else {
-            Authorization::OAuth(Arc::new(Session::new(destination, config)?))
-        };
+        let authorization = Arc::new(Session::new(destination, config)?);
         let tls = client_tls(config)?;
         let mut nonce = [0; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
@@ -111,6 +96,11 @@ impl Client {
             tls: Arc::new(tls),
             proxy,
             session: HeaderValue::from_str(&session)?,
+            publisher: config
+                .publisher
+                .as_deref()
+                .map(HeaderValue::from_str)
+                .transpose()?,
             #[cfg(target_os = "android")]
             status: None,
         })
@@ -127,18 +117,20 @@ impl Client {
 
     async fn dial(&self) -> Result<Channel> {
         let mut request: Request<()> = self.url.as_ref().into_client_request()?;
-        let authorization = match &self.authorization {
-            Authorization::Legacy(value) => value.clone(),
-            Authorization::OAuth(session) => session.header().await?,
-        };
+        let authorization = self.authorization.header().await?;
         request
             .headers_mut()
             .insert(header::AUTHORIZATION, authorization);
         request
             .headers_mut()
             .insert(SESSION_HEADER, self.session.clone());
+        if let Some(publisher) = &self.publisher {
+            request
+                .headers_mut()
+                .insert(PUBLISHER_HEADER, publisher.clone());
+        }
         // Avoid reporting peer-provided response bodies or headers in diagnostics.
-        let (channel, _) = timeout(
+        let (channel, response) = timeout(
             IO_TIMEOUT,
             connect_async_tls_with_config(
                 request,
@@ -153,14 +145,36 @@ impl Client {
                 tokio_tungstenite::tungstenite::Error::Http(response)
                     if response.status() == StatusCode::CONFLICT =>
                 {
-                    PublisherConflict.into()
+                    match response
+                        .headers()
+                        .get(PUBLISHER_ERROR)
+                        .and_then(|value| value.to_str().ok())
+                    {
+                        Some("account-limit") => PublisherConflict::AccountLimit,
+                        Some("name-in-use") => PublisherConflict::NameTaken(self.publisher.clone()),
+                        _ => PublisherConflict::Legacy,
+                    }
+                    .into()
                 }
                 tokio_tungstenite::tungstenite::Error::Http(response) => {
-                    format!("ssmcpd refused the tunnel with HTTP {}", response.status()).into()
+                    let status = response.status();
+                    let detail = match status {
+                        StatusCode::UNAUTHORIZED => ". Check that the credential is current and belongs to this connection and publisher name",
+                        StatusCode::FORBIDDEN => ". This account is not authorized to publish under the configured connection name",
+                        _ => "",
+                    };
+                    format!("ssmcpd refused the tunnel with HTTP {status}{detail}").into()
                 }
                 other => other.to_string().into(),
             }
         })?;
+        if self
+            .publisher
+            .as_ref()
+            .is_some_and(|expected| response.headers().get(PUBLISHER_HEADER) != Some(expected))
+        {
+            return Err("receiver does not support named publishers; update ssmcpd".into());
+        }
         Ok(Channel {
             socket: channel,
             #[cfg(target_os = "android")]

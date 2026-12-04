@@ -27,10 +27,9 @@ use super::{
 use crate::{
     Result,
     config::{
-        Mount,
+        Mount, Mounts,
         native::{self, NativeMount, WriteAction},
     },
-    tunnel::endpoint,
 };
 use downstream::Downstream;
 
@@ -42,10 +41,12 @@ const MESSAGE_LIMIT: usize = 1024 * 1024;
 const HELP: &str = "help                         Show this help
 ls [path]                    List immediate children or show file metadata
 read [path]                  Read a mounted UTF-8 text file
-edit {\"path\":\"…\",\"text\":\"…\"}      Replace an existing mounted text file
+edit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"}  Change one exact match in a UTF-8 file
+write {\"path\":\"…\",\"text\":\"…\"}     Overwrite an existing mounted file
 create {\"path\":\"…\",\"text\":\"…\"}    Create a file inside a mounted directory
 Use {\"path\":\"…\"} with ls, cd, chroot or read to preserve whitespace in filenames.
-Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" for writes.
+For edit, include surrounding text if there are multiple matches. Set new_text to an empty string to delete the match.
+Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" with write or create.
 cd [path]                    Change directory; omit path to return to the root
 chroot <path>                Set the session root to a directory and enter it
 exec [path]                  Replace the current MCP and list its tools; omit path to deselect it
@@ -89,6 +90,7 @@ impl Sessions {
         proxy: &Arc<Proxy>,
         owner: &str,
         request: Request,
+        catalog: Option<&Arc<Mounts>>,
     ) -> Response {
         if !valid_protocol_header(request.headers()) {
             return StatusCode::BAD_REQUEST.into_response();
@@ -203,7 +205,10 @@ impl Sessions {
                 let Some(command) = params["arguments"]["command"].as_str() else {
                     return rpc_error(id, -32602, "command must be a string");
                 };
-                match self.run_shell(proxy, owner, &path, shell, command).await {
+                match self
+                    .run_shell(proxy, owner, &path, shell, command, catalog)
+                    .await
+                {
                     Ok(result) => result,
                     Err(error) => json!({
                         "content": [{"type": "text", "text": error.to_string()}],
@@ -230,6 +235,7 @@ impl Sessions {
         endpoint: &str,
         mut shared: Arc<AsyncMutex<Shell>>,
         command: &str,
+        catalog: Option<&Arc<Mounts>>,
     ) -> Result<Value> {
         let command = command.trim();
         let (verb, rest) = split(command);
@@ -253,7 +259,7 @@ impl Sessions {
             command
         };
         let mut shell = shared.lock().await;
-        let mut result = shell.run(proxy, command).await?;
+        let mut result = shell.run(proxy, command, catalog).await?;
         if matches!(split(command).0, "exec" | "enter")
             && (shell.active.is_some() || !shell.frames.is_empty())
         {
@@ -344,7 +350,13 @@ impl Shell {
         }
     }
 
-    async fn run(&mut self, proxy: &Arc<Proxy>, command: &str) -> Result<Value> {
+    async fn run(
+        &mut self,
+        proxy: &Arc<Proxy>,
+        command: &str,
+        catalog: Option<&Arc<Mounts>>,
+    ) -> Result<Value> {
+        let mounts = catalog.map_or(&proxy.mounts, Arc::as_ref);
         let (verb, arg) = split(command.trim());
         match (verb, arg) {
             ("help", "") => Ok(json!({"content": [{"type": "text", "text": HELP}]})),
@@ -352,7 +364,12 @@ impl Shell {
                 let path = self.resolve(&path_arg(input)?)?;
                 let proxy = proxy.clone();
                 let root = self.root.clone();
-                tokio::task::spawn_blocking(move || list(&proxy, &root, &path)).await?
+                let catalog = catalog.cloned();
+                tokio::task::spawn_blocking(move || {
+                    let mounts = catalog.as_deref().unwrap_or(&proxy.mounts);
+                    list(&proxy, mounts, &root, &path)
+                })
+                .await?
             }
             ("read", input) => {
                 let query = if input.starts_with('{') {
@@ -382,7 +399,27 @@ impl Shell {
                     "structuredContent": structured
                 }))
             }
-            (verb @ ("edit" | "create"), input) => {
+            ("edit", input) => {
+                let arguments: EditFile = serde_json::from_str(input)?;
+                let path = self.resolve(&arguments.path)?;
+                let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
+                let mount = mount.clone();
+                let relative = relative.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    mount.write(
+                        &relative,
+                        WriteAction::Edit {
+                            old: &arguments.old_text,
+                            new: &arguments.new_text,
+                        },
+                    )
+                })
+                .await??;
+                Ok(output(
+                    json!({"path": self.relative(&path), "status": "edited"}),
+                ))
+            }
+            (verb @ ("write" | "create"), input) => {
                 let arguments: WriteFile = serde_json::from_str(input)?;
                 let bytes = match (arguments.text, arguments.base64) {
                     (Some(text), None) => text.into_bytes(),
@@ -393,13 +430,17 @@ impl Shell {
                 let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
                 let mount = mount.clone();
                 let relative = relative.to_owned();
-                let (action, status) = if verb == "create" {
-                    (WriteAction::Create, "created")
-                } else {
-                    (WriteAction::Edit, "edited")
-                };
-                tokio::task::spawn_blocking(move || mount.write(&relative, &bytes, action))
-                    .await??;
+                let create = verb == "create";
+                let status = if create { "created" } else { "written" };
+                tokio::task::spawn_blocking(move || {
+                    let action = if create {
+                        WriteAction::Create(&bytes)
+                    } else {
+                        WriteAction::Replace(&bytes)
+                    };
+                    mount.write(&relative, action)
+                })
+                .await??;
                 Ok(output(
                     json!({"path": self.relative(&path), "status": status}),
                 ))
@@ -410,13 +451,13 @@ impl Shell {
                 } else {
                     self.resolve(&path_arg(path)?)?
                 };
-                require_directory(proxy, &directory).await?;
+                require_directory(proxy, mounts, &directory).await?;
                 self.cwd = directory;
                 Ok(output(self.location()))
             }
             ("chroot", path) if !path.is_empty() => {
                 let directory = self.resolve(&path_arg(path)?)?;
-                require_directory(proxy, &directory).await?;
+                require_directory(proxy, mounts, &directory).await?;
                 self.cwd = directory.clone();
                 self.root = directory;
                 self.active = None;
@@ -432,7 +473,7 @@ impl Shell {
                     return Err("shell nesting limit reached; use exit to return one level".into());
                 }
                 let path = self.resolve(target)?;
-                let mount = proxy.mounts.get(&path).ok_or("mount not found")?;
+                let mount = mounts.get(&path).ok_or("mount not found")?;
                 if matches!(mount, Mount::Native(native) if !native.is_directory()) {
                     return Err("use read for a mounted file".into());
                 }
@@ -551,6 +592,14 @@ struct WriteFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EditFile {
+    path: String,
+    old_text: String,
+    new_text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReadFile {
     path: String,
     #[serde(default)]
@@ -592,7 +641,7 @@ fn native_target<'a, 'p>(
     }
 }
 
-async fn require_directory(proxy: &Proxy, path: &str) -> Result<()> {
+async fn require_directory(proxy: &Proxy, mounts: &Mounts, path: &str) -> Result<()> {
     let directory = if let Some((mount, tail)) = native_target(proxy, path) {
         let mount = mount.clone();
         let tail = tail.to_owned();
@@ -601,7 +650,7 @@ async fn require_directory(proxy: &Proxy, path: &str) -> Result<()> {
         })
         .await?
     } else {
-        is_virtual_directory(proxy, path)
+        is_virtual_directory(mounts, path)
     };
     if directory {
         Ok(())
@@ -610,7 +659,7 @@ async fn require_directory(proxy: &Proxy, path: &str) -> Result<()> {
     }
 }
 
-fn list(proxy: &Proxy, root: &str, path: &str) -> Result<Value> {
+fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value> {
     let relative = |path: &str| {
         let local = &path[if root == "/" { 0 } else { root.len() }..];
         if local.is_empty() {
@@ -649,11 +698,11 @@ fn list(proxy: &Proxy, root: &str, path: &str) -> Result<Value> {
                 .collect()
         }
     } else {
-        if !is_virtual_directory(proxy, path) {
+        if !is_virtual_directory(mounts, path) {
             return Err("directory not found".into());
         }
         let prefix = prefix(path);
-        proxy.mounts.range(prefix.clone()..)
+        mounts.range(prefix.clone()..)
             .map_while(|(path, mount)| path.strip_prefix(&prefix).map(|name| (path, name, mount)))
             .filter(|(_, name, _)| !name.is_empty() && !name.contains('/'))
             .map(|(path, name, mount)| {
@@ -666,7 +715,7 @@ fn list(proxy: &Proxy, root: &str, path: &str) -> Result<Value> {
                         }
                     };
                 }
-                let kind = if is_virtual_directory(proxy, path) { "directory" } else { "mcp" };
+                let kind = if is_virtual_directory(mounts, path) { "directory" } else { "mcp" };
                 let resource_type = match mount {
                     Mount::Meta => "meta",
                     Mount::Skills => "skills",
@@ -674,7 +723,7 @@ fn list(proxy: &Proxy, root: &str, path: &str) -> Result<Value> {
                     Mount::Cli { .. } => "cli2mcp",
                     _ => "mcp",
                 };
-                json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": endpoint(path)})
+                json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": proxy.published_endpoint(path)})
             }).collect()
     };
     Ok(output(json!({"path": relative(path), "entries": entries})))
@@ -694,13 +743,12 @@ fn prefix(path: &str) -> String {
     }
 }
 
-fn is_virtual_directory(proxy: &Proxy, path: &str) -> bool {
-    if proxy.mounts.get(path).is_some_and(Mount::is_meta) {
+fn is_virtual_directory(mounts: &Mounts, path: &str) -> bool {
+    if mounts.get(path).is_some_and(Mount::is_meta) {
         return true;
     }
     let prefix = prefix(path);
-    proxy
-        .mounts
+    mounts
         .range(prefix.clone()..)
         .next()
         .is_some_and(|(mount, _)| mount.starts_with(&prefix))

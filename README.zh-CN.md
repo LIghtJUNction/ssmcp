@@ -94,29 +94,29 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/notes.txt" = "file:~/Documents/notes.txt"
 # "/files/project" = "dir:~/Documents/project"
 
-[hosts."alice@localhost"]
-# 命令别名，ssmcp dev 等同于 ssmcp alice@localhost。
+[hosts."github-12345678@ssmcp.lmm.best"]
+# 命令别名，ssmcp dev 等同于 ssmcp github-12345678@ssmcp.lmm.best。
 alias = "dev"
 # 默认 443。接收端使用其他 HTTPS 端口时才需要设置。
 # server_port = 8443
-# 运行 ssmcp 的终端中存放 Alice 账号令牌的环境变量。
-token_env = "SSMCP_ALICE_TOKEN"
 # 使用私有 CA 时指定 PEM 文件，相对路径以当前配置文件为基准。
 # ca_file = "certs/dev-ca.pem"
+# 具有多设备发布权限的账号可为本机设置独立名称。
+# publisher = "laptop"
 
 # 可选，只对这个主机追加挂载，与全局 [mounts] 共用路径。
-# [hosts."alice@localhost".mounts]
+# [hosts."github-12345678@ssmcp.lmm.best".mounts]
 # "/notes" = "resource:/codex/notes"
 ```
 
-在发布端的 `ssmcp.env` 设置 `SSMCP_ALICE_TOKEN` 和资源所需的环境变量。同机发布用 `ssmcp alice@localhost`，也可以用别名 `ssmcp dev`。要发布到另一台机器，把配置和命令里的 `localhost` 换成目标主机名。资源始终从运行 `ssmcp` 的机器读取。
+先在账号页确认连接用户名，再运行 `ssmcp login dev` 完成 OAuth 授权，用 `ssmcp dev` 发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
 
-发布会话在线时，MCP 客户端连接 `https://localhost/mcp/notes`，并通过 `Authorization: Bearer <token>` 提供 Alice 的账号令牌。其他账号访问相同 URL 时，只会访问自己挂载的服务。
+发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://ssmcp.lmm.best/mcp/notes`，并用同一个账号授权。
 
 连接成功后会显示发布机器的主机名、接收地址和各类型的挂载数量。
 
 ```text
-laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+laptop -> https://ssmcp.lmm.best/mcp (github-12345678) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 旧配置里的 `"/local/notes"` 也可以继续使用。
@@ -152,7 +152,7 @@ laptop -> https://localhost/mcp (alice) | MCP 1 · Meta MCP 1 · Skill 0 · Skil
 
 ## 用 Meta MCP 浏览挂载
 
-使用账号的 Bearer 令牌连接 `https://<接收端>/mcp`。根目录和嵌套挂载形成的各级目录都会自动提供内置 Meta MCP。把挂载值写成 `"meta"` 可以创建空目录。路径上已有显式资源时，使用该资源。自定义 Meta MCP 也可以作为普通资源挂载。
+通过 OAuth 授权连接 `https://<接收端>/mcp`。根目录和嵌套挂载形成的各级目录都会自动提供内置 Meta MCP。把挂载值写成 `"meta"` 可以创建空目录。路径上已有显式资源时，使用该资源。自定义 Meta MCP 也可以作为普通资源挂载。
 
 ```toml
 [mounts]
@@ -169,14 +169,15 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 | `help` | 查看帮助。 |
 | `ls [路径]` | 列出目录当前层，或查看文件信息。省略路径时列出当前目录。 |
 | `read [路径]` | 读取挂载的 UTF-8 文本。 |
-| `edit {"path":"/files/notes.txt","text":"新内容"}` | 替换现有文件的文本。 |
+| `edit {"path":"/files/notes.txt","old_text":"draft","new_text":"修改后"}` | 局部修改文件中唯一匹配的文本。 |
+| `write {"path":"/files/notes.txt","text":"新内容"}` | 覆盖现有文件。 |
 | `create {"path":"/files/project/new.txt","text":"你好"}` | 在挂载的文件夹中创建文件，遇到同名文件时报错。 |
 | `cd [路径]` | 切换目录，`cd ..` 回到上一级，`cd` 回到会话的根。 |
 | `chroot <路径>` | 把目录设为会话的新根，从此以该目录为绝对路径的起点。 |
 | `exec [路径]` | 选中挂载的 MCP 并返回工具定义。目标是内置 Meta 目录时直接进入，省略路径时清除选中的 MCP。 |
 | `call <工具名> [JSON 对象]` | 调用当前选中的 MCP 工具。 |
 
-文件和文件夹会显示修改时间（Unix 秒）和权限。文件名含空格时可以写成 `read {"path":"/files/project/my notes.txt"}`。单个文件读写上限为 256 KiB。二进制文件读取时加 `"encoding":"base64"`，写入时用 `base64` 字段代替 `text`。原生挂载占用整个子树，与显式挂载路径重叠时先配置的生效。若只开放读取，可以定义资源的 `type = "file"` 或 `type = "directory"`，设置 `path` 和 `read_only = true`，再通过 `resource:/...` 挂载。Meter 登录后可在「挂载资源」浏览文件夹和预览文本。
+文件和文件夹会显示修改时间（Unix 秒）和权限。文件名含空格时可以写成 `read {"path":"/files/project/my notes.txt"}`。单个文件读写上限为 256 KiB。二进制文件读取时加 `"encoding":"base64"`，使用 `write` 或 `create` 时可用 `base64` 字段代替 `text`。`edit` 要求原文在文件中恰好出现一次，重复时请带上上下文。将 `new_text` 设为空字符串可以删除该片段。原生挂载占用整个子树，与显式挂载路径重叠时先配置的生效。若只开放读取，可以定义资源的 `type = "file"` 或 `type = "directory"`，设置 `path` 和 `read_only = true`，再通过 `resource:/...` 挂载。Meter 登录后可在「挂载资源」浏览文件夹和预览文本。
 
 例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
 
@@ -188,7 +189,7 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 ## 使用 OAuth 登录
 
-如果接收端已[接入 Meter](docs/commercial.md)，使用账号页显示的连接名配置 `[hosts."user@mcp.example.com"]`，省略 `token_env`。假设别名为 `work`，先授权，再发布：
+如果接收端已[接入 Meter](docs/commercial.md)，使用账号页显示的连接名配置 `[hosts."user@mcp.example.com"]`。假设别名为 `work`，先授权，再发布：
 
 ```sh
 ssmcp login work
@@ -205,7 +206,7 @@ codex mcp add notes --url https://mcp.example.com/mcp/notes
 
 如果 Codex 没有自动提示授权，执行 `codex mcp login notes`。
 
-使用 systemd 用户服务时，用运行该服务的系统用户执行 `ssmcp login`，后台服务就能读取同一份授权。独立运行的接收端使用下文的手动签发方式。
+使用 systemd 用户服务时，用运行该服务的系统用户执行 `ssmcp login`，后台服务就能读取同一份授权。
 
 ## 后台发布
 
@@ -234,6 +235,8 @@ systemctl --user start "$unit"
 ```
 
 系统级对应 `sudo systemctl start "$unit"`，使用系统级配置里的别名或地址。切换同一个账号前，先停止原来的发布服务。
+
+用同一个管理员账号或当月已购买流量的账号发布多台机器时，在各机的 `[hosts."user@server"]` 下设置不同的 `publisher = "host-name"`。已命名发布端的入口为 `/mcp/_hosts/host-name`，并可从 Meter 的挂载资源页进入。普通账号同时只能发布一个连接。命名发布端需要接收端支持。
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
@@ -266,6 +269,11 @@ cert = "/etc/ssmcpd/fullchain.pem"
 key = "/etc/ssmcpd/privkey.pem"
 # 服务端签发和验证账号令牌的密钥，存放在这个环境变量中。
 token_key_env = "SSMCP_TOKEN_KEY"
+
+[meter]
+listen = "127.0.0.1:18444"
+key_env = "METER_INTERNAL_KEY"
+public_url = "https://mcp.example.com"
 ```
 
 第一次配置时生成签名密钥。systemd 从仅 root 可读的 `/etc/ssmcpd/ssmcpd.env` 加载它。下面的命令会保留已有文件。
@@ -273,6 +281,8 @@ token_key_env = "SSMCP_TOKEN_KEY"
 ```sh
 sudo sh -c 'umask 077; set -C; key=$(openssl rand -hex 32) && printf "SSMCP_TOKEN_KEY=%s\n" "$key" > /etc/ssmcpd/ssmcpd.env'
 ```
+
+启动接收端前，按 [Meter 部署指南](docs/commercial.md) 配置 OAuth，并为两个服务设置相同的 `METER_INTERNAL_KEY`。
 
 启用并立即启动服务。
 
@@ -283,18 +293,6 @@ systemctl status ssmcpd.service
 ```
 
 用 `journalctl -u ssmcpd.service -f` 查看日志。修改服务配置或环境文件后，运行 `sudo systemctl restart ssmcpd.service` 使其生效。
-
-### 手动签发令牌
-
-管理员可在接收端使用服务的签名密钥，为手动管理的 Alice 账号签发 30 天有效的 SSMCP 令牌。
-
-```sh
-sudo sh -c 'set -a; . /etc/ssmcpd/ssmcpd.env; set +a; exec ssmcpd token alice'
-```
-
-Alice 把令牌交给发布端和 MCP 客户端，就可以发布和使用自己的挂载。需要统一账号登录和计费时，按商业部署指南安装 Meter。
-
-连接使用 TLS 上的 WebSocket。发布端校验目标主机的证书和主机名，包括 `localhost`。自建 CA 可以在主机配置中用 `ca_file` 指定 PEM 文件。
 
 ## MCP 资源
 

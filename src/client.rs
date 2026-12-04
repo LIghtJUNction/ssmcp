@@ -34,6 +34,13 @@ pub async fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(target_os = "android")]
+    if let [command, config, defaults] = args.as_slice()
+        && command == "--android-upgrade-config"
+    {
+        android::upgrade_config(&PathBuf::from(config), &PathBuf::from(defaults))?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(target_os = "android")]
     if let [command, module, state, rest @ ..] = args.as_slice() {
         if command == "--android-menu" && rest.is_empty() {
             android::menu(PathBuf::from(module), PathBuf::from(state)).await?;
@@ -103,9 +110,6 @@ pub async fn run() -> Result<ExitCode> {
     } {
         let (destination, host) =
             config::Config::login_host(path.as_deref(), target.to_str().ok_or(CLIENT_USAGE)?)?;
-        if host.token_env.is_some() {
-            return Err("remove token_env from this host profile to use OAuth".into());
-        }
         crate::publisher_oauth::Session::new(&destination, &host)?
             .login()
             .await?;
@@ -167,8 +171,15 @@ async fn publish(config: &config::Config, target: &str) -> Result<ExitCode> {
             Mount::Native(_) => files += 1,
         }
     }
-    let endpoint = tunnel::endpoint("/");
-    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts), &config.environment)?;
+    let endpoint = host.publisher.as_deref().map_or_else(
+        || tunnel::endpoint("/"),
+        |publisher| tunnel::endpoint(&format!("{}/{publisher}", tunnel::PUBLISHERS_DIR)),
+    );
+    let tunnel = tunnel::Client::new(
+        destination,
+        host,
+        Proxy::new(mounts, host.publisher.as_deref()),
+    )?;
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
     let result = tokio::select! {

@@ -184,24 +184,15 @@ impl NativeMount {
 
     pub(crate) fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         let (dir, name) = self.file_location(path)?;
-        let mut bytes = Vec::new();
-        open_regular(&dir, name, Access::Read)?
-            .take((FILE_LIMIT + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > FILE_LIMIT {
-            return Err(io::Error::other("file exceeds 256 KiB"));
-        }
-        Ok(bytes)
+        read_bounded(open_regular(&dir, name, Access::Read)?)
     }
 
-    pub(crate) fn write(&self, path: &str, bytes: &[u8], action: WriteAction) -> Result<()> {
+    pub(crate) fn write(&self, path: &str, action: WriteAction<'_>) -> Result<()> {
         if self.read_only {
             return Err("mount is read-only".into());
         }
-        if bytes.len() > FILE_LIMIT {
-            return Err("file exceeds 256 KiB".into());
-        }
-        if matches!(action, WriteAction::Create) && !self.is_directory() {
+        let create = matches!(action, WriteAction::Create(_));
+        if create && !self.is_directory() {
             return Err("create requires a directory mount".into());
         }
         let _guard = self
@@ -209,16 +200,30 @@ impl NativeMount {
             .lock()
             .map_err(|_| "file writer is unavailable")?;
         let (dir, name) = self.file_location(path)?;
-        let original = if matches!(action, WriteAction::Create) {
+        let original = if create {
             None
         } else {
-            // Check write access to the original before preparing the replacement.
-            Some(
-                open_regular(&dir, name, Access::Write)?
-                    .metadata()?
-                    .permissions(),
-            )
+            let access = if matches!(action, WriteAction::Edit { .. }) {
+                Access::Update
+            } else {
+                Access::Write
+            };
+            let file = open_regular(&dir, name, access)?;
+            let permissions = file.metadata()?.permissions();
+            Some((file, permissions))
         };
+        let edited;
+        let bytes = match action {
+            WriteAction::Create(bytes) | WriteAction::Replace(bytes) => bytes,
+            WriteAction::Edit { old, new } => {
+                let (file, _) = original.as_ref().ok_or("edit requires an existing file")?;
+                edited = edit_text(read_bounded(file)?, old, new)?;
+                edited.as_bytes()
+            }
+        };
+        if bytes.len() > FILE_LIMIT {
+            return Err("file exceeds 256 KiB".into());
+        }
         let random = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new())
             .map_err(|_| "could not generate a temporary filename")?;
         let temp_name = format!(
@@ -228,7 +233,7 @@ impl NativeMount {
         let mut temp = new_file(&dir, Path::new(&temp_name))?;
         let result = (|| -> io::Result<()> {
             temp.write_all(bytes)?;
-            if let Some(permissions) = original {
+            if let Some((_, permissions)) = original {
                 #[cfg(unix)]
                 let permissions = {
                     use cap_std::fs::PermissionsExt as _;
@@ -238,7 +243,7 @@ impl NativeMount {
             }
             temp.sync_all()?;
             drop(temp);
-            if matches!(action, WriteAction::Create) {
+            if create {
                 match dir.hard_link(&temp_name, &dir, name) {
                     Ok(()) => Ok(()),
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
@@ -255,9 +260,37 @@ impl NativeMount {
     }
 }
 
-pub(crate) enum WriteAction {
-    Create,
-    Edit,
+pub(crate) enum WriteAction<'a> {
+    Create(&'a [u8]),
+    Replace(&'a [u8]),
+    Edit { old: &'a str, new: &'a str },
+}
+
+fn read_bounded(file: impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take((FILE_LIMIT + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > FILE_LIMIT {
+        return Err(io::Error::other("file exceeds 256 KiB"));
+    }
+    Ok(bytes)
+}
+
+fn edit_text(bytes: Vec<u8>, old: &str, new: &str) -> Result<String> {
+    if old.is_empty() {
+        return Err("edit requires nonempty old_text".into());
+    }
+    let mut text = String::from_utf8(bytes).map_err(|_| "edit requires a UTF-8 text file")?;
+    let start = text.find(old).ok_or("old_text was not found")?;
+    let end = start + old.len();
+    let next_char = text[start..].chars().next().expect("matched nonempty text");
+    if text[start + next_char.len_utf8()..].contains(old) {
+        return Err("old_text matches more than once; include surrounding text".into());
+    }
+    if text.len() - old.len() + new.len() > FILE_LIMIT {
+        return Err("file exceeds 256 KiB".into());
+    }
+    text.replace_range(start..end, new);
+    Ok(text)
 }
 
 fn new_file(dir: &Dir, name: &Path) -> io::Result<File> {
@@ -284,6 +317,7 @@ fn create_exclusive(dir: &Dir, name: &Path, bytes: &[u8]) -> io::Result<()> {
 enum Access {
     Read,
     Write,
+    Update,
 }
 
 fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
@@ -295,6 +329,7 @@ fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
     match access {
         Access::Read => options.read(true),
         Access::Write => options.write(true),
+        Access::Update => options.read(true).write(true),
     };
     options.follow(FollowSymlinks::No);
     #[cfg(unix)]
