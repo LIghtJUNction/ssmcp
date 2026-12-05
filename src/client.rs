@@ -2,13 +2,14 @@ use std::{env, path::PathBuf, process::ExitCode};
 
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) mod android;
+mod reload;
 #[cfg(target_os = "linux")]
 mod systemd;
 
 use crate::{
     CLIENT_USAGE, Result,
-    config::{self, Mount},
-    proxy::Proxy,
+    config::{self, Mount, MountPlan},
+    proxy::PublisherProxy,
     publisher_oauth::Browser,
     shutdown, tunnel,
 };
@@ -16,6 +17,7 @@ use crate::{
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
 On first connection, approve publishing in your browser. SSMCP then continues automatically.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
+Mounts reload automatically when the publisher's TOML file changes.
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
 --background uses saved authorization and defaults to the target from [background].
 ssmcp@.service instances publish the alias or user@host specified by the instance name.
@@ -112,7 +114,7 @@ pub async fn run() -> Result<ExitCode> {
                 .background_target()
                 .ok_or(MISSING_BACKGROUND_TARGET)?,
         };
-        return publish(&config, target, None).await;
+        return publish(&config, target, None, None).await;
     }
 
     let (path, args) = match args.as_slice() {
@@ -125,7 +127,9 @@ pub async fn run() -> Result<ExitCode> {
         [target] => (Some(target), Some(Browser::Terminal)),
         _ => return Err(CLIENT_USAGE.into()),
     };
-    let config = config::Config::load(path.as_deref())?;
+    let (path, contents) = config::read_config(path.as_deref())?;
+    let config = config::Config::load_file_contents(&path, &contents)?;
+    let follow_background = target.is_none();
     let target = match target {
         Some(target) => target
             .to_str()
@@ -141,22 +145,28 @@ pub async fn run() -> Result<ExitCode> {
             None => return Err(MISSING_BACKGROUND_TARGET.into()),
         },
     };
-    publish(&config, target, browser).await
+    publish(
+        &config,
+        target,
+        browser,
+        Some(reload::ConfigFile {
+            path,
+            contents,
+            follow_background,
+        }),
+    )
+    .await
 }
 
 async fn publish(
     config: &config::Config,
     target: &str,
     browser: Option<Browser>,
+    file: Option<reload::ConfigFile>,
 ) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
     let plan = config.mounts_for(destination, host)?;
-    for notice in plan.notices {
-        eprintln!("ssmcp: {notice}");
-    }
-    for conflict in plan.conflicts {
-        eprintln!("ssmcp: {conflict}");
-    }
+    report_mount_diagnostics(&plan);
     let mounts = plan.routes;
     let (username, _) = destination.split_once('@').ok_or("expected user@server")?;
     let source = hostname::get()
@@ -178,7 +188,8 @@ async fn publish(
         }
     }
     let endpoint = tunnel::endpoint("/");
-    let tunnel = tunnel::Client::new(destination, host, Proxy::new(mounts)).await?;
+    let proxy = PublisherProxy::new(mounts);
+    let tunnel = tunnel::Client::new(destination, host, proxy.clone()).await?;
     let authority = tunnel.relay_authority().to_owned();
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
@@ -189,6 +200,12 @@ async fn publish(
                  MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli} · File {files} · Directory {directories}"
             );
         }) => result,
+        result = async {
+            if let Some(file) = file {
+                file.watch(target, destination, host, &proxy).await?;
+            }
+            std::future::pending().await
+        } => result,
         result = shutdown() => result,
     };
     #[cfg(target_os = "linux")]
@@ -199,4 +216,10 @@ async fn publish(
     }
     result?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn report_mount_diagnostics(plan: &MountPlan) {
+    for message in plan.notices.iter().chain(&plan.conflicts) {
+        eprintln!("ssmcp: {message}");
+    }
 }

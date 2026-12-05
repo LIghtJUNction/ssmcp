@@ -327,14 +327,13 @@ fn valid_upstream(uri: &Uri) -> bool {
 }
 
 impl Config {
-    pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
-        let (path, contents) = read_config(path)?;
+    pub(crate) fn load_file_contents(path: &Path, contents: &str) -> Result<Self> {
         let environment = if env::var_os("SSMCP_ENV_LOADED").is_some_and(|value| value == "1") {
             Environment::default()
         } else {
             Environment::load(path.parent().unwrap_or_else(|| Path::new("")))?
         };
-        Self::load_contents(&path, &contents, environment)
+        Self::load_contents(path, contents, environment)
     }
 
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
@@ -657,7 +656,7 @@ impl Config {
 #[cfg(target_os = "linux")]
 pub(crate) const SYSTEM_PATH: &str = "/etc/ssmcp/config.toml";
 
-fn read_config(file: Option<&Path>) -> Result<(PathBuf, String)> {
+pub(crate) fn read_config(file: Option<&Path>) -> Result<(PathBuf, String)> {
     let path = match file {
         Some(path) => path.to_owned(),
         None => default_path()?,
