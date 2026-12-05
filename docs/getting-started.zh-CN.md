@@ -42,7 +42,7 @@ sh install.sh --version v0.12.17 --dir "$HOME/.local/bin"
 
 ```powershell
 $ssmcpInstaller = Join-Path $env:TEMP 'ssmcp-install.ps1'
-Invoke-WebRequest -OutFile $ssmcpInstaller -Uri `
+Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpInstaller -Uri `
     'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ssmcpInstaller -Version latest
 $ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
@@ -66,6 +66,15 @@ cargo install --path . --locked
 ```
 
 Cargo 把两个程序安装到自己的 bin 目录（`~/.cargo/bin` 或 `%USERPROFILE%\.cargo\bin`）。若 rustup 尚未配置，把该目录加入 `PATH`。服务单元需要单独安装。
+
+Windows 下继续操作前，先选择 Cargo 安装的客户端：
+
+```powershell
+$ssmcpExe = Join-Path $env:USERPROFILE '.cargo\bin\ssmcp.exe'
+& $ssmcpExe --version
+```
+
+这里使用 Cargo 的默认安装路径。如果自定义了安装根目录，请改用 Cargo 输出的可执行文件路径。
 
 ## 发布本地演示资源
 
@@ -92,16 +101,20 @@ $ssmcpDemoDir = Join-Path $env:USERPROFILE ('ssmcp-demo-' + (Get-Date -Format 'y
 $ssmcpSharedDir = Join-Path $ssmcpDemoDir 'demo-shared'
 [IO.Directory]::CreateDirectory($ssmcpSharedDir) | Out-Null
 $ssmcpDemoConfig = Join-Path $ssmcpDemoDir 'config.toml'
-Invoke-WebRequest -OutFile $ssmcpDemoConfig -Uri `
+Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpDemoConfig -Uri `
     'https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/examples/quickstart.toml'
 $ssmcpUtf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $ssmcpDemoDir 'demo-hello.txt'), "Hello from SSMCP`n", $ssmcpUtf8)
 [IO.File]::WriteAllText((Join-Path $ssmcpSharedDir 'note.txt'), "A shared note`n", $ssmcpUtf8)
-$ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
+if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
+    $ssmcpExe = (Get-Command ssmcp -CommandType Application -ErrorAction Stop).Source
+}
 & $ssmcpExe -F $ssmcpDemoConfig your-name@mcp.example.com
 ```
 
 `UTF8Encoding($false)` 在 Windows PowerShell 和 PowerShell 7 中都会写入不带 BOM 的 UTF-8 文件。
+
+演示会保留安装步骤选定的 `$ssmcpExe`。新终端会从 `PATH` 查找；如果要使用某个特定安装版本，请先把 `$ssmcpExe` 设为该程序的完整路径，再运行这段命令。
 
 把 `your-name@mcp.example.com` 换成你的连接名和接收端。首次连接时在浏览器完成授权，并保持发布进程运行。示例提供两个只读资源和一个空的 Meta 目录：
 
@@ -212,6 +225,7 @@ launchctl print "gui/$(id -u)/io.github.lightjunction.ssmcp"
 | 操作：参数 | `-F "C:\Users\Alice\.config\ssmcp\config.toml" --background your-name@mcp.example.com` |
 | 操作：起始于 | 实际配置目录，不加引号 |
 | 设置 | 取消最长运行时间限制；已有实例运行时不启动新实例 |
+| 失败后重启 | 每隔 1 分钟重启，最多 3 次，以便从登录时短暂的网络延迟中恢复 |
 
 替换示例中的账号、路径和接收端。如需使用电池时继续运行，在**条件**中允许电池供电。保存后选择**运行**，检查任务状态为**正在运行**。停止并取消后续自动启动时，先**禁用**再**结束**。遇到连接错误，停止任务，在终端运行同一条命令读取输出。
 

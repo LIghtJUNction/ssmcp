@@ -42,7 +42,7 @@ Use PowerShell 7, or Windows PowerShell with .NET Framework 4.7.2 or newer.
 
 ```powershell
 $ssmcpInstaller = Join-Path $env:TEMP 'ssmcp-install.ps1'
-Invoke-WebRequest -OutFile $ssmcpInstaller -Uri `
+Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpInstaller -Uri `
     'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ssmcpInstaller -Version latest
 $ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
@@ -66,6 +66,15 @@ cargo install --path . --locked
 ```
 
 Cargo installs both executables into its bin directory (`~/.cargo/bin`, or `%USERPROFILE%\.cargo\bin`). Add that directory to `PATH` if rustup has not already done so. Service units are installed separately.
+
+On Windows, select the Cargo-installed client before continuing:
+
+```powershell
+$ssmcpExe = Join-Path $env:USERPROFILE '.cargo\bin\ssmcp.exe'
+& $ssmcpExe --version
+```
+
+This is Cargo's default installation path. If you customized the installation root, use the executable path printed by Cargo.
 
 ## Publish a local demo
 
@@ -92,16 +101,20 @@ $ssmcpDemoDir = Join-Path $env:USERPROFILE ('ssmcp-demo-' + (Get-Date -Format 'y
 $ssmcpSharedDir = Join-Path $ssmcpDemoDir 'demo-shared'
 [IO.Directory]::CreateDirectory($ssmcpSharedDir) | Out-Null
 $ssmcpDemoConfig = Join-Path $ssmcpDemoDir 'config.toml'
-Invoke-WebRequest -OutFile $ssmcpDemoConfig -Uri `
+Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpDemoConfig -Uri `
     'https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/examples/quickstart.toml'
 $ssmcpUtf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $ssmcpDemoDir 'demo-hello.txt'), "Hello from SSMCP`n", $ssmcpUtf8)
 [IO.File]::WriteAllText((Join-Path $ssmcpSharedDir 'note.txt'), "A shared note`n", $ssmcpUtf8)
-$ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
+if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
+    $ssmcpExe = (Get-Command ssmcp -CommandType Application -ErrorAction Stop).Source
+}
 & $ssmcpExe -F $ssmcpDemoConfig your-name@mcp.example.com
 ```
 
 `UTF8Encoding($false)` writes UTF-8 without a byte-order mark in both Windows PowerShell and PowerShell 7.
+
+The demo keeps the `$ssmcpExe` selected during installation. In a new terminal it uses `PATH`; to choose a particular installation, set `$ssmcpExe` to that executable's full path before running the block.
 
 Replace `your-name@mcp.example.com` with your connection name and receiver. Approve the first connection in the browser and leave the publisher running. The example mounts two read-only resources and an empty Meta directory:
 
@@ -212,6 +225,7 @@ Open **Task Scheduler → Create Task** and configure:
 | Action: arguments | `-F "C:\Users\Alice\.config\ssmcp\config.toml" --background your-name@mcp.example.com` |
 | Action: start in | The actual configuration directory, without quotes |
 | Settings | Disable the maximum running-time limit; do not start another instance while one is running |
+| Restart on failure | Every 1 minute, up to 3 times, so a brief network delay at logon can recover |
 
 Replace the example account, paths, and destination. Under **Conditions**, allow battery operation if you need it. Save the task, select **Run**, and check that its status is **Running**. Use **Disable**, then **End**, to stop it and prevent future starts. For connection errors, stop the task and run its exact command in a terminal to read the output.
 
