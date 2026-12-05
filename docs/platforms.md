@@ -4,16 +4,47 @@
 
 The [native workflow](../.github/workflows/release.yml) builds and runs both executables on six host architectures.
 
-| Target | Native runner |
-| --- | --- |
-| x86_64-unknown-linux-gnu | Ubuntu 22.04 |
-| aarch64-unknown-linux-gnu | Ubuntu 22.04 ARM |
-| x86_64-apple-darwin | macOS 15 Intel |
-| aarch64-apple-darwin | macOS 15 Apple Silicon |
-| x86_64-pc-windows-msvc | Windows Server 2025 |
-| aarch64-pc-windows-msvc | Windows 11 ARM |
+## Verified run: 2026-12-06
+
+Source: [`bf77f70d1e0babd28736bd40d9c373e76e1aa08c`](https://github.com/LIghtJUNction/ssmcp/commit/bf77f70d1e0babd28736bd40d9c373e76e1aa08c).
+[Run 47567325962](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962) completed successfully at 04:52:57 on 2026-12-06 (Asia/Taipei; 2026-12-05 20:52:57 UTC).
+
+| Target | Native runner | Result |
+| --- | --- | --- |
+| x86_64-unknown-linux-gnu | Ubuntu 22.04 | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/job/145821943918) |
+| aarch64-unknown-linux-gnu | Ubuntu 22.04 ARM | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/job/145821943759) |
+| x86_64-apple-darwin | macOS 15 Intel | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/job/145821943933) |
+| aarch64-apple-darwin | macOS 15 Apple Silicon | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/job/145821943812) |
+| x86_64-pc-windows-msvc | Windows Server 2025 | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/job/145821943844) |
+| aarch64-pc-windows-msvc | Windows 11 ARM | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/job/145821943578) |
 
 These runner versions describe the validation environment. They are not a claim about the oldest supported operating system.
+
+Every job passed `cargo test --locked`, `cargo build --locked --release --bins`, the portable protocol suite against `target/release`, the matching published-client installer in a path containing spaces, executable version checks, packaging, and artifact upload. The Linux jobs also passed the full HTTPS suite. Windows installer checks used Windows PowerShell and `-NoModifyPath`.
+
+Local Linux validation also passed `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, 15 Rust tests, and both Python suites against the freshly built Cargo output. The two OAuth regression tests verify that a complete response survives a connection-shutdown error and that a truncated response is still rejected.
+
+The installer checks downloaded [published release v0.12.17](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.12.17). The source artifacts below contain the later fixes from `bf77f70` while retaining Cargo version `0.12.17`. The source commit and hashes identify these builds; this workflow did not publish a new release.
+
+### Build artifacts
+
+These SHA-256 values identify the **outer GitHub Actions artifact ZIPs**, as reported by GitHub. Each contains the platform's packaged ZIP or tar.gz. The external links preserve the build identity without storing generated binaries in Git.
+
+| Artifact | SHA-256 of Actions artifact ZIP |
+| --- | --- |
+| [x86_64-unknown-linux-gnu](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/artifacts/15952079745) | `0473f12a223e67454439e245eaee31818667198e0ada2c9b48c2291f6f5fffd6` |
+| [aarch64-unknown-linux-gnu](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/artifacts/15951934851) | `6ca603b50f010b5109f6e52150885ff07985407a62821bd4da30a466ccbc3f37` |
+| [x86_64-apple-darwin](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/artifacts/15953281226) | `0a14bb54fa0c0640310148751e5dae20f3a8f438765840d375e838cfa7b6226e` |
+| [aarch64-apple-darwin](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/artifacts/15952272612) | `59a0f1ea1314e5917ee78bf69becb5ebb86955937861c6c0b035dccf9abbbe0a` |
+| [x86_64-pc-windows-msvc](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/artifacts/15952886639) | `720671e642254702e328c04b61708411265ea7a0db6c3b8c4b990e7ce3b54d50` |
+| [aarch64-pc-windows-msvc](https://github.com/LIghtJUNction/ssmcp/actions/runs/47567325962/artifacts/15952582164) | `17025690b3813b6a32e564c3162eefc6952ee5e4b3299d46964156c596e656e4` |
+
+The Windows ARM64 artifact was additionally inspected without executing it: both executables have PE Machine `0xAA64` and PE32+ magic `0x20B`. Its downloaded outer ZIP matched the artifact digest above.
+
+| Windows ARM64 executable | SHA-256 |
+| --- | --- |
+| `ssmcp.exe` | `7297dc3c5a432b724df3b84d95ff0f654f63297d0b45210dcf8726d31a56fcea` |
+| `ssmcpd.exe` | `1f951a03111284c77974a29c95d6dc495d59a7b6d357fe3f88e1b78be79b4893` |
 
 ## Native protocol checks
 
