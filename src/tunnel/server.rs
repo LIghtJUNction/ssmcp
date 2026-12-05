@@ -160,6 +160,7 @@ pub(super) struct Relay {
     meter: Option<Meter>,
     public_url: String,
     accounts: Mutex<BTreeMap<String, Publishers>>,
+    publishers_changed: Notify,
     root_sessions: Mutex<HashMap<(String, HeaderValue), RootSession>>,
     empty_meta: Arc<Proxy>,
 }
@@ -216,6 +217,7 @@ impl Server {
                 meter,
                 public_url,
                 accounts: Mutex::new(BTreeMap::new()),
+                publishers_changed: Notify::new(),
                 root_sessions: Mutex::new(HashMap::new()),
                 empty_meta: Proxy::empty_meta(),
             }),
@@ -446,11 +448,37 @@ impl Relay {
             );
         }
         let upgraded = upgrade::on(request);
+        self.publishers_changed.notify_waiters();
         tokio::spawn(async move {
             let _permit = permit;
             let _ = serve_channel(upgraded, lease).await;
         });
         reply
+    }
+
+    async fn wait_for_publisher(&self, key: &str, tunnel: &HeaderValue) -> Option<Arc<Publisher>> {
+        timeout(ASSIGN_TIMEOUT, async {
+            loop {
+                let changed = self.publishers_changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let publisher = self
+                    .accounts
+                    .lock()
+                    .expect("accounts poisoned")
+                    .get(key)
+                    .into_iter()
+                    .flat_map(BTreeMap::values)
+                    .filter_map(Weak::upgrade)
+                    .find(|peer| peer.connected() && peer.accepts(tunnel));
+                if let Some(publisher) = publisher {
+                    return publisher;
+                }
+                changed.await;
+            }
+        })
+        .await
+        .ok()
     }
 
     async fn forward(
@@ -482,7 +510,9 @@ impl Relay {
         {
             return StatusCode::NOT_FOUND.into_response();
         }
-        let (publisher, catalog) = {
+        let (publisher, catalog) = if let Some(session) = &bound_session {
+            (self.wait_for_publisher(key, &session.publisher).await, None)
+        } else {
             let path = request.uri().path();
             let accounts = self.accounts.lock().expect("accounts poisoned");
             let peers = accounts.get(key);
@@ -495,14 +525,7 @@ impl Relay {
             let primary =
                 get(DEFAULT_PUBLISHER).or_else(|| peers?.keys().find_map(|name| get(name)));
             let is_catalog_session = self.empty_meta.has_meta_session(key, request.headers());
-            if let Some(session) = &bound_session {
-                let publisher = peers
-                    .into_iter()
-                    .flat_map(BTreeMap::keys)
-                    .filter_map(|name| get(name))
-                    .find(|peer| peer.tunnel().as_ref() == Some(&session.publisher));
-                (publisher, None)
-            } else if let Some(named) = path
+            if let Some(named) = path
                 .strip_prefix(PUBLISHERS_DIR)
                 .and_then(|tail| tail.strip_prefix('/'))
             {
@@ -556,6 +579,9 @@ impl Relay {
             }
         }
         if publisher.is_none() && catalog.is_none() {
+            if bound_session.is_some() {
+                eprintln!("MCP session publisher unavailable after reconnect wait");
+            }
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
         if let Some((meter, bearer)) = &billing {
@@ -574,6 +600,7 @@ impl Relay {
         let method = request.method().clone();
         let (local, remote) = duplex(CHUNK_SIZE);
         if !publisher.give(remote).await {
+            eprintln!("MCP request timed out waiting for a publisher channel");
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
         *request.version_mut() = Version::HTTP_11;
