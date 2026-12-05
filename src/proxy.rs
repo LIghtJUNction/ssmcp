@@ -38,7 +38,11 @@ use crate::{
 pub(crate) struct Proxy {
     mounts: Mounts,
     published_prefix: Arc<RwLock<Option<String>>>,
-    meta: meta::Sessions,
+    meta: Arc<meta::Sessions>,
+    transports: Arc<Transports>,
+}
+
+struct Transports {
     stdio: stdio::Sessions,
     cli_permits: Semaphore,
     client: Client<HttpConnector, Body>,
@@ -51,14 +55,14 @@ impl Proxy {
         let proxy = Arc::new(Self {
             mounts,
             published_prefix,
-            meta: meta::Sessions::new(),
-            stdio: stdio::Sessions::new(),
-            cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            meta: Arc::new(meta::Sessions::new()),
+            transports: Arc::new(Transports {
+                stdio: stdio::Sessions::new(),
+                cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
+                client: Client::builder(TokioExecutor::new()).build(connector),
+            }),
         });
-        if proxy.mounts.values().any(Mount::is_meta) {
-            meta::expire_sessions(Arc::downgrade(&proxy));
-        }
+        meta::expire_sessions(Arc::downgrade(&proxy.meta));
         proxy
     }
 
@@ -106,11 +110,16 @@ impl PublisherProxy {
     }
 
     pub(crate) fn replace_mounts(&self, mounts: Mounts) {
-        let proxy = Proxy::new(mounts, Arc::clone(&self.published_prefix));
-        let previous = std::mem::replace(
-            &mut *self.current.write().expect("publisher proxy lock"),
-            proxy,
-        );
+        let mut current = self.current.write().expect("publisher proxy lock");
+        let proxy = Arc::new(Proxy {
+            mounts,
+            published_prefix: Arc::clone(&self.published_prefix),
+            meta: Arc::clone(&current.meta),
+            transports: Arc::clone(&current.transports),
+        });
+        proxy.transports.stdio.retain_mounts(&proxy.mounts);
+        let previous = std::mem::replace(&mut *current, proxy);
+        drop(current);
         drop(previous);
     }
 
@@ -245,10 +254,10 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     if mount.is_meta() {
         return proxy.meta.forward(proxy, "", request, None).await;
     }
-    upstream(proxy, mount, request).await
+    upstream(&proxy.transports, mount, request).await
 }
 
-async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Response {
+async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) -> Response {
     let mount = match mount.resolve() {
         Ok(mount) => mount,
         Err(error) => {
@@ -258,13 +267,13 @@ async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Respons
     };
     let (upstream, upstream_headers) = match mount {
         Mount::Http { uri, headers } => (uri, headers),
-        Mount::Stdio(config) => return proxy.stdio.forward(config, request).await,
+        Mount::Stdio(config) => return transports.stdio.forward(config, request).await,
         Mount::Cli { program, cwd } => {
             return local::forward(
                 local::Tool::Cli {
                     program,
                     cwd,
-                    permits: &proxy.cli_permits,
+                    permits: &transports.cli_permits,
                 },
                 request,
             )
@@ -304,7 +313,7 @@ async fn upstream(proxy: &Proxy, mount: &Mount, mut request: Request) -> Respons
 
     headers.extend(upstream_headers.clone());
 
-    match proxy.client.request(request).await {
+    match transports.client.request(request).await {
         Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_headers(&mut parts.headers);

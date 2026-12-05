@@ -306,21 +306,22 @@ fn live(entry: &Entry) -> bool {
     entry.activity.elapsed() < IDLE_TIMEOUT || entry.shell.try_lock().is_err()
 }
 
-pub(super) fn expire_sessions(proxy: Weak<Proxy>) {
+pub(super) fn expire_sessions(sessions: Weak<Sessions>) {
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(Duration::from_secs(30));
         loop {
             timer.tick().await;
-            let Some(proxy) = proxy.upgrade() else { break };
-            let mut entries = proxy.meta.entries.lock().expect("meta registry poisoned");
-            proxy.meta.reap(&mut entries);
+            let Some(sessions) = sessions.upgrade() else {
+                break;
+            };
+            let mut entries = sessions.entries.lock().expect("meta registry poisoned");
+            sessions.reap(&mut entries);
             drop(entries);
-            let mut contexts = proxy
-                .meta
+            let mut contexts = sessions
                 .contexts
                 .lock()
                 .expect("shell context registry poisoned");
-            proxy.meta.reap(&mut contexts);
+            sessions.reap(&mut contexts);
         }
     });
 }
@@ -481,7 +482,7 @@ impl Shell {
                     (path, None, None)
                 } else {
                     let mut selected = Downstream::connect(proxy, path).await?;
-                    let tools = selected.tools(proxy).await?;
+                    let tools = selected.tools().await?;
                     (self.cwd.clone(), Some(selected), Some(tools))
                 };
                 if verb == "enter" {
@@ -504,6 +505,7 @@ impl Shell {
                 self.root = frame.root;
                 self.cwd = frame.cwd;
                 self.active = frame.active;
+                self.validate_active(proxy)?;
                 Ok(output(self.location()))
             }
             ("call", arg) => {
@@ -519,14 +521,25 @@ impl Shell {
                 if !arguments.is_object() {
                     return Err("tool arguments must be a JSON object".into());
                 }
+                self.validate_active(proxy)?;
                 self.active
                     .as_mut()
                     .ok_or("select a mounted MCP with exec first, or use resume <context> call <tool> from a new session")?
-                    .call(proxy, tool, arguments)
+                    .call(tool, arguments)
                     .await
             }
             _ => Err("unknown command or invalid arguments; run help".into()),
         }
+    }
+
+    fn validate_active(&mut self, proxy: &Proxy) -> Result<()> {
+        if let Some(active) = &self.active
+            && let Err(error) = active.validate_mount(proxy)
+        {
+            self.active = None;
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn location(&self) -> Value {

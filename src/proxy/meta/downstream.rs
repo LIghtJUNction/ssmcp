@@ -1,9 +1,6 @@
 //! An MCP client for an already mounted HTTP or stdio resource.
 
-use std::{
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -16,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::{task::JoinHandle, time::timeout};
 
 use super::super::{
-    Proxy,
+    Proxy, Transports,
     mcp::{PROTOCOL_HEADER, PROTOCOLS, SESSION_HEADER},
     upstream,
 };
@@ -31,7 +28,8 @@ const TOOL_PAGES: usize = 16;
 
 pub(super) struct Downstream {
     pub(super) path: String,
-    proxy: Weak<Proxy>,
+    transports: Arc<Transports>,
+    mount: Mount,
     session: Option<HeaderValue>,
     version: Option<HeaderValue>,
     next_id: u64,
@@ -41,26 +39,29 @@ pub(super) struct Downstream {
 impl Downstream {
     pub(super) async fn connect(proxy: &Arc<Proxy>, path: String) -> Result<Self> {
         let mut target = Self {
+            transports: Arc::clone(&proxy.transports),
+            mount: proxy
+                .mounts
+                .get(&path)
+                .ok_or("mount not found")?
+                .resolve()?
+                .clone(),
             path,
-            proxy: Arc::downgrade(proxy),
             session: None,
             version: None,
             next_id: 1,
             stdio_events: None,
         };
-        timeout(NETWORK_TIMEOUT, target.initialize(proxy))
+        timeout(NETWORK_TIMEOUT, target.initialize())
             .await
             .map_err(|_| "MCP initialize timed out")??;
-        if matches!(proxy.mounts[&target.path].resolve()?, Mount::Stdio(_)) {
+        if matches!(target.mount, Mount::Stdio(_)) {
             let request = target.request(Method::GET, None)?;
-            let path = target.path.clone();
-            let proxy = Arc::downgrade(proxy);
+            let transports = Arc::clone(&target.transports);
+            let mount = target.mount.clone();
             // Stdio uses a bounded HTTP event queue. Drain it while a shell owns the session.
             target.stdio_events = Some(tokio::spawn(async move {
-                let response = {
-                    let Some(proxy) = proxy.upgrade() else { return };
-                    upstream(&proxy, &proxy.mounts[&path], request).await
-                };
+                let response = upstream(&transports, &mount, request).await;
                 let mut body = response.into_body().into_data_stream();
                 while let Some(Ok(_)) = body.next().await {}
             }));
@@ -68,7 +69,7 @@ impl Downstream {
         Ok(target)
     }
 
-    async fn initialize(&mut self, proxy: &Proxy) -> Result<()> {
+    async fn initialize(&mut self) -> Result<()> {
         let (id, request) = self.rpc(
             "initialize",
             json!({
@@ -77,7 +78,7 @@ impl Downstream {
                 "clientInfo": {"name": "ssmcp-meta", "version": env!("CARGO_PKG_VERSION")}
             }),
         )?;
-        let response = upstream(proxy, &proxy.mounts[&self.path], request).await;
+        let response = upstream(&self.transports, &self.mount, request).await;
         self.session = response.headers().get(SESSION_HEADER).cloned();
         let result = response_result(response, id).await?;
         let version = result["protocolVersion"]
@@ -91,7 +92,7 @@ impl Downstream {
                 "jsonrpc": "2.0", "method": "notifications/initialized"
             })),
         )?;
-        let response = upstream(proxy, &proxy.mounts[&self.path], request).await;
+        let response = upstream(&self.transports, &self.mount, request).await;
         if !response.status().is_success() {
             return Err(format!(
                 "upstream initialization failed with HTTP {}",
@@ -102,15 +103,13 @@ impl Downstream {
         Ok(())
     }
 
-    pub(super) async fn tools(&mut self, proxy: &Proxy) -> Result<Value> {
+    pub(super) async fn tools(&mut self) -> Result<Value> {
         let mut tools = Vec::new();
         let mut cursor = None;
         let mut bytes = 0;
         for _ in 0..TOOL_PAGES {
             let params = cursor.map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
-            let result = self
-                .send(proxy, "tools/list", params, NETWORK_TIMEOUT)
-                .await?;
+            let result = self.send("tools/list", params, NETWORK_TIMEOUT).await?;
             let page = result["tools"]
                 .as_array()
                 .ok_or("invalid upstream tool list")?;
@@ -130,14 +129,8 @@ impl Downstream {
         Err("upstream tool list has too many pages".into())
     }
 
-    pub(super) async fn call(
-        &mut self,
-        proxy: &Proxy,
-        tool: &str,
-        arguments: Value,
-    ) -> Result<Value> {
+    pub(super) async fn call(&mut self, tool: &str, arguments: Value) -> Result<Value> {
         self.send(
-            proxy,
             "tools/call",
             json!({"name": tool, "arguments": arguments}),
             TOOL_TIMEOUT,
@@ -145,20 +138,27 @@ impl Downstream {
         .await
     }
 
-    async fn send(
-        &mut self,
-        proxy: &Proxy,
-        method: &str,
-        params: Value,
-        limit: Duration,
-    ) -> Result<Value> {
+    async fn send(&mut self, method: &str, params: Value, limit: Duration) -> Result<Value> {
         let (id, request) = self.rpc(method, params)?;
         timeout(limit, async {
-            let response = upstream(proxy, &proxy.mounts[&self.path], request).await;
+            let response = upstream(&self.transports, &self.mount, request).await;
             response_result(response, id).await
         })
         .await
         .map_err(|_| "MCP request timed out")?
+    }
+
+    pub(super) fn validate_mount(&self, proxy: &Proxy) -> Result<()> {
+        let unchanged = proxy
+            .mounts
+            .get(&self.path)
+            .and_then(|mount| mount.resolve().ok())
+            .is_some_and(|mount| same_mount(&self.mount, mount));
+        if unchanged {
+            Ok(())
+        } else {
+            Err("mounted MCP changed or was removed; run exec again to reconnect".into())
+        }
     }
 
     fn rpc(&mut self, method: &str, params: Value) -> Result<(u64, Request)> {
@@ -209,13 +209,39 @@ impl Drop for Downstream {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let proxy = self.proxy.clone();
+        let transports = Arc::clone(&self.transports);
+        let mount = self.mount.clone();
         runtime.spawn(async move {
-            if let Some(proxy) = proxy.upgrade() {
-                let mount = &proxy.mounts[request.uri().path()];
-                let _ = timeout(CLEANUP_TIMEOUT, upstream(&proxy, mount, request)).await;
-            }
+            let _ = timeout(CLEANUP_TIMEOUT, upstream(&transports, &mount, request)).await;
         });
+    }
+}
+
+fn same_mount(previous: &Mount, current: &Mount) -> bool {
+    match (previous, current) {
+        (
+            Mount::Http {
+                uri: previous_uri,
+                headers: previous_headers,
+            },
+            Mount::Http {
+                uri: current_uri,
+                headers: current_headers,
+            },
+        ) => previous_uri == current_uri && previous_headers == current_headers,
+        (Mount::Stdio(previous), Mount::Stdio(current)) => previous == current,
+        (
+            Mount::Cli {
+                program: previous_program,
+                cwd: previous_cwd,
+            },
+            Mount::Cli {
+                program: current_program,
+                cwd: current_cwd,
+            },
+        ) => previous_program == current_program && previous_cwd == current_cwd,
+        (Mount::Skill(previous), Mount::Skill(current)) => previous == current,
+        _ => false,
     }
 }
 

@@ -32,7 +32,10 @@ use tokio::{
 use tokio_util::codec::{FramedRead, LinesCodec};
 
 use super::mcp::{new_id, reply, request_id, session_id};
-use crate::{Result, config::Stdio};
+use crate::{
+    Result,
+    config::{Mount, Mounts, Stdio},
+};
 
 const SESSION_LIMIT: usize = 64;
 const EVENT_LIMIT: usize = 64;
@@ -62,7 +65,7 @@ impl Sessions {
             Err(status) => return status.into_response(),
         };
         let session = match &id {
-            Some(id) => match self.get(id, &path) {
+            Some(id) => match self.get(id, &path, config) {
                 Some(session) => Some(session),
                 None => return StatusCode::NOT_FOUND.into_response(),
             },
@@ -103,12 +106,25 @@ impl Sessions {
         }
     }
 
-    fn get(&self, id: &str, path: &str) -> Option<Arc<Session>> {
+    pub(super) fn retain_mounts(&self, mounts: &Mounts) {
+        self.entries
+            .lock()
+            .expect("session registry poisoned")
+            .retain(|_, session| {
+                !session.closed()
+                    && matches!(
+                        mounts.get(&session.path).and_then(|mount| mount.resolve().ok()),
+                        Some(Mount::Stdio(config)) if config == &session.config
+                    )
+            });
+    }
+
+    fn get(&self, id: &str, path: &str, config: &Stdio) -> Option<Arc<Session>> {
         let mut entries = self.entries.lock().expect("session registry poisoned");
         entries.retain(|_, session| !session.closed());
         entries
             .get(id)
-            .filter(|session| session.path == path)
+            .filter(|session| session.path == path && &session.config == config)
             .cloned()
     }
 
@@ -196,6 +212,7 @@ impl Drop for PendingWrite<'_> {
 
 struct Session {
     path: String,
+    config: Stdio,
     input: AsyncMutex<ChildStdin>,
     events: Arc<AsyncMutex<mpsc::Receiver<Value>>>,
     shared: Arc<Shared>,
@@ -272,6 +289,7 @@ impl Session {
         });
         Ok(Self {
             path,
+            config: config.clone(),
             input,
             events,
             shared,
