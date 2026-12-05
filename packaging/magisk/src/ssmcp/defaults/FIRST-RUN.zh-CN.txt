@@ -1,6 +1,6 @@
 SSMCP 首次连接
-1. 打开「操作」→「编辑配置」。将 [background] 的 target 改成 连接名@ssmcp.lmm.best，然后保存。
-2. 点击「启动服务」。首次连接时在浏览器完成 GitHub 授权，服务会自动启动。
+1. 打开「操作」→「编辑配置」。将 [background] 的 target 改成 连接名@mcp.example.com，将示例域名替换为自己的接收端，然后保存。
+2. 点击「启动服务」。首次连接时按接收端的浏览器流程完成授权，服务会自动启动。
 3. 查看连接状态和日志。
 4. /mcp/bin/!sh 使用 Android 模块用户的权限运行 shell。
 教程：https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

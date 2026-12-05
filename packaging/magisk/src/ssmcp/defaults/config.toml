@@ -1,6 +1,6 @@
 # Set a connection name and server, then select Start service in the Action menu.
 [background]
-target = "your-name@ssmcp.lmm.best"
+target = "your-name@mcp.example.com"
 
 # Optional Streamable HTTP resource on this device.
 # [resources."/local/notes"]
