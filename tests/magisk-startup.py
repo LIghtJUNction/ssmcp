@@ -27,15 +27,24 @@ def main():
         state = base / "state"
         shutil.copytree(MODULE, module, ignore=shutil.ignore_patterns("bin"))
         (module / "bin").mkdir()
+        for locale in ("en", "zh-CN"):
+            shutil.copyfile(
+                Path(f"src/client/android-{locale}.txt"), module / "bin" / f"locale-{locale}.txt"
+            )
         command = module / "bin/ssmcp"
         command.write_text(
             "#!/bin/sh\n"
+            'case "$1" in\n'
+            '  --android-upgrade-config|--android-state) exit 0 ;;\n'
+            '  --android-log) cat >>"$2"; exit $? ;;\n'
+            'esac\n'
             '[ "$1" = "-F" ] && [ "$2" = "$SSMCP_STATE/config.toml" ] '
-            '&& [ "$3" = "alice@test" ] && [ "$SSMCP_TOKEN" = "test-token" ] || exit 1\n'
+            '&& [ "$3" = "--background" ] || exit 1\n'
+            'grep -Fqx \'target = "alice@test"\' "$2" || exit 0\n'
             'printf "%s\\n" "$*" >"$SSMCP_STATE/connected"\n'
         )
         command.chmod(0o755)
-        env = dict(os.environ, SSMCP_STATE=str(state))
+        env = dict(os.environ, SSMCP_STATE=str(state), SSMCP_LANG="en")
 
         def install():
             return subprocess.check_output(["sh", "-c", INSTALLER, "installer", module], env=env, text=True)
@@ -48,15 +57,16 @@ def main():
         old.write_text("old startup command\n")
         subprocess.run(["sh", module / "service.sh"], env=env, check=True, timeout=5)
         assert not (state / "connected").exists()
-        start.write_text('export SSMCP_TOKEN=test-token\nset -- ssmcp -F "$SSMCP_STATE/config.toml" alice@test\n')
-        config.write_text("# local user configuration\n")
+        start.write_text('# local user command\nset -- ssmcp -F "$SSMCP_STATE/config.toml" --background\n')
+        config.write_text('[background]\ntarget = "alice@test"\n')
         guide = state / "FIRST-RUN.txt"
         guide.write_text("local copy of guide\n")
-        contents = {path: path.read_bytes() for path in (start, config, guide, old)}
+        contents = {path: path.read_bytes() for path in (start, config, old)}
         assert not install()
         assert all(path.read_bytes() == data for path, data in contents.items())
         subprocess.run(["sh", module / "service.sh"], env=env, check=True, timeout=8)
-        assert (state / "connected").read_text().strip().endswith("alice@test")
+        assert guide.read_bytes() == (MODULE / "defaults/FIRST-RUN.txt").read_bytes()
+        assert (state / "connected").read_text().strip().endswith("--background")
         assert not (state / "run").exists()
 
     print("PASS Magisk first-run guide, no unconfigured launch, preserved configuration, and boot command")
