@@ -86,7 +86,7 @@ def guide(language: str) -> str:
         substitutions.update(
             {key: escape(readme_snippet(marker, language)) for key, marker in snippets.items()}
         )
-        substitutions["mounts"] = escape("\n".join(lines).replace("ssmcp.lmm.best", "mcp.example.com"))
+        substitutions["mounts"] = escape("\n".join(lines))
     content = Template((ROOT / "website" / f"guide-{lang}.html").read_text()).substitute(substitutions)
     return PAGE.substitute(
         language=language,

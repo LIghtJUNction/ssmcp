@@ -12,12 +12,12 @@ use rustls::{
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     convert::Infallible,
     net::SocketAddr,
     path::Path,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{DuplexStream, duplex},
@@ -50,6 +50,19 @@ const MAX_HTTPS_CONNECTIONS: usize = 4096;
 const MAX_IDLE_PER_USER: usize = 8;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATIC_PREFIX: &str = "_auto-";
+const MCP_SESSION_HEADER: &str = "mcp-session-id";
+const ROOT_SESSION_PREFIX: &str = "ssmcp-";
+const ROOT_SESSION_IDLE: Duration = Duration::from_secs(3600);
+const PUBLISHER_RECONNECT_GRACE: Duration = Duration::from_secs(30);
+const MAX_ROOT_SESSIONS: usize = 16_384;
+
+#[derive(Clone)]
+struct RootSession {
+    publisher: HeaderValue,
+    upstream_id: HeaderValue,
+    last_request: Instant,
+    disconnected_since: Option<Instant>,
+}
 
 #[derive(Default)]
 struct Publisher {
@@ -65,16 +78,25 @@ impl Drop for Lease {
         let mut owner = self.0.owner.lock().expect("tunnel owner poisoned");
         if let Some((_, channels)) = owner.as_mut() {
             *channels -= 1;
-            if *channels == 0 {
-                *owner = None;
-            }
         }
     }
 }
 
 impl Publisher {
     fn connected(&self) -> bool {
-        self.owner.lock().expect("tunnel owner poisoned").is_some()
+        self.owner
+            .lock()
+            .expect("tunnel owner poisoned")
+            .as_ref()
+            .is_some_and(|(_, channels)| *channels > 0)
+    }
+
+    fn tunnel(&self) -> Option<HeaderValue> {
+        self.owner
+            .lock()
+            .expect("tunnel owner poisoned")
+            .as_ref()
+            .map(|(id, _)| id.clone())
     }
 
     fn accepts(&self, session: &HeaderValue) -> bool {
@@ -138,6 +160,7 @@ pub(super) struct Relay {
     meter: Option<Meter>,
     public_url: String,
     accounts: Mutex<BTreeMap<String, Publishers>>,
+    root_sessions: Mutex<HashMap<(String, HeaderValue), RootSession>>,
     empty_meta: Arc<Proxy>,
 }
 
@@ -193,6 +216,7 @@ impl Server {
                 meter,
                 public_url,
                 accounts: Mutex::new(BTreeMap::new()),
+                root_sessions: Mutex::new(HashMap::new()),
                 empty_meta: Proxy::empty_meta(),
             }),
         })
@@ -391,7 +415,7 @@ impl Relay {
                     || publishers
                         .get(DEFAULT_PUBLISHER)
                         .and_then(Weak::upgrade)
-                        .is_some_and(|peer| !peer.accepts(session))
+                        .is_some_and(|peer| peer.connected() && !peer.accepts(session))
                 {
                     &automatic
                 } else {
@@ -401,6 +425,7 @@ impl Relay {
             let publisher = publishers
                 .get(name)
                 .and_then(Weak::upgrade)
+                .filter(|peer| peer.connected() || peer.accepts(session))
                 .unwrap_or_else(|| {
                     let publisher = Arc::new(Publisher::default());
                     publishers.insert(name.to_owned(), Arc::downgrade(&publisher));
@@ -434,6 +459,29 @@ impl Relay {
         mut request: Request,
         billing: Option<(&Meter, HeaderValue)>,
     ) -> Response {
+        let root = request.uri().path() == "/";
+        let session_key = request
+            .headers()
+            .get(MCP_SESSION_HEADER)
+            .filter(|_| root)
+            .map(|id| (key.to_owned(), id.clone()));
+        let bound_session = session_key.as_ref().and_then(|key| {
+            let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+            let session = sessions.get_mut(key)?;
+            if session.last_request.elapsed() >= ROOT_SESSION_IDLE {
+                sessions.remove(key);
+                return None;
+            }
+            session.last_request = Instant::now();
+            Some(session.clone())
+        });
+        if bound_session.is_none()
+            && session_key
+                .as_ref()
+                .is_some_and(|(_, id)| id.as_bytes().starts_with(ROOT_SESSION_PREFIX.as_bytes()))
+        {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         let (publisher, catalog) = {
             let path = request.uri().path();
             let accounts = self.accounts.lock().expect("accounts poisoned");
@@ -447,7 +495,14 @@ impl Relay {
             let primary =
                 get(DEFAULT_PUBLISHER).or_else(|| peers?.keys().find_map(|name| get(name)));
             let is_catalog_session = self.empty_meta.has_meta_session(key, request.headers());
-            if let Some(named) = path
+            if let Some(session) = &bound_session {
+                let publisher = peers
+                    .into_iter()
+                    .flat_map(BTreeMap::keys)
+                    .filter_map(|name| get(name))
+                    .find(|peer| peer.tunnel().as_ref() == Some(&session.publisher));
+                (publisher, None)
+            } else if let Some(named) = path
                 .strip_prefix(PUBLISHERS_DIR)
                 .and_then(|tail| tail.strip_prefix('/'))
             {
@@ -482,6 +537,24 @@ impl Relay {
                 (primary, None)
             }
         };
+        if bound_session.is_some()
+            && let Some(key) = &session_key
+        {
+            let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+            if let Some(session) = sessions.get_mut(key) {
+                if publisher.is_some() {
+                    session.disconnected_since = None;
+                } else if session
+                    .disconnected_since
+                    .get_or_insert_with(Instant::now)
+                    .elapsed()
+                    >= PUBLISHER_RECONNECT_GRACE
+                {
+                    sessions.remove(key);
+                    return StatusCode::NOT_FOUND.into_response();
+                }
+            }
+        }
         if publisher.is_none() && catalog.is_none() {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
@@ -498,6 +571,7 @@ impl Relay {
             return public_response(response, billing).await;
         }
         let publisher = publisher.expect("checked for a publisher or the catalog");
+        let method = request.method().clone();
         let (local, remote) = duplex(CHUNK_SIZE);
         if !publisher.give(remote).await {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -507,6 +581,9 @@ impl Relay {
         strip_hop_headers(headers);
         headers.remove(header::AUTHORIZATION);
         headers.remove(header::COOKIE);
+        if let Some(session) = bound_session {
+            headers.insert(MCP_SESSION_HEADER, session.upstream_id);
+        }
         if let Some(origin) = headers.get_mut(header::ORIGIN) {
             *origin = HeaderValue::from_static(RELAY_ORIGIN);
         }
@@ -521,7 +598,65 @@ impl Relay {
             let _ = connection.await;
         });
         match sender.send_request(request).await {
-            Ok(response) => public_response(response.map(Body::new), billing).await,
+            Ok(response) => {
+                let mut response = public_response(response.map(Body::new), billing).await;
+                if root && response.status().is_success() {
+                    let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+                    if method == Method::DELETE {
+                        if let Some(key) = &session_key {
+                            sessions.remove(key);
+                        }
+                    } else if let Some((_, id)) = &session_key {
+                        if id.as_bytes().starts_with(ROOT_SESSION_PREFIX.as_bytes())
+                            && response.headers().contains_key(MCP_SESSION_HEADER)
+                        {
+                            response
+                                .headers_mut()
+                                .insert(MCP_SESSION_HEADER, id.clone());
+                        }
+                    } else if method == Method::POST
+                        && let Some(upstream_id) =
+                            response.headers().get(MCP_SESSION_HEADER).cloned()
+                        && let Some(publisher) = publisher.tunnel()
+                    {
+                        if sessions.len() >= MAX_ROOT_SESSIONS {
+                            sessions.retain(|_, entry| {
+                                entry.last_request.elapsed() < ROOT_SESSION_IDLE
+                            });
+                        }
+                        if sessions.len() >= MAX_ROOT_SESSIONS {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        }
+                        let mut nonce = [0; 16];
+                        if ring::rand::SecureRandom::fill(
+                            &ring::rand::SystemRandom::new(),
+                            &mut nonce,
+                        )
+                        .is_err()
+                        {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                        let id = HeaderValue::from_str(&format!(
+                            "{ROOT_SESSION_PREFIX}{}",
+                            data_encoding::HEXLOWER.encode(&nonce)
+                        ))
+                        .expect("relay session ID is ASCII");
+                        response
+                            .headers_mut()
+                            .insert(MCP_SESSION_HEADER, id.clone());
+                        sessions.insert(
+                            (key.to_owned(), id),
+                            RootSession {
+                                publisher,
+                                upstream_id,
+                                last_request: Instant::now(),
+                                disconnected_since: None,
+                            },
+                        );
+                    }
+                }
+                response
+            }
             Err(_) => StatusCode::BAD_GATEWAY.into_response(),
         }
     }

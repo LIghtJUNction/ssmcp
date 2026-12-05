@@ -95,14 +95,14 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/project" = "dir:~/Documents/project"
 ```
 
-Run `ssmcp your-name@api.lmm.best` with your chosen connection name and approve the first connection in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
+Run `ssmcp your-name@mcp.example.com` with your chosen connection name and approve the first connection in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
 
-While publishing, add `https://ssmcp.lmm.best/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
+While publishing, add `https://mcp.example.com/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
 
 On connection, the publisher shows its hostname, the receiving endpoint and the mount counts by type.
 
 ```text
-laptop -> https://ssmcp.lmm.best/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+laptop -> https://mcp.example.com/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 Existing mount values such as `"/local/notes"` also work.
@@ -181,7 +181,7 @@ On a [Meter-enabled relay](docs/commercial.md), choose an available connection n
 ssmcp user@mcp.example.com
 ```
 
-You can also use a configured alias, such as `ssmcp work`. On the first connection, the command opens browser authorization, registers the connection name with your account, and continues publishing. Later connections reuse and refresh the saved credentials. For the public relay, `ssmcp user@api.lmm.best` discovers the publisher at `ssmcp.lmm.best` automatically.
+You can also use a configured alias, such as `ssmcp work`. On the first connection, the command opens browser authorization, registers the connection name with your account, and continues publishing. Later connections reuse and refresh the saved credentials.
 
 In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
 

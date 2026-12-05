@@ -95,14 +95,14 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/project" = "dir:~/Documents/project"
 ```
 
-直接运行 `ssmcp 连接名@api.lmm.best`，首次连接时在浏览器授权，命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
+直接运行 `ssmcp 连接名@mcp.example.com`，首次连接时在浏览器授权，命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
 
-发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://ssmcp.lmm.best/mcp/notes`，并用同一个账号授权。
+发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://mcp.example.com/mcp/notes`，并用同一个账号授权。
 
 连接成功后会显示发布机器的主机名、接收地址和各类型的挂载数量。
 
 ```text
-laptop -> https://ssmcp.lmm.best/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+laptop -> https://mcp.example.com/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
 ```
 
 旧配置里的 `"/local/notes"` 也可以继续使用。
@@ -181,7 +181,7 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 ssmcp user@mcp.example.com
 ```
 
-也可以使用已配置的别名，例如 `ssmcp work`。首次连接时，命令会打开浏览器授权，将连接名绑定到账号，并自动继续发布。之后连接时会复用并刷新已保存的凭据。使用公共服务时，可直接运行 `ssmcp 用户名@api.lmm.best`，客户端会自动找到 `ssmcp.lmm.best` 中继。
+也可以使用已配置的别名，例如 `ssmcp work`。首次连接时，命令会打开浏览器授权，将连接名绑定到账号，并自动继续发布。之后连接时会复用并刷新已保存的凭据。
 
 远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
 
