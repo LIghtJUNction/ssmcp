@@ -156,7 +156,6 @@ async fn request(
         let stream = TlsConnector::from(tls.clone())
             .connect(ServerName::try_from(host.to_owned())?, stream)
             .await?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         let mut builder = Request::builder()
             .method(method)
             .uri(&url[Position::BeforePath..Position::AfterQuery])
@@ -179,23 +178,32 @@ async fn request(
             }
             None => Body::empty(),
         };
-        let request = builder.body(body)?;
-        let exchange = async {
-            let (parts, body) = sender.send_request(request).await?.into_parts();
-            let bytes = to_bytes(Body::new(body), 64 * 1024).await?;
-            Ok(Response::from_parts(parts, bytes))
-        };
-        tokio::pin!(exchange);
-        tokio::select! {
-            biased;
-            result = &mut exchange => result,
-            result = connection => match result {
-                Ok(()) => exchange.await,
-                Err(error) => Err(error.into()),
-            },
-        }
+        exchange_request(stream, builder.body(body)?).await
     })
     .await?
+}
+
+async fn exchange_request(
+    stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    request: Request<Body>,
+) -> Result<Response<Bytes>> {
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+    let exchange = async {
+        let (parts, body) = sender.send_request(request).await?.into_parts();
+        let bytes = to_bytes(Body::new(body), 64 * 1024).await?;
+        Ok(Response::from_parts(parts, bytes))
+    };
+    tokio::pin!(exchange);
+    tokio::select! {
+        biased;
+        result = &mut exchange => result,
+        result = connection => match result {
+            Ok(()) => exchange.await,
+            // A queued response still has to pass the complete-body check.
+            Err(error) if error.is_shutdown() => exchange.await,
+            Err(error) => Err(error.into()),
+        },
+    }
 }
 
 fn decode_json<T: DeserializeOwned>(response: Response<Bytes>) -> Result<T> {
@@ -782,4 +790,120 @@ fn open_private(path: &Path, lock: bool) -> io::Result<File> {
         ));
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exchange_request;
+    use axum::{body::Body, http::Request};
+    use std::{
+        io,
+        pin::Pin,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        task::{Context, Poll, Waker},
+        time::Duration,
+    };
+    use tokio::{
+        io::{AsyncRead, AsyncWrite, ReadBuf},
+        time::timeout,
+    };
+
+    struct FailingShutdown {
+        remaining: &'static [u8],
+        shutdown: Arc<AtomicBool>,
+        request_written: bool,
+        reader: Option<Waker>,
+    }
+
+    impl AsyncRead for FailingShutdown {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let stream = self.get_mut();
+            if !stream.request_written {
+                stream.reader = Some(context.waker().clone());
+                return Poll::Pending;
+            }
+            let count = buffer.remaining().min(stream.remaining.len());
+            buffer.put_slice(&stream.remaining[..count]);
+            stream.remaining = &stream.remaining[count..];
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for FailingShutdown {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buffer: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let stream = self.get_mut();
+            if !buffer.is_empty() {
+                stream.request_written = true;
+                if let Some(reader) = stream.reader.take() {
+                    reader.wake();
+                }
+            }
+            Poll::Ready(Ok(buffer.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            self.shutdown.store(true, Ordering::SeqCst);
+            Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    fn request() -> Request<Body> {
+        Request::builder()
+            .uri("/")
+            .header("host", "localhost")
+            .header("connection", "close")
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn complete_response_survives_connection_shutdown_error() {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let stream = FailingShutdown {
+            remaining: b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            shutdown: shutdown.clone(),
+            request_written: false,
+            reader: None,
+        };
+        let response = timeout(Duration::from_secs(1), exchange_request(stream, request()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.body().as_ref(), b"{}");
+        assert!(shutdown.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn truncated_response_is_rejected() {
+        let stream = FailingShutdown {
+            remaining: b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{}",
+            shutdown: Arc::new(AtomicBool::new(false)),
+            request_written: false,
+            reader: None,
+        };
+        let error = timeout(Duration::from_secs(1), exchange_request(stream, request()))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            error.is::<axum::Error>(),
+            "expected a body error: {error:?}"
+        );
+    }
 }

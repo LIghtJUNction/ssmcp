@@ -39,7 +39,7 @@ def main():
     for program in (client, daemon):
         reported = subprocess.check_output([program, "--version"], text=True, timeout=10).strip()
         assert reported == f"{program.stem} {expected}", f"stale executable: {program}: {reported}"
-        print(reported)
+        print(reported, flush=True)
         subprocess.run([program, "--help"], check=True, timeout=10, capture_output=True)
 
     temporary = Path(".ssmcp/tmp")
@@ -60,11 +60,25 @@ def main():
         stack.callback(upstream.shutdown)
 
         cert, key = scratch / "cert.pem", scratch / "key.pem"
+        certificate_config = scratch / "openssl.cnf"
+        write(certificate_config, """
+[req]
+prompt = no
+distinguished_name = dn
+x509_extensions = server
+[dn]
+CN = localhost
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost
+""")
+        subprocess.run(["openssl", "version"], check=True, timeout=10)
         subprocess.run([
             "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
-            "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
-            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-            "-addext", "basicConstraints=critical,CA:FALSE",
+            "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-sha256",
+            "-config", certificate_config,
             "-keyout", key, "-out", cert,
         ], check=True, capture_output=True, timeout=20)
         port, = FIXTURE["reserve_ports"](1)
