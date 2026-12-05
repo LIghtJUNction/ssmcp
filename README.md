@@ -5,17 +5,40 @@ SSMCP mounts and forwards MCP services. It ships two independent commands.
 - `ssmcp` reads local resources and publishes them directly to the selected host over HTTPS.
 - `ssmcpd` runs on the receiving host, where it verifies bearer tokens and forwards requests to mounted MCP endpoints.
 
-**Meter** is the separate account and billing project. It handles GitHub sign-in, OAuth authorization, Waffo orders, and traffic quotas. Run `ssmcpd` on its own for self-hosting, or connect it to Meter for commercial deployments. [Commercial deployment guide](docs/commercial.md)
+**Meter** is the separate account and billing project. It provides GitHub sign-in and OAuth authorization for the deployment described here; commercial deployments also use it for Waffo orders and traffic quotas. [Receiver and OAuth deployment](docs/commercial.md)
 
 English · [简体中文](README.zh-CN.md)
 
+## Install the client
+
+Linux and macOS:
+
 ```sh
-cargo install --path . --locked
+curl -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+ssmcp --version
 ```
 
-[GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) provides Linux, macOS, and Windows binaries, client installers, Arch package recipes, and the configuration-only Magisk ZIP for arm64 Android. Arch Linux users can install `ssmcp` from source through the AUR, or use `ssmcp-bin` for the official binaries. [Magisk setup](packaging/magisk/README.md)
+Windows PowerShell:
 
-Create `~/.config/ssmcp/config.toml` or use `ssmcp -F FILE`. If `XDG_CONFIG_HOME` is set, SSMCP looks for `ssmcp/config.toml` there.
+```powershell
+& ([scriptblock]::Create((irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1')))
+ssmcp --version
+```
+
+| System | Release architectures | Default installation directory |
+| --- | --- | --- |
+| Linux, glibc 2.35+ | x86_64, ARM64 | `~/.local/bin` |
+| macOS | Intel, Apple Silicon | `~/.local/bin` |
+| Windows | x86_64, ARM64 | `%LOCALAPPDATA%\ssmcp\bin` |
+
+The installers verify the archive checksum and install the client. [GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) also provides the receiver binary. Arch Linux users can choose the AUR source package `ssmcp` or the official binary package `ssmcp-bin`. Android uses the [Magisk module](packaging/magisk/README.md).
+
+**First connection:** follow the [Linux, macOS, and Windows guide](docs/getting-started.md). Its [example configuration](examples/quickstart.toml) publishes a local file and directory, then reads them back through MCP. The guide covers fixed versions, source builds, paths, background jobs, and upgrades. See [platform verification](docs/platforms.md) for the native test scope.
+
+## Configuration reference
+
+The default configuration is `~/.config/ssmcp/config.toml` on Linux/macOS and `%USERPROFILE%\.config\ssmcp\config.toml` on Windows. `XDG_CONFIG_HOME` overrides the configuration root; `ssmcp -F FILE` selects a file explicitly. The HTTP resource below expects a local MCP server on port 4100.
 
 ```toml
 # Uncomment a complete preset to mount servers under its prefix. Edit path or prefix as needed.
@@ -195,6 +218,8 @@ Before enabling a systemd publisher, run the connection command under the servic
 
 ## Background publishing
 
+This section covers Linux systemd. See the [platform guide](docs/getting-started.md) for macOS launchd and Windows Task Scheduler. `--background` reuses saved authorization; the service manager keeps the process running.
+
 The Arch `ssmcp` and `ssmcp-bin` packages install system and user variants of `ssmcp.service`, plus the receiver unit `ssmcpd.service`. To install the units from source, run `sudo make install-systemd`.
 
 Select a configured host alias or `user@host` in the publisher TOML:
@@ -210,7 +235,7 @@ Choose the service scope that fits the resources each publisher serves.
 - **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put resource environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
 - **System service.** Put the configuration in `/etc/ssmcp/config.toml` and environment variables in `/etc/ssmcp/ssmcp.env`. Both files can be root-owned with mode `0600`. Relative paths resolve from `/etc/ssmcp`. The service account needs access to imported files, CA certificates and stdio programs. Its home is `/var/lib/ssmcp`. Run `sudo systemctl enable --now ssmcp.service`.
 
-Foreground publishers, user services, and the Android publisher reload mounts automatically after you save their TOML configuration. The publisher keeps its relay connection and lets requests already in progress finish. Clients with an existing Meta MCP or stdio session may need to initialize again. If the configuration cannot be loaded, the publisher logs the error and keeps serving the previous mounts.
+Foreground publishers, user services, and the Android publisher reload mounts automatically after you save their TOML configuration. The publisher keeps its relay connection and lets requests already in progress finish. Unchanged mounts retain their active Meta MCP and stdio sessions; replaced resources need a new initialization. If the configuration cannot be loaded, the publisher logs the error and keeps serving the previous mounts.
 
 Restart the publisher to change its destination, port, or CA. The system service reads protected systemd credentials at startup and needs a restart after configuration changes. Changes to imported files or `ssmcp.env` alone also need a restart. Use one `NAME=value` per line in `ssmcp.env`. Check published addresses and reload messages with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
 
@@ -310,6 +335,6 @@ Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Ad
 
 ## Development
 
-Run `cargo test --locked` for the Rust tests. `make test` also exercises both binaries end to end with real TLS using Python and OpenSSL test fixtures.
+Run `cargo test --locked` for the Rust tests. `make test` also runs the portable MCP checks and the full Linux HTTPS suite using Python and OpenSSL fixtures. The release workflow runs `tests/portable-smoke.py` on all six native architectures and exercises each platform's published-client installer. [Test commands and coverage](docs/platforms.md)
 
 [MIT license](LICENSE)

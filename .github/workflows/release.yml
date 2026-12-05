@@ -28,6 +28,26 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked
       - run: cargo build --locked --release --bins
+      - name: Exercise native MCP publishing and local resources
+        shell: bash
+        run: |
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" tests/portable-smoke.py --bin-dir target/release
+      - name: Install the published client on Linux and macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          sh scripts/install.sh --dir "$RUNNER_TEMP/ssmcp installed/bin"
+          "$RUNNER_TEMP/ssmcp installed/bin/ssmcp" --version
+      - name: Install the published client on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $install = Join-Path $env:RUNNER_TEMP 'ssmcp installed\bin'
+          & .\scripts\install.ps1 -InstallDir $install -NoModifyPath
+          & (Join-Path $install 'ssmcp.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'Installed client failed to start.' }
       - name: Check native executables and package them
         shell: bash
         run: |
