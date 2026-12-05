@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 MODULE = Path("packaging/magisk/src/ssmcp")
 INSTALLER = """
@@ -53,6 +54,14 @@ def main():
         assert not install()
         start = state / "start.sh"
         config = state / "config.toml"
+        assert "background" not in tomllib.loads(config.read_text())
+        start.write_text(
+            "# Replace alice and the server hostname, then uncomment the set line.\n"
+            "# Put any receiver-issued token in ssmcp.env and select it in config.toml.\n"
+            '# set -- ssmcp -F "$SSMCP_STATE/config.toml" alice@receiver.test\n'
+        )
+        assert not install()
+        assert start.read_bytes() == (MODULE / "defaults/start.sh").read_bytes()
         old = state / "ssmcp.rc"
         old.write_text("old startup command\n")
         subprocess.run(["sh", module / "service.sh"], env=env, check=True, timeout=5)

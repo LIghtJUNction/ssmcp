@@ -148,7 +148,6 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
     }
     let primary = config
         .background_target()
-        .ok()
         .and_then(|value| config.host(value).ok())
         .map(|(name, _)| name);
     let mut targets: BTreeSet<&str> = config.hosts.keys().map(String::as_str).collect();

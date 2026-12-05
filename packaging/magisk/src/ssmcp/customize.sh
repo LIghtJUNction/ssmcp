@@ -10,14 +10,19 @@ set_perm "$MODPATH/control.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
 
 prepare_ssmcp_state || abort "$(ssmcp_text prepare_failed)"
-legacy_start=$(cat <<'EOF'
+legacy_start_prefix=$(cat <<'EOF'
 # Replace alice and the server hostname, then uncomment the set line.
 # Put any receiver-issued token in ssmcp.env and select it in config.toml.
-# set -- ssmcp -F "$SSMCP_STATE/config.toml" alice@ssmcp.lmm.best
+# set -- ssmcp -F "$SSMCP_STATE/config.toml" alice@
 EOF
 )
-if [ "$(cat "$SSMCP_STATE/start.sh")" = "$legacy_start" ]; then
-    cat "$MODDIR/defaults/start.sh" >"$SSMCP_STATE/start.sh" || abort "$(ssmcp_text start_template_failed)"
+legacy_start=$(cat "$SSMCP_STATE/start.sh") || abort "$(ssmcp_text start_template_failed)"
+if [ "${legacy_start#"$legacy_start_prefix"}" != "$legacy_start" ]; then
+    case "${legacy_start#"$legacy_start_prefix"}" in
+        ''|*[!a-zA-Z0-9.-]*) ;;
+        *) cat "$MODDIR/defaults/start.sh" >"$SSMCP_STATE/start.sh" ||
+            abort "$(ssmcp_text start_template_failed)" ;;
+    esac
 fi
 "$MODDIR/bin/ssmcp" --android-upgrade-config "$SSMCP_STATE/config.toml" "$MODDIR/defaults/config.toml" ||
     abort "$(ssmcp_text config_upgrade_failed)"

@@ -83,21 +83,43 @@ fn configured_publisher(
     contents: &str,
 ) -> Result<Option<(String, crate::config::Host)>> {
     let config = crate::config::Config::parse(path, contents)?;
-    let Ok(target) = config.background_target() else {
+    let Some(target) = config.background_target() else {
         return Ok(None);
     };
     let target = target.to_owned();
-    let (destination, host) = config.resolve_publisher(path, &target)?;
-    if matches!(
-        destination.split_once('@'),
-        Some(("your-name" | "your-connection-name", _))
-    ) {
-        return Ok(None);
-    }
-    Ok(Some((destination, host)))
+    config.resolve_publisher(path, &target).map(Some)
 }
 
 const CONFIG_NOTE: &str = "# Starting the service opens browser authorization when needed.";
+
+fn remove_stock_background(original: &str, config: &mut toml_edit::DocumentMut) {
+    // Older Android templates wrote their unconfigured example as an active target.
+    let stock_header = original.lines().any(|line| {
+        matches!(
+            line,
+            "# Set a connection name and server, then select Start service in the Action menu."
+                | "# Set a connection name and server, then use Sign in with GitHub in the Action menu."
+        )
+    });
+    if !stock_header
+        || !config
+            .iter()
+            .all(|(key, _)| matches!(key, "background" | "mounts"))
+    {
+        return;
+    }
+    let stock_target = config
+        .get("background")
+        .and_then(|item| item.as_table_like())
+        .filter(|table| table.len() == 1)
+        .and_then(|table| table.get("target"))
+        .and_then(|item| item.as_str())
+        .and_then(|target| target.split_once('@'))
+        .is_some_and(|(name, _)| matches!(name, "your-name" | "your-connection-name"));
+    if stock_target {
+        config.remove("background");
+    }
+}
 
 fn without_publisher(document: &mut toml_edit::DocumentMut) {
     if let Some(hosts) = document
@@ -129,6 +151,7 @@ pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
         .join("\n");
     let mut config = cleaned.parse::<DocumentMut>()?;
     without_publisher(&mut config);
+    remove_stock_background(&original, &mut config);
     let stock = original
         .contains("# SSMCP Android publisher. Edit the receiving account in start.sh.")
         && config.as_table().iter().all(|(key, item)| {
@@ -738,12 +761,42 @@ token_env = "SSMCP_TOKEN"
     fn android_start_requires_a_saved_connection() {
         let path = Path::new("/data/adb/ssmcp/config.toml");
         assert!(configured_publisher(path, "[mounts]").unwrap().is_none());
-        let template = "[background]\ntarget = \"your-name@mcp.example.com\"";
-        assert!(configured_publisher(path, template).unwrap().is_none());
-        let updated = template.replace("your-name", "my-new-connection");
+        let config = r#"
+[background]
+target = "phone"
+[hosts."your-name@relay.example"]
+alias = "phone"
+server_port = 8443
+ca_file = "receiver.pem"
+"#;
+        let (destination, host) = configured_publisher(path, config).unwrap().unwrap();
+        assert_eq!(destination, "your-name@relay.example");
+        assert_eq!(host.server_port, 8443);
         assert_eq!(
-            configured_publisher(path, &updated).unwrap().unwrap().0,
-            "my-new-connection@mcp.example.com"
+            host.ca_file.as_deref(),
+            Some(Path::new("/data/adb/ssmcp/receiver.pem"))
+        );
+    }
+
+    #[test]
+    fn upgrade_removes_generated_example_without_removing_a_configured_receiver() {
+        let header =
+            "# Set a connection name and server, then select Start service in the Action menu.";
+        let stock = format!(
+            "{header}\n[background]\ntarget = \"your-name@relay.example\"\n[mounts]\n\"/custom\" = \"meta\""
+        );
+        let mut document = stock.parse().unwrap();
+        remove_stock_background(&stock, &mut document);
+        assert!(document.get("background").is_none());
+        assert_eq!(document["mounts"]["/custom"].as_str(), Some("meta"));
+
+        let configured =
+            format!("{stock}\n[hosts.\"your-name@relay.example\"]\nserver_port = 8443");
+        let mut document = configured.parse().unwrap();
+        remove_stock_background(&configured, &mut document);
+        assert_eq!(
+            document["background"]["target"].as_str(),
+            Some("your-name@relay.example")
         );
     }
 
