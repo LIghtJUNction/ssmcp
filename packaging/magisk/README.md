@@ -4,7 +4,7 @@ Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps
 
 ## Configure the publisher
 
-1. Open **Action → Edit configuration**. Set `target` under `[background]` to `your-connection-name@mcp.example.com` and save. Pick an available connection name.
+1. Open **Action → Edit configuration**. Uncomment `[background]` and `target`, then set `target` to your connection name and receiver in `name@host` form. Save the configuration.
 2. Select **Start service**. On first use, approve the GitHub authorization in your browser. The receiver binds the connection name to your account and the service starts automatically. Check the connection status and recent logs. The publisher also starts at boot unless paused from the menu.
 
 The bundled config mounts `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell runs with the module user's root privileges. An upgrade refreshes stock configs and removes obsolete manual-login fields from customized configs while preserving their mounts, environment, and startup commands.

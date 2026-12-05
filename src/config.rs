@@ -435,11 +435,10 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn background_target(&self) -> Result<&str> {
+    pub(crate) fn background_target(&self) -> Option<&str> {
         self.background
             .as_ref()
             .map(|background| background.target.as_str())
-            .ok_or_else(|| "set target in the [background] table to run the service".into())
     }
 
     /// Resolve the selected host's mounts in configuration order.

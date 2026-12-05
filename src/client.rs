@@ -20,6 +20,7 @@ Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the syste
 --background uses saved authorization and defaults to the target from [background].
 ssmcp@.service instances publish the alias or user@host specified by the instance name.
 ";
+const MISSING_BACKGROUND_TARGET: &str = "set target in the [background] table to run the service";
 
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
@@ -107,7 +108,9 @@ pub async fn run() -> Result<ExitCode> {
         )?;
         let target = match target {
             Some(target) => target,
-            None => config.background_target()?,
+            None => config
+                .background_target()
+                .ok_or(MISSING_BACKGROUND_TARGET)?,
         };
         return publish(&config, target, None).await;
     }
@@ -128,7 +131,15 @@ pub async fn run() -> Result<ExitCode> {
             .to_str()
             .filter(|target| !target.is_empty() && !target.starts_with('-'))
             .ok_or(CLIENT_USAGE)?,
-        None => config.background_target()?,
+        None => match config.background_target() {
+            Some(target) => target,
+            #[cfg(target_os = "android")]
+            None if env::var_os("SSMCP_ANDROID_MODULE").is_some() => {
+                println!("ssmcp: {MISSING_BACKGROUND_TARGET}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => return Err(MISSING_BACKGROUND_TARGET.into()),
+        },
     };
     publish(&config, target, browser).await
 }
