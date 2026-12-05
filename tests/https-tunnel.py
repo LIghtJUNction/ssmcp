@@ -214,7 +214,8 @@ def verify_mount(connect, token, mount, payload_size=0, upstream_path="/upstream
         connection.request("POST", f"{mount}?a=%2F", body, headers)
         with connection.getresponse() as response:
             assert response.status == 200, response.status
-            assert response.headers["Mcp-Session-Id"] == "session"
+            session = response.headers["Mcp-Session-Id"]
+            assert session.startswith("ssmcp-") if mount == "/mcp" else session == "session"
             assert json.load(response) == {"id": 1, "path": f"{upstream_path}?a=%2F"}
     finally:
         connection.close()
@@ -1749,6 +1750,31 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 assert 'mount path "/preset/native" is already occupied by [[imports]]' in summary
                 assert 'skipping import [[imports]] path="missing-preset.json"' in summary
                 assert 'cannot load mount /preset/unavailable' in summary
+                initial = Meta(connect, alice)
+                with running([client, "-F", meta_config, "dev"], meta_env) as (secondary, _):
+                    endpoint = automatic_endpoint(connect, secondary, alice)
+                    wait_for_publisher(connect, secondary, alice, endpoint)
+                    publisher.terminate()
+                    publisher.wait(timeout=5)
+                    deadline = time.monotonic() + 5
+                    while True:
+                        status = initial.request("tools/list")[0]
+                        if status == 503:
+                            break
+                        assert status in (200, 502) and time.monotonic() < deadline, status
+                        time.sleep(0.03)
+                    session = Meta(connect, alice)
+                    with running([client, "-F", config, "dev"], env) as (replacement, _):
+                        deadline = time.monotonic() + 5
+                        while True:
+                            response = request("POST", "/mcp", headers=bearer(alice),
+                                               body='{"method":"initialize","id":1}')
+                            if response[0] == 200:
+                                break
+                            assert replacement.poll() is None and time.monotonic() < deadline, response[0]
+                            time.sleep(0.03)
+                        assert session.request("tools/list")[0] == 200
+                        session.close()
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
         if args.oauth:

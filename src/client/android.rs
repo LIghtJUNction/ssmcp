@@ -738,12 +738,12 @@ token_env = "SSMCP_TOKEN"
     fn android_start_requires_a_saved_connection() {
         let path = Path::new("/data/adb/ssmcp/config.toml");
         assert!(configured_publisher(path, "[mounts]").unwrap().is_none());
-        let template = "[background]\ntarget = \"your-name@ssmcp.lmm.best\"";
+        let template = "[background]\ntarget = \"your-name@mcp.example.com\"";
         assert!(configured_publisher(path, template).unwrap().is_none());
         let updated = template.replace("your-name", "my-new-connection");
         assert_eq!(
             configured_publisher(path, &updated).unwrap().unwrap().0,
-            "my-new-connection@ssmcp.lmm.best"
+            "my-new-connection@mcp.example.com"
         );
     }
 
