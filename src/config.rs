@@ -221,11 +221,9 @@ fn skill_collection(path: &str) -> bool {
 }
 
 fn local_path(base: &Path, reference: &str) -> Result<PathBuf> {
-    if let Some(relative) = reference.strip_prefix("~/") {
-        let home = env::var_os("HOME")
-            .filter(|home| !home.is_empty())
-            .ok_or("HOME is required to expand a skill directory starting with ~/")?;
-        Ok(PathBuf::from(home).join(relative))
+    if let Ok(relative) = Path::new(reference).strip_prefix("~") {
+        let home = home_dir().ok_or("cannot expand ~ in a local resource path")?;
+        Ok(home.join(relative))
     } else {
         Ok(base.join(reference))
     }

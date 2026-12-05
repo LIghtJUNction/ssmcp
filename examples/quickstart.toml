@@ -1,0 +1,14 @@
+[resources."/local/demo-file"]
+type = "file"
+path = "demo-hello.txt"
+read_only = true
+
+[resources."/local/demo-directory"]
+type = "directory"
+path = "demo-shared"
+read_only = true
+
+[mounts]
+"/demo/hello.txt" = "resource:/local/demo-file"
+"/demo/shared" = "resource:/local/demo-directory"
+"/empty" = "meta"

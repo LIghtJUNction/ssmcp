@@ -5,17 +5,40 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 - `ssmcp` 读取本机资源，并直接通过 HTTPS 发布到目标机器。
 - `ssmcpd` 在接收端独立运行，验证发布端和 MCP 客户端的令牌，接收挂载并转发请求。
 
-独立项目 **Meter** 负责 GitHub 登录、账号、OAuth 授权、Waffo 订单与流量计费。个人或团队可单独运行 `ssmcpd`，商业部署可让它通过本机接口向 Meter 申请流量额度。 [商业部署指南](docs/commercial.md)
+独立项目 **Meter** 为本文的部署提供 GitHub 登录、账号和 OAuth 授权，商业部署还可使用它处理 Waffo 订单与流量额度。[接收端与 OAuth 部署指南](docs/commercial.md)
 
 [English](README.md) · 简体中文
 
+## 安装客户端
+
+Linux 和 macOS：
+
 ```sh
-cargo install --path . --locked
+curl -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+ssmcp --version
 ```
 
-[GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) 提供 Linux、macOS 和 Windows 二进制、客户端安装脚本、Arch 打包文件和 arm64 Android 的纯配置 Magisk 模块。Arch 用户可以从 AUR 安装源码包 `ssmcp`，或选择预编译包 `ssmcp-bin`。 [Magisk 使用说明](packaging/magisk/README.md)
+Windows PowerShell：
 
-配置文件默认是 `~/.config/ssmcp/config.toml`。设置了 `XDG_CONFIG_HOME` 时，使用该目录下的 `ssmcp/config.toml`。也可以用 `ssmcp -F FILE` 指定文件。
+```powershell
+& ([scriptblock]::Create((irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1')))
+ssmcp --version
+```
+
+| 系统 | 发布包架构 | 默认安装目录 |
+| --- | --- | --- |
+| Linux，glibc 2.35+ | x86_64、ARM64 | `~/.local/bin` |
+| macOS | Intel、Apple Silicon | `~/.local/bin` |
+| Windows | x86_64、ARM64 | `%LOCALAPPDATA%\ssmcp\bin` |
+
+安装器校验压缩包后安装客户端。[GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) 同时提供接收端程序。Arch 用户可选择 AUR 源码包 `ssmcp` 或官方预编译包 `ssmcp-bin`；Android 使用 [Magisk 模块](packaging/magisk/README.md)。
+
+**首次连接：**按照 [Linux、macOS、Windows 入门教程](docs/getting-started.zh-CN.md)，用同一份[示例配置](examples/quickstart.toml)发布本地文件和目录，再通过 MCP 读回。教程包含固定版本安装、源码构建、路径规则、后台运行和升级。[平台验证记录](docs/platforms.md)说明原生测试范围。
+
+## 配置参考
+
+Linux/macOS 的默认配置是 `~/.config/ssmcp/config.toml`，Windows 是 `%USERPROFILE%\.config\ssmcp\config.toml`。`XDG_CONFIG_HOME` 可覆盖配置根目录，`ssmcp -F FILE` 可明确指定文件。下面的 HTTP 示例使用本机 4100 端口上的 MCP 服务。
 
 ```toml
 # 取消一整块注释即可按前缀挂载已有的服务器，路径和前缀都可以自行修改。
@@ -195,6 +218,8 @@ codex mcp add notes --url https://mcp.example.com/mcp/notes
 
 ## 后台发布
 
+本节介绍 Linux systemd；macOS launchd 和 Windows 任务计划程序见[多系统教程](docs/getting-started.zh-CN.md)。`--background` 复用已保存的授权，由系统服务管理器负责持续运行进程。
+
 Linux 用 systemd 管理发布端。AUR 的 `ssmcp` 和 `ssmcp-bin` 都包含系统级、用户级的 `ssmcp.service`，以及接收端的 `ssmcpd.service`。源码安装可用 `sudo make install-systemd`。
 
 在发布端配置中指定一个已定义的主机别名或 `user@host`。
@@ -210,7 +235,7 @@ target = "dev"
 - **用户级**适合使用当前账号的本地 MCP 服务。配置在 `$XDG_CONFIG_HOME/ssmcp/config.toml`，默认是 `~/.config/ssmcp/config.toml`。把上游所需的环境变量写进同目录的 `ssmcp.env`，权限设为 `0600`。运行 `systemctl --user enable --now ssmcp.service`。如需退出登录后继续运行，可启用 `loginctl enable-linger "$USER"`。
 - **系统级**适合开机后独立运行。配置在 `/etc/ssmcp/config.toml`，环境文件在 `/etc/ssmcp/ssmcp.env`，两者可设为仅 root 可读的 `0600`。相对路径以 `/etc/ssmcp` 为基准，导入文件、CA 和 stdio 程序须允许服务账号读取或执行。服务的 HOME 为 `/var/lib/ssmcp`。运行 `sudo systemctl enable --now ssmcp.service`。
 
-前台发布端、用户级服务和 Android 发布端在保存 TOML 配置后会自动重载挂载。发布端保留中继连接，正在处理的请求可以继续完成。已有的 Meta MCP 或 stdio 会话可能需要重新初始化。配置加载失败时会记录错误，并继续使用上一次的挂载。
+前台发布端、用户级服务和 Android 发布端在保存 TOML 配置后会自动重载挂载。发布端保留中继连接，正在处理的请求可以继续完成。未改变的挂载会保留已有 Meta MCP 和 stdio 会话；替换的资源需要重新初始化。配置加载失败时会记录错误，并继续使用上一次的挂载。
 
 修改发布目标、端口或 CA 后需要重启。系统级服务在启动时读取 systemd 提供的受保护凭据，修改配置后需要重启。单独修改导入文件或 `ssmcp.env` 后也需要重启。环境文件每行写一条 `NAME=value`。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布地址和重载日志。
 
@@ -309,6 +334,6 @@ url = "http://127.0.0.1:7330/mcp"
 
 ## 开发验证
 
-`cargo test --locked` 运行 Rust 测试。`make test` 还会使用 Python 和 OpenSSL 测试夹具，启动两个程序验证真实 TLS 转发。
+`cargo test --locked` 运行 Rust 测试。`make test` 还会使用 Python 和 OpenSSL 夹具运行跨平台 MCP 检查与完整 Linux HTTPS 测试。发布工作流在六种原生架构上运行 `tests/portable-smoke.py`，并实际执行各平台的已发布客户端安装器。[测试命令与覆盖范围](docs/platforms.md)
 
 [MIT 许可证](LICENSE)

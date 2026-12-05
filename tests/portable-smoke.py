@@ -1,0 +1,239 @@
+"""Run native publisher, receiver, and MCP checks on Linux, macOS, and Windows."""
+
+import argparse
+import contextlib
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = runpy.run_path(str(Path(__file__).with_name("https-tunnel.py")))
+Meta = FIXTURE["Meta"]
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-dir", required=True, type=Path)
+    args = parser.parse_args()
+    suffix = ".exe" if os.name == "nt" else ""
+    client = args.bin_dir.resolve() / ("ssmcp" + suffix)
+    daemon = args.bin_dir.resolve() / ("ssmcpd" + suffix)
+    expected = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+    for program in (client, daemon):
+        reported = subprocess.check_output([program, "--version"], text=True, timeout=10).strip()
+        assert reported == f"{program.stem} {expected}", f"stale executable: {program}: {reported}"
+        print(reported)
+        subprocess.run([program, "--help"], check=True, timeout=10, capture_output=True)
+
+    temporary = Path(".ssmcp/tmp")
+    temporary.mkdir(parents=True, exist_ok=True)
+    with contextlib.ExitStack() as stack:
+        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(
+            prefix="native smoke ", dir=temporary,
+        ))).resolve()
+        home = scratch / "home with spaces"
+        folder = home / "work files"
+        write(folder / "note.txt", "native note\n")
+        write(home / "skills/demo/SKILL.md", "# Native skill\n")
+        write(home / "skills/demo/notes.txt", "skill detail\n")
+
+        upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FIXTURE["Upstream"])
+        stack.callback(upstream.server_close)
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        stack.callback(upstream.shutdown)
+
+        cert, key = scratch / "cert.pem", scratch / "key.pem"
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+            "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+            "-addext", "basicConstraints=critical,CA:FALSE",
+            "-keyout", key, "-out", cert,
+        ], check=True, capture_output=True, timeout=20)
+        port, = FIXTURE["reserve_ports"](1)
+        origin = f"https://localhost:{port}"
+        secret = os.urandom(32).hex()
+        tls = ssl.create_default_context(cafile=cert)
+
+        def connect():
+            connection = http.client.HTTPSConnection("localhost", port, timeout=10, context=tls)
+            return FIXTURE["oauth_fixture_connection"](connection, secret, origin)
+
+        server = scratch / "server.toml"
+        write(server, f"""
+[server]
+listen = "127.0.0.1:{port}"
+cert = "cert.pem"
+key = "key.pem"
+token_key_env = "SSMCP_TOKEN_KEY"
+public_url = "{origin}"
+""")
+        stdio = home / "stdio server.py"
+        write(stdio, '''
+import json
+import os
+import sys
+
+calls = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    method = request["method"]
+    if method == "initialize":
+        result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "native-fixture", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
+    else:
+        assert method == "tools/call"
+        calls += 1
+        result = {"content": [{"type": "text", "text": request["params"]["arguments"]["text"]}],
+                  "structuredContent": {"pid": os.getpid(), "calls": calls,
+                                        "environment": os.environ["SSMCP_NATIVE_VALUE"]}}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+''')
+        config = home / ".config/ssmcp/config.toml"
+        write(config.with_name("demo-hello.txt"), "Hello from SSMCP\n")
+        write(config.parent / "demo-shared/note.txt", "A shared note\n")
+        contents = (ROOT / "examples/quickstart.toml").read_text(encoding="utf-8") + f"""
+"/http" = "resource:/local/http"
+"/stdio" = "resource:/local/stdio"
+"/cli" = {json.dumps("!" + sys.executable)}
+"/note" = "file:~/work files/note.txt"
+"/files" = "dir:~/work files"
+"/$demo" = "~/skills/demo"
+"/$$skills" = "~/skills"
+
+[background]
+target = "native"
+[hosts."github-1@localhost"]
+alias = "native"
+server_port = {port}
+ca_file = {json.dumps(str(cert))}
+[resources."/local/http"]
+url = "http://127.0.0.1:{upstream.server_port}/meta-http"
+headers = {{ Authorization = "Bearer upstream-token" }}
+[resources."/local/stdio"]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(str(stdio))}]
+env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
+"""
+        write(config, contents)
+        write(config.with_name("ssmcp.env"), "NATIVE_VALUE='companion environment'\n")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "SSMCP_ENV_LOADED",
+                     "SSMCP_TOKEN_KEY", "NATIVE_VALUE"):
+            env.pop(name, None)
+        if os.name == "nt":
+            env.pop("HOME", None)
+            env["USERPROFILE"] = str(home)
+            state = home / "AppData/Local"
+        else:
+            env["HOME"] = str(home)
+            state = home / ".local/state"
+        FIXTURE["seed_publisher"](state, secret, "1", origin, "github-1")
+
+        receiver, _ = stack.enter_context(FIXTURE["running"](
+            [daemon, "-F", server], dict(env, SSMCP_TOKEN_KEY=secret),
+        ))
+        FIXTURE["wait_for_listener"](receiver, port)
+        publisher, diagnostics = stack.enter_context(FIXTURE["running"](
+            [client, "--background"], env,
+        ))
+        token = "fixture-oauth:1"
+        FIXTURE["wait_for_publisher"](connect, publisher, token)
+        literal = "native spaces 中文 ;$HOME &|"
+        echo = "call echo " + json.dumps({"text": literal})
+        with contextlib.closing(Meta(connect, token)) as root:
+            entries = {entry["name"] for entry in root.structured("ls")["entries"]}
+            assert {"http", "stdio", "cli", "note", "files", "$demo", "$$skills", "demo", "empty"} <= entries
+            assert root.structured("read /demo/hello.txt")["text"] == "Hello from SSMCP\n"
+            assert root.structured("read /demo/shared/note.txt")["text"] == "A shared note\n"
+            assert root.structured("ls /empty")["entries"] == []
+            assert root.shell('write {"path":"/demo/hello.txt","text":"denied"}')["isError"]
+            assert root.shell('create {"path":"/demo/shared/denied.txt","text":"denied"}')["isError"]
+            root.structured("exec /http")
+            assert root.shell(echo)["content"][0]["text"] == literal
+            context = root.structured("exec /stdio")["context"]
+            first = root.shell(echo)
+            assert first["content"][0]["text"] == literal
+            assert first["structuredContent"]["environment"] == "companion environment"
+            assert first["structuredContent"]["calls"] == 1
+
+        with contextlib.closing(Meta(connect, token)) as resumed:
+            second = resumed.shell(f"resume {context} {echo}")["structuredContent"]
+            assert second["pid"] == first["structuredContent"]["pid"] and second["calls"] == 2
+            diagnostics.seek(0)
+            previous = diagnostics.read().count(b"reloaded mounts from")
+            write(config, contents + "\n# Native reload check.\n")
+            deadline = time.monotonic() + 8
+            while True:
+                diagnostics.seek(0)
+                if diagnostics.read().count(b"reloaded mounts from") > previous:
+                    break
+                assert publisher.poll() is None and time.monotonic() < deadline
+                time.sleep(0.05)
+            third = resumed.shell(f"resume {context} {echo}")["structuredContent"]
+            assert third["pid"] == second["pid"] and third["calls"] == 3
+
+            command = resumed.structured("exec /cli")
+            tool = command["tools"][0]["name"]
+            script = "import json,sys; print(json.dumps(sys.argv[1:])); sys.stderr.write('native stderr\\n')"
+            arguments = {"args": ["-c", script, literal, ""]}
+            result = resumed.shell(f"call {tool} {json.dumps(arguments)}")["structuredContent"]
+            assert json.loads(result["stdout"]) == [literal, ""]
+            assert result["stderr"].replace("\r\n", "\n") == "native stderr\n"
+            assert result["exitCode"] == 0
+            failed = resumed.shell(f"call {tool} " + json.dumps({"args": ["-c", "raise SystemExit(7)"]}))
+            assert failed["isError"] and failed["structuredContent"]["exitCode"] == 7
+
+            assert resumed.structured("read /note")["text"] == "native note\n"
+            assert {entry["name"] for entry in resumed.structured("ls /files")["entries"]} == {"note.txt"}
+            for verb, parameters, status in (
+                ("create", {"path": "/files/新 文件.txt", "text": "first"}, "created"),
+                ("edit", {"path": "/files/新 文件.txt", "old_text": "first", "new_text": "second"}, "edited"),
+                ("write", {"path": "/files/新 文件.txt", "text": "final"}, "written"),
+            ):
+                assert resumed.structured(verb + " " + json.dumps(parameters))["status"] == status
+            assert (folder / "新 文件.txt").read_text(encoding="utf-8") == "final"
+            assert resumed.shell("read /files/../cert.pem")["isError"]
+            resumed.structured("exec /$demo")
+            assert resumed.shell("call read")["content"][0]["text"] == "# Native skill\n"
+            resumed.structured("exec /$$skills/demo")
+            assert resumed.shell('call read {"path":"notes.txt"}')["content"][0]["text"] == "skill detail\n"
+            assert publisher.poll() is None and receiver.poll() is None
+
+        with FIXTURE["running"]([client, "-F", config, "native"], env) as (explicit, _):
+            endpoint = FIXTURE["automatic_endpoint"](connect, explicit, token)
+            with contextlib.closing(Meta(connect, token, endpoint)) as demo:
+                assert demo.structured("read /demo/hello.txt")["text"] == "Hello from SSMCP\n"
+
+    print(json.dumps({
+        "platform": sys.platform, "architecture": platform.machine(), "status": "passed",
+        "checks": ["versions", "help", "quickstart config", "explicit config", "default config",
+                   "default credentials", "companion env",
+                   "TLS", "HTTP MCP", "stdio MCP", "CLI argv and exit status", "file operations",
+                   "home paths", "skill collection", "context resume", "mount reload"],
+    }))
+
+
+if __name__ == "__main__":
+    main()
