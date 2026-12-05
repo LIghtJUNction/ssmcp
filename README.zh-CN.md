@@ -284,7 +284,28 @@ systemctl status ssmcpd.service
 ## MCP 资源
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) 是社区维护的 MCP 服务目录，可以从中找到适合在本机运行并通过 SSMCP 发布的服务。
-- [SSHarness](https://github.com/LIghtJUNction/ssharness) 提供本地终端会话的 MCP 服务。将它的回环地址注册为 Streamable HTTP 资源，用 `bearer_token_file` 指向它的私有凭据文件，再通过主机的挂载表发布。[SSHarness 配置示例](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
+
+### 用 p2mcp + SSMCP 接入 Codex 或 Claude Code
+
+在运行 Codex 或 Claude Code 的机器上运行 p2mcp 和 SSMCP。在 `~/.config/p2mcp/p2mcp.toml` 里启用下面的本地 MCP 监听，并保留对应的模型配置。[p2mcp 配置示例](https://github.com/LIghtJUNction/p2mcp/blob/main/p2mcp.example.toml)
+
+```toml
+[mcp]
+host = "127.0.0.1"
+port = 7330
+```
+
+在 `~/.config/ssmcp/config.toml` 添加资源。已有 `[mounts]` 时，把挂载条目加到现有表里。
+
+```toml
+[resources."/local/p2mcp"]
+url = "http://127.0.0.1:7330/mcp"
+
+[mounts]
+"/p2mcp" = "resource:/local/p2mcp"
+```
+
+启动 p2mcp 服务，再运行 `ssmcp your-name@mcp.example.com` 发布。在外部 AI 中添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp/p2mcp`，用发布时的账号登录。调用 `list_models` 可确认接入。用 `p2mcp wrap codex` 启动本机的 Codex。[Claude Code 配置](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
 ## 开发验证
 

@@ -285,7 +285,28 @@ Use `journalctl -u ssmcpd.service -f` to follow the logs. After editing the conf
 ## MCP resources
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) is a community-maintained directory for finding MCP servers to run and publish with SSMCP.
-- [SSHarness](https://github.com/LIghtJUNction/ssharness) is a local MCP service for terminal sessions. Mount its loopback endpoint as a Streamable HTTP resource and point `bearer_token_file` at its private credential file. [SSHarness publishing example](https://github.com/LIghtJUNction/ssharness#publish-through-ssmcp)
+
+### Connect an external AI to Codex or Claude Code
+
+Run p2mcp and SSMCP on the machine running the harness. In `~/.config/p2mcp/p2mcp.toml`, use the loopback MCP listener below and keep the model configuration for your harness. [p2mcp configuration example](https://github.com/LIghtJUNction/p2mcp/blob/main/p2mcp.example.toml)
+
+```toml
+[mcp]
+host = "127.0.0.1"
+port = 7330
+```
+
+Add the resource to `~/.config/ssmcp/config.toml` and merge the mount entry into the existing `[mounts]` table if present.
+
+```toml
+[resources."/local/p2mcp"]
+url = "http://127.0.0.1:7330/mcp"
+
+[mounts]
+"/p2mcp" = "resource:/local/p2mcp"
+```
+
+Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp/p2mcp` to the external AI as a Streamable HTTP MCP server and sign in with the publishing account. Call `list_models` to verify the connection. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
 ## Development
 
