@@ -125,6 +125,7 @@ impl MountPlan {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum Mount {
     Meta,
     Http { uri: Uri, headers: HeaderMap },
@@ -149,6 +150,7 @@ impl Mount {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Stdio {
     pub(crate) command: std::ffi::OsString,
     pub(crate) args: Vec<String>,

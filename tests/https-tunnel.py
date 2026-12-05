@@ -70,7 +70,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        assert self.headers["Authorization"] == "Bearer upstream-token"
+        token = getattr(self.server, "meta_token", "upstream-token") if self.path == "/meta-http" else "upstream-token"
+        assert self.headers["Authorization"] == f"Bearer {token}"
         size = int(self.headers["Content-Length"])
         request = json.loads(self.rfile.read(size))
         if self.path == "/meta-http":
@@ -329,6 +330,115 @@ class Meta:
             connection.request("DELETE", self.endpoint, headers=self.headers)
             with connection.getresponse() as response:
                 assert response.status == 204, response.status
+
+
+def verify_meta_reload(connect, token, config, diagnostics, started, request, upstream):
+    original = config.read_text()
+
+    def wait_for_exit(*pids):
+        deadline = time.monotonic() + 3
+        for pid in pids:
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                assert time.monotonic() < deadline, f"stdio process {pid} survived cleanup"
+                time.sleep(0.02)
+
+    def reload(contents):
+        diagnostics.seek(0)
+        previous = diagnostics.read().count(b"reloaded mounts from")
+        config.write_text(contents)
+        deadline = time.monotonic() + 5
+        while True:
+            diagnostics.seek(0)
+            output = diagnostics.read()
+            if output.count(b"reloaded mounts from") > previous:
+                return
+            assert time.monotonic() < deadline, output.decode()
+            time.sleep(0.05)
+
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    def stdio_rpc(method, identifier, params=None):
+        return request("POST", "/mcp/stdio", headers=headers, body=json.dumps({
+            "jsonrpc": "2.0", "id": identifier, "method": method, "params": params or {},
+        }))
+
+    status, initialized, _ = stdio_rpc("initialize", 1, {"protocolVersion": "2025-11-25"})
+    assert status == 200
+    headers["Mcp-Session-Id"] = initialized["Mcp-Session-Id"]
+    direct_pid = int(started.read_text())
+    shell = Meta(connect, token)
+    context = shell.structured("exec /meta/cat/stdio")["context"]
+    pid = int(started.read_text())
+    shell.structured("enter /meta/empty")
+    http = Meta(connect, token)
+    http.structured("exec /meta/cat/http")
+    http.structured("enter /meta/empty")
+
+    reload(original + "\n# Preserve active sessions across a comment-only save.\n")
+    assert shell.structured("exit")["active"] == "/meta/cat/stdio"
+    assert shell.shell("call read_note")["content"][0]["text"] == "stdio note"
+    assert int(started.read_text()) == pid
+    os.kill(direct_pid, 0)
+    assert stdio_rpc("tools/call", 2, {"name": "read_note"})[0] == 200
+    caller = Meta(connect, token)
+    assert caller.shell(f"resume {context} call read_note")["content"][0]["text"] == "stdio note"
+
+    added = original.replace("[mounts]\n", '[mounts]\n"/reload-added" = "meta"\n', 1)
+    reload(added)
+    assert "reload-added" in {entry["name"] for entry in shell.structured("ls")["entries"]}
+    assert caller.shell(f"resume {context} call read_note")["content"][0]["text"] == "stdio note"
+    assert int(started.read_text()) == pid
+    assert http.structured("exit")["active"] == "/meta/cat/http"
+    assert http.shell('call echo {"text":"after reload"}')["content"][0]["text"] == "after reload"
+    http.structured("enter /meta/empty")
+
+    replacement_started = config.parent / "reload-started"
+    changed = added.replace('"resource:/codex/stdio"', '"resource:/local/reload-stdio"')
+    changed += (f'\n[resources."/local/reload-stdio"]\ncommand = {json.dumps(sys.executable)}\n'
+                'args = ["stdio-server.py", "reload-started"]\n')
+    reload(changed)
+    wait_for_exit(pid, direct_pid)
+    result = caller.shell(f"resume {context} call read_note")
+    assert result["isError"] and "exec" in result["content"][0]["text"], result
+    assert stdio_rpc("tools/call", 3, {"name": "read_note"})[0] == 404
+    shell.structured("exec /meta/cat/stdio")
+    replacement_pid = int(replacement_started.read_text())
+    assert replacement_pid != pid
+    assert shell.shell("call read_note")["content"][0]["text"] == "stdio note"
+
+    rotated = changed.replace(
+        '/meta-http"\nheaders = { Authorization = "Bearer upstream-token" }',
+        '/meta-http"\nheaders = { Authorization = "Bearer rotated-token" }',
+    )
+    assert rotated != changed
+    upstream.meta_token = "rotated-token"
+    reload(rotated)
+    result = http.shell("exit")
+    assert result["isError"] and "exec" in result["content"][0]["text"], result
+    assert http.shell('call echo {"text":"old credentials"}')["isError"]
+    http.structured("exec /meta/cat/http")
+    assert http.shell('call echo {"text":"new credentials"}')["content"][0]["text"] == "new credentials"
+    upstream.meta_token = "upstream-token"
+    reload(changed)
+    http.structured("exec /meta/cat/http")
+    http.structured("enter /meta/empty")
+
+    removed = changed.replace('"/meta/cat/http" = "resource:/local/meta-http"\n', "")
+    reload(removed)
+    assert http.shell("exit")["isError"]
+    assert http.shell('call echo {"text":"removed"}')["isError"]
+    assert caller.shell(f"resume {context} call read_note")["content"][0]["text"] == "stdio note"
+    os.kill(replacement_pid, 0)
+    caller.shell(f"resume {context} exec")
+    wait_for_exit(replacement_pid)
+    shell.close()
+    caller.close()
+    http.close()
+    reload(original)
 
 
 def verify_native_files(connect, token, folder, outside):
@@ -1765,6 +1875,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 verify_cli(connect, alice, request, programs)
                 verify_skill(connect, alice, request)
                 verify_native_files(connect, alice, native_folder, outside)
+                verify_meta_reload(connect, alice, meta_config, diagnostics, started, request, upstream)
                 verify_mount(connect, alice, "/mcp/notes")
                 preset = Meta(connect, alice)
                 assert not auto_started.exists()
