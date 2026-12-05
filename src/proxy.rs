@@ -11,14 +11,20 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, Version, header},
     response::{IntoResponse, Response},
 };
-use hyper::{server::conn::http1, service::service_fn};
+use hyper::{
+    body::{Body as HttpBody, Frame, SizeHint},
+    server::conn::http1,
+    service::service_fn,
+};
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
 use std::{
     convert::Infallible,
+    pin::Pin,
     sync::{Arc, RwLock},
+    task::{Context, Poll},
     time::Duration,
 };
 use tokio::{io::DuplexStream, sync::Semaphore};
@@ -31,7 +37,7 @@ use crate::{
 
 pub(crate) struct Proxy {
     mounts: Mounts,
-    published_prefix: RwLock<Option<String>>,
+    published_prefix: Arc<RwLock<Option<String>>>,
     meta: meta::Sessions,
     stdio: stdio::Sessions,
     cli_permits: Semaphore,
@@ -39,12 +45,12 @@ pub(crate) struct Proxy {
 }
 
 impl Proxy {
-    pub(crate) fn new(mounts: Mounts) -> Arc<Self> {
+    fn new(mounts: Mounts, published_prefix: Arc<RwLock<Option<String>>>) -> Arc<Self> {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_secs(5)));
         let proxy = Arc::new(Self {
             mounts,
-            published_prefix: RwLock::new(None),
+            published_prefix,
             meta: meta::Sessions::new(),
             stdio: stdio::Sessions::new(),
             cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
@@ -56,28 +62,11 @@ impl Proxy {
         proxy
     }
 
-    pub(crate) async fn serve(self: Arc<Self>, stream: DuplexStream) -> Result<()> {
-        let service = service_fn(move |request| {
-            let proxy = self.clone();
-            async move { Ok::<_, Infallible>(forward(&proxy, request.map(Body::new)).await) }
-        });
-        http1::Builder::new()
-            .timer(TokioTimer::new())
-            .serve_connection(TokioIo::new(stream), service)
-            .await?;
-        Ok(())
-    }
-
     pub(crate) fn empty_meta() -> Arc<Self> {
-        Self::new(Mounts::from([("/".to_owned(), Mount::Meta)]))
-    }
-
-    pub(crate) fn set_publisher(&self, name: Option<&str>) {
-        *self
-            .published_prefix
-            .write()
-            .expect("publisher prefix lock") =
-            name.map(|name| format!("{}/{name}", crate::tunnel::PUBLISHERS_DIR));
+        Self::new(
+            Mounts::from([("/".to_owned(), Mount::Meta)]),
+            Arc::default(),
+        )
     }
 
     fn published_endpoint(&self, path: &str) -> String {
@@ -99,6 +88,85 @@ impl Proxy {
         mounts: Arc<Mounts>,
     ) -> Response {
         self.meta.forward(self, owner, request, Some(&mounts)).await
+    }
+}
+
+pub(crate) struct PublisherProxy {
+    current: RwLock<Arc<Proxy>>,
+    published_prefix: Arc<RwLock<Option<String>>>,
+}
+
+impl PublisherProxy {
+    pub(crate) fn new(mounts: Mounts) -> Arc<Self> {
+        let published_prefix = Arc::default();
+        Arc::new(Self {
+            current: RwLock::new(Proxy::new(mounts, Arc::clone(&published_prefix))),
+            published_prefix,
+        })
+    }
+
+    pub(crate) fn replace_mounts(&self, mounts: Mounts) {
+        let proxy = Proxy::new(mounts, Arc::clone(&self.published_prefix));
+        let previous = std::mem::replace(
+            &mut *self.current.write().expect("publisher proxy lock"),
+            proxy,
+        );
+        drop(previous);
+    }
+
+    pub(crate) fn set_publisher(&self, name: Option<&str>) {
+        *self
+            .published_prefix
+            .write()
+            .expect("publisher prefix lock") =
+            name.map(|name| format!("{}/{name}", crate::tunnel::PUBLISHERS_DIR));
+    }
+
+    pub(crate) async fn serve(self: Arc<Self>, stream: DuplexStream) -> Result<()> {
+        let service = service_fn(move |request| {
+            // Keep one generation for the request, including the lifetime of its response body.
+            let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+            async move {
+                let (parts, body) = forward(&proxy, request.map(Body::new)).await.into_parts();
+                Ok::<_, Infallible>(hyper::Response::from_parts(
+                    parts,
+                    PublishedBody {
+                        body,
+                        _proxy: proxy,
+                    },
+                ))
+            }
+        });
+        http1::Builder::new()
+            .timer(TokioTimer::new())
+            .serve_connection(TokioIo::new(stream), service)
+            .await?;
+        Ok(())
+    }
+}
+
+struct PublishedBody {
+    body: Body,
+    _proxy: Arc<Proxy>,
+}
+
+impl HttpBody for PublishedBody {
+    type Data = <Body as HttpBody>::Data;
+    type Error = <Body as HttpBody>::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<std::result::Result<Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
     }
 }
 

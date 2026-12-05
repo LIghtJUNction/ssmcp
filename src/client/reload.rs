@@ -1,0 +1,118 @@
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use crate::{
+    Result,
+    config::{Config, Host, MountPlan},
+    proxy::PublisherProxy,
+};
+
+use super::{MISSING_BACKGROUND_TARGET, report_mount_diagnostics};
+
+// Require two successive samples to match before applying an in-place save.
+const CONFIG_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+pub(super) struct ConfigFile {
+    pub(super) path: PathBuf,
+    pub(super) contents: String,
+    pub(super) follow_background: bool,
+}
+
+struct ReloadTarget {
+    explicit_target: Option<String>,
+    destination: String,
+    port: u16,
+    ca_file: Option<PathBuf>,
+}
+
+impl ReloadTarget {
+    fn load_mounts(&self, path: &Path, contents: &str) -> Result<MountPlan> {
+        let config = Config::load_file_contents(path, contents)?;
+        let target = self
+            .explicit_target
+            .as_deref()
+            .or_else(|| config.background_target())
+            .ok_or(MISSING_BACKGROUND_TARGET)?;
+        let (destination, host) = config.host(target)?;
+        if destination != self.destination
+            || host.server_port != self.port
+            || host.ca_file != self.ca_file
+        {
+            return Err("the publisher destination, server_port or ca_file changed; restart to apply connection settings".into());
+        }
+        config.mounts_for(destination, host)
+    }
+}
+
+impl ConfigFile {
+    pub(super) async fn watch(
+        self,
+        target: &str,
+        destination: &str,
+        host: &Host,
+        proxy: &PublisherProxy,
+    ) -> Result<()> {
+        let target = Arc::new(ReloadTarget {
+            explicit_target: (!self.follow_background).then(|| target.to_owned()),
+            destination: destination.to_owned(),
+            port: host.server_port,
+            ca_file: host.ca_file.clone(),
+        });
+        let path = Arc::new(self.path);
+        let mut applied = self.contents;
+        let mut rejected = None;
+        let mut pending = None;
+        let mut read_error = None;
+        loop {
+            tokio::time::sleep(CONFIG_POLL_INTERVAL).await;
+            let contents = match tokio::fs::read_to_string(path.as_ref()).await {
+                Ok(contents) => {
+                    read_error = None;
+                    contents
+                }
+                Err(error) => {
+                    pending = None;
+                    // The default config can be absent at startup and created later.
+                    if read_error != Some(error.kind()) && error.kind() != io::ErrorKind::NotFound {
+                        eprintln!("ssmcp: cannot read {} for reload: {error}", path.display());
+                    }
+                    read_error = Some(error.kind());
+                    continue;
+                }
+            };
+            if contents == applied || rejected.as_ref() == Some(&contents) {
+                pending = None;
+                continue;
+            }
+            if pending.as_ref() != Some(&contents) {
+                pending = Some(contents);
+                continue;
+            }
+            pending = None;
+            let source = path.clone();
+            let target = target.clone();
+            let (contents, plan) = tokio::task::spawn_blocking(move || {
+                let plan = target.load_mounts(&source, &contents);
+                (contents, plan)
+            })
+            .await?;
+            match plan {
+                Ok(plan) => {
+                    report_mount_diagnostics(&plan);
+                    proxy.replace_mounts(plan.routes);
+                    applied = contents;
+                    rejected = None;
+                    eprintln!("ssmcp: reloaded mounts from {}", path.display());
+                }
+                Err(error) => {
+                    rejected = Some(contents);
+                    eprintln!("ssmcp: reload rejected for {}: {error}", path.display());
+                }
+            }
+        }
+    }
+}

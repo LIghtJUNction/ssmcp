@@ -134,6 +134,9 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(f"{len(event):x}\r\n".encode() + event + b"\r\n")
         self.wfile.flush()
         assert self.server.first_event.wait(3), "the proxy buffered the event"
+        if self.path == "/upstream?reload=1":
+            event = b"data: finished\n\n"
+            self.wfile.write(f"{len(event):x}\r\n".encode() + event + b"\r\n")
         self.wfile.write(b"0\r\n\r\n")
 
 
@@ -1631,6 +1634,47 @@ ca_file = {json.dumps(str(cert.resolve()))}
                             assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
                             upstream.first_event.set()
                             assert response.read() == b""
+
+                original = config.read_text()
+                edited = original.replace('"/notes" = "resource:/local/notes"',
+                                          '"/live" = "resource:/local/bob-notes"', 1)
+
+                def wait_for_removed_mount(path):
+                    deadline = time.monotonic() + 4
+                    while True:
+                        status, _, _ = request(
+                            "POST", path, headers=bearer(alice),
+                            body='{"method":"initialize","id":1}',
+                        )
+                        if status == 404:
+                            return
+                        assert status == 200, status
+                        assert time.monotonic() < deadline, f"publisher did not remove {path}"
+                        time.sleep(0.05)
+
+                upstream.first_event.clear()
+                with contextlib.closing(connect()) as stream:
+                    stream.request("GET", "/mcp/notes?reload=1", headers={
+                        **bearer(alice), "Mcp-Session-Id": "session",
+                    })
+                    with stream.getresponse() as response:
+                        assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
+                        replacement = scratch / "client-save.toml"
+                        replacement.write_text(edited)
+                        replacement.replace(config)
+                        wait_for_removed_mount("/mcp/notes")
+                        upstream.first_event.set()
+                        assert response.read() == b"data: finished\n\n"
+                verify_mount(connect, alice, "/mcp/live", upstream_path="/bob-notes")
+
+                config.write_text(edited.replace('"/live" = "resource:/local/bob-notes"',
+                                                 '"/live" = "resource:/missing"'))
+                time.sleep(1.3)
+                verify_mount(connect, alice, "/mcp/live", upstream_path="/bob-notes")
+                config.write_text(original)
+                wait_for_removed_mount("/mcp/live")
+                verify_mount(connect, alice, "/mcp/notes")
+                assert publisher.poll() is None
                 publisher.kill()
                 publisher.wait(timeout=5)
                 diagnostics.seek(0)
@@ -1638,7 +1682,10 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (github-1) | "
                     "MCP 7 · Meta MCP 3 · Skill 0 · Skills 0 · CLI2MCP 0 · File 0 · Directory 0"
                 )
-                assert line in diagnostics.read().decode().splitlines()
+                output = diagnostics.read().decode()
+                assert line in output.splitlines()
+                assert "reload rejected" in output, output
+                assert output.count("reloaded mounts from") == 2, output
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
             meta_config = scratch / "meta-config.toml"
             programs = {

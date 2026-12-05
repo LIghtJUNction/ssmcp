@@ -1,7 +1,7 @@
 use crate::{
     Result,
     config::Host,
-    proxy::Proxy,
+    proxy::PublisherProxy,
     publisher_oauth::{Browser, Session},
 };
 use axum::http::{HeaderValue, Request, StatusCode, header};
@@ -74,14 +74,18 @@ pub(crate) struct Client {
     url: Arc<str>,
     authorization: Arc<Session>,
     tls: Arc<ClientConfig>,
-    proxy: Arc<Proxy>,
+    proxy: Arc<PublisherProxy>,
     session: HeaderValue,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
 }
 
 impl Client {
-    pub(crate) async fn new(destination: &str, config: &Host, proxy: Arc<Proxy>) -> Result<Self> {
+    pub(crate) async fn new(
+        destination: &str,
+        config: &Host,
+        proxy: Arc<PublisherProxy>,
+    ) -> Result<Self> {
         let authorization = Arc::new(Session::new(destination, config).await?);
         let tls = authorization.tls();
         let mut nonce = [0; 16];

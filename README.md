@@ -210,7 +210,9 @@ Choose the service scope that fits the resources each publisher serves.
 - **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put resource environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
 - **System service.** Put the configuration in `/etc/ssmcp/config.toml` and environment variables in `/etc/ssmcp/ssmcp.env`. Both files can be root-owned with mode `0600`. Relative paths resolve from `/etc/ssmcp`. The service account needs access to imported files, CA certificates and stdio programs. Its home is `/var/lib/ssmcp`. Run `sudo systemctl enable --now ssmcp.service`.
 
-Use one `NAME=value` per line in the environment file. Restart the chosen service to apply configuration changes. Check the published addresses with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
+Foreground publishers, user services, and the Android publisher reload mounts automatically after you save their TOML configuration. The publisher keeps its relay connection and lets requests already in progress finish. Clients with an existing Meta MCP or stdio session may need to initialize again. If the configuration cannot be loaded, the publisher logs the error and keeps serving the previous mounts.
+
+Restart the publisher to change its destination, port, or CA. The system service reads protected systemd credentials at startup and needs a restart after configuration changes. Changes to imported files or `ssmcp.env` alone also need a restart. Use one `NAME=value` per line in `ssmcp.env`. Check published addresses and reload messages with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
 
 To use a configured alias as the service target, start an instance of `ssmcp@.service`. For example, run `systemctl --user start ssmcp@dev.service` for the alias `dev`. The instance supplies the target directly. For a full destination or an alias requiring escaping, run:
 

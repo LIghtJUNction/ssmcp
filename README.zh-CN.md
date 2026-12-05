@@ -210,7 +210,9 @@ target = "dev"
 - **用户级**适合使用当前账号的本地 MCP 服务。配置在 `$XDG_CONFIG_HOME/ssmcp/config.toml`，默认是 `~/.config/ssmcp/config.toml`。把上游所需的环境变量写进同目录的 `ssmcp.env`，权限设为 `0600`。运行 `systemctl --user enable --now ssmcp.service`。如需退出登录后继续运行，可启用 `loginctl enable-linger "$USER"`。
 - **系统级**适合开机后独立运行。配置在 `/etc/ssmcp/config.toml`，环境文件在 `/etc/ssmcp/ssmcp.env`，两者可设为仅 root 可读的 `0600`。相对路径以 `/etc/ssmcp` 为基准，导入文件、CA 和 stdio 程序须允许服务账号读取或执行。服务的 HOME 为 `/var/lib/ssmcp`。运行 `sudo systemctl enable --now ssmcp.service`。
 
-环境文件每行写一条 `NAME=value`。修改后重启对应作用域的服务。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布日志。状态显示运行中时，可在日志中确认实际的发布地址。
+前台发布端、用户级服务和 Android 发布端在保存 TOML 配置后会自动重载挂载。发布端保留中继连接，正在处理的请求可以继续完成。已有的 Meta MCP 或 stdio 会话可能需要重新初始化。配置加载失败时会记录错误，并继续使用上一次的挂载。
+
+修改发布目标、端口或 CA 后需要重启。系统级服务在启动时读取 systemd 提供的受保护凭据，修改配置后需要重启。单独修改导入文件或 `ssmcp.env` 后也需要重启。环境文件每行写一条 `NAME=value`。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布地址和重载日志。
 
 配置了别名 `dev` 后，可运行 `systemctl --user start ssmcp@dev.service` 来启动模板实例。实例名会直接作为发布目标。完整地址或需要转义的别名，可先生成 unit 名。
 
