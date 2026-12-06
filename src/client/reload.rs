@@ -27,6 +27,7 @@ struct ReloadTarget {
     destination: String,
     port: u16,
     ca_file: Option<PathBuf>,
+    lan_token_file: Option<PathBuf>,
     publisher_name: Option<String>,
     tunnel_connect: Option<TunnelConnect>,
 }
@@ -43,6 +44,7 @@ impl ReloadTarget {
         if destination != self.destination
             || host.server_port != self.port
             || host.ca_file != self.ca_file
+            || host.lan_token_file != self.lan_token_file
             || host.publisher_name != self.publisher_name
             || host.tunnel_connect != self.tunnel_connect
         {
@@ -65,6 +67,7 @@ impl ConfigFile {
             destination: destination.to_owned(),
             port: host.server_port,
             ca_file: host.ca_file.clone(),
+            lan_token_file: host.lan_token_file.clone(),
             publisher_name: host.publisher_name.clone(),
             tunnel_connect: host.tunnel_connect.clone(),
         });

@@ -35,7 +35,10 @@ def certificate(root, name, ca, ca_key, *, existing_key=None, dns="localhost"):
         key = existing_key
     openssl("req", "-new", "-key", key, "-subj", f"/CN={dns}", "-out", csr)
     extensions = root / f"{name}.ext"
-    extensions.write_text(f"subjectAltName=DNS:{dns}\nbasicConstraints=critical,CA:FALSE\n")
+    extensions.write_text(
+        f"subjectAltName=DNS:{dns}\nbasicConstraints=critical,CA:FALSE\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
+    )
     openssl("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key,
             "-set_serial", str(int.from_bytes(os.urandom(8), "big")), "-days", "1",
             "-extfile", extensions, "-out", cert)

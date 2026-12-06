@@ -110,6 +110,7 @@ pub(crate) struct Session {
     requested: Url,
     name: Option<ConnectionName>,
     path: PathBuf,
+    lan_token_file: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -333,7 +334,13 @@ impl Session {
         host: &Host,
         browser: Option<Browser>,
     ) -> Result<Self> {
-        Self::at(destination, host, state_directory(None)?, browser).await
+        Self::at(
+            destination,
+            host,
+            state_directory(None, host.lan_token_file.is_none())?,
+            browser,
+        )
+        .await
     }
 
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
@@ -346,7 +353,10 @@ impl Session {
         let session = Self::at(
             destination,
             host,
-            state_directory(Some(state.join(".local/state")))?,
+            state_directory(
+                Some(state.join(".local/state")),
+                host.lan_token_file.is_none(),
+            )?,
             Some(browser),
         )
         .await?;
@@ -382,16 +392,20 @@ impl Session {
                 .to_owned(),
         )?;
         let interactive = matches!(browser, Some(Browser::Terminal));
-        let (resource, issuer, name) = discover_publisher(&tls, &trust, interactive, &requested)
-            .await
-            .map_err(|error| -> crate::Error {
-                if error.is::<crate::server_trust::UntrustedServer>() {
-                    return error;
-                }
-                format!(
-                "cannot discover SSMCP publishing at {hostname}. Check the relay address: {error}"
-            ).into()
-            })?;
+        let (resource, issuer, name) = if host.lan_token_file.is_some() {
+            (requested.clone(), requested.join("/")?, None)
+        } else {
+            discover_publisher(&tls, &trust, interactive, &requested)
+                .await
+                .map_err(|error| -> crate::Error {
+                    if error.is::<crate::server_trust::UntrustedServer>() {
+                        return error;
+                    }
+                    format!(
+                        "cannot discover SSMCP publishing at {hostname}. Check the relay address: {error}"
+                    ).into()
+                })?
+        };
         let mut key = ring::digest::Context::new(&ring::digest::SHA256);
         key.update(resource.as_str().as_bytes());
         if issuer.origin() != resource.origin() {
@@ -407,6 +421,7 @@ impl Session {
             requested,
             name,
             path: directory.join(format!("{}.json", BASE64URL_NOPAD.encode(key.as_ref()))),
+            lan_token_file: host.lan_token_file.clone(),
         })
     }
 
@@ -643,7 +658,7 @@ impl Session {
 
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) async fn ensure_authorized(&self, browser: Browser) -> Result<()> {
-        self.credentials(Some(browser)).await?;
+        self.header(Some(browser)).await?;
         Ok(())
     }
 
@@ -697,8 +712,13 @@ impl Session {
     }
 
     pub(crate) async fn header(&self, browser: Option<Browser>) -> Result<HeaderValue> {
-        let saved = self.credentials(browser).await?;
-        let mut header = HeaderValue::from_str(&format!("Bearer {}", saved.access_token))?;
+        let token = if let Some(path) = &self.lan_token_file {
+            let username = self.requested.path().trim_start_matches("/tunnel/");
+            tunnel::read_lan_token(path, username)?
+        } else {
+            self.credentials(browser).await?.access_token
+        };
+        let mut header = HeaderValue::from_str(&format!("Bearer {token}"))?;
         header.set_sensitive(true);
         Ok(header)
     }
@@ -817,7 +837,7 @@ fn open_browser(url: &Url) -> io::Result<tokio::process::Child> {
         .spawn()
 }
 
-fn state_directory(explicit: Option<PathBuf>) -> Result<PathBuf> {
+fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {
     let dir = explicit
         .or_else(|| {
             env::var_os("XDG_STATE_HOME")
@@ -834,10 +854,13 @@ fn state_directory(explicit: Option<PathBuf>) -> Result<PathBuf> {
             })
         })
         .filter(|path| path.is_absolute())
-        .ok_or("cannot determine the OAuth credential directory")?;
+        .ok_or("cannot determine the SSMCP state directory")?;
     let parent = dir.join("ssmcp");
     fs::create_dir_all(&parent)?;
     let directory = parent.join("oauth");
+    if !oauth {
+        return Ok(directory);
+    }
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

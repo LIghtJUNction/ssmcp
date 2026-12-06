@@ -343,6 +343,42 @@ systemctl status ssmcpd.service
 
 用 `journalctl -u ssmcpd.service -f` 查看日志。修改服务配置或环境文件后，运行 `sudo systemctl restart ssmcpd.service` 使其生效。
 
+### 局域网部署
+
+局域网接收端可以用本地账号。接收机的 `$(hostname -s).local` 由系统的 mDNS 服务解析。接收端证书必须包含这个名称，客户端使用签发它的私有 CA。下面以 `workstation.local` 为例：
+
+```toml
+[server]
+listen = "192.168.1.20:443"
+cert = "workstation.pem"
+key = "workstation.key"
+
+[lan]
+accounts_dir = "lan-accounts"
+```
+
+将 `listen` 改为接收机实际的局域网地址。省略 `public_url` 时，接收端从短主机名和监听端口生成 HTTPS 地址。使用其他名称时可显式设置 `public_url = "https://workstation.local"`。局域网和 OAuth 模式分别使用各自的接收端实例和配置。
+
+以运行接收端的系统用户管理账号。默认 systemd 服务下使用 `sudo`：
+
+```sh
+sudo ssmcpd accounts add username
+sudo ssmcpd accounts list
+sudo ssmcpd accounts revoke username
+```
+
+`add` 输出一次账号令牌。把令牌私下交给该账号的客户端，保存为仅用户本人可读的文件。接收端保存令牌的哈希。撤销账号后，旧令牌无法发起新的挂载或发布请求。
+
+在客户端的 `config.toml` 中绑定目标、CA 和令牌文件：
+
+```toml
+[hosts."username@workstation.local"]
+ca_file = "lan-ca.pem"
+lan_token_file = "workstation.token"
+```
+
+在另一台设备上运行 `ssmcp username@workstation.local`。接收机本机可运行 `ssmcp "username@$(hostname -s).local"`。首次连接仍需核对服务端公钥指纹。MCP 客户端使用同一 HTTPS 地址的 `/mcp`，并以 Bearer 认证提供本地账号令牌。
+
 ## MCP 资源
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) 是社区维护的 MCP 服务目录，可以从中找到适合在本机运行并通过 SSMCP 发布的服务。
