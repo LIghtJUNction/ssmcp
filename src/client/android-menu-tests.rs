@@ -1,0 +1,201 @@
+use super::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+struct Fixture {
+    menu: Arc<Menu>,
+    server: tokio::task::JoinHandle<()>,
+    remove_state: bool,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+        if self.remove_state {
+            let _ = fs::remove_dir_all(&self.menu.status.state);
+        }
+    }
+}
+
+impl Fixture {
+    async fn new(state: Option<PathBuf>) -> Self {
+        let remove_state = state.is_none();
+        let state = state.unwrap_or_else(|| std::env::temp_dir().join(format!("ssmcp-android-trust-{}", nonce().unwrap())));
+        fs::create_dir_all(&state).unwrap();
+        if remove_state {
+            fs::write(state.join("config.toml"), "[mounts]\n").unwrap();
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let menu = Arc::new(Menu {
+            status: Status::new(state.clone(), state),
+            token: nonce().unwrap(),
+            host: listener.local_addr().unwrap().to_string(),
+            operation: Arc::new(AsyncMutex::new(())),
+            start: Mutex::new(Value::Null),
+            pending_trust: Mutex::new(None),
+        });
+        let app = router(menu.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { menu, server, remove_state }
+    }
+
+    fn store(&self) -> PathBuf {
+        self.menu.status.state.join(".local/state/ssmcp/known_servers.json")
+    }
+
+    fn record(&self, key: u8) -> Value {
+        let pending = PendingTrust {
+            challenge: nonce().unwrap(),
+            peer: UntrustedServer {
+                authority: "example.test:443".to_owned(),
+                fingerprint: format!("SHA256:{}", data_encoding::BASE64_NOPAD.encode(&[key; 32])),
+                purpose: "publisher discovery".to_owned(),
+            },
+            config: fs::read_to_string(self.menu.status.state.join("config.toml")).unwrap(),
+        };
+        let value = pending.value();
+        *self.menu.pending_trust.lock().unwrap() = Some(pending);
+        value
+    }
+
+    async fn request(&self, method: &str, path: &str, body: &str, overrides: &[(&str, Option<&str>)]) -> (u16, String) {
+        let mut fields = std::collections::BTreeMap::from([
+            ("Host", self.menu.host.clone()),
+            ("Origin", format!("http://{}", self.menu.host)),
+            ("Authorization", format!("Bearer {}", self.menu.token)),
+        ]);
+        for (name, value) in overrides {
+            match value {
+                Some(value) => { fields.insert(name, (*value).to_owned()); }
+                None => { fields.remove(name); }
+            }
+        }
+        let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len());
+        for (name, value) in fields { request.push_str(&format!("{name}: {value}\r\n")); }
+        request.push_str("\r\n");
+        request.push_str(body);
+        let response = timeout(Duration::from_secs(5), async {
+            let mut stream = tokio::net::TcpStream::connect(&self.menu.host).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).await.unwrap();
+            String::from_utf8(bytes).unwrap()
+        }).await.unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, body.to_owned())
+    }
+
+    async fn decision(&self, action: &str, peer: &Value) -> (u16, String) {
+        self.request("POST", &format!("/trust/{action}"), &decision(peer), &[]).await
+    }
+}
+
+fn decision(peer: &Value) -> String {
+    json!({"challenge": peer["challenge"], "authority": peer["authority"], "fingerprint": peer["fingerprint"]}).to_string()
+}
+
+#[tokio::test]
+async fn android_trust_requires_local_authenticated_exact_once_decision() {
+    let fixture = Fixture::new(None).await;
+    let peer = fixture.record(1);
+    let body = decision(&peer);
+    for headers in [
+        vec![("Authorization", None)],
+        vec![("Authorization", Some("Bearer wrong"))],
+        vec![("Host", Some("example.test"))],
+        vec![("Origin", Some("https://example.test"))],
+    ] {
+        assert_eq!(fixture.request("POST", "/trust/approve", &body, &headers).await.0, 401);
+        assert!(!fixture.store().exists());
+    }
+    assert_eq!(fixture.request("GET", "/status", "", &[("Authorization", None)]).await.0, 401);
+    let (status, body) = fixture.request("GET", "/status", "", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["trust"], peer);
+    for field in ["challenge", "authority", "fingerprint"] {
+        let mut wrong = peer.clone();
+        wrong[field] = json!("wrong");
+        assert_eq!(fixture.decision("approve", &wrong).await.0, 409);
+        assert!(!fixture.store().exists());
+    }
+    assert_eq!(fixture.request("POST", "/trust/approve", &format!("{{\"unexpected\":true,{}", &decision(&peer)[1..]), &[]).await.0, 400);
+    assert_eq!(fixture.request("POST", "/trust/approve", &"x".repeat(2049), &[]).await.0, 413);
+    assert_eq!(fixture.request("POST", "/trust/approve", &decision(&peer), &[("Origin", None)]).await.0, 204);
+    let bytes = fs::read(fixture.store()).unwrap();
+    let known: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(known["servers"]["example.test:443"], peer["fingerprint"]);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(fixture.store()).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fixture.decision("approve", &peer).await.0, 409);
+    assert_eq!(fs::read(fixture.store()).unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn android_trust_rejects_changed_config_and_competing_key() {
+    let fixture = Fixture::new(None).await;
+    let old = fixture.record(2);
+    fs::write(fixture.menu.status.state.join("config.toml"), "[mounts]\n# changed\n").unwrap();
+    assert_eq!(fixture.decision("approve", &old).await.0, 409);
+    assert!(!fixture.store().exists());
+    assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+    let old = fixture.record(2);
+    let current = fixture.record(2);
+    assert_eq!(fixture.decision("approve", &old).await.0, 409);
+    {
+        let _operation = fixture.menu.operation.lock().await;
+        assert_eq!(fixture.decision("approve", &current).await.0, 409);
+    }
+    let store = Store::at(fixture.menu.status.state.join(".local/state/ssmcp")).unwrap();
+    store.approve(&UntrustedServer {
+        authority: "example.test:443".to_owned(),
+        fingerprint: format!("SHA256:{}", data_encoding::BASE64_NOPAD.encode(&[3; 32])),
+        purpose: "concurrent explicit trust".to_owned(),
+    }).unwrap();
+    let bytes = fs::read(fixture.store()).unwrap();
+    let (status, body) = fixture.decision("approve", &current).await;
+    assert_eq!(status, 409);
+    assert!(body.contains("SERVER IDENTITY HAS CHANGED"));
+    assert_eq!(fs::read(fixture.store()).unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn android_trust_cancel_and_menu_edits_discard_observation() {
+    let fixture = Fixture::new(None).await;
+    let peer = fixture.record(4);
+    assert_eq!(fixture.decision("reject", &peer).await.0, 204);
+    assert!(!fixture.store().exists());
+    assert_eq!(fixture.decision("approve", &peer).await.0, 409);
+    let peer = fixture.record(4);
+    let config = format!("[mounts]\n# {}\n", "x".repeat(4096));
+    assert_eq!(fixture.request("PUT", "/config", &config, &[]).await.0, 200);
+    assert_eq!(fixture.decision("approve", &peer).await.0, 409);
+    assert!(!fixture.store().exists());
+}
+
+#[tokio::test]
+#[ignore = "requires the controlled TLS peers from tests/magisk-trust.py"]
+async fn android_menu_tls_preflight() {
+    let state = PathBuf::from(std::env::var_os("SSMCP_ANDROID_TEST_STATE").expect("fixture state"));
+    let fixture = Fixture::new(Some(state)).await;
+    for origin in ["SOURCE", "RELAY"] {
+        let error = fixture.menu.prepare_start().await.unwrap_err();
+        assert!(error.is::<UntrustedServer>(), "{error}");
+        let (_, body) = fixture.request("GET", "/status", "", &[]).await;
+        let status: Value = serde_json::from_str(&body).unwrap();
+        let peer = &status["trust"];
+        assert_eq!(peer["authority"], std::env::var(format!("SSMCP_ANDROID_TEST_{origin}")).unwrap());
+        assert_eq!(peer["fingerprint"], std::env::var(format!("SSMCP_ANDROID_TEST_{origin}_KEY")).unwrap());
+        assert_eq!(fixture.decision("approve", peer).await.0, 204);
+    }
+    let known = fs::read(fixture.store()).unwrap();
+    if std::env::var_os("SSMCP_ANDROID_TEST_CHANGED").is_some() {
+        let error = fixture.menu.prepare_start().await.unwrap_err();
+        assert!(error.to_string().contains("SERVER IDENTITY HAS CHANGED"), "{error}");
+        assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+        assert_eq!(fs::read(fixture.store()).unwrap(), known);
+    } else {
+        fixture.menu.prepare_start().await.unwrap();
+        let values: Value = serde_json::from_slice(&known).unwrap();
+        assert_eq!(values["servers"].as_object().unwrap().len(), 2);
+    }
+}

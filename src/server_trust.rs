@@ -27,6 +27,16 @@ pub(crate) struct Store {
     path: PathBuf,
 }
 
+struct UpdateLock(File);
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        // Closing only this descriptor can leave a flock held by a concurrent
+        // fork until exec. Release at the end of our protected update instead.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Known {
@@ -42,6 +52,27 @@ impl Default for Known {
         }
     }
 }
+
+/// A verified TLS peer that still needs an explicit local trust decision.
+/// Keep this structured so native menus never parse security decisions from text.
+#[derive(Clone, Debug)]
+pub(crate) struct UntrustedServer {
+    pub(crate) authority: String,
+    pub(crate) fingerprint: String,
+    pub(crate) purpose: String,
+}
+
+impl std::fmt::Display for UntrustedServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Untrusted server for {}: https://{}\nTLS public key (SPKI): {}\nConnection blocked before HTTP or credentials; this mode cannot ask for trust.\nVerify the fingerprint with the server operator, then explicitly run:\n  ssmcp trust add '{}' '{}'",
+            self.purpose, self.authority, self.fingerprint, self.authority, self.fingerprint
+        )
+    }
+}
+
+impl std::error::Error for UntrustedServer {}
 
 /// HTTPS and WSS share the same TLS authority; default ports remain explicit.
 fn authority(url: &Url) -> Result<String> {
@@ -211,12 +242,12 @@ impl Store {
         }
     }
 
-    fn lock(&self) -> Result<File> {
+    fn lock(&self) -> Result<UpdateLock> {
         let file = open_private(&self.directory.join("known_servers.lock"), true)?;
         file.try_lock().map_err(|error| {
             format!("server trust update is already locked or unavailable: {error}")
         })?;
-        Ok(file)
+        Ok(UpdateLock(file))
     }
 
     fn save(&self, known: &Known) -> Result<()> {
@@ -267,6 +298,16 @@ impl Store {
         self.save(&known)
     }
 
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    pub(crate) fn approve(&self, peer: &UntrustedServer) -> Result<()> {
+        if explicit_authority(&peer.authority)? != peer.authority
+            || !valid_fingerprint(&peer.fingerprint)
+        {
+            return Err("invalid server trust decision".into());
+        }
+        self.add(&peer.authority, &peer.fingerprint)
+    }
+
     fn remove(&self, host: &str, expected: &str) -> Result<()> {
         let _lock = self.lock()?;
         let mut known = self.load()?;
@@ -297,9 +338,12 @@ impl Store {
             return Ok(());
         }
         if !interactive || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-            return Err(format!(
-                "Untrusted server for {purpose}: https://{host}\nTLS public key (SPKI): {key}\nConnection blocked before HTTP or credentials; this mode cannot ask for trust.\nVerify the fingerprint with the server operator, then explicitly run:\n  ssmcp trust add '{host}' '{key}'"
-            ).into());
+            return Err(UntrustedServer {
+                authority: host,
+                fingerprint: key,
+                purpose: purpose.to_owned(),
+            }
+            .into());
         }
         eprintln!(
             "First connection for {purpose}: https://{host}\nThe TLS certificate and hostname passed normal verification.\nTLS public key (SPKI): {key}\nVerify this fingerprint with the server operator before trusting this endpoint for SSMCP publishing."
@@ -425,11 +469,15 @@ mod tests {
     fn concurrent_and_corrupt_trust_updates_fail_closed() {
         let Fixture(store) = &Fixture::new();
         let lock = store.lock().unwrap();
+        // A concurrent subprocess spawn can inherit this open file description.
+        // Retain a duplicate so the regression does not depend on fork timing.
+        let inherited = lock.0.try_clone().unwrap();
         assert!(store.add("example.com:443", &key(1)).is_err());
         assert!(!store.path.exists());
         drop(lock);
         // Another first connection wins while this caller is awaiting confirmation.
         store.add("example.com:443", &key(2)).unwrap();
+        drop(inherited);
         assert!(store.add("example.com:443", &key(1)).is_err());
         assert!(store.matches("example.com:443", &key(2)).unwrap());
         fs::write(&store.path, b"{broken").unwrap();

@@ -222,7 +222,7 @@ A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 
 
 Before sending HTTP requests or publishing credentials, SSMCP verifies the TLS certificate chain and hostname, then checks the SHA-256 fingerprint of the peer certificate's public key (SPKI). The first foreground connection displays the exact host, port, and fingerprint. Verify it with the server operator and type `yes` to save that identity. A matching saved key connects automatically. A changed key blocks the connection and displays both fingerprints; renewing a certificate with the same key does not change its identity.
 
-Each HTTPS authority is separate, including a delegated discovery endpoint or relay. `--background`, redirected input, and the Android menu never approve an unknown server. Preconfigure them only after verifying the exact identity, using the same OS account and state directory as the publisher:
+Each HTTPS authority is separate, including a delegated discovery endpoint or relay. `--background` and redirected input never approve an unknown server. The Android Action menu displays the observed identity and requires an explicit **Trust and continue** confirmation for each authority. For unattended clients, preconfigure trust only after verifying the exact identity, using the same OS account and state directory as the publisher:
 
 ```sh
 ssmcp trust list
@@ -231,7 +231,7 @@ ssmcp trust add mcp.example.com:443 'SHA256:VERIFIED_BASE64_FINGERPRINT'
 
 Replace the example fingerprint with the complete value you verified. `trust add` is idempotent for the same key and refuses to overwrite another key. For a verified rotation, first run `ssmcp trust remove HOST:PORT 'SHA256:EXACT_OLD_FINGERPRINT'`, then approve the new key separately. Pins do not bypass CA, hostname, or certificate-validity checks. Saved OAuth credentials do not establish a server's public-key identity.
 
-Trust is stored in `$XDG_STATE_HOME/ssmcp/known_servers.json`, defaulting to `~/.local/state/ssmcp/known_servers.json` on Linux/macOS and `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` on Windows. Unix trust files use mode `0600`; updates are locked and replaced atomically. The Android module uses its publisher state root, so set the same `XDG_STATE_HOME` when managing its trust records.
+Trust is stored in `$XDG_STATE_HOME/ssmcp/known_servers.json`, defaulting to `~/.local/state/ssmcp/known_servers.json` on Linux/macOS and `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` on Windows. Unix trust files use mode `0600`; updates are locked and replaced atomically. The Android Action menu and background publisher share `/data/adb/ssmcp/.local/state/ssmcp/known_servers.json`. For manual module administration, set `XDG_STATE_HOME=/data/adb/ssmcp/.local/state`.
 
 ## Authorize publishing
 

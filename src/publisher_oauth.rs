@@ -115,7 +115,7 @@ pub(crate) struct Session {
 #[derive(Clone, Copy)]
 pub(crate) enum Browser {
     Terminal,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     AndroidMenu,
 }
 
@@ -336,20 +336,31 @@ impl Session {
         Self::at(destination, host, state_directory(None)?, browser).await
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) async fn for_android(
         destination: &str,
         host: &Host,
         state: &std::path::Path,
         browser: Browser,
     ) -> Result<Self> {
-        Self::at(
+        let session = Self::at(
             destination,
             host,
             state_directory(Some(state.join(".local/state")))?,
             Some(browser),
         )
-        .await
+        .await?;
+        // A direct discovery response may designate a separate relay. Show that
+        // identity in the Action menu before authorization or background startup.
+        // This probe sends no HTTP; the real tunnel verifies its own TLS stream.
+        let stream = tunnel::connect_tls(
+            &session.tls,
+            &session.tunnel_url(),
+            host.tunnel_connect.as_ref(),
+        )
+        .await?;
+        session.verify_tunnel_peer(stream.get_ref().1.peer_certificates(), Some(browser))?;
+        Ok(session)
     }
 
     async fn at(
@@ -371,11 +382,16 @@ impl Session {
                 .to_owned(),
         )?;
         let interactive = matches!(browser, Some(Browser::Terminal));
-        let (resource, issuer, name) = discover_publisher(&tls, &trust, interactive, &requested).await.map_err(|error| {
-            format!(
+        let (resource, issuer, name) = discover_publisher(&tls, &trust, interactive, &requested)
+            .await
+            .map_err(|error| -> crate::Error {
+                if error.is::<crate::server_trust::UntrustedServer>() {
+                    return error;
+                }
+                format!(
                 "cannot discover SSMCP publishing at {hostname}. Check the relay address: {error}"
-            )
-        })?;
+            ).into()
+            })?;
         let mut key = ring::digest::Context::new(&ring::digest::SHA256);
         key.update(resource.as_str().as_bytes());
         if issuer.origin() != resource.origin() {
@@ -625,7 +641,7 @@ impl Session {
         })
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) async fn ensure_authorized(&self, browser: Browser) -> Result<()> {
         self.credentials(Some(browser)).await?;
         Ok(())

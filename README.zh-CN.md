@@ -222,7 +222,7 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 SSMCP 在发送 HTTP 请求和发布凭据前，先验证 TLS 证书链、主机名和有效期，再核对对端证书公钥（SPKI）的 SHA-256 指纹。首次前台连接会显示准确的主机、端口和指纹。向服务器管理员核对后，输入完整的 `yes` 保存身份。之后公钥一致时自动连接；公钥变化时显示新旧指纹并阻断。使用同一公钥续签证书不会改变身份。
 
-每个 HTTPS 主机和端口分别建立信任，包括发现流程委托的地址和中继。`--background`、重定向输入及 Android 菜单都不会批准未知服务器。核实具体身份后，可以用与发布进程相同的系统账号和状态目录明确添加：
+每个 HTTPS 主机和端口分别建立信任，包括发现流程委托的地址和中继。`--background` 和重定向输入不会批准未知服务器。Android 的 Action 菜单会显示实际观察到的身份，每个地址都需要明确选择「信任并继续」。无人值守客户端应先核实具体身份，再用与发布进程相同的系统账号和状态目录明确添加：
 
 ```sh
 ssmcp trust list
@@ -231,7 +231,7 @@ ssmcp trust add mcp.example.com:443 'SHA256:VERIFIED_BASE64_FINGERPRINT'
 
 把示例指纹替换为核实过的完整值。同一公钥重复添加不会改变记录，其他公钥不能覆盖已有记录。确认服务器换钥后，先执行 `ssmcp trust remove HOST:PORT 'SHA256:EXACT_OLD_FINGERPRINT'` 移除准确的旧身份，再单独批准新公钥。指纹记录不会绕过 CA、主机名或证书有效期检查；已保存的 OAuth 凭据也不能证明服务器公钥身份。
 
-记录位于 `$XDG_STATE_HOME/ssmcp/known_servers.json`，Linux/macOS 默认是 `~/.local/state/ssmcp/known_servers.json`，Windows 默认是 `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json`。Unix 文件权限为 `0600`，更新使用文件锁和原子替换。Android 模块使用其发布端状态目录，管理信任时须设置相同的 `XDG_STATE_HOME`。
+记录位于 `$XDG_STATE_HOME/ssmcp/known_servers.json`，Linux/macOS 默认是 `~/.local/state/ssmcp/known_servers.json`，Windows 默认是 `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json`。Unix 文件权限为 `0600`，更新使用文件锁和原子替换。Android Action 菜单与后台发布端共用 `/data/adb/ssmcp/.local/state/ssmcp/known_servers.json`。手动管理模块信任时，设置 `XDG_STATE_HOME=/data/adb/ssmcp/.local/state`。
 
 ## 发布授权
 

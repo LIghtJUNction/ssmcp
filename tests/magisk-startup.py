@@ -20,6 +20,11 @@ MODPATH=$1
 
 
 def main():
+    version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+    module_version = tomllib.loads(Path("packaging/magisk/kam.toml").read_text())["prop"]
+    assert module_version["version"] == "v" + version, "Magisk and Cargo versions must match"
+    major, minor, patch = map(int, version.split("."))
+    assert module_version["versionCode"] == major * 10000 + minor * 100 + patch
     scratch = Path(".ssmcp/tmp")
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
@@ -52,6 +57,13 @@ def main():
 
         assert "first connection" in install()
         assert not install()
+        trust = state / ".local/state/ssmcp/known_servers.json"
+        trust.parent.mkdir(parents=True, exist_ok=True)
+        trust.write_text('{"version":1,"servers":{"example.test:443":"SHA256:' + "A" * 43 + '"}}\n')
+        trust.chmod(0o600)
+        trusted_bytes = trust.read_bytes()
+        assert not install()
+        assert trust.read_bytes() == trusted_bytes, "upgrading must preserve explicit server trust"
         start = state / "start.sh"
         config = state / "config.toml"
         assert "background" not in tomllib.loads(config.read_text())
@@ -78,7 +90,7 @@ def main():
         assert (state / "connected").read_text().strip().endswith("--background")
         assert not (state / "run").exists()
 
-    print("PASS Magisk first-run guide, no unconfigured launch, preserved configuration, and boot command")
+    print("PASS Magisk version parity, first-run guide, no unconfigured launch, preserved configuration/trust, and boot command")
 
 
 if __name__ == "__main__":

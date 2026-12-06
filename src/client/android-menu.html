@@ -15,6 +15,11 @@
   textarea { box-sizing: border-box; font: .85rem monospace; width: 100%; min-height: 16rem; }
   a { display: grid; place-items: center; }
   #status[data-state="failed"] { color: #e54253; }
+  #message { white-space: pre-line; }
+  #trust { margin: 1.75rem 0; padding: 1.1rem; border: 1px solid GrayText; border-radius: .5rem; }
+  #trust h2 { font-size: 1.1rem; margin-top: 0; }
+  #trust code { display: block; overflow-wrap: anywhere; margin: .6rem 0 1rem; font-size: .85rem; }
+  #trust .choices { display: flex; gap: .6rem; flex-wrap: wrap; }
   #log { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
           padding: .9rem; border: 1px solid GrayText; font-size: .82rem; }
 </style>
@@ -35,6 +40,17 @@
   <button id="reset" data-i18n="reset" disabled></button>
 </nav>
 <p id="message" role="status"></p>
+<section id="trust" aria-labelledby="trust-title" hidden>
+  <h2 id="trust-title" data-i18n="trust_title"></h2>
+  <p data-i18n="trust_explanation"></p>
+  <span data-i18n="trust_server"></span><code id="trust-server"></code>
+  <span data-i18n="trust_fingerprint"></span><code id="trust-fingerprint"></code>
+  <p id="trust-purpose"></p>
+  <div class="choices">
+    <button id="trust-approve" data-i18n="trust_approve" disabled></button>
+    <button id="trust-reject" data-i18n="trust_reject" disabled></button>
+  </div>
+</section>
 <section id="config" hidden>
   <label for="config-text" data-i18n="config_help"></label>
   <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>

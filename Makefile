@@ -3,7 +3,7 @@ DESTDIR ?=
 CARGO ?= cargo
 CARGO_TARGET_DIR ?= target
 
-.PHONY: all build check test install install-built install-systemd
+.PHONY: all build check test test-magisk install install-built install-systemd
 all: build
 
 build:
@@ -19,6 +19,13 @@ test:
 	python3 tests/portable-smoke.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/server-trust.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
+
+# Linux host gate for the same Action router compiled into the Android module.
+test-magisk:
+	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" client::android::
+	python3 tests/magisk-startup.py
+	node tests/magisk-menu.js
+	python3 tests/magisk-trust.py --cargo "$(CARGO)" --target-dir "$(CARGO_TARGET_DIR)"
 
 install: build
 	$(MAKE) install-built

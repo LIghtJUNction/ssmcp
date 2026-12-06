@@ -73,6 +73,43 @@ pub(crate) fn client_tls(config: &Host) -> Result<ClientConfig> {
     )
 }
 
+pub(crate) async fn connect_tls(
+    tls: &Arc<ClientConfig>,
+    url: &Url,
+    connection: Option<&TunnelConnect>,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    #[cfg(not(target_os = "linux"))]
+    if connection.is_some_and(|connection| connection.interface.is_some()) {
+        return Err("tunnel_connect.interface is only supported on Linux".into());
+    }
+    let host = url
+        .host_str()
+        .ok_or("missing tunnel host")?
+        .trim_matches(['[', ']']);
+    let port = url.port_or_known_default().ok_or("missing tunnel port")?;
+    timeout(IO_TIMEOUT, async {
+        let stream = if let Some(connection) = connection {
+            let socket = if connection.address.is_ipv4() {
+                TcpSocket::new_v4()?
+            } else {
+                TcpSocket::new_v6()?
+            };
+            #[cfg(target_os = "linux")]
+            if let Some(interface) = &connection.interface {
+                socket.bind_device(Some(interface.as_bytes()))?;
+            }
+            socket.connect(connection.address).await?
+        } else {
+            TcpStream::connect((host, port)).await?
+        };
+        stream.set_nodelay(true)?;
+        Ok(TlsConnector::from(tls.clone())
+            .connect(ServerName::try_from(host.to_owned())?, stream)
+            .await?)
+    })
+    .await?
+}
+
 #[derive(Clone)]
 pub(crate) struct Client {
     url: Arc<str>,
@@ -160,34 +197,7 @@ impl Client {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }
         let url = Url::parse(self.url.as_ref())?;
-        let host = url
-            .host_str()
-            .ok_or("missing tunnel host")?
-            .trim_matches(['[', ']']);
-        let port = url.port_or_known_default().ok_or("missing tunnel port")?;
-        let stream = timeout(IO_TIMEOUT, async {
-            let stream = if let Some(connection) = &self.tunnel_connect {
-                let socket = if connection.address.is_ipv4() {
-                    TcpSocket::new_v4()?
-                } else {
-                    TcpSocket::new_v6()?
-                };
-                #[cfg(target_os = "linux")]
-                if let Some(interface) = &connection.interface {
-                    socket.bind_device(Some(interface.as_bytes()))?;
-                }
-                socket.connect(connection.address).await?
-            } else {
-                TcpStream::connect((host, port)).await?
-            };
-            stream.set_nodelay(true)?;
-            Ok::<_, crate::Error>(
-                TlsConnector::from(self.tls.clone())
-                    .connect(ServerName::try_from(host.to_owned())?, stream)
-                    .await?,
-            )
-        })
-        .await??;
+        let stream = connect_tls(&self.tls, &url, self.tunnel_connect.as_ref()).await?;
         // The TCP override never changes SNI or the logical TLS authority. Check
         // this exact connection before tungstenite can send Authorization.
         self.authorization
