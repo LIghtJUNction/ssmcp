@@ -110,6 +110,12 @@ pub(crate) struct MountPlan {
 
 impl MountPlan {
     fn claim(&mut self, path: &str, source: String) -> bool {
+        if crate::proxy::is_guide_path(path) {
+            self.conflicts.push(format!(
+                "mount path {path:?} is reserved for the built-in SSMCP usage guide. Skipping {source}."
+            ));
+            return false;
+        }
         let ancestor = path.match_indices('/').rev().find_map(|(end, _)| {
             let parent = if end == 0 { "/" } else { &path[..end] };
             (parent != path && matches!(self.routes.get(parent), Some(Mount::Native(_))))
@@ -286,6 +292,12 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         let resource = resource.get_ref();
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
+        }
+        if crate::proxy::is_guide_path(canonical) {
+            return Err(format!(
+                "{section} mount {path:?}: /SKILLS.md is reserved for the built-in SSMCP usage guide"
+            )
+            .into());
         }
         if canonical == crate::tunnel::PUBLISHERS_DIR
             || canonical
@@ -721,6 +733,27 @@ mod tests {
             Mount::Http { uri, .. } => uri.path(),
             _ => panic!("expected an HTTP mount"),
         }
+    }
+
+    #[test]
+    fn built_in_guide_paths_are_reserved() {
+        for path in ["/SKILLS.md", "/SKILLS.md/", "/SKILLS.md/child"] {
+            let config: Config =
+                toml::from_str(&format!("[mounts]\n{path:?} = \"meta\"\n")).unwrap();
+            assert!(
+                config
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("reserved")
+            );
+        }
+        let config: Config = toml::from_str("[mounts]\n\"/SKILLS.md-extra\" = \"meta\"\n").unwrap();
+        config.validate().unwrap();
+        let mut plan = super::MountPlan::default();
+        assert!(!plan.claim("/SKILLS.md", "automatic import".into()));
+        assert!(!plan.claim("/SKILLS.md/child", "automatic import".into()));
+        assert!(plan.claim("/SKILLS.md-extra", "automatic import".into()));
     }
 
     #[test]

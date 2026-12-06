@@ -38,13 +38,16 @@ const TOTAL_SESSION_LIMIT: usize = 4096;
 const FRAME_LIMIT: usize = 8;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
+const SKILLS_PATH: &str = "/SKILLS.md";
+const SKILLS: &str = include_str!("../../SKILLS.md");
 const HELP: &str = "help                         Show this help
+read /SKILLS.md              Read the built-in usage guide at the resource-tree root
 ls [path]                    List immediate children or show file metadata
 read [path]                  Read a mounted UTF-8 text file
 edit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"}  Change one exact match in a UTF-8 file
 write {\"path\":\"…\",\"text\":\"…\"}     Overwrite an existing mounted file
 create {\"path\":\"…\",\"text\":\"…\"}    Create a file inside a mounted directory
-Use {\"path\":\"…\"} with ls, cd, chroot or read to preserve whitespace in filenames.
+Use {\"path\":\"…\"} with ls, cd, chroot, exec, enter or read to preserve whitespace in filenames.
 For edit, include surrounding text if there are multiple matches. Set new_text to an empty string to delete the match.
 Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" with write or create.
 cd [path]                    Change directory; omit path to return to the root
@@ -190,7 +193,7 @@ impl Sessions {
             "ping" => json!({}),
             "tools/list" => json!({"tools": [{
                 "name": "shell",
-                    "description": "Run a command in this mounted MCP directory. Use help to see the commands. Use call /mount tool JSON for a direct call, or resume with the context returned by exec to continue a selection in a fresh session.",
+                    "description": "Run one command in this mounted MCP directory. Read /SKILLS.md at the resource-tree root for usage. Use help for syntax, call /mount tool JSON for a direct call, or resume with a returned context to continue in a fresh session.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"command": {"type": "string", "description": "One shell command"}},
@@ -261,8 +264,12 @@ impl Sessions {
         };
         let mut shell = shared.lock().await;
         let mut result = shell.run(proxy, command, catalog).await?;
-        if matches!(split(command).0, "exec" | "enter")
-            && (shell.active.is_some() || !shell.frames.is_empty())
+        if matches!(split(command).0, "exec" | "enter" | "cd" | "chroot")
+            && (shell.active.is_some()
+                || !shell.frames.is_empty()
+                || shell.cwd != endpoint
+                || shell.root != endpoint
+                || shell.context.is_some())
         {
             let mut contexts = self
                 .contexts
@@ -383,10 +390,14 @@ impl Shell {
                     }
                 };
                 let path = self.resolve(&query.path)?;
-                let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
-                let mount = mount.clone();
-                let relative = relative.to_owned();
-                let bytes = tokio::task::spawn_blocking(move || mount.read(&relative)).await??;
+                let bytes = if path == SKILLS_PATH {
+                    SKILLS.as_bytes().to_vec()
+                } else {
+                    let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
+                    let mount = mount.clone();
+                    let relative = relative.to_owned();
+                    tokio::task::spawn_blocking(move || mount.read(&relative)).await??
+                };
                 let (field, content) = match query.encoding {
                     ReadEncoding::Text => (
                         "text",
@@ -404,6 +415,9 @@ impl Shell {
             ("edit", input) => {
                 let arguments: EditFile = serde_json::from_str(input)?;
                 let path = self.resolve(&arguments.path)?;
+                if is_guide_path(&path) {
+                    return Err("the built-in usage guide is read-only".into());
+                }
                 let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
                 let mount = mount.clone();
                 let relative = relative.to_owned();
@@ -429,6 +443,9 @@ impl Shell {
                     _ => return Err("provide exactly one of text or base64".into()),
                 };
                 let path = self.resolve(&arguments.path)?;
+                if is_guide_path(&path) {
+                    return Err("the built-in usage guide is read-only".into());
+                }
                 let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
                 let mount = mount.clone();
                 let relative = relative.to_owned();
@@ -474,7 +491,7 @@ impl Shell {
                 if verb == "enter" && self.frames.len() >= FRAME_LIMIT {
                     return Err("shell nesting limit reached; use exit to return one level".into());
                 }
-                let path = self.resolve(target)?;
+                let path = self.resolve(&path_arg(target)?)?;
                 let mount = mounts.get(&path).ok_or("mount not found")?;
                 if matches!(mount, Mount::Native(native) if !native.is_directory()) {
                     return Err("use read for a mounted file".into());
@@ -656,6 +673,9 @@ fn native_target<'a, 'p>(
     proxy: &'a Proxy,
     path: &'p str,
 ) -> Option<(&'a Arc<NativeMount>, &'p str)> {
+    if is_guide_path(path) {
+        return None;
+    }
     let mut parent = path;
     loop {
         match proxy.mounts.get(parent) {
@@ -691,6 +711,9 @@ async fn require_directory(proxy: &Proxy, mounts: &Mounts, path: &str) -> Result
 }
 
 fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value> {
+    if path == SKILLS_PATH {
+        return Ok(output(json!({"path": path, "entries": [guide_entry()]})));
+    }
     let relative = |path: &str| {
         let local = &path[if root == "/" { 0 } else { root.len() }..];
         if local.is_empty() {
@@ -706,7 +729,7 @@ fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value>
         data["resourceType"] = data["kind"].clone();
         data
     };
-    let entries = if let Some((mount, tail)) = native_target(proxy, path) {
+    let mut entries: Vec<Value> = if let Some((mount, tail)) = native_target(proxy, path) {
         let info = mount.info(tail).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 "directory not found".into()
@@ -757,7 +780,27 @@ fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value>
                 json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": proxy.published_endpoint(path)})
             }).collect()
     };
+    if path == "/" {
+        entries.retain(|entry| entry["name"] != "SKILLS.md");
+        entries.push(guide_entry());
+        entries.sort_unstable_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    }
     Ok(output(json!({"path": relative(path), "entries": entries})))
+}
+
+pub(crate) fn is_guide_path(path: &str) -> bool {
+    path == SKILLS_PATH
+        || path
+            .strip_prefix(SKILLS_PATH)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+fn guide_entry() -> Value {
+    json!({
+        "name": "SKILLS.md", "kind": "file", "resourceType": "file",
+        "path": SKILLS_PATH, "permissions": "read-only",
+        "size": SKILLS.len(), "modifiedAt": null
+    })
 }
 
 pub(crate) fn split_direct_call(argument: &str) -> Option<(&str, &str)> {

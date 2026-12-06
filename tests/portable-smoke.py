@@ -235,6 +235,7 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
         literal = "native spaces 中文 ;$HOME &|"
         echo = "call echo " + json.dumps({"text": literal})
         with contextlib.closing(Meta(connect, token)) as root:
+            FIXTURE["verify_usage_guide"](root)
             entries = {entry["name"] for entry in root.structured("ls")["entries"]}
             assert {"http", "stdio", "cli", "note", "files", "$demo", "$$skills", "demo", "empty"} <= entries
             assert root.structured("read /demo/hello.txt")["text"] == "Hello from SSMCP\n"

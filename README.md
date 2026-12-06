@@ -192,6 +192,8 @@ Connect to `https://<receiver>/mcp` and authorize via OAuth. The root and any di
 
 The only MCP tool is `shell`. Pass one command as its `command` argument.
 
+Start with `read /SKILLS.md` at the resource-tree root. This built-in, read-only guide covers device selection, tool calls, file operations, context recovery, and mounted skills. It is available without configuring a mount, including when no publisher is online; `/SKILLS.md` and its subtree are reserved.
+
 | Command | Action |
 | --- | --- |
 | `help` | Show command syntax. |
@@ -214,7 +216,7 @@ Use `exec /dev/tools/notes` to discover tools or keep a downstream session for s
 
 Use `enter /bash` to save the current directory and selection, then `exit` to return to them. `exec /bash` replaces the current selection in place.
 
-To continue a selection when the client opens a fresh MCP session per tool call, use the `context` returned by `exec` or `enter`. For example, after `enter /bash`, run `resume <context> call bash {"args":["-c","printf hello"]}`, and then `resume <context> exit`. The context keeps the original shell state for the same endpoint and expires after five minutes of inactivity.
+To continue a selection or directory state when the client opens a fresh MCP session per tool call, use the `context` returned by `exec`, `enter`, `cd`, or `chroot`. For example, after `enter /bash`, run `resume <context> call bash {"args":["-c","printf hello"]}`, and then `resume <context> exit`. The context keeps the original shell state for the same endpoint and expires after five minutes of inactivity.
 
 A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
 
