@@ -1017,8 +1017,20 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
             with client.getresponse() as response:
                 return response.status, response.headers, response.read()
 
-    def form(path, fields):
-        return exchange(local(), "POST", path, urlencode(fields), {"Content-Type": "application/x-www-form-urlencoded"})
+    def form(path, fields, headers=None):
+        request_headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        request_headers.update(headers or {})
+        return exchange(local(), "POST", path, urlencode(fields), request_headers)
+
+    def register(metadata):
+        return exchange(local(), "POST", "/oauth/register", json.dumps(metadata),
+                        {"Content-Type": "application/json"})
+
+    def failed(response, error, status=400):
+        assert response[0] == status, response
+        assert json.loads(response[2])["error"] == error, response
+        if status == 401:
+            assert response[1]["WWW-Authenticate"].startswith("Basic ")
 
     resource = origin + "/mcp"
     resource_metadata = "/.well-known/oauth-protected-resource/mcp"
@@ -1029,57 +1041,137 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     assert status == 200 and json.loads(body)["authorization_servers"] == [origin]
     status, _, body = exchange(local(), "GET", "/.well-known/oauth-authorization-server")
     assert status == 200 and json.loads(body)["code_challenge_methods_supported"] == ["S256"]
+    assert set(json.loads(body)["token_endpoint_auth_methods_supported"]) == {
+        "none", "client_secret_basic", "client_secret_post"}
 
-    callback = "https://client.example/callback"
-    status, _, body = exchange(local(), "POST", "/oauth/register",
-                              json.dumps({"redirect_uris": [callback]}), {"Content-Type": "application/json"})
-    assert status == 201, body
-    client_id = json.loads(body)["client_id"]
-    verifier = "v" * 64
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    auth_query = urlencode({
-        "client_id": client_id, "redirect_uri": callback, "response_type": "code", "state": "oauth-test",
-        "code_challenge": challenge, "code_challenge_method": "S256", "resource": resource, "scope": "mcp",
-    })
-    status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}")
-    assert status == 303 and headers["Location"] == "/oauth/github"
-    status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}", headers=web)
-    assert status == 303 and headers["Location"] == "/oauth/consent"
-    flow = headers["Set-Cookie"].split(";", 1)[0]
-    browser = dict(web, Cookie=f"{web['Cookie']}; {flow}")
-    status, headers, _ = exchange(local(), "GET", "/oauth/consent", headers=browser)
-    assert status == 200 and headers["Referrer-Policy"] == "same-origin"
-    assert "form-action 'self' https://client.example;" in headers["Content-Security-Policy"]
-    browser["Content-Type"] = "application/x-www-form-urlencoded"
-    status, headers, body = exchange(local(), "POST", "/oauth/consent",
-                                     urlencode({"flow": flow.split("=", 1)[1]}), browser)
-    assert status == 303, (status, body)
-    query = parse_qs(urlsplit(headers["Location"]).query)
-    assert query["state"] == ["oauth-test"]
+    callbacks = [f"https://oauth-redirect{environment}.googleusercontent.com/{path}/fixture-ssmcp"
+                 for environment in ("", "-sandbox", "-test") for path in ("r", "a")]
+    for metadata, error in [
+        ({"redirect_uris": []}, "invalid_client_metadata"),
+        ({"redirect_uris": callbacks, "token_endpoint_auth_method": "private_key_jwt"}, "invalid_client_metadata"),
+        ({"redirect_uris": ["https://client.example/callback#fragment"]}, "invalid_redirect_uri"),
+        ({"redirect_uris": ["http://client.example/callback"]}, "invalid_redirect_uri"),
+        ({"redirect_uris": ["https://client.example/" + "x" * 480] * 8}, "invalid_client_metadata"),
+        ({"redirect_uris": "https://client.example/callback"}, "invalid_client_metadata"),
+        ({}, "invalid_client_metadata"),
+    ]:
+        failed(register(metadata), error)
+    failed(exchange(local(), "POST", "/oauth/register", "{",
+                    {"Content-Type": "application/json"}), "invalid_client_metadata")
+    failed(exchange(local(), "POST", "/oauth/token",
+                    "grant_type=refresh_token&client_id=one&client_id=two",
+                    {"Content-Type": "application/x-www-form-urlencoded"}), "invalid_request")
 
-    values = {"grant_type": "authorization_code", "client_id": client_id, "code": query["code"][0],
-              "redirect_uri": callback, "code_verifier": verifier, "resource": resource}
-    assert form("/oauth/token", dict(values, code_verifier="x" * 64))[0] == 400
-    status, _, body = form("/oauth/token", values)
-    assert status == 200, body
-    issued = json.loads(body)
-    assert form("/oauth/token", values)[0] == 400
-    with_token = {"Authorization": f"Bearer {issued['access_token']}"}
-    assert exchange(connect(), "GET", "/mcp/other", headers=with_token)[0] == 401
-    assert exchange(connect(), "GET", "/tunnel/fixture-admin", headers=with_token)[0] == 401
-    current = Meta(connect, issued["access_token"])
-    assert [entry["name"] for entry in current.structured("ls")["entries"]] == ["SKILLS.md"]
-    current.close()
+    for requested_method in ("none", "client_secret_basic", "client_secret_post", None):
+        method = requested_method or "client_secret_basic"
+        metadata = {"client_name": "Gemini fixture", "redirect_uris": callbacks,
+                    "application_type": "web", "x_fixture": {"nested": [1, 2]}}
+        if requested_method is not None:
+            metadata["token_endpoint_auth_method"] = requested_method
+        status, headers, body = register(metadata)
+        assert status == 201, body
+        registered = json.loads(body)
+        client_id, secret = registered["client_id"], registered.get("client_secret")
+        assert registered["redirect_uris"] == callbacks
+        assert registered["token_endpoint_auth_method"] == method
+        assert len(client_id) <= 4096 and headers["Pragma"] == "no-cache"
+        assert "no-store" in headers["Cache-Control"]
+        record = json.loads(base64.urlsafe_b64decode(client_id.split(".")[1] + "==="))
+        if method == "none":
+            assert secret is None and "secret_hash" not in record
+        else:
+            assert len(secret) == 43 and registered["client_secret_expires_at"] > registered["client_id_issued_at"]
+            assert secret not in json.dumps(record) and record["secret_hash"]
+        status, _, body = register(dict(metadata, client_name="Different fixture client"))
+        assert status == 201
+        other = json.loads(body)
+        assert other["client_id"] != client_id
+        if secret:
+            assert other["client_secret"] != secret
 
-    values = {"grant_type": "refresh_token", "client_id": client_id,
-              "refresh_token": issued["refresh_token"], "resource": resource}
-    status, _, body = form("/oauth/token", values)
-    assert status == 200, body
-    assert json.loads(body)["refresh_token"] != issued["refresh_token"]
-    assert form("/oauth/token", values)[0] == 400
-    refreshed = Meta(connect, json.loads(body)["access_token"])
-    assert [entry["name"] for entry in refreshed.structured("ls")["entries"]] == ["SKILLS.md"]
-    refreshed.close()
+        def token(fields, auth_method=method, token_secret=secret, token_id=client_id, extra=None):
+            values, request_headers = dict(fields), {}
+            if auth_method == "client_secret_basic":
+                credentials = urlencode({"id": token_id})[3:] + ":" + urlencode({"secret": token_secret})[7:]
+                request_headers["Authorization"] = "bAsIc " + base64.b64encode(credentials.encode()).decode()
+            else:
+                values["client_id"] = token_id
+                if auth_method == "client_secret_post":
+                    values["client_secret"] = token_secret
+            values.update(extra or {})
+            return form("/oauth/token", values, request_headers)
+
+        verifier = "v" * 64
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        parameters = {"client_id": client_id, "response_type": "code", "state": "oauth-test",
+                      "code_challenge": challenge, "code_challenge_method": "S256",
+                      "resource": resource, "scope": "mcp"}
+        for callback in callbacks:
+            auth_query = urlencode(dict(parameters, redirect_uri=callback))
+            status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}", headers=web)
+            assert status == 303 and headers["Location"] == "/oauth/consent"
+        flow = headers["Set-Cookie"].split(";", 1)[0]
+        failed(exchange(local(), "GET", "/oauth/authorize?" + urlencode(
+            dict(parameters, redirect_uri="https://oauth-redirect-test.googleusercontent.com/a/other")),
+            headers=web), "invalid_client")
+        status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}")
+        assert status == 303 and headers["Location"] == "/oauth/github"
+        browser = dict(web, Cookie=f"{web['Cookie']}; {flow}")
+        status, headers, _ = exchange(local(), "GET", "/oauth/consent", headers=browser)
+        assert status == 200 and headers["Referrer-Policy"] == "same-origin"
+        assert f"form-action 'self' https://{urlsplit(callback).netloc};" in headers["Content-Security-Policy"]
+        browser["Content-Type"] = "application/x-www-form-urlencoded"
+        status, headers, body = exchange(local(), "POST", "/oauth/consent",
+                                         urlencode({"flow": flow.split("=", 1)[1]}), browser)
+        assert status == 303, (status, body)
+        query = parse_qs(urlsplit(headers["Location"]).query)
+        assert query["state"] == ["oauth-test"]
+
+        values = {"grant_type": "authorization_code", "code": query["code"][0],
+                  "redirect_uri": callback, "code_verifier": verifier, "resource": resource}
+        if secret:
+            failed(token(values, auth_method="none"), "invalid_client")
+            failed(token(values, token_secret="x" * 43), "invalid_client",
+                   401 if method == "client_secret_basic" else 400)
+            failed(token(values, token_secret=other["client_secret"]), "invalid_client",
+                   401 if method == "client_secret_basic" else 400)
+            alternate = "client_secret_post" if method == "client_secret_basic" else "client_secret_basic"
+            failed(token(values, auth_method=alternate), "invalid_client",
+                   401 if alternate == "client_secret_basic" else 400)
+        else:
+            failed(token(values, auth_method="client_secret_post", token_secret="x" * 43), "invalid_client")
+        failed(token(values, auth_method="client_secret_basic", token_secret=secret or "x" * 43,
+                     extra={"client_secret": "x" * 43}), "invalid_request")
+        failed(token(values, auth_method="client_secret_basic", token_secret=secret or "x" * 43,
+                     extra={"client_id": other["client_id"]}), "invalid_request")
+        failed(token(values, token_id=other["client_id"], token_secret=other.get("client_secret")), "invalid_grant")
+        failed(token(dict(values, code_verifier="x" * 64)), "invalid_grant")
+        empty_secret = {"client_secret": ""} if method != "client_secret_post" else {}
+        status, headers, body = token(values, extra=empty_secret)
+        assert status == 200, body
+        assert headers["Pragma"] == "no-cache" and "no-store" in headers["Cache-Control"]
+        issued = json.loads(body)
+        failed(token(values), "invalid_grant")
+        with_token = {"Authorization": f"Bearer {issued['access_token']}"}
+        assert exchange(connect(), "GET", "/mcp/other", headers=with_token)[0] == 401
+        assert exchange(connect(), "GET", "/tunnel/fixture-admin", headers=with_token)[0] == 401
+        current = Meta(connect, issued["access_token"])
+        assert [entry["name"] for entry in current.structured("ls")["entries"]] == ["SKILLS.md"]
+        current.close()
+
+        values = {"grant_type": "refresh_token", "refresh_token": issued["refresh_token"], "resource": resource}
+        if secret:
+            failed(token(values, token_secret="x" * 43), "invalid_client",
+                   401 if method == "client_secret_basic" else 400)
+            failed(token(values, auth_method="none"), "invalid_client")
+        failed(token(values, token_id=other["client_id"], token_secret=other.get("client_secret")), "invalid_grant")
+        status, _, body = token(values, extra=dict(empty_secret, client_id=client_id))
+        assert status == 200, body
+        assert json.loads(body)["refresh_token"] != issued["refresh_token"]
+        failed(token(values), "invalid_grant")
+        refreshed = Meta(connect, json.loads(body)["access_token"])
+        assert [entry["name"] for entry in refreshed.structured("ls")["entries"]] == ["SKILLS.md"]
+        refreshed.close()
 
     legacy = {"grant_type": "refresh_token", "client_id": old_client,
               "refresh_token": old_refresh, "resource": resource}
@@ -1489,7 +1581,7 @@ bearer_token_file = "{secret.relative_to(scratch)}"
 
         redirect = "http://127.0.0.1:12345/callback"
         status, _, data = request("POST", "/oauth/register",
-                                  json.dumps({"client_name": "Fixture MCP client", "redirect_uris": [redirect]}),
+                                  json.dumps({"client_name": "Fixture MCP client", "redirect_uris": [redirect], "token_endpoint_auth_method": "none"}),
                                   {"Content-Type": "application/json"})
         assert status == 201
         client_id = json.loads(data)["client_id"]
