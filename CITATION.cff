@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use SSMCP, please cite this software. Thesis publication details are in paper/README.md."
+type: software
+title: "SSMCP"
+authors:
+  - family-names: "lightjunction"
+    affiliation: "郑州大学"
+repository-code: "https://github.com/LIghtJUNction/ssmcp"
+url: "https://github.com/LIghtJUNction/ssmcp"
+license: MIT

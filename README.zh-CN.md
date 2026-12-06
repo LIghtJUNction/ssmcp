@@ -407,8 +407,16 @@ url = "http://127.0.0.1:7330/mcp"
 
 启动 p2mcp 服务，再运行 `ssmcp your-name@mcp.example.com` 发布。在外部 AI 中添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp/p2mcp`，用发布时的账号登录。调用 `list_models` 可确认接入。在 SSMCP 根 shell 中运行 `call /p2mcp list_models {}`，也能通过同一挂载一次完成调用。用 `p2mcp wrap codex` 启动本机的 Codex。[Claude Code 配置](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
+## 开源论文
+
+**SSMCP：安全私有的 MCP 服务器聚合网关设计与实现**
+
+作者：**lightjunction** · 作者单位：**郑州大学**
+
+论文正文与 PDF 正在准备公开发布。[论文公开说明](paper/README.md)列出了公开署名、论文尾注和引用规则。论文正文与原创图表采用 [CC BY 4.0](paper/LICENSE) 许可，欢迎在注明出处的条件下引用、分享、转载和改编。论文 PDF 由 Git LFS 跟踪。
+
 ## 开发验证
 
 `cargo test --locked` 运行 Rust 测试。`make test` 还会使用 Python 和 OpenSSL 夹具运行跨平台 MCP 检查与完整 Linux HTTPS 测试。发布工作流在六种原生架构上运行 `tests/portable-smoke.py`，并实际执行各平台的已发布客户端安装器。[测试命令与覆盖范围](docs/platforms.md)
 
-[MIT 许可证](LICENSE)
+[软件：MIT 许可证](LICENSE) · [论文：CC BY 4.0](paper/LICENSE)
