@@ -59,13 +59,14 @@ ssmcp_process_start() (
 )
 
 ssmcp_lock() {
+    # Pass the lock through stdin so external tools receive an inherited descriptor.
     if command -v flock >/dev/null 2>&1; then
-        flock -n "$1"
+        flock -n 0 <&"$1"
         return
     fi
     for ssmcp_busybox in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox; do
         if [ -x "$ssmcp_busybox" ]; then
-            "$ssmcp_busybox" flock -n "$1"
+            "$ssmcp_busybox" flock -n 0 <&"$1"
             return
         fi
     done
