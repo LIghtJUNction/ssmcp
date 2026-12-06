@@ -116,7 +116,7 @@ if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
 
 The demo keeps the `$ssmcpExe` selected during installation. In a new terminal it uses `PATH`; to choose a particular installation, set `$ssmcpExe` to that executable's full path before running the block.
 
-Replace `your-name@mcp.example.com` with your connection name and receiver. Approve the first connection in the browser and leave the publisher running. The example mounts two read-only resources and an empty Meta directory:
+Replace `your-name@mcp.example.com` with your connection name and receiver. On the first connection, verify and accept the displayed [server public-key fingerprint](../README.md#server-identity), then approve publishing in the browser and leave the publisher running. The example mounts two read-only resources and an empty Meta directory:
 
 | Mount | Local source | Purpose |
 | --- | --- | --- |
@@ -159,11 +159,12 @@ Publishing uses the receiver's OAuth service. `bearer_token_env_var` and `bearer
 | Default configuration | `$HOME/.config/ssmcp/config.toml` | `%USERPROFILE%\.config\ssmcp\config.toml` |
 | Resource environment | `ssmcp.env` beside the selected configuration | Same |
 | Saved OAuth authorization | `$HOME/.local/state/ssmcp/oauth` | `%USERPROFILE%\AppData\Local\ssmcp\oauth` |
+| Trusted server identities | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | Home used for `~/` | `HOME` | `USERPROFILE` |
 
 The Windows local-resource `~/` fix is in the current source. With release 0.12.17, use an absolute file or skill path in native PowerShell. The relative-path demo above works with that release.
 
-`-F FILE` selects a configuration explicitly. A nonempty `XDG_CONFIG_HOME` changes the default to `ssmcp/config.toml` below that directory. An absolute `XDG_STATE_HOME` changes the authorization location to `ssmcp/oauth` below it. Windows configuration is under `.config`; the default authorization state is under `AppData\Local`.
+`-F FILE` selects a configuration explicitly. A nonempty `XDG_CONFIG_HOME` changes the default to `ssmcp/config.toml` below that directory. An absolute `XDG_STATE_HOME` places authorization in `ssmcp/oauth` and server trust in `ssmcp/known_servers.json` below it. Windows configuration is under `.config`; the default authorization state is under `AppData\Local`.
 
 Write one `NAME=value` assignment per line in `ssmcp.env`. Use `${NAME}` or `${NAME:-default}` in supported TOML settings. Process environment values take precedence. On Unix, use `chmod 600` for files containing secrets; on Windows, limit access to the publishing account through file permissions.
 
@@ -188,7 +189,7 @@ The request limit is 14 MiB + 1 KiB across all lines, including JSON escaping an
 
 ## Run in the background
 
-Complete foreground authorization under the same OS account, configuration, and state directory that the job will use. Stop that foreground publisher before starting the job. `--background` reuses saved authorization without interactive login; it does not detach the process. The OS service manager keeps it running.
+Establish server trust and complete foreground authorization under the same OS account, configuration, and state directory that the job will use. Stop that foreground publisher before starting the job. `--background` requires trusted server identities and reuses saved authorization without interactive confirmation or login; it does not detach the process. The OS service manager keeps it running.
 
 ### Linux
 

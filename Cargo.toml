@@ -10,6 +10,7 @@ repository = "https://github.com/LIghtJUNction/ssmcp"
 include = [
     "/src/**",
     "/tests/https-tunnel.py",
+    "/tests/server-trust.py",
     "/tests/portable-smoke.py",
     "/examples/quickstart.toml",
     "/scripts/import-legacy-mcp-oauth.py",

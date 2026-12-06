@@ -137,7 +137,7 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/project" = "dir:~/Documents/project"
 ```
 
-直接运行 `ssmcp 连接名@mcp.example.com`，首次连接时在浏览器授权，命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
+直接运行 `ssmcp 连接名@mcp.example.com`，首次连接时先核实服务器身份，再在浏览器授权；命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
 
 发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://mcp.example.com/mcp/notes`，并用同一个账号授权。
 
@@ -218,6 +218,21 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
 
+## 服务器身份
+
+SSMCP 在发送 HTTP 请求和发布凭据前，先验证 TLS 证书链、主机名和有效期，再核对对端证书公钥（SPKI）的 SHA-256 指纹。首次前台连接会显示准确的主机、端口和指纹。向服务器管理员核对后，输入完整的 `yes` 保存身份。之后公钥一致时自动连接；公钥变化时显示新旧指纹并阻断。使用同一公钥续签证书不会改变身份。
+
+每个 HTTPS 主机和端口分别建立信任，包括发现流程委托的地址和中继。`--background`、重定向输入及 Android 菜单都不会批准未知服务器。核实具体身份后，可以用与发布进程相同的系统账号和状态目录明确添加：
+
+```sh
+ssmcp trust list
+ssmcp trust add mcp.example.com:443 'SHA256:VERIFIED_BASE64_FINGERPRINT'
+```
+
+把示例指纹替换为核实过的完整值。同一公钥重复添加不会改变记录，其他公钥不能覆盖已有记录。确认服务器换钥后，先执行 `ssmcp trust remove HOST:PORT 'SHA256:EXACT_OLD_FINGERPRINT'` 移除准确的旧身份，再单独批准新公钥。指纹记录不会绕过 CA、主机名或证书有效期检查；已保存的 OAuth 凭据也不能证明服务器公钥身份。
+
+记录位于 `$XDG_STATE_HOME/ssmcp/known_servers.json`，Linux/macOS 默认是 `~/.local/state/ssmcp/known_servers.json`，Windows 默认是 `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json`。Unix 文件权限为 `0600`，更新使用文件锁和原子替换。Android 模块使用其发布端状态目录，管理信任时须设置相同的 `XDG_STATE_HOME`。
+
 ## 发布授权
 
 如果中继已[接入 Meter](docs/commercial.md)，选一个可用的连接名，或使用账号页上已有的名称，直接连接：
@@ -226,7 +241,7 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 ssmcp user@mcp.example.com
 ```
 
-也可以使用已配置的别名，例如 `ssmcp work`。首次连接时，命令会打开浏览器授权，将连接名绑定到账号，并自动继续发布。之后连接时会复用并刷新已保存的凭据。
+也可以使用已配置的别名，例如 `ssmcp work`。服务器身份受信任后，首次连接会打开浏览器授权，将连接名绑定到账号，并自动继续发布。之后连接时会复用并刷新已保存的凭据。
 
 远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
 
@@ -240,7 +255,7 @@ codex mcp add notes --url https://mcp.example.com/mcp/notes
 
 ## 后台发布
 
-本节介绍 Linux systemd；macOS launchd 和 Windows 任务计划程序见[多系统教程](docs/getting-started.zh-CN.md)。`--background` 复用已保存的授权，由系统服务管理器负责持续运行进程。
+本节介绍 Linux systemd；macOS launchd 和 Windows 任务计划程序见[多系统教程](docs/getting-started.zh-CN.md)。`--background` 要求服务器身份已受信任，并复用已保存的授权，由系统服务管理器负责持续运行进程。
 
 Linux 用 systemd 管理发布端。AUR 的 `ssmcp` 和 `ssmcp-bin` 都包含系统级、用户级的 `ssmcp.service`，以及接收端的 `ssmcpd.service`。源码安装可用 `sudo make install-systemd`。
 

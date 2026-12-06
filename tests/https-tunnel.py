@@ -169,7 +169,29 @@ def oauth_fixture_connection(connection, secret, origin):
     return connection
 
 
-def seed_publisher(state, secret, subject, origin, username):
+def seed_server_trust(state, origin, cert):
+    # This fixture explicitly owns the certificate; do not add an accept-any mode
+    # to production clients or infer trust from the seeded OAuth credentials.
+    public = subprocess.run(["openssl", "x509", "-in", cert, "-pubkey", "-noout"],
+                            check=True, capture_output=True).stdout
+    der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "DER"],
+                         input=public, check=True, capture_output=True).stdout
+    fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(der).digest()).decode().rstrip("=")
+    url = urlsplit(origin)
+    authority = f"{url.hostname}:{url.port or 443}"
+    directory = state / "ssmcp"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / "known_servers.json"
+    known = json.loads(path.read_text()) if path.exists() else {"version": 1, "servers": {}}
+    previous = known["servers"].get(authority)
+    assert previous is None or previous == fingerprint
+    known["servers"][authority] = fingerprint
+    path.write_text(json.dumps(known))
+    path.chmod(0o600)
+
+
+def seed_publisher(state, secret, subject, origin, username, cert):
+    seed_server_trust(state, origin, cert)
     resource = f"{origin}/tunnel/{username}"
     key = base64.urlsafe_b64encode(hashlib.sha256(resource.encode()).digest()).decode().rstrip("=")
     directory = state / "ssmcp" / "oauth"
@@ -689,7 +711,7 @@ def verify_skill(connect, token, request):
     root.close()
 
 
-def verify_meter(binary, client, daemon, scratch, server, config, env, connect, tls_port):
+def verify_meter(binary, client, daemon, scratch, server, config, env, connect, tls_port, cert):
     meter_port, = reserve_ports(1)
     meter_settings = scratch / "meter.toml"
     meter_settings.write_text(f"""
@@ -733,7 +755,7 @@ public_url = "https://localhost:{tls_port}"
 
     def publisher_credentials(subject, username):
         state = (scratch / f"meter-oauth-{subject}-{username}").resolve()
-        seed_publisher(state, token_key, subject, origin, username)
+        seed_publisher(state, token_key, subject, origin, username, cert)
         return dict(env, XDG_STATE_HOME=str(state))
 
     def request(connection, method, path, headers=None, body=None):
@@ -1135,6 +1157,8 @@ bearer_token_file = "{secret.relative_to(scratch)}"
 """)
     state = scratch / "oauth-state"
     state.mkdir(mode=0o700)
+    for endpoint in (origin, other_origin, alias_origin):
+        seed_server_trust(state, endpoint, cert)
     publisher_env = dict(os.environ, PATH="", XDG_STATE_HOME=str(state))
     tls = ssl.create_default_context(cafile=cert)
 
@@ -1678,9 +1702,9 @@ ca_file = {ca_file}
         alice, bob = "fixture-oauth:1", "fixture-oauth:2"
         state = (scratch / "publisher-state").resolve()
         secret = server_env["SSMCP_TOKEN_KEY"]
-        seed_publisher(state, secret, "1", origin, "github-1")
-        seed_publisher(state, secret, "2", origin, "github-2")
-        seed_publisher(state, secret, "1", f"https://127.0.0.1:{tls_port}", "github-1")
+        seed_publisher(state, secret, "1", origin, "github-1", cert)
+        seed_publisher(state, secret, "2", origin, "github-2", cert)
+        seed_publisher(state, secret, "1", f"https://127.0.0.1:{tls_port}", "github-1", cert)
         (scratch / "ssmcp.env").write_text(
             "MCP_UPSTREAM_TOKEN=upstream-token\n"
             "SSMCP_TEST_WORKSPACE_SOURCE='my workspace'\n"
@@ -1748,7 +1772,7 @@ ca_file = {ca_file}
                     assert response.status == 404
 
             invalid_state = (scratch / "invalid-publisher-state").resolve()
-            seed_publisher(invalid_state, secret, "2", origin, "github-1")
+            seed_publisher(invalid_state, secret, "2", origin, "github-1", cert)
             denied(["-F", config, "dev"], dict(env, XDG_STATE_HOME=str(invalid_state)), "HTTP 401")
             manual = scratch / "manual.toml"
             manual.write_text(config.read_text().replace('alias = "dev"', 'alias = "dev"\ntoken_env = "UNUSED"'))
@@ -2071,7 +2095,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         assert session.request("tools/list")[0] == 200
                         session.close()
         if args.meter:
-            verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port)
+            verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port, cert)
         if args.oauth:
             verify_oauth(args.meter.resolve(), client, daemon, scratch.resolve(), cert.resolve(),
                          key.resolve(), upstream.server_port, args.codex, args.ssharness)
