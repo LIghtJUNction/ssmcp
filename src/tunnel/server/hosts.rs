@@ -8,7 +8,10 @@ use super::{
     DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher, Relay,
     public_response, send_to_publisher, valid_publisher,
 };
-use crate::proxy::mcp::{PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header};
+use crate::proxy::{
+    mcp::{PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header},
+    split_direct_call,
+};
 use axum::{
     body::Body,
     extract::Request,
@@ -51,7 +54,7 @@ impl Decoration {
                 Self::Help => {
                     if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
                         rpc["result"]["content"][0]["text"] = json!(format!(
-                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume"
+                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly"
                         ));
                     }
                 }
@@ -106,6 +109,13 @@ impl Relay {
                 (valid_device(host) && valid_context(context) && !tail.is_empty())
                     .then(|| (host, format!("resume {context} {tail}")))
             })
+        } else if verb == "call" {
+            split_direct_call(argument).and_then(|(path, call)| {
+                path.strip_prefix("/_hosts/").and_then(|path| {
+                    let (host, mount) = path.split_once('/').unwrap_or((path, ""));
+                    valid_device(host).then(|| (host, format!("call /{mount} {call}")))
+                })
+            })
         } else if matches!(verb, "ls" | "exec") {
             argument.strip_prefix("/_hosts/").and_then(|path| {
                 let (host, mount) = path.split_once('/').unwrap_or((path, ""));
@@ -136,6 +146,13 @@ impl Relay {
         let response = match target {
             Some((host, command)) => {
                 let host = host.to_owned();
+                let (verb, argument) = split(&command);
+                let (verb, argument) = if verb == "resume" {
+                    split(split(argument).1)
+                } else {
+                    (verb, argument)
+                };
+                let direct_call = verb == "call" && split_direct_call(argument).is_some();
                 rpc["params"]["arguments"]["command"] = json!(command);
                 let mut result = match publisher {
                     Some(peer) => match send_shell(&peer, &rpc).await {
@@ -144,7 +161,7 @@ impl Relay {
                     },
                     None => tool_error("Device is offline or unavailable"),
                 };
-                if let Some(data) = result.get_mut("structuredContent") {
+                if !direct_call && let Some(data) = result.get_mut("structuredContent") {
                     if let Some(context) = data["context"]
                         .as_str()
                         .filter(|context| valid_context(context))

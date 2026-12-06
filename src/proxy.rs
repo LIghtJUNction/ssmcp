@@ -5,6 +5,8 @@ mod meta;
 mod skill;
 mod stdio;
 
+pub(crate) use meta::split_direct_call;
+
 use axum::{
     body::Body,
     extract::Request,
