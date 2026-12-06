@@ -9,6 +9,8 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
 [English](README.md) · 简体中文
 
+**想让你的 AI 控制你电脑上的 Codex 或 Claude Code 吗？** 使用 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 吧！通过 `p2mcp wrap codex` 或 `p2mcp wrap claude` 启动本地 harness，再通过 SSMCP 接入你的 AI。
+
 ## 安装客户端
 
 Linux 和 macOS：
