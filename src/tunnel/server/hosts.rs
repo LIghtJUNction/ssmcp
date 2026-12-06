@@ -5,7 +5,7 @@ use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use super::{
-    DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher, Relay,
+    ASSIGN_TIMEOUT, DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher, Relay,
     public_response, send_to_publisher, valid_publisher,
 };
 use crate::proxy::{
@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::{collections::BTreeMap, sync::Arc};
+use tokio::time::timeout;
 
 const SHELL_LIMIT: usize = 1024 * 1024;
 const RESULT_LIMIT: usize = 8 * 1024 * 1024;
@@ -168,9 +169,7 @@ impl Relay {
             });
         }
         let publisher = if let Some((name, _)) = &target {
-            self.connected_devices(key)
-                .find(|(host, _)| host == name)
-                .map(|(_, peer)| peer)
+            self.wait_for_named_publisher(key, name).await
         } else {
             None
         };
@@ -243,6 +242,30 @@ impl Relay {
             let candidate = candidate.upgrade()?;
             Arc::ptr_eq(&candidate, publisher).then(|| name.clone())
         })
+    }
+
+    async fn wait_for_named_publisher(&self, key: &str, name: &str) -> Option<Arc<Publisher>> {
+        timeout(ASSIGN_TIMEOUT, async {
+            loop {
+                let changed = self.publishers_changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let publisher = self
+                    .accounts
+                    .lock()
+                    .expect("accounts poisoned")
+                    .get(key)
+                    .and_then(|publishers| publishers.get(name))
+                    .and_then(|publisher| publisher.upgrade())
+                    .filter(|publisher| publisher.connected());
+                if let Some(publisher) = publisher {
+                    return publisher;
+                }
+                changed.await;
+            }
+        })
+        .await
+        .ok()
     }
 
     fn connected_devices(&self, key: &str) -> impl Iterator<Item = (String, Arc<Publisher>)> {
@@ -437,6 +460,124 @@ fn tool_error(message: &'static str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        future::{Future, poll_fn},
+        task::Poll,
+    };
+
+    fn test_relay() -> Relay {
+        Relay {
+            credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                b"host-shell-test",
+            )),
+            meter: None,
+            public_url: "https://relay.test".to_owned(),
+            accounts: Default::default(),
+            publishers_changed: Default::default(),
+            root_sessions: Default::default(),
+            empty_meta: crate::proxy::Proxy::empty_meta(),
+        }
+    }
+
+    fn register_publisher(relay: &Relay, account: &str, name: &str, publisher: &Arc<Publisher>) {
+        relay
+            .accounts
+            .lock()
+            .unwrap()
+            .entry(account.to_owned())
+            .or_default()
+            .insert(name.to_owned(), Arc::downgrade(publisher));
+        relay.publishers_changed.notify_waiters();
+    }
+
+    #[tokio::test]
+    async fn named_publisher_waits_for_replacement_in_the_same_account() {
+        let relay = test_relay();
+        let tunnel = HeaderValue::from_static("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let old = Arc::new(Publisher::default());
+        let old_lease = old.claim(tunnel.clone()).unwrap();
+        let expired = Arc::downgrade(&old);
+        register_publisher(&relay, "alice", "default", &old);
+        drop(old_lease);
+        assert!(!old.connected());
+        drop(old);
+        assert!(expired.upgrade().is_none());
+
+        let waiting = relay.wait_for_named_publisher("alice", "default");
+        tokio::pin!(waiting);
+        assert!(
+            poll_fn(|cx| Poll::Ready(waiting.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        let foreign = Arc::new(Publisher::default());
+        let _foreign_lease = foreign
+            .claim(HeaderValue::from_static("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
+            .unwrap();
+        register_publisher(&relay, "bob", "default", &foreign);
+        let other = Arc::new(Publisher::default());
+        let _other_lease = other
+            .claim(HeaderValue::from_static("cccccccccccccccccccccccccccccccc"))
+            .unwrap();
+        register_publisher(&relay, "alice", "other", &other);
+        assert!(
+            poll_fn(|cx| Poll::Ready(waiting.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        let replacement = Arc::new(Publisher::default());
+        register_publisher(&relay, "alice", "default", &replacement);
+        assert!(
+            poll_fn(|cx| Poll::Ready(waiting.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        let _replacement_lease = replacement.claim(tunnel).unwrap();
+        relay.publishers_changed.notify_waiters();
+        let selected = waiting.await.expect("reconnected publisher");
+        assert!(Arc::ptr_eq(&selected, &replacement));
+    }
+
+    #[tokio::test]
+    async fn unknown_named_publisher_returns_a_clear_tool_error() {
+        let relay = test_relay();
+        let rpc = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "shell",
+                "arguments": {
+                    "command": format!("resume missing:{} ls /", "a".repeat(32))
+                }
+            }
+        });
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri("/")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(PROTOCOL_HEADER, PROTOCOLS[0])
+            .header(MCP_SESSION_HEADER, "test-session")
+            .body(Body::from(rpc.to_string()))
+            .unwrap();
+        let ShellDispatch::Respond(response) =
+            relay.host_shell("alice", &mut request, true, &None).await
+        else {
+            panic!("qualified resume must be handled by the receiver");
+        };
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), RESULT_LIMIT).await.unwrap();
+        let response: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(response["result"]["isError"], true);
+        assert_eq!(
+            response["result"]["content"][0]["text"],
+            "Device is offline or unavailable"
+        );
+    }
 
     #[tokio::test]
     async fn root_context_preserves_response_fields_and_other_content() {
