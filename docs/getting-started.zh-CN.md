@@ -169,6 +169,23 @@ Windows 本地资源的 `~/` 修复已进入当前源码。使用发布版 0.12.
 
 前台和用户管理的后台进程会在保存主 TOML 后自动重载挂载。修改目标地址、端口、CA、导入文件或 `ssmcp.env` 后需要重启。Linux 系统服务使用 systemd 保护凭据时，配置修改后也需要重启。
 
+### 用 JSON 更新配置
+
+Linux 上，`ssmcp config read` 将用户配置作为 JSON 字符串返回；文件不存在时返回 `null`。`ssmcp config save < update.json` 接收包含 `original` 和 `contents` 的对象：`original` 使用 `read` 返回的原值，`contents` 填入新的 TOML 文本。如果文件在读取后被改动，保存会失败。在命令末尾加 `--system` 可选择 `/etc/ssmcp/config.toml`；否则使用默认的用户配置路径。
+
+配置文件尚不存在时，`update.json` 可以写成：
+
+```json
+{
+  "original": null,
+  "contents": "[mounts]\n"
+}
+```
+
+`config save`、`config mount` 和 `config resource` 每次从标准输入读取一个 JSON 请求，支持紧凑格式和格式化的多行 JSON。写入方保持标准输入打开时，在 JSON 最后一行后发送换行并刷新缓冲区；SSMCP 收到完整请求后就会处理，不等待 EOF。输入到达 EOF 时，末尾可以没有换行。
+
+整个请求的上限为 14 MiB + 1 KiB，按所有行累计，包含 JSON 转义和空白；保存后的 TOML 文件上限为 1 MiB。JSON 格式错误、到达 EOF 时请求仍不完整或请求超限，都会向标准错误写入诊断，并以 `1` 退出。保存成功返回 `0`，不写标准输出。其他输出与退出码约定见[命令行行为](../README.zh-CN.md#命令行行为)。
+
 ## 后台运行
 
 先用后台任务将使用的系统账号、配置文件和状态目录完成一次前台授权。启动后台任务前，停止对应的前台发布进程。`--background` 复用已保存授权并关闭交互登录，不会让进程自行脱离终端；由操作系统的服务管理器维持运行。

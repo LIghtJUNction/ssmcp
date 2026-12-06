@@ -6,6 +6,7 @@ use std::{
     io::{self, BufRead, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
+    process::ExitCode,
 };
 
 use serde::Deserialize;
@@ -15,6 +16,7 @@ use crate::Result;
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_REQUEST_BYTES: u64 = 14 * MAX_CONFIG_BYTES + 1024;
+const USAGE: &str = "Usage: ssmcp config <read | save | tree | mount | resource> [--system]";
 
 #[derive(Deserialize)]
 struct Update {
@@ -22,15 +24,26 @@ struct Update {
     contents: String,
 }
 
-pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<()> {
+pub(crate) fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<ExitCode> {
+    if (action == "-h" || action == "--help") && scope.is_empty() {
+        println!("{USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !matches!(
+        action.to_str(),
+        Some("read" | "save" | "tree" | "mount" | "resource")
+    ) {
+        return Ok(usage());
+    }
     let path = match scope {
         [] => default_path()?,
         [flag] if flag == "--system" => Path::new(SYSTEM_PATH).to_owned(),
-        _ => {
-            return Err(
-                "Usage: ssmcp config <read | save | tree | mount | resource> [--system]".into(),
-            );
-        }
+        _ => return Ok(usage()),
     };
     if action == "read" {
         println!("{}", serde_json::to_string(&read(&path)?)?);
@@ -51,24 +64,28 @@ pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<()> {
         // Validate the document without evaluating imports or environment values.
         Config::parse(&path, &update.contents)?;
         save(&path, update)?;
-    } else {
-        return Err(
-            "Usage: ssmcp config <read | save | tree | mount | resource> [--system]".into(),
-        );
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn request<T: serde::de::DeserializeOwned>() -> Result<T> {
+    request_from(io::stdin().lock())
+}
+
+fn request_from<T: serde::de::DeserializeOwned>(reader: impl BufRead) -> Result<T> {
+    let mut reader = reader.take(MAX_REQUEST_BYTES + 1);
     let mut input = String::new();
-    io::stdin()
-        .lock()
-        .take(MAX_REQUEST_BYTES)
-        .read_line(&mut input)?;
-    if !input.ends_with('\n') {
-        return Err("incomplete or oversized configuration update".into());
+    loop {
+        let count = reader.read_line(&mut input)?;
+        if input.len() as u64 > MAX_REQUEST_BYTES {
+            return Err("configuration update exceeds its size limit".into());
+        }
+        match serde_json::from_str(&input) {
+            Ok(value) => return Ok(value),
+            Err(error) if count > 0 && error.is_eof() => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
-    Ok(serde_json::from_str(&input)?)
 }
 
 fn read(path: &Path) -> Result<Option<String>> {
@@ -133,4 +150,83 @@ fn save(path: &Path, update: Update) -> Result<()> {
         let _ = fs::remove_file(&temp);
     }
     Ok(result?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_REQUEST_BYTES, Update, request_from};
+    use std::io::{self, BufRead, Read};
+
+    #[test]
+    fn requests_accept_compact_pretty_and_eof_json() {
+        for input in [
+            "{\"original\":null,\"contents\":\"[mounts]\\n\"}\n",
+            "{\n  \"original\": null,\n  \"contents\": \"[mounts]\\n\"\n}\n",
+            "{\"original\":null,\"contents\":\"[mounts]\\n\"}",
+        ] {
+            let update: Update = request_from(input.as_bytes()).unwrap();
+            assert_eq!(update.original, None);
+            assert_eq!(update.contents, "[mounts]\n");
+        }
+    }
+
+    struct OpenPipe(&'static [u8]);
+
+    impl Read for OpenPipe {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            let bytes = self.fill_buf()?;
+            let count = output.len().min(bytes.len());
+            output[..count].copy_from_slice(&bytes[..count]);
+            self.consume(count);
+            Ok(count)
+        }
+    }
+
+    impl BufRead for OpenPipe {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.0.is_empty() {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            Ok(self.0)
+        }
+
+        fn consume(&mut self, count: usize) {
+            self.0 = &self.0[count..];
+        }
+    }
+
+    #[test]
+    fn complete_request_does_not_wait_for_stdin_to_close() {
+        let update: Update =
+            request_from(OpenPipe(b"{\"original\":null,\"contents\":\"\"}\n")).unwrap();
+        assert!(update.contents.is_empty());
+    }
+
+    #[test]
+    fn requests_reject_malformed_and_incomplete_json() {
+        for input in [
+            "",
+            " \n",
+            "{\n",
+            "{\"contents\":",
+            "{\ninvalid\n",
+            "{} extra\n",
+        ] {
+            assert!(
+                request_from::<Update>(input.as_bytes()).is_err(),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn request_limit_applies_across_lines() {
+        let mut input = vec![b' '; MAX_REQUEST_BYTES as usize + 1];
+        input[1024] = b'\n';
+        let error = match request_from::<Update>(input.as_slice()) {
+            Ok(_) => panic!("oversized request was accepted"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("size limit"), "{error}");
+    }
 }

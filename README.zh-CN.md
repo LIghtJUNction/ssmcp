@@ -38,6 +38,23 @@ ssmcp --version
 
 **首次连接：**按照 [Linux、macOS、Windows 入门教程](docs/getting-started.zh-CN.md)，用同一份[示例配置](examples/quickstart.toml)发布本地文件和目录，再通过 MCP 读回。教程包含固定版本安装、源码构建、路径规则、后台运行和升级。[平台验证记录](docs/platforms.md)说明原生测试范围。
 
+## 命令行行为
+
+`ssmcp --help`（`-h`）和 `ssmcp --version`（`-V`）把结果写到标准输出，成功退出，不读取配置文件。这两个选项也可以放在 `-F FILE` 后面；指定文件不存在或 TOML 格式错误时，仍可查看帮助和版本。
+
+```sh
+ssmcp -F path/to/config.toml --help
+ssmcp -F path/to/config.toml --version
+```
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 成功，包括查看帮助和版本。 |
+| `2` | 命令行用法错误，例如未知选项或缺少参数。 |
+| `1` | 配置、输入数据或运行时失败。 |
+
+SSMCP 先检查命令行格式，再加载配置。用法错误和运行诊断写到标准错误。Linux 的 `ssmcp config` 命令需要返回数据时，将 JSON 写到标准输出；`config save` 成功时没有标准输出。脚本和编辑器的输入约定见[配置 JSON 输入](docs/getting-started.zh-CN.md#用-json-更新配置)。
+
 ## 配置参考
 
 Linux/macOS 的默认配置是 `~/.config/ssmcp/config.toml`，Windows 是 `%USERPROFILE%\.config\ssmcp\config.toml`。`XDG_CONFIG_HOME` 可覆盖配置根目录，`ssmcp -F FILE` 可明确指定文件。下面的 HTTP 示例使用本机 4100 端口上的 MCP 服务。

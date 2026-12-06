@@ -169,6 +169,23 @@ Write one `NAME=value` assignment per line in `ssmcp.env`. Use `${NAME}` or `${N
 
 Saving the publisher TOML reloads mounts in foreground and user-managed background processes. Restart after changing the destination, port, CA, imported files, or `ssmcp.env`. Linux system services using protected systemd credentials also need a restart after configuration edits.
 
+### Configuration commands on Linux
+
+`ssmcp config read` returns the user configuration as a JSON string, or `null` if it does not exist. `ssmcp config save < update.json` reads an object with `original` and `contents`: use the value returned by `read` as `original`, and the new TOML text as `contents`. The save fails if the file has changed since it was read. Append `--system` to select `/etc/ssmcp/config.toml`; these commands otherwise use the default user configuration path.
+
+For a configuration that does not yet exist, `update.json` can contain:
+
+```json
+{
+  "original": null,
+  "contents": "[mounts]\n"
+}
+```
+
+`config save`, `config mount`, and `config resource` each read one JSON request from stdin. Compact and formatted multiline JSON are accepted. If the writer keeps stdin open, finish the last JSON line with a newline and flush it; SSMCP processes the complete request without waiting for EOF. When input reaches EOF, the final newline is optional.
+
+The request limit is 14 MiB + 1 KiB across all lines, including JSON escaping and whitespace; the saved TOML file is limited to 1 MiB. Malformed JSON, an incomplete request at EOF, or an oversized request produces a diagnostic on stderr and exit code `1`. A successful save returns `0` without writing to stdout. Other CLI output and exit codes are described in [command-line behavior](../README.md#command-line-behavior).
+
 ## Run in the background
 
 Complete foreground authorization under the same OS account, configuration, and state directory that the job will use. Stop that foreground publisher before starting the job. `--background` reuses saved authorization without interactive login; it does not detach the process. The OS service manager keeps it running.

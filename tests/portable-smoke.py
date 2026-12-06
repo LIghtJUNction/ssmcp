@@ -28,6 +28,63 @@ def write(path, text):
     path.write_bytes(text.encode("utf-8"))
 
 
+def verify_cli(client, scratch):
+    config_home = scratch / "cli-config"
+    malformed = config_home / "ssmcp/config.toml"
+    missing = scratch / "missing.toml"
+    write(malformed, "[broken\n")
+    env = dict(os.environ, XDG_CONFIG_HOME=str(config_home))
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+
+    def run(arguments, **options):
+        return subprocess.run(
+            [client, *arguments], env=env, capture_output=True, text=True,
+            timeout=5, **options,
+        )
+
+    for prefix in ([], ["-F", missing], ["-F", malformed]):
+        for flag in ("-h", "--help", "-V", "--version"):
+            result = run([*prefix, flag])
+            assert result.returncode == 0 and not result.stderr, result
+            if flag in ("-h", "--help"):
+                assert result.stdout.startswith("Usage: ssmcp "), result.stdout
+            else:
+                assert result.stdout == f"ssmcp {version}\n", result.stdout
+
+    invalid = [
+        [], ["-F"], ["-F", missing], ["--unknown"],
+        ["--background", "--unknown"], ["dev", "extra"],
+        ["-F", missing, "--unknown"], ["-F", malformed, "--unknown"],
+    ]
+    if sys.platform.startswith("linux"):
+        invalid.extend([
+            ["config"], ["config", "unknown"], ["config", "read", "--unknown"],
+            ["--system-background", "--unknown"],
+            ["-F", missing, "--system-background"],
+        ])
+        for flag in ("-h", "--help"):
+            result = run(["config", flag])
+            assert result.returncode == 0 and not result.stderr, result
+            assert result.stdout.startswith("Usage: ssmcp config "), result.stdout
+        result = run(["config", "read"])
+        assert result.returncode == 0 and not result.stderr, result
+        assert json.loads(result.stdout) == "[broken\n"
+
+    for arguments in invalid:
+        result = run(arguments)
+        assert result.returncode == 2 and not result.stdout, result
+        assert result.stderr.startswith("Usage: ssmcp "), result.stderr
+
+    for config in (missing, malformed):
+        result = run(["-F", config, "dev"])
+        assert result.returncode == 1 and not result.stdout, result
+        assert str(config) in result.stderr, result.stderr
+
+    if sys.platform.startswith("linux"):
+        result = run(["config", "save"], input="{\n")
+        assert result.returncode == 1 and not result.stdout and result.stderr, result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", required=True, type=Path)
@@ -48,6 +105,7 @@ def main():
         scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(
             prefix="native smoke ", dir=temporary,
         ))).resolve()
+        verify_cli(client, scratch)
         home = scratch / "home with spaces"
         folder = home / "work files"
         write(folder / "note.txt", "native note\n")

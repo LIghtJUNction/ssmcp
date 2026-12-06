@@ -24,6 +24,11 @@ ssmcp@.service instances publish the alias or user@host specified by the instanc
 ";
 const MISSING_BACKGROUND_TARGET: &str = "set target in the [background] table to run the service";
 
+fn usage() -> ExitCode {
+    eprintln!("{CLIENT_USAGE}");
+    ExitCode::from(2)
+}
+
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -69,13 +74,19 @@ pub async fn run() -> Result<ExitCode> {
         }
     }
     #[cfg(target_os = "linux")]
-    if let [command, action, scope @ ..] = args.as_slice()
+    if let [command, rest @ ..] = args.as_slice()
         && command == "config"
     {
-        config::editor::run(action, scope)?;
-        return Ok(ExitCode::SUCCESS);
+        return match rest {
+            [action, scope @ ..] => config::editor::run(action, scope),
+            [] => Ok(config::editor::usage()),
+        };
     }
-    match args.as_slice() {
+    let (path, args) = match args.as_slice() {
+        [flag, file, rest @ ..] if flag == "-F" => (Some(PathBuf::from(file)), rest),
+        args => (None, args),
+    };
+    match args {
         [flag] if flag == "-h" || flag == "--help" => {
             println!("{CLIENT_USAGE}\n\n{HELP}");
             return Ok(ExitCode::SUCCESS);
@@ -84,21 +95,27 @@ pub async fn run() -> Result<ExitCode> {
             println!("ssmcp {}", env!("CARGO_PKG_VERSION"));
             return Ok(ExitCode::SUCCESS);
         }
-        [] => {
-            eprintln!("{CLIENT_USAGE}");
-            return Ok(ExitCode::from(2));
-        }
+        [] => return Ok(usage()),
         _ => {}
     }
 
     #[cfg(target_os = "linux")]
-    if let [flag, instance @ ..] = args.as_slice()
+    if let [flag, instance @ ..] = args
         && flag == "--system-background"
     {
+        if path.is_some() {
+            return Ok(usage());
+        }
         let target = match instance {
             [] => None,
-            [target] => Some(target.to_str().ok_or(CLIENT_USAGE)?),
-            _ => return Err(CLIENT_USAGE.into()),
+            [target] => match target
+                .to_str()
+                .filter(|target| !target.is_empty() && !target.starts_with('-'))
+            {
+                Some(target) => Some(target),
+                None => return Ok(usage()),
+            },
+            _ => return Ok(usage()),
         };
         let credentials =
             env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials directory")?;
@@ -117,24 +134,27 @@ pub async fn run() -> Result<ExitCode> {
         return publish(&config, target, None, None).await;
     }
 
-    let (path, args) = match args.as_slice() {
-        [flag, file, rest @ ..] if flag == "-F" => (Some(PathBuf::from(file)), rest),
-        args => (None, args),
-    };
     let (target, browser) = match args {
         [flag] if flag == "--background" => (None, None),
         [flag, target] if flag == "--background" => (Some(target), None),
         [target] => (Some(target), Some(Browser::Terminal)),
-        _ => return Err(CLIENT_USAGE.into()),
+        _ => return Ok(usage()),
+    };
+    let target = match target {
+        Some(target) => match target
+            .to_str()
+            .filter(|target| !target.is_empty() && !target.starts_with('-'))
+        {
+            Some(target) => Some(target),
+            None => return Ok(usage()),
+        },
+        None => None,
     };
     let (path, contents) = config::read_config(path.as_deref())?;
     let config = config::Config::load_file_contents(&path, &contents)?;
     let follow_background = target.is_none();
     let target = match target {
-        Some(target) => target
-            .to_str()
-            .filter(|target| !target.is_empty() && !target.starts_with('-'))
-            .ok_or(CLIENT_USAGE)?,
+        Some(target) => target,
         None => match config.background_target() {
             Some(target) => target,
             #[cfg(target_os = "android")]
