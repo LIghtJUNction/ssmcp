@@ -1,0 +1,330 @@
+//! Device-qualified shell commands share the existing account's root MCP grant.
+
+use axum::body::{Bytes, to_bytes};
+use futures_util::{StreamExt, stream};
+use serde_json::{Value, json};
+
+use super::{
+    DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher, Relay,
+    public_response, send_to_publisher, valid_publisher,
+};
+use crate::proxy::mcp::{PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header};
+use axum::{
+    body::Body,
+    extract::Request,
+    http::{HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+const SHELL_LIMIT: usize = 1024 * 1024;
+const RESULT_LIMIT: usize = 8 * 1024 * 1024;
+
+pub(super) enum ShellDispatch {
+    Forward(Option<Decoration>),
+    Respond(Response),
+}
+
+pub(super) enum Decoration {
+    RootListing,
+    Help,
+}
+
+impl Decoration {
+    pub(super) async fn apply(self, response: Response) -> Response {
+        if !response.status().is_success() {
+            return response;
+        }
+        let (mut parts, body) = response.into_parts();
+        let Ok(bytes) = to_bytes(body, RESULT_LIMIT).await else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        let body = if let Ok(mut rpc) = serde_json::from_slice::<Value>(&bytes) {
+            match self {
+                Self::RootListing if rpc["result"]["structuredContent"]["path"] == "/" => {
+                    let data = &mut rpc["result"]["structuredContent"];
+                    if let Some(entries) = data["entries"].as_array_mut() {
+                        entries.push(device_entry(PUBLISHERS_DIR, "_hosts"));
+                        rpc["result"] = output(data.take());
+                    }
+                }
+                Self::Help => {
+                    if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
+                        rpc["result"]["content"][0]["text"] = json!(format!(
+                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume"
+                        ));
+                    }
+                }
+                Self::RootListing => {}
+            }
+            parts.headers.remove(header::CONTENT_LENGTH);
+            Body::from(rpc.to_string())
+        } else {
+            Body::from(bytes)
+        };
+        Response::from_parts(parts, body)
+    }
+}
+
+impl Relay {
+    pub(super) async fn host_shell(
+        &self,
+        key: &str,
+        request: &mut Request,
+        bound: bool,
+        billing: &Option<(&Meter, HeaderValue)>,
+    ) -> ShellDispatch {
+        let existing_catalog = self.empty_meta.has_meta_session(key, request.headers());
+        if (!bound && !existing_catalog)
+            || request.headers().get_all(MCP_SESSION_HEADER).iter().count() != 1
+        {
+            return ShellDispatch::Forward(None);
+        }
+        let bytes = match peek_shell_body(request).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return ShellDispatch::Forward(None),
+            Err(status) => return ShellDispatch::Respond(status.into_response()),
+        };
+        let Ok(mut rpc) = serde_json::from_slice::<Value>(&bytes) else {
+            return ShellDispatch::Forward(None);
+        };
+        if !valid_protocol_header(request.headers())
+            || !request_id(&rpc).is_ok_and(|id| id.is_some())
+            || rpc["method"] != "tools/call"
+            || rpc["params"]["name"] != "shell"
+        {
+            return ShellDispatch::Forward(None);
+        }
+        let Some(command) = rpc["params"]["arguments"]["command"].as_str() else {
+            return ShellDispatch::Forward(None);
+        };
+        let (verb, argument) = split(command.trim());
+        let catalog = verb == "ls" && argument.trim_end_matches('/') == PUBLISHERS_DIR;
+        let target = if verb == "resume" {
+            let (context, tail) = split(argument);
+            context.split_once(':').and_then(|(host, context)| {
+                (valid_device(host) && valid_context(context) && !tail.is_empty())
+                    .then(|| (host, format!("resume {context} {tail}")))
+            })
+        } else if matches!(verb, "ls" | "exec") {
+            argument.strip_prefix("/_hosts/").and_then(|path| {
+                let (host, mount) = path.split_once('/').unwrap_or((path, ""));
+                valid_device(host).then(|| (host, format!("{verb} /{mount}")))
+            })
+        } else {
+            None
+        };
+        if !catalog && target.is_none() {
+            return ShellDispatch::Forward(match (verb, argument) {
+                ("ls", "" | "/") => Some(Decoration::RootListing),
+                ("help", "") => Some(Decoration::Help),
+                _ => None,
+            });
+        }
+        let publisher = if let Some((name, _)) = &target {
+            self.connected_devices(key)
+                .find(|(host, _)| host == name)
+                .map(|(_, peer)| peer)
+        } else {
+            None
+        };
+        if let Some((meter, bearer)) = billing
+            && let Err(status) = meter.reserve(bearer, true, bytes.len()).await
+        {
+            return ShellDispatch::Respond(status.into_response());
+        }
+        let response = match target {
+            Some((host, command)) => {
+                let host = host.to_owned();
+                rpc["params"]["arguments"]["command"] = json!(command);
+                let mut result = match publisher {
+                    Some(peer) => match send_shell(&peer, &rpc).await {
+                        Ok(result) => result,
+                        Err(message) => tool_error(message),
+                    },
+                    None => tool_error("Device is offline or unavailable"),
+                };
+                if let Some(data) = result.get_mut("structuredContent") {
+                    if let Some(context) = data["context"]
+                        .as_str()
+                        .filter(|context| valid_context(context))
+                    {
+                        data["context"] = json!(format!("{host}:{context}"));
+                        result = output(data.take());
+                    } else if let Some(path) = data["path"].as_str() {
+                        data["path"] = json!(device_path(&host, path));
+                        if let Some(entries) = data["entries"].as_array_mut() {
+                            for entry in entries {
+                                if let Some(path) = entry["path"].as_str() {
+                                    entry["path"] = json!(device_path(&host, path));
+                                }
+                            }
+                        }
+                        result = output(data.take());
+                    }
+                }
+                result
+            }
+            None => {
+                let entries: Vec<_> = self
+                    .connected_devices(key)
+                    .map(|(name, _)| device_entry(&format!("{PUBLISHERS_DIR}/{name}"), &name))
+                    .collect();
+                output(json!({"path": PUBLISHERS_DIR, "entries": entries}))
+            }
+        };
+        let response = reply(
+            Ok(Some(
+                json!({"jsonrpc": "2.0", "id": rpc["id"], "result": response}),
+            )),
+            None,
+        );
+        ShellDispatch::Respond(public_response(response, billing.clone()).await)
+    }
+
+    fn connected_devices(&self, key: &str) -> impl Iterator<Item = (String, Arc<Publisher>)> {
+        let accounts = self.accounts.lock().expect("accounts poisoned");
+        accounts
+            .get(key)
+            .into_iter()
+            .flat_map(BTreeMap::iter)
+            .filter_map(|(name, publisher)| {
+                let publisher = publisher.upgrade().filter(|peer| peer.connected())?;
+                Some((name.clone(), publisher))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+}
+
+async fn peek_shell_body(request: &mut Request) -> std::result::Result<Option<Bytes>, StatusCode> {
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse::<usize>().ok())
+        .is_some_and(|length| length > SHELL_LIMIT)
+    {
+        return Ok(None);
+    }
+    let mut remaining = std::mem::replace(request.body_mut(), Body::empty()).into_data_stream();
+    let mut prefix = Vec::new();
+    while let Some(chunk) = remaining.next().await {
+        let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if chunk.len() > SHELL_LIMIT - prefix.len() {
+            let replay = [Ok(Bytes::from(prefix)), Ok(chunk)];
+            *request.body_mut() = Body::from_stream(stream::iter(replay).chain(remaining));
+            return Ok(None);
+        }
+        prefix.extend_from_slice(&chunk);
+    }
+    let bytes = Bytes::from(prefix);
+    *request.body_mut() = Body::from(bytes.clone());
+    Ok(Some(bytes))
+}
+
+fn device_path(host: &str, path: &str) -> String {
+    format!("{PUBLISHERS_DIR}/{host}{}", path.trim_end_matches('/'))
+}
+
+async fn send_shell(
+    publisher: &Publisher,
+    rpc: &Value,
+) -> std::result::Result<Value, &'static str> {
+    let initial = send_to_publisher(
+        publisher,
+        device_request(
+            Method::POST,
+            None,
+            Some(&json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": PROTOCOLS[0], "capabilities": {},
+                    "clientInfo": {"name": "ssmcp-relay", "version": env!("CARGO_PKG_VERSION")}}
+            })),
+        ),
+    )
+    .await
+    .map_err(|_| "Device connection unavailable")?;
+    let session = initial
+        .headers()
+        .get(MCP_SESSION_HEADER)
+        .cloned()
+        .filter(|_| initial.status().is_success())
+        .ok_or("Device did not open an MCP session")?;
+    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let result = async {
+        let notification = send_to_publisher(
+            publisher,
+            device_request(Method::POST, Some(&session), Some(&initialized)),
+        )
+        .await
+        .map_err(|_| "Device initialization failed")?;
+        if !notification.status().is_success() {
+            return Err("Device initialization failed");
+        }
+        let response = send_to_publisher(
+            publisher,
+            device_request(Method::POST, Some(&session), Some(rpc)),
+        )
+        .await
+        .map_err(|_| "Device shell unavailable")?;
+        let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
+            .await
+            .map_err(|_| "Device shell response exceeded its limit")?;
+        let mut message: Value =
+            serde_json::from_slice(&bytes).map_err(|_| "Invalid device shell response")?;
+        if message["id"] != rpc["id"] || !message["result"].is_object() {
+            return Err("Invalid device shell response");
+        }
+        Ok(message["result"].take())
+    }
+    .await;
+    let _ = send_to_publisher(
+        publisher,
+        device_request(Method::DELETE, Some(&session), None),
+    )
+    .await;
+    result
+}
+
+fn device_request(method: Method, session: Option<&HeaderValue>, rpc: Option<&Value>) -> Request {
+    let mut request = Request::builder()
+        .method(method)
+        .uri("/")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(PROTOCOL_HEADER, PROTOCOLS[0])
+        .body(rpc.map_or_else(Body::empty, |rpc| Body::from(rpc.to_string())))
+        .expect("valid internal publisher request");
+    if let Some(session) = session {
+        request
+            .headers_mut()
+            .insert(MCP_SESSION_HEADER, session.clone());
+    }
+    request
+}
+
+fn split(value: &str) -> (&str, &str) {
+    value
+        .split_once(char::is_whitespace)
+        .map_or((value, ""), |(head, tail)| (head, tail.trim_start()))
+}
+
+fn valid_device(name: &str) -> bool {
+    name == DEFAULT_PUBLISHER || valid_publisher(name)
+}
+
+fn valid_context(context: &str) -> bool {
+    context.len() == 32 && context.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn device_entry(path: &str, name: &str) -> Value {
+    json!({"endpoint": super::super::endpoint(path), "kind": "directory", "name": name,
+        "path": path, "resourceType": "meta"})
+}
+
+fn output(value: Value) -> Value {
+    json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value})
+}
+
+fn tool_error(message: &'static str) -> Value {
+    json!({"content": [{"type": "text", "text": message}], "isError": true})
+}

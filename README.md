@@ -254,7 +254,7 @@ The Omarchy widget shows both service scopes, selects template instances, follow
 
 Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
 
-Each account can publish multiple connections at once, from one machine or several. The receiver assigns additional publishers internal paths under `/mcp/_hosts` automatically.
+Each account can publish multiple devices at once. Hosted traffic quotas apply to the account across its devices. In the root MCP shell, use `ls /_hosts` to find connected devices, then `ls /_hosts/DEVICE` to inspect their mounts. Select a mounted MCP with `exec /_hosts/DEVICE/MOUNT` and invoke it with `resume CONTEXT call TOOL {}`, using the context returned by `exec`. Devices can also be connected directly under `/mcp/_hosts/DEVICE`. To keep a device's path stable across restarts, set `publisher_name` in its `[hosts."user@server"]` entry.
 
 
 ## Run the server

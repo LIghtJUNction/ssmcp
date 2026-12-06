@@ -719,8 +719,9 @@ public_url = "https://localhost:{tls_port}"
         _, own = request(local(), "GET", "/account", web)
         assert b"&lt;private-welcome&gt;" in own
         assert b"private-welcome" not in request(local(), "GET", "/account", normal)[1]
-        assert submit("/account/admin/users/789/quota", {"bytes": "2048"})[0] == 303
-        assert b"2048" in request(local(), "GET", "/account", normal)[1]
+        free_budget = 16384
+        assert submit("/account/admin/users/789/quota", {"bytes": str(free_budget)})[0] == 303
+        assert str(free_budget).encode() in request(local(), "GET", "/account", normal)[1]
         assert submit("/account/admin/users/789/ban", {"banned": "yes"})[0] == 303
         assert submit("/account/admin/users/789/ban", {"banned": "no"})[0] == 303
 
@@ -778,9 +779,31 @@ public_url = "https://localhost:{tls_port}"
                             wait_for_publisher(connect, second, own_token, endpoint)
                             verify_mount(connect, own_token, f"{endpoint}/notes", 128)
                             verify_mount(connect, own_token, "/mcp/notes", 128)
+                            if subject == "789":
+                                with contextlib.ExitStack() as devices:
+                                    extras = [
+                                        devices.enter_context(running([client, "-F", one, "dev"], own_env))
+                                        for _ in range(8)
+                                    ]
+                                    catalog = Meta(connect, own_token, "/mcp/_hosts")
+                                    devices.callback(catalog.close)
+                                    deadline = time.monotonic() + 10
+                                    for extra, logs in extras:
+                                        while True:
+                                            assert extra.poll() is None
+                                            logs.seek(0)
+                                            if b" -> https://" in logs.read():
+                                                break
+                                            assert time.monotonic() < deadline, "ten free-account devices did not connect"
+                                            time.sleep(0.05)
+                                    assert len(catalog.structured("ls")["entries"]) == 10
                 _, account_page = request(local(), "GET", "/account", normal)
                 remaining = re.search("剩余 ([0-9]+) 字节".encode(), account_page)
-                assert remaining and 0 < int(remaining[1]) < 2048
+                assert remaining and 0 < int(remaining[1]) < free_budget
+                free_headers = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(
+                    token_key, "789", "mcp", origin + "/mcp"))
+                over_budget = json.dumps({"uploaded": True, "bytes": free_budget + 1})
+                assert request(local(), "POST", "/internal/reserve", free_headers, over_budget)[0] == 402
                 traffic = (scratch / "meter-data" / "traffic.jsonl").read_text()
                 assert '"uploaded_bytes":' in traffic and '"downloaded_bytes":' in traffic
                 assert request(connect(), "GET", "/account")[0] == 404
@@ -1912,6 +1935,29 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 with running([client, "-F", meta_config, "dev"], meta_env) as (secondary, _):
                     endpoint = automatic_endpoint(connect, secondary, alice)
                     wait_for_publisher(connect, secondary, alice, endpoint)
+                    assert "_hosts" in [entry["name"] for entry in initial.structured("ls /")["entries"]]
+                    devices = initial.structured("ls /_hosts")["entries"]
+                    assert {entry["endpoint"] for entry in devices} == {"/mcp/_hosts/default", endpoint}
+                    isolated = Meta(connect, bob)
+                    try:
+                        assert isolated.structured("ls /_hosts")["entries"] == []
+                        assert isolated.shell(f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http")["isError"]
+                    finally:
+                        isolated.close()
+                    device = endpoint.removeprefix("/mcp")
+                    mounts = initial.structured(f"ls {device}")
+                    assert mounts["path"] == device
+                    assert f"{device}/meta" in [entry["path"] for entry in mounts["entries"]]
+                    selected = initial.structured(f"exec {device}/meta/cat/http")
+                    assert selected["tools"][0]["name"] == "echo"
+                    assert selected["context"].startswith(device.rsplit("/", 1)[-1] + ":")
+                    resumed = Meta(connect, alice)
+                    try:
+                        command = 'call echo {"text":"from another device"}'
+                        result = resumed.shell(f"resume {selected['context']} {command}")
+                        assert result["content"][0]["text"] == "from another device"
+                    finally:
+                        resumed.close()
                     publisher.terminate()
                     publisher.wait(timeout=5)
                     deadline = time.monotonic() + 5

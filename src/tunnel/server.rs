@@ -1,3 +1,5 @@
+mod hosts;
+
 use axum::{
     body::Body,
     extract::Request,
@@ -47,7 +49,7 @@ use crate::{
 };
 
 const MAX_HTTPS_CONNECTIONS: usize = 4096;
-const MAX_IDLE_PER_USER: usize = 8;
+const MAX_IDLE_CHANNELS_PER_PUBLISHER: usize = 8;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATIC_PREFIX: &str = "_auto-";
 const MCP_SESSION_HEADER: &str = "mcp-session-id";
@@ -121,7 +123,7 @@ impl Publisher {
         let (send, receive) = oneshot::channel();
         let mut idle = self.idle.lock().expect("idle tunnel pool poisoned");
         idle.retain(|sender| !sender.is_closed());
-        if idle.len() >= MAX_IDLE_PER_USER {
+        if idle.len() >= MAX_IDLE_CHANNELS_PER_PUBLISHER {
             return Err("idle tunnel pool full".into());
         }
         idle.push(send);
@@ -510,6 +512,17 @@ impl Relay {
         {
             return StatusCode::NOT_FOUND.into_response();
         }
+        let decoration = if root && request.method() == Method::POST {
+            match self
+                .host_shell(key, &mut request, bound_session.is_some(), &billing)
+                .await
+            {
+                hosts::ShellDispatch::Forward(decoration) => decoration,
+                hosts::ShellDispatch::Respond(response) => return response,
+            }
+        } else {
+            None
+        };
         let (publisher, catalog) = if let Some(session) = &bound_session {
             (self.wait_for_publisher(key, &session.publisher).await, None)
         } else {
@@ -598,35 +611,19 @@ impl Relay {
         }
         let publisher = publisher.expect("checked for a publisher or the catalog");
         let method = request.method().clone();
-        let (local, remote) = duplex(CHUNK_SIZE);
-        if !publisher.give(remote).await {
-            eprintln!("MCP request timed out waiting for a publisher channel");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-        *request.version_mut() = Version::HTTP_11;
-        let headers = request.headers_mut();
-        strip_hop_headers(headers);
-        headers.remove(header::AUTHORIZATION);
-        headers.remove(header::COOKIE);
         if let Some(session) = bound_session {
-            headers.insert(MCP_SESSION_HEADER, session.upstream_id);
+            request
+                .headers_mut()
+                .insert(MCP_SESSION_HEADER, session.upstream_id);
         }
-        if let Some(origin) = headers.get_mut(header::ORIGIN) {
-            *origin = HeaderValue::from_static(RELAY_ORIGIN);
-        }
-        headers.insert(header::HOST, HeaderValue::from_static(RELAY_HOST));
-        headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
-        let Ok((mut sender, connection)) =
-            client::conn::http1::handshake(TokioIo::new(local)).await
-        else {
-            return StatusCode::BAD_GATEWAY.into_response();
-        };
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        match sender.send_request(request).await {
+        match send_to_publisher(&publisher, request).await {
             Ok(response) => {
-                let mut response = public_response(response.map(Body::new), billing).await;
+                let response = if let Some(decoration) = decoration {
+                    decoration.apply(response).await
+                } else {
+                    response
+                };
+                let mut response = public_response(response, billing).await;
                 if root && response.status().is_success() {
                     let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
                     if method == Method::DELETE {
@@ -684,9 +681,41 @@ impl Relay {
                 }
                 response
             }
-            Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+            Err(status) => status.into_response(),
         }
     }
+}
+
+async fn send_to_publisher(
+    publisher: &Publisher,
+    mut request: Request,
+) -> std::result::Result<Response, StatusCode> {
+    let (local, remote) = duplex(CHUNK_SIZE);
+    if !publisher.give(remote).await {
+        eprintln!("MCP request timed out waiting for a publisher channel");
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    *request.version_mut() = Version::HTTP_11;
+    let headers = request.headers_mut();
+    strip_hop_headers(headers);
+    headers.remove(header::AUTHORIZATION);
+    headers.remove(header::COOKIE);
+    if let Some(origin) = headers.get_mut(header::ORIGIN) {
+        *origin = HeaderValue::from_static(RELAY_ORIGIN);
+    }
+    headers.insert(header::HOST, HeaderValue::from_static(RELAY_HOST));
+    headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
+    let (mut sender, connection) = client::conn::http1::handshake(TokioIo::new(local))
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    sender
+        .send_request(request)
+        .await
+        .map(|response| response.map(Body::new))
+        .map_err(|_| StatusCode::BAD_GATEWAY)
 }
 
 async fn public_response(response: Response, billing: Option<(&Meter, HeaderValue)>) -> Response {

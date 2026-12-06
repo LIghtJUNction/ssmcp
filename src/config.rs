@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    net::Ipv6Addr,
+    net::{Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -56,6 +56,8 @@ pub(crate) struct Host {
     pub(crate) token_env: Option<String>,
     #[serde(rename = "publisher")]
     _legacy_publisher: Option<serde::de::IgnoredAny>,
+    pub(crate) publisher_name: Option<String>,
+    pub(crate) tunnel_connect: Option<TunnelConnect>,
     #[serde(default = "https_port")]
     pub(crate) server_port: u16,
     pub(crate) ca_file: Option<PathBuf>,
@@ -63,10 +65,19 @@ pub(crate) struct Host {
     mounts: MountConfig,
 }
 
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TunnelConnect {
+    pub(crate) address: SocketAddr,
+    pub(crate) interface: Option<String>,
+}
+
 const DEFAULT_HOST: Host = Host {
     alias: None,
     token_env: None,
     _legacy_publisher: None,
+    publisher_name: None,
+    tunnel_connect: None,
     server_port: https_port(),
     ca_file: None,
     mounts: BTreeMap::new(),
