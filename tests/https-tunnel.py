@@ -1062,7 +1062,8 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
                     "grant_type=refresh_token&client_id=one&client_id=two",
                     {"Content-Type": "application/x-www-form-urlencoded"}), "invalid_request")
 
-    for requested_method in ("none", "client_secret_basic", "client_secret_post", None):
+    for requested_method, state_size in (("none", 1112), ("client_secret_basic", 2048),
+                                         ("client_secret_post", 4096), (None, 1400)):
         method = requested_method or "client_secret_basic"
         metadata = {"client_name": "Gemini fixture", "redirect_uris": callbacks,
                     "application_type": "web", "x_fixture": {"nested": [1, 2]}}
@@ -1103,9 +1104,16 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
 
         verifier = "v" * 64
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        parameters = {"client_id": client_id, "response_type": "code", "state": "oauth-test",
+        state = "s" * (state_size - 8) + "+/&?=% a"
+        parameters = {"client_id": client_id, "response_type": "code", "state": state,
                       "code_challenge": challenge, "code_challenge_method": "S256",
                       "resource": resource, "scope": "mcp"}
+        for invalid in ({"state": ""}, {"state": "s" * 4097}, {"state": "state\n"},
+                        {"state": "state\x00"}, {"code_challenge_method": "plain"},
+                        {"code_challenge": "x" * 42}):
+            auth_query = urlencode(dict(parameters, redirect_uri=callbacks[0], **invalid))
+            failed(exchange(local(), "GET", f"/oauth/authorize?{auth_query}", headers=web),
+                   "invalid_request")
         for callback in callbacks:
             auth_query = urlencode(dict(parameters, redirect_uri=callback))
             status, headers, _ = exchange(local(), "GET", f"/oauth/authorize?{auth_query}", headers=web)
@@ -1125,7 +1133,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
                                          urlencode({"flow": flow.split("=", 1)[1]}), browser)
         assert status == 303, (status, body)
         query = parse_qs(urlsplit(headers["Location"]).query)
-        assert query["state"] == ["oauth-test"]
+        assert query["state"] == [state]
 
         values = {"grant_type": "authorization_code", "code": query["code"][0],
                   "redirect_uri": callback, "code_verifier": verifier, "resource": resource}
