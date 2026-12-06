@@ -273,6 +273,13 @@ impl Relay {
     }
 
     fn challenge(&self, path: &str, scope: Scope) -> Response {
+        if matches!(self.credentials, Credentials::Lan(_)) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+            )
+                .into_response();
+        }
         let challenge = HeaderValue::from_str(&format!(
             "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{path}\", scope=\"{}\"",
             self.public_url, scope.name(),

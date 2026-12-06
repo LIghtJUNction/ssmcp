@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=exec
-EnvironmentFile=/etc/ssmcpd/ssmcpd.env
+EnvironmentFile=-/etc/ssmcpd/ssmcpd.env
 ExecStart=/usr/bin/ssmcpd
 Restart=on-failure
 RestartSec=3s

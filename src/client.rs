@@ -15,7 +15,8 @@ use crate::{
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
-On first connection, verify and accept the displayed TLS public-key fingerprint, then approve publishing in your browser.
+On first connection, verify and accept the displayed TLS public-key fingerprint.
+OAuth hosts authorize publishing in your browser. A .local host can use a private lan_token_file and ca_file instead.
 Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml

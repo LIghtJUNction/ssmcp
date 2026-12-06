@@ -54,6 +54,7 @@ pub(crate) struct Host {
     #[serde(default)]
     alias: Option<String>,
     pub(crate) token_env: Option<String>,
+    pub(crate) lan_token_file: Option<PathBuf>,
     #[serde(rename = "publisher")]
     _legacy_publisher: Option<serde::de::IgnoredAny>,
     pub(crate) publisher_name: Option<String>,
@@ -75,6 +76,7 @@ pub(crate) struct TunnelConnect {
 const DEFAULT_HOST: Host = Host {
     alias: None,
     token_env: None,
+    lan_token_file: None,
     _legacy_publisher: None,
     publisher_name: None,
     tunnel_connect: None,
@@ -351,10 +353,13 @@ impl Config {
     pub(crate) fn resolve_publisher(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
         let destination = self.host(target)?.0.to_owned();
         let mut host = self.hosts.remove(&destination).unwrap_or(DEFAULT_HOST);
-        if let Some(ca) = &mut host.ca_file
-            && let Some(parent) = path.parent()
-        {
-            *ca = parent.join(&*ca);
+        if let Some(parent) = path.parent() {
+            for file in [&mut host.ca_file, &mut host.lan_token_file]
+                .into_iter()
+                .flatten()
+            {
+                *file = parent.join(&*file);
+            }
         }
         Ok((destination, host))
     }
@@ -373,8 +378,11 @@ impl Config {
             env::current_dir()?.join(parent)
         };
         for host in config.hosts.values_mut() {
-            if let Some(ca) = &mut host.ca_file {
-                *ca = config.base.join(&*ca);
+            for file in [&mut host.ca_file, &mut host.lan_token_file]
+                .into_iter()
+                .flatten()
+            {
+                *file = config.base.join(&*file);
             }
         }
         for import in &config.imports {
@@ -433,6 +441,14 @@ impl Config {
             }
             if host.token_env.is_some() {
                 return Err(format!("{destination}: remove token_env and run ssmcp {destination} to authorize publishing in your browser").into());
+            }
+            if host.lan_token_file.is_some()
+                && (host.ca_file.is_none() || !destination.to_ascii_lowercase().ends_with(".local"))
+            {
+                return Err(format!(
+                    "{destination}: lan_token_file requires a .local host and ca_file"
+                )
+                .into());
             }
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());

@@ -344,6 +344,42 @@ systemctl status ssmcpd.service
 
 Use `journalctl -u ssmcpd.service -f` to follow the logs. After editing the configuration or environment file, run `sudo systemctl restart ssmcpd.service` to apply the changes.
 
+### LAN deployment
+
+Use local accounts on a LAN receiver. The operating system's mDNS service resolves the receiver's `.local` name. Install a TLS certificate for that name and distribute the issuing private CA to the clients.
+
+```toml
+[server]
+listen = "192.168.1.20:443"
+cert = "workstation.pem"
+key = "workstation.key"
+
+[lan]
+accounts_dir = "lan-accounts"
+```
+
+Bind the receiver to its LAN address. The HTTPS origin defaults to the short hostname plus `.local` and the listen port. An explicit `server.public_url` selects another `.local` name. Run LAN and OAuth receivers as separate instances with separate configurations.
+
+Manage accounts as the OS user that runs the receiver. With the default system service:
+
+```sh
+sudo ssmcpd accounts add username
+sudo ssmcpd accounts list
+sudo ssmcpd accounts revoke username
+```
+
+The add command prints the account token once. Transfer it privately and save it to an owner-readable client file. The receiver stores a hash and rejects new requests using a revoked token.
+
+Bind the private CA and token file to the exact destination in the client configuration:
+
+```toml
+[hosts."username@workstation.local"]
+ca_file = "lan-ca.pem"
+lan_token_file = "workstation.token"
+```
+
+Run `ssmcp username@workstation.local` from another device, or `ssmcp "username@$(hostname -s).local"` on the receiver itself. Verify the TLS public-key fingerprint on first connection. MCP clients use the same origin at `/mcp` with the local account token as a Bearer credential.
+
 ## MCP resources
 
 - [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers) is a community-maintained directory for finding MCP servers to run and publish with SSMCP.
