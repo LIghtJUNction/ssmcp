@@ -31,10 +31,11 @@ pub(super) enum ShellDispatch {
 pub(super) enum Decoration {
     RootListing,
     Help,
+    Context,
 }
 
 impl Decoration {
-    pub(super) async fn apply(self, response: Response) -> Response {
+    pub(super) async fn apply(self, response: Response, device: Option<&str>) -> Response {
         if !response.status().is_success() {
             return response;
         }
@@ -56,6 +57,11 @@ impl Decoration {
                         rpc["result"]["content"][0]["text"] = json!(format!(
                             "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly"
                         ));
+                    }
+                }
+                Self::Context => {
+                    if let Some(device) = device {
+                        qualify_context(&mut rpc["result"], device);
                     }
                 }
                 Self::RootListing => {}
@@ -157,6 +163,7 @@ impl Relay {
             return ShellDispatch::Forward(match (verb, argument) {
                 ("ls", _) if matches!(path, "" | "/") => Some(Decoration::RootListing),
                 ("help", "") => Some(Decoration::Help),
+                _ if context_command(command) => Some(Decoration::Context),
                 _ => None,
             });
         }
@@ -228,6 +235,14 @@ impl Relay {
             None,
         );
         ShellDispatch::Respond(public_response(response, billing.clone()).await)
+    }
+
+    pub(super) fn publisher_name(&self, key: &str, publisher: &Arc<Publisher>) -> Option<String> {
+        let accounts = self.accounts.lock().expect("accounts poisoned");
+        accounts.get(key)?.iter().find_map(|(name, candidate)| {
+            let candidate = candidate.upgrade()?;
+            Arc::ptr_eq(&candidate, publisher).then(|| name.clone())
+        })
     }
 
     fn connected_devices(&self, key: &str) -> impl Iterator<Item = (String, Arc<Publisher>)> {
@@ -364,6 +379,48 @@ fn valid_context(context: &str) -> bool {
     context.len() == 32 && context.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn context_command(command: &str) -> bool {
+    let (verb, argument) = split(command.trim());
+    let verb = if verb == "resume" {
+        let (context, command) = split(argument);
+        if !valid_context(context) {
+            return false;
+        }
+        split(command).0
+    } else {
+        verb
+    };
+    matches!(verb, "exec" | "enter" | "cd" | "chroot")
+}
+
+fn qualify_context(result: &mut Value, device: &str) {
+    if result["isError"] == true {
+        return;
+    }
+    let Some(context) = result["structuredContent"]["context"]
+        .as_str()
+        .filter(|context| valid_context(context))
+    else {
+        return;
+    };
+    let qualified = format!("{device}:{context}");
+    let original = result["structuredContent"].clone();
+    result["structuredContent"]["context"] = json!(qualified);
+    let text = result["structuredContent"].to_string();
+    if let Some(content) = result["content"].as_array_mut() {
+        for item in content {
+            if item["type"] == "text"
+                && item["text"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                    .is_some_and(|value| value == original)
+            {
+                item["text"] = json!(text);
+            }
+        }
+    }
+}
+
 fn device_entry(path: &str, name: &str) -> Value {
     json!({"endpoint": super::super::endpoint(path), "kind": "directory", "name": name,
         "path": path, "resourceType": "meta"})
@@ -375,4 +432,33 @@ fn output(value: Value) -> Value {
 
 fn tool_error(message: &'static str) -> Value {
     json!({"content": [{"type": "text", "text": message}], "isError": true})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn root_context_preserves_response_fields_and_other_content() {
+        let data = json!({"context": "a".repeat(32), "cwd": "/native", "root": "/"});
+        let mut expected = json!({"jsonrpc": "2.0", "id": 7, "result": {
+            "content": [
+                {"type": "text", "text": data.to_string(), "annotations": {"priority": 0.8}},
+                {"type": "text", "text": "unrelated output"},
+                {"type": "image", "mimeType": "image/png", "data": "unchanged"}
+            ],
+            "structuredContent": data,
+            "isError": false,
+            "_meta": {"kept": true}
+        }});
+        let response = reply(Ok(Some(expected.clone())), None);
+        let response = Decoration::Context.apply(response, Some("secondary")).await;
+        let bytes = to_bytes(response.into_body(), RESULT_LIMIT).await.unwrap();
+        let actual: Value = serde_json::from_slice(&bytes).unwrap();
+        expected["result"]["structuredContent"]["context"] =
+            json!(format!("secondary:{}", "a".repeat(32)));
+        expected["result"]["content"][0]["text"] =
+            json!(expected["result"]["structuredContent"].to_string());
+        assert_eq!(actual, expected);
+    }
 }
