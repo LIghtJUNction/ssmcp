@@ -2266,16 +2266,42 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         assert status in (200, 502) and time.monotonic() < deadline, status
                         time.sleep(0.03)
                     session = Meta(connect, alice)
-                    with running([client, "-F", config, "dev"], env) as (replacement, _):
-                        deadline = time.monotonic() + 5
-                        while True:
-                            response = request("POST", "/mcp", headers=bearer(alice),
-                                               body='{"method":"initialize","id":1}')
-                            if response[0] == 200:
-                                break
-                            assert replacement.poll() is None and time.monotonic() < deadline, response[0]
-                            time.sleep(0.03)
+                    root_contexts = []
+                    for verb in ("exec", "enter", "cd", "chroot"):
+                        with contextlib.closing(Meta(connect, alice)) as constructor:
+                            result = constructor.shell(verb + ' {"path":"/native-files"}')
+                            selected = result["structuredContent"]
+                            assert json.loads(result["content"][0]["text"]) == selected
+                            assert selected["context"].startswith(device.rsplit("/", 1)[-1] + ":")
+                            root_contexts.append((verb, selected["context"]))
+                    selected = session.structured("exec /meta/cat/http")
+                    root_context = selected["context"]
+                    bare_context = root_context.split(":", 1)[1]
+                    assert session.structured(
+                        f"resume {bare_context} exec /meta/cat/http"
+                    )["context"] == root_context
+                    with running([client, "-F", meta_config, "dev"], meta_env) as (replacement, _):
+                        wait_for_publisher(connect, replacement, alice, "/mcp/_hosts/default")
                         assert session.request("tools/list")[0] == 200
+                        with contextlib.closing(Meta(connect, alice)) as fresh:
+                            assert fresh.structured("exec /meta/cat/http")["context"].startswith("default:")
+                            assert fresh.shell("call echo " + json.dumps({"result": direct_result})) == direct_result
+                            assert fresh.shell(
+                                f"resume {root_context} call echo " + json.dumps({"result": direct_result})
+                            ) == direct_result
+                            for verb, context in root_contexts:
+                                result = fresh.shell(f'resume {context} read {{"path":"device notes.txt"}}')
+                                local = "/device notes.txt" if verb == "chroot" else "/native-files/device notes.txt"
+                                assert result["structuredContent"] == {"path": local, "text": "final"}
+                                assert result["content"] == [{"type": "text", "text": "final"}]
+                                assert fresh.structured(f"resume {context} cd .")["context"] == context
+                                if verb == "chroot":
+                                    assert fresh.structured(f"resume {context} ls ..")["path"] == "/"
+                                    assert fresh.shell(f"resume {context} read ../SKILLS.md")["isError"]
+                                if verb == "enter":
+                                    assert fresh.structured(f"resume {context} exit")["cwd"] == "/"
+                        with contextlib.closing(Meta(connect, bob)) as isolated:
+                            assert isolated.shell(f"resume {root_context} call echo {{}}")["isError"]
                         session.close()
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port, cert)

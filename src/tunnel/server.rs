@@ -617,6 +617,14 @@ impl Relay {
             return public_response(response, billing).await;
         }
         let publisher = publisher.expect("checked for a publisher or the catalog");
+        let device = if matches!(decoration, Some(hosts::Decoration::Context)) {
+            match self.publisher_name(key, &publisher) {
+                Some(name) => Some(name),
+                None => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        } else {
+            None
+        };
         let method = request.method().clone();
         if let Some(session) = bound_session {
             request
@@ -626,7 +634,7 @@ impl Relay {
         match send_to_publisher(&publisher, request).await {
             Ok(response) => {
                 let response = if let Some(decoration) = decoration {
-                    decoration.apply(response).await
+                    decoration.apply(response, device.as_deref()).await
                 } else {
                     response
                 };
