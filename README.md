@@ -38,6 +38,23 @@ The installers verify the archive checksum and install the client. [GitHub Relea
 
 **First connection:** follow the [Linux, macOS, and Windows guide](docs/getting-started.md). Its [example configuration](examples/quickstart.toml) publishes a local file and directory, then reads them back through MCP. The guide covers fixed versions, source builds, paths, background jobs, and upgrades. See [platform verification](docs/platforms.md) for the native test scope.
 
+## Command-line behavior
+
+`ssmcp --help` (`-h`) and `ssmcp --version` (`-V`) write to stdout and exit successfully without reading configuration. A leading `-F FILE` is accepted with either option, even when that file is missing or contains invalid TOML.
+
+```sh
+ssmcp -F path/to/config.toml --help
+ssmcp -F path/to/config.toml --version
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success, including help and version output. |
+| `2` | Invalid command-line usage, such as an unknown option or missing argument. |
+| `1` | Configuration, input, or runtime failure. |
+
+Command-line syntax is checked before loading configuration. Usage errors and runtime diagnostics go to stderr. On Linux, `ssmcp config` commands that return data emit JSON on stdout; a successful `config save` has no stdout output. See [configuration JSON input](docs/getting-started.md#configuration-commands-on-linux) for scripts and editors.
+
 ## Configuration reference
 
 The default configuration is `~/.config/ssmcp/config.toml` on Linux/macOS and `%USERPROFILE%\.config\ssmcp\config.toml` on Windows. `XDG_CONFIG_HOME` overrides the configuration root; `ssmcp -F FILE` selects a file explicitly. The HTTP resource below expects a local MCP server on port 4100.
