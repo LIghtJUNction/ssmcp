@@ -53,6 +53,7 @@ exec [path]                  Replace the current MCP and list its tools; omit pa
 enter <path>                 Enter a mounted MCP and keep the current shell for exit
 exit                         Return to the previous shell
 call <tool> [JSON object]    Call a tool on the selected MCP
+call /mount <tool> [JSON object]  Call a mounted MCP without selecting it
 resume <context> <command>   Continue a shell in a new MCP session using the context returned by exec";
 
 pub(super) struct Sessions {
@@ -189,7 +190,7 @@ impl Sessions {
             "ping" => json!({}),
             "tools/list" => json!({"tools": [{
                 "name": "shell",
-                    "description": "Run a command in this mounted MCP directory. Use help to see the commands. If each call uses a fresh session, use resume with the context returned by exec.",
+                    "description": "Run a command in this mounted MCP directory. Use help to see the commands. Use call /mount tool JSON for a direct call, or resume with the context returned by exec to continue a selection in a fresh session.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"command": {"type": "string", "description": "One shell command"}},
@@ -509,9 +510,14 @@ impl Shell {
                 Ok(output(self.location()))
             }
             ("call", arg) => {
-                let (tool, data) = split(arg);
+                let (mount, call) =
+                    split_direct_call(arg).map_or((None, arg), |(path, call)| (Some(path), call));
+                let (tool, data) = split(call);
                 if tool.is_empty() {
-                    return Err("usage: call <tool> [JSON object]".into());
+                    return Err(
+                        "usage: call <tool> [JSON object] or call /mount <tool> [JSON object]"
+                            .into(),
+                    );
                 }
                 let arguments = if data.is_empty() {
                     json!({})
@@ -520,6 +526,18 @@ impl Shell {
                 };
                 if !arguments.is_object() {
                     return Err("tool arguments must be a JSON object".into());
+                }
+                if let Some(target) = mount {
+                    let path = self.resolve(target)?;
+                    let mount = mounts.get(&path).ok_or("mount not found")?;
+                    if matches!(mount, Mount::Native(native) if !native.is_directory()) {
+                        return Err("use read for a mounted file".into());
+                    }
+                    if mount.is_meta() {
+                        return Err("direct call requires a mounted MCP, not a directory".into());
+                    }
+                    let mut downstream = Downstream::connect(proxy, path).await?;
+                    return downstream.call(tool, arguments).await;
                 }
                 self.validate_active(proxy)?;
                 self.active
@@ -740,6 +758,12 @@ fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value>
             }).collect()
     };
     Ok(output(json!({"path": relative(path), "entries": entries})))
+}
+
+pub(crate) fn split_direct_call(argument: &str) -> Option<(&str, &str)> {
+    let (path, call) = split(argument);
+    // Keep slash-prefixed tool names valid in the existing call <tool> [JSON] form.
+    (path.starts_with('/') && !call.is_empty() && !call.starts_with('{')).then_some((path, call))
 }
 
 fn split(value: &str) -> (&str, &str) {

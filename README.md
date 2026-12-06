@@ -204,14 +204,17 @@ The only MCP tool is `shell`. Pass one command as its `command` argument.
 | `chroot <path>` | Use a directory as the new session root. Absolute paths start at that root. |
 | `exec [path]` | Select a mounted MCP and see its tool definitions. For a built-in Meta directory, enter the directory. Omit the path to clear the selection. |
 | `call <tool> [JSON object]` | Invoke a tool on the selected downstream MCP. |
+| `call /mount <tool> [JSON object]` | Invoke a mounted MCP directly and return its tool result unchanged. |
 
 File and directory rows include modification time (Unix seconds) and permissions. Use a JSON path such as `read {"path":"/files/project/my notes.txt"}` when the filename contains spaces. File operations support up to 256 KiB per file. Use `"encoding":"base64"` when reading binary data, or provide a `base64` field instead of `text` with `write` or `create`. `edit` requires one exact match. Include surrounding text to make repeated text unique, or set `new_text` to an empty string to delete the match. A native mount owns its subtree, and the first configured mount wins on overlap. To disable writes, define a resource with `type = "file"` or `type = "directory"`, `path`, and `read_only = true`, then mount its `resource:/...` name. Meter's **Mounted resources** page can browse directories and preview text.
 
-For example, run `exec /dev/tools/notes` and then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
+For a known tool, run `call /dev/tools/notes read_note {"id":"42"}` in one command. The absolute mount path starts at the current shell root. Each direct call opens and closes its own downstream MCP session, leaves the current directory and selection unchanged, and creates no shell context. It works when the client starts a fresh MCP session for every call. For a stdio mount, this starts and stops the downstream process for each call.
+
+Use `exec /dev/tools/notes` to discover tools or keep a downstream session for several calls, then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
 
 Use `enter /bash` to save the current directory and selection, then `exit` to return to them. `exec /bash` replaces the current selection in place.
 
-If the client opens a fresh MCP session per tool call, use the `context` returned by `exec` or `enter`. For example, after `enter /bash`, run `resume <context> call bash {"args":["-c","printf hello"]}`, and then `resume <context> exit`. The context keeps the original shell state for the same endpoint and expires after five minutes of inactivity.
+To continue a selection when the client opens a fresh MCP session per tool call, use the `context` returned by `exec` or `enter`. For example, after `enter /bash`, run `resume <context> call bash {"args":["-c","printf hello"]}`, and then `resume <context> exit`. The context keeps the original shell state for the same endpoint and expires after five minutes of inactivity.
 
 A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
 
@@ -271,7 +274,7 @@ The Omarchy widget shows both service scopes, selects template instances, follow
 
 Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
 
-Each account can publish multiple devices at once. Hosted traffic quotas apply to the account across its devices. In the root MCP shell, use `ls /_hosts` to find connected devices, then `ls /_hosts/DEVICE` to inspect their mounts. Select a mounted MCP with `exec /_hosts/DEVICE/MOUNT` and invoke it with `resume CONTEXT call TOOL {}`, using the context returned by `exec`. Devices can also be connected directly under `/mcp/_hosts/DEVICE`. To keep a device's path stable across restarts, set `publisher_name` in its `[hosts."user@server"]` entry.
+Each account can publish multiple devices at once. Hosted traffic quotas apply to the account across its devices. In the root MCP shell, use `ls /_hosts` to find connected devices, then `ls /_hosts/DEVICE` to inspect their mounts. Invoke a known tool with `call /_hosts/DEVICE/MOUNT TOOL {}`. Both the receiver and publisher must support direct calls for this device-qualified form. To discover tools or keep a selection, use `exec /_hosts/DEVICE/MOUNT` and then `resume CONTEXT call TOOL {}`, using the context returned by `exec`. Devices can also be connected directly under `/mcp/_hosts/DEVICE`. To keep a device's path stable across restarts, set `publisher_name` in its `[hosts."user@server"]` entry.
 
 
 ## Run the server
@@ -350,7 +353,7 @@ url = "http://127.0.0.1:7330/mcp"
 "/p2mcp" = "resource:/local/p2mcp"
 ```
 
-Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp/p2mcp` to the external AI as a Streamable HTTP MCP server and sign in with the publishing account. Call `list_models` to verify the connection. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
+Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp/p2mcp` to the external AI as a Streamable HTTP MCP server and sign in with the publishing account. Call `list_models` to verify the connection. From the SSMCP root shell, `call /p2mcp list_models {}` reaches the same mount in one command. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
 ## Development
 

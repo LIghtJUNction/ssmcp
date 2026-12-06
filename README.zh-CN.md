@@ -204,14 +204,17 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 | `chroot <路径>` | 把目录设为会话的新根，从此以该目录为绝对路径的起点。 |
 | `exec [路径]` | 选中挂载的 MCP 并返回工具定义。目标是内置 Meta 目录时直接进入，省略路径时清除选中的 MCP。 |
 | `call <工具名> [JSON 对象]` | 调用当前选中的 MCP 工具。 |
+| `call /挂载路径 <工具名> [JSON 对象]` | 直接调用挂载的 MCP，原样返回工具结果。 |
 
 文件和文件夹会显示修改时间（Unix 秒）和权限。文件名含空格时可以写成 `read {"path":"/files/project/my notes.txt"}`。单个文件读写上限为 256 KiB。二进制文件读取时加 `"encoding":"base64"`，使用 `write` 或 `create` 时可用 `base64` 字段代替 `text`。`edit` 要求原文在文件中恰好出现一次，重复时请带上上下文。将 `new_text` 设为空字符串可以删除该片段。原生挂载占用整个子树，与显式挂载路径重叠时先配置的生效。若只开放读取，可以定义资源的 `type = "file"` 或 `type = "directory"`，设置 `path` 和 `read_only = true`，再通过 `resource:/...` 挂载。Meter 登录后可在「挂载资源」浏览文件夹和预览文本。
 
-例如先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
+已知工具名时，可以用 `call /dev/tools/notes read_note {"id":"42"}` 一次完成调用。绝对挂载路径以当前 shell 的根为起点。每次直接调用都会打开并关闭自己的下游 MCP 会话，保持当前目录和选择不变，也不会创建 shell 上下文；客户端每次新建 MCP 会话时仍可使用。对 stdio 挂载，每次调用都会启动并结束下游进程。
+
+需要查看工具定义或在多次调用之间保留下游会话时，先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
 
 用 `enter /bash` 进入一层并保留当前目录与选择，再用 `exit` 返回。 `exec /bash` 会替换当前层的选择。
 
-如果客户端每次调用都创建一个新的 MCP 会话，可用 `exec` 或 `enter` 返回的 `context` 续接。例如执行 `enter /bash` 后，运行 `resume <context> call bash {"args":["-c","printf hello"]}`，最后用 `resume <context> exit` 返回。上下文限同一端点使用，空闲五分钟后过期。
+如果客户端每次调用都创建一个新的 MCP 会话，而你需要续接先前的选择，可用 `exec` 或 `enter` 返回的 `context`。例如执行 `enter /bash` 后，运行 `resume <context> call bash {"args":["-c","printf hello"]}`，最后用 `resume <context> exit` 返回。上下文限同一端点使用，空闲五分钟后过期。
 
 可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
 
@@ -267,7 +270,7 @@ systemctl --user start "$unit"
 
 系统级对应 `sudo systemctl start "$unit"`，使用系统级配置里的别名或地址。切换同一个账号前，先停止原来的发布服务。
 
-同一账号可以同时发布多台设备，托管服务按账号合计流量。在根 MCP 的 shell 中运行 `ls /_hosts` 查看在线设备，运行 `ls /_hosts/DEVICE` 查看设备挂载。用 `exec /_hosts/DEVICE/MOUNT` 选择 MCP，再将返回的上下文填入 `resume CONTEXT call TOOL {}` 调用工具。也可通过 `/mcp/_hosts/DEVICE` 直接连接设备。在设备的 `[hosts."user@server"]` 配置中设置 `publisher_name`，重启后仍使用同一路径。
+同一账号可以同时发布多台设备，托管服务按账号合计流量。在根 MCP 的 shell 中运行 `ls /_hosts` 查看在线设备，运行 `ls /_hosts/DEVICE` 查看设备挂载。用 `call /_hosts/DEVICE/MOUNT TOOL {}` 一次调用已知工具；这种带设备路径的直接调用需要接收端和发布端都支持。需要查看工具定义或保留选择时，用 `exec /_hosts/DEVICE/MOUNT` 选择 MCP，再将返回的上下文填入 `resume CONTEXT call TOOL {}` 调用工具。也可通过 `/mcp/_hosts/DEVICE` 直接连接设备。在设备的 `[hosts."user@server"]` 配置中设置 `publisher_name`，重启后仍使用同一路径。
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
@@ -349,7 +352,7 @@ url = "http://127.0.0.1:7330/mcp"
 "/p2mcp" = "resource:/local/p2mcp"
 ```
 
-启动 p2mcp 服务，再运行 `ssmcp your-name@mcp.example.com` 发布。在外部 AI 中添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp/p2mcp`，用发布时的账号登录。调用 `list_models` 可确认接入。用 `p2mcp wrap codex` 启动本机的 Codex。[Claude Code 配置](https://github.com/LIghtJUNction/p2mcp#接入-harness)
+启动 p2mcp 服务，再运行 `ssmcp your-name@mcp.example.com` 发布。在外部 AI 中添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp/p2mcp`，用发布时的账号登录。调用 `list_models` 可确认接入。在 SSMCP 根 shell 中运行 `call /p2mcp list_models {}`，也能通过同一挂载一次完成调用。用 `p2mcp wrap codex` 启动本机的 Codex。[Claude Code 配置](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
 ## 开发验证
 

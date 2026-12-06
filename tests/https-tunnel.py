@@ -100,8 +100,11 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             assert self.headers["Mcp-Session-Id"] == "meta-http"
             result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
         else:
-            assert method == "tools/call" and request["params"]["name"] == "echo"
-            result = {"content": [{"type": "text", "text": request["params"]["arguments"]["text"]}]}
+            assert method == "tools/call" and request["params"]["name"] in ("echo", "/echo")
+            arguments = request["params"]["arguments"]
+            result = arguments["result"] if "result" in arguments else {
+                "content": [{"type": "text", "text": arguments.get("text", "")}]
+            }
         reply = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result})
         self.send_response(200)
         if method == "initialize":
@@ -538,6 +541,71 @@ def verify_meta(connect, token, started):
     nested.close()
 
 
+def verify_direct_call(connect, token, started):
+    # No selection or context is carried between these independent MCP sessions.
+    for failed in (False, True):
+        shell = Meta(connect, token)
+        try:
+            expected = {
+                "content": [{"type": "text", "text": "fresh direct call"}],
+                "structuredContent": {"path": "/unchanged", "context": "c" * 32},
+                "isError": failed,
+                "_meta": {"unchanged": True},
+            }
+            command = "call /meta/cat/http echo " + json.dumps({"result": expected})
+            assert shell.shell(command) == expected
+            assert shell.structured("cd")["active"] is None
+            assert shell.shell('call echo {"text":"no implicit selection"}')["isError"]
+        finally:
+            shell.close()
+
+    shell = Meta(connect, token)
+    nested = Meta(connect, token, "/mcp/meta/cat")
+    try:
+        shell.structured("exec /meta/cat/http")
+        # A slash-prefixed tool name remains the old selected-MCP form.
+        assert shell.shell('call /echo {"text":"legacy"}') == {
+            "content": [{"type": "text", "text": "legacy"}]
+        }
+        empty = {"content": [{"type": "text", "text": ""}]}
+        assert shell.shell("call /echo") == empty
+        assert shell.shell("call /meta/cat/http echo") == empty
+        assert shell.shell("call /meta/cat/stdio read_note") == {
+            "content": [{"type": "text", "text": "stdio note"}]
+        }
+        pid = int(started.read_text())
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            assert time.monotonic() < deadline, "stdio process survived a direct call"
+            time.sleep(0.02)
+        for command in (
+            "call /meta/cat/http echo []",
+            "call /meta/cat/http echo {",
+            "call /missing echo {}",
+            "call /meta echo {}",
+            "call /native-note echo {}",
+        ):
+            assert shell.shell(command)["isError"], command
+        assert shell.structured("cd")["active"] == "/meta/cat/http"
+        assert shell.shell('call echo {"text":"still selected"}') == {
+            "content": [{"type": "text", "text": "still selected"}]
+        }
+        for scoped in (shell, nested):
+            if scoped is shell:
+                shell.structured("chroot /meta/cat")
+            assert scoped.shell('call /http echo {"text":"scoped"}') == {
+                "content": [{"type": "text", "text": "scoped"}]
+            }
+            assert scoped.shell("call /../../notes read_note")["isError"]
+    finally:
+        nested.close()
+        shell.close()
+
+
 def verify_cli(connect, token, request, programs):
     root = Meta(connect, token)
     entries = {entry["name"] for entry in root.structured("ls")["entries"]}
@@ -567,6 +635,7 @@ def verify_cli(connect, token, request, programs):
             "stdout": "cli;$HOME", "stderr": "", "exitCode": 0,
         }, (mount, program, direct)
         assert root.shell(f"call {name} {json.dumps(invocation)}") == direct
+        assert root.shell(f"call /!{mount} {name} {json.dumps(invocation)}") == direct
     root.close()
 
     # Some MCP clients close the HTTP session after each tool call.
@@ -1895,6 +1964,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 assert offline.structured("ls")["entries"] == []
                 offline.close()
                 verify_meta(connect, alice, started)
+                verify_direct_call(connect, alice, started)
                 verify_cli(connect, alice, request, programs)
                 verify_skill(connect, alice, request)
                 verify_native_files(connect, alice, native_folder, outside)
@@ -1942,12 +2012,32 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     try:
                         assert isolated.structured("ls /_hosts")["entries"] == []
                         assert isolated.shell(f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http")["isError"]
+                        assert isolated.shell(
+                            f"call {endpoint.removeprefix('/mcp')}/meta/cat/http echo {{}}"
+                        )["isError"]
                     finally:
                         isolated.close()
                     device = endpoint.removeprefix("/mcp")
                     mounts = initial.structured(f"ls {device}")
                     assert mounts["path"] == device
                     assert f"{device}/meta" in [entry["path"] for entry in mounts["entries"]]
+                    direct_result = {
+                        "content": [{"type": "text", "text": "device direct call"}],
+                        "structuredContent": {
+                            "path": "/unchanged", "context": "c" * 32,
+                            "entries": [{"path": "/unchanged/child"}],
+                        },
+                        "_meta": {"unchanged": True},
+                    }
+                    direct_call = "call /meta/cat/http echo " + json.dumps({"result": direct_result})
+                    for _ in range(2):
+                        fresh = Meta(connect, alice)
+                        try:
+                            command = f"call {device}/meta/cat/http echo " + json.dumps({"result": direct_result})
+                            assert fresh.shell(command) == direct_result
+                            assert fresh.shell("call echo")["isError"]
+                        finally:
+                            fresh.close()
                     selected = initial.structured(f"exec {device}/meta/cat/http")
                     assert selected["tools"][0]["name"] == "echo"
                     assert selected["context"].startswith(device.rsplit("/", 1)[-1] + ":")
@@ -1956,6 +2046,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         command = 'call echo {"text":"from another device"}'
                         result = resumed.shell(f"resume {selected['context']} {command}")
                         assert result["content"][0]["text"] == "from another device"
+                        assert resumed.shell(f"resume {selected['context']} {direct_call}") == direct_result
                     finally:
                         resumed.close()
                     publisher.terminate()
