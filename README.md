@@ -412,7 +412,9 @@ Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Ad
 
 **SSMCP: Design and Implementation of a Secure and Private MCP Server Aggregation Gateway**
 
-Author: **lightjunction** · Affiliation: **郑州大学 (Zhengzhou University)**
+Author: **lightjunction** · Email: **lightjunction.me@gmail.com** · Affiliation: **郑州大学 (Zhengzhou University)**
+
+
 
 
 ## Development
