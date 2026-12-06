@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "release_date": "2026-12-07",
+  "version": "0.1",
+  "source_commit": "a741509c5d371fca9d7c060c79448a9d773a8662",
+  "pdf": {
+    "pages": 22,
+    "bytes": 1104759,
+    "author": "lightjunction",
+    "toc_entries": 13,
+    "bookmarks": 49
+  },
+  "sha256": {
+    "ssmcp-thesis.md": "6d8999f531903c53f495e80030442ffbfba2bd282ce00694c9941f224b745129",
+    "ssmcp-thesis.pdf": "e296fd6f828418fde3891b6edd2ced672e39d928d5ec6fa5e1a9b061e36247b0",
+    "build_pdf.py": "669b06af765893af22613a53f78f004a5f482dfe174a83159c3b0a1a5fe0100d",
+    "validation.json": "4d6ea59667c967e36ec28e731ca7a80d9c4c83e8f9973c221bfadfecde9fea9e",
+    "figures/architecture.svg": "4cee526a071f9e8bbf49027d17a5c37ff25bddc2c5d2128d0f80bba5ffe40788",
+    "figures/trust-flow.svg": "ca411c5c052ec9367ad86103e19b33a2b75512b09c367368248e612cd1308b04"
+  },
+  "toolchain": {
+    "python": "3.12.16",
+    "pandoc": "3.1.11.1",
+    "libreoffice": "26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
+    "python-docx": "1.2.0",
+    "pypdf": "6.21.4",
+    "CairoSVG": "2.9.1",
+    "fonts": [
+      "Noto Serif CJK SC",
+      "Noto Sans CJK SC",
+      "DejaVu Sans Mono"
+    ]
+  },
+  "checks": {
+    "all_pages_rendered_and_reviewed": true,
+    "two_builds_byte_identical": true,
+    "toc_links_and_page_numbers_reviewed": true,
+    "fonts_embedded": true,
+    "metadata_author_is_public_alias": true,
+    "no_attachments_or_xmp": true,
+    "no_private_paths_or_local_file_links": true,
+    "only_authorized_email_present": true
+  },
+  "determinism_scope": "Identical source, toolchain and fonts; other toolchain versions can change pagination or output bytes."
+}

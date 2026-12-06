@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160mm" height="195.79mm" viewBox="0 0 760 930" role="img" aria-labelledby="title desc">
+<title id="title">SSMCP 私有聚合网关架构</title><desc id="desc">MCP 客户端通过 HTTPS 接入受信任的 ssmcpd 网关；设备发布端 ssmcp 主动建立出站 HTTPS 或 WSS 连接。网关终止 TLS 并可见应用明文。仅显式挂载的 MCP、CLI、文件与技能进入对外目录。</desc>
+<defs><marker id="arrow" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L9,5.5 L1,10" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="760" height="930" fill="white"/>
+<g font-family="Noto Sans CJK SC, Noto Sans CJK, sans-serif">
+<rect x="100" y="28" width="560" height="110" rx="10" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="380" y="70" text-anchor="middle" dominant-baseline="middle" font-size="26" font-weight="700" fill="#111827">MCP 客户端</text>
+<text x="380" y="107" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">智能体应用与 MCP 客户端实现</text>
+<path d="M380,141 L380,225" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="405" y="171" text-anchor="start" dominant-baseline="middle" font-size="22" font-weight="400" fill="#4B5563">HTTPS</text>
+<text x="405" y="201" text-anchor="start" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">客户端自有信任策略</text>
+<rect x="72" y="232" width="616" height="180" rx="10" fill="#F7F9FC" stroke="#7893B7" stroke-width="1.8"/>
+<text x="380" y="273" text-anchor="middle" dominant-baseline="middle" font-size="26" font-weight="700" fill="#111827">受信任网关 · ssmcpd</text>
+<text x="380" y="318" text-anchor="middle" dominant-baseline="middle" font-size="22" font-weight="400" fill="#111827">身份认证 · 账户路由 · 会话管理</text>
+<text x="380" y="366" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">TLS 在网关终止；网关可见应用明文</text>
+<path d="M380,507 L380,419" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="405" y="447" text-anchor="start" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">设备主动发起出站连接</text>
+<text x="405" y="479" text-anchor="start" dominant-baseline="middle" font-size="22" font-weight="400" fill="#4B5563">HTTPS / WSS + SPKI 固定</text>
+<rect x="100" y="514" width="560" height="130" rx="10" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="380" y="556" text-anchor="middle" dominant-baseline="middle" font-size="26" font-weight="700" fill="#111827">设备发布端 · ssmcp</text>
+<text x="380" y="603" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">连接私有设备上的资源并发布挂载目录</text>
+<path d="M380,647 L380,729" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="405" y="687" text-anchor="start" dominant-baseline="middle" font-size="22" font-weight="400" fill="#4B5563">显式挂载</text>
+<rect x="72" y="736" width="616" height="177" rx="10" fill="#F7F9FC" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="380" y="771" text-anchor="middle" dominant-baseline="middle" font-size="22" font-weight="700" fill="#111827">仅显式挂载的资源进入对外目录</text>
+<rect x="109" y="802" width="258" height="42" rx="6" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="238" y="823" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#111827">MCP 服务器</text>
+<rect x="393" y="802" width="258" height="42" rx="6" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="522" y="823" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#111827">CLI 工具</text>
+<rect x="109" y="856" width="258" height="42" rx="6" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="238" y="877" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#111827">文件</text>
+<rect x="393" y="856" width="258" height="42" rx="6" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="522" y="877" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#111827">技能</text>
+</g></svg>

@@ -412,9 +412,13 @@ Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Ad
 
 **SSMCP: Design and Implementation of a Secure and Private MCP Server Aggregation Gateway**
 
-Author: **lightjunction** · Affiliation: **郑州大学 (Zhengzhou University)**
+Author: **lightjunction** · Email: **lightjunction.me@gmail.com** · Affiliation: **郑州大学 (Zhengzhou University)**
 
-The manuscript and PDF are being prepared for public release. [Publication notes](paper/README.md) describe the author's public attribution, the thesis endnote, and citation terms. Thesis text and original figures use [CC BY 4.0](paper/LICENSE); quotation, redistribution, and adaptation are welcome with attribution. Thesis PDFs are tracked with Git LFS.
+Public draft **v0.1 · 2026-12-07**: [PDF](paper/ssmcp-thesis.pdf) · [Markdown source](paper/ssmcp-thesis.md) · [Publication and reproduction notes](paper/README.md).
+
+The paper starts with the practical costs of SSH-based device control, then describes SSMCP's architecture, security boundaries, and measured local verification. The gateway terminates TLS; mounted commands retain the publisher's operating-system privileges. [Validation results](paper/validation.json) report 30 Rust tests passed, 1 ignored, and four local integration suites passed.
+
+Thesis text and original figures use [CC BY 4.0](paper/LICENSE); quotation, redistribution, and adaptation are welcome with attribution. See [CITATION.cff](CITATION.cff) and [BibTeX](paper/citation.bib). The PDF is tracked with Git LFS; software remains MIT-licensed.
 
 ## Development
 

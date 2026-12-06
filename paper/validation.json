@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-06T23:18:26+00:00",
+  "source_commit": "a741509c5d371fca9d7c060c79448a9d773a8662",
+  "source_tree": "9d12779446aec250910fca8f4dc834149e99ce90",
+  "cargo_lock_sha256": "ab9f01a7d754d2714b7f402e8fb9d2411aec76be6877e7e710430b79d59f066b",
+  "environment": {
+    "os": "Linux",
+    "architecture": "x86_64",
+    "python": "3.14.10",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "openssl": "OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)",
+    "profile": "debug",
+    "removed_environment_markers": [
+      "SSMCP_ENV_LOADED"
+    ]
+  },
+  "scope": "Linux local fixtures; external Meter/OAuth provider integration and production deployments are not exercised.",
+  "checks": [
+    {
+      "name": "rust-tests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--target-dir",
+        "<target>",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 5.901,
+      "summary": [
+        "test result: ok. 30 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ],
+      "test_batches": [
+        {
+          "passed": 30,
+          "failed": 0,
+          "ignored": 1
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "build-binaries",
+      "command": [
+        "cargo",
+        "build",
+        "--bins",
+        "--locked",
+        "--target-dir",
+        "<target>",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.075,
+      "summary": []
+    },
+    {
+      "name": "portable-smoke",
+      "command": [
+        "python3",
+        "tests/portable-smoke.py",
+        "--bin-dir",
+        "<target>/debug"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 3.518,
+      "summary": [
+        "{\"platform\": \"linux\", \"architecture\": \"x86_64\", \"status\": \"passed\", \"checks\": [\"versions\", \"help\", \"quickstart config\", \"explicit config\", \"default config\", \"default credentials\", \"companion env\", \"TLS\", \"HTTP MCP\", \"stdio MCP\", \"CLI argv and exit status\", \"file operations\", \"home paths\", \"skill collection\", \"context resume\", \"mount reload\"]}"
+      ]
+    },
+    {
+      "name": "server-trust",
+      "command": [
+        "python3",
+        "tests/server-trust.py",
+        "--bin-dir",
+        "<target>/debug"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 14.338,
+      "summary": [
+        "PASS server trust: first confirmation, noninteractive refusal, exact management, renewed/changed keys, CA/DNS validation, delegated authorities, TCP override, and zero credential HTTP before trust"
+      ]
+    },
+    {
+      "name": "lan-tunnel",
+      "command": [
+        "python3",
+        "tests/lan-tunnel.py",
+        "--bin-dir",
+        "<target>/debug"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.063,
+      "summary": [
+        "Verified LAN accounts, certificate pinning, per-account mounts and live revocation"
+      ]
+    },
+    {
+      "name": "https-tunnel",
+      "command": [
+        "python3",
+        "tests/https-tunnel.py",
+        "--bin-dir",
+        "<target>/debug"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 59.994,
+      "summary": [
+        "PASS HTTPS publication, account isolation, imports, streaming, Meta shell, CLI and skill mounts, and initialization without a publisher"
+      ]
+    }
+  ],
+  "status": "passed",
+  "binary_sha256": {
+    "ssmcp": "c26176ea69009ee11505b6eee7036e4d64dab9d80fc3cb75dba64c6f609e7bef",
+    "ssmcpd": "7e005125f7eaa2f06f1ed5661c51aad80fe96e88d27a17636077d5bda8d1909c"
+  }
+}

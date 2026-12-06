@@ -411,9 +411,13 @@ url = "http://127.0.0.1:7330/mcp"
 
 **SSMCP：安全私有的 MCP 服务器聚合网关设计与实现**
 
-作者：**lightjunction** · 作者单位：**郑州大学**
+作者：**lightjunction** · 邮箱：**lightjunction.me@gmail.com** · 作者单位：**郑州大学**
 
-论文正文与 PDF 正在准备公开发布。[论文公开说明](paper/README.md)列出了公开署名、论文尾注和引用规则。论文正文与原创图表采用 [CC BY 4.0](paper/LICENSE) 许可，欢迎在注明出处的条件下引用、分享、转载和改编。论文 PDF 由 Git LFS 跟踪。
+公开初稿 **v0.1 · 2026-12-07**：[PDF](paper/ssmcp-thesis.pdf) · [Markdown 正文](paper/ssmcp-thesis.md) · [公开说明与复现方法](paper/README.md)。
+
+论文从 SSH 控制设备的实际不便出发，完整说明聚合架构、安全机制及其边界，并报告真实本地验证。网关会终止 TLS；命令挂载仍继承发布进程的系统权限。[验证结果](paper/validation.json)为 30 项 Rust 单元测试通过、1 项忽略、4 组本地集成夹具通过。
+
+论文正文与原创图表采用 [CC BY 4.0](paper/LICENSE) 许可，欢迎注明出处后引用、分享、转载和改编。引用信息见 [CITATION.cff](CITATION.cff) 与 [BibTeX](paper/citation.bib)。论文 PDF 由 Git LFS 跟踪，软件保留 MIT 许可。
 
 ## 开发验证
 

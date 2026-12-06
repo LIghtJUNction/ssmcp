@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160mm" height="196.19mm" viewBox="0 0 840 1030" role="img" aria-labelledby="title desc">
+<title id="title">TLS 与 SPKI 公钥固定信任流程</title><desc id="desc">先完成 TLS 握手及 CA 证书链、主机名、有效期校验，然后读取 host:port 对应的 SPKI 固定值。已知匹配则允许发送 HTTP 请求与凭据；未知值必须在真实 TTY 展示指纹、明确输入 yes 并成功保存后继续；已知不匹配则拒绝，换钥须显式管理。任何失败均不发送凭据和 HTTP 应用请求，但 TLS 握手可能已经发生。</desc>
+<defs><marker id="arrow" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L9,5.5 L1,10" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="840" height="1030" fill="white"/>
+<g font-family="Noto Sans CJK SC, Noto Sans CJK, sans-serif">
+<text x="335" y="17" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="700" fill="#111827">SSMCP 发布端 / OAuth HTTP 客户端</text>
+<path d="M724,83 L724,753" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="100" y="38" width="470" height="90" rx="10" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="335" y="69" text-anchor="middle" dominant-baseline="middle" font-size="24" font-weight="700" fill="#111827">TLS 握手与常规证书校验</text>
+<text x="335" y="105" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">CA 证书链 · 主机名 · 有效期</text>
+<path d="M573,83 L719,83" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="645" y="61" text-anchor="middle" dominant-baseline="middle" font-size="19" font-weight="400" fill="#4B5563">校验失败</text>
+<path d="M335,131 L335,166" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="100" y="173" width="470" height="73" rx="10" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="335" y="209" text-anchor="middle" dominant-baseline="middle" font-size="23" font-weight="700" fill="#111827">读取 host:port 的 SPKI pin</text>
+<path d="M573,210 L719,210" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="646" y="189" text-anchor="middle" dominant-baseline="middle" font-size="19" font-weight="400" fill="#4B5563">读取失败</text>
+<path d="M335,249 L335,260" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polygon points="335,264.0 440.0,310 335,356.0 230.0,310" fill="#F7F9FC" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="335" y="310" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="700" fill="#111827">Pin 状态</text>
+<path d="M228,310 L54,310 L54,895 L93,895" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="135" y="287" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">已知且匹配</text>
+<path d="M443,310 L719,310" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="580" y="287" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">已知不匹配</text>
+<path d="M335,359 L335,388" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="369" y="376" text-anchor="middle" dominant-baseline="middle" font-size="19" font-weight="400" fill="#4B5563">未知</text>
+<polygon points="335,392.0 440.0,438 335,484.0 230.0,438" fill="#F7F9FC" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="335" y="438" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="700" fill="#111827">真实 TTY？</text>
+<path d="M443,438 L719,438" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="583" y="415" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">否</text>
+<path d="M335,487 L335,528" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="357" y="508" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">是</text>
+<rect x="100" y="535" width="470" height="88" rx="10" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="335" y="565" text-anchor="middle" dominant-baseline="middle" font-size="23" font-weight="700" fill="#111827">展示地址与 SPKI 指纹</text>
+<text x="335" y="599" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">要求用户明确输入 yes</text>
+<path d="M573,579 L719,579" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="645" y="557" text-anchor="middle" dominant-baseline="middle" font-size="18" font-weight="400" fill="#4B5563">非 yes / 取消</text>
+<path d="M335,626 L335,676" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="364" y="650" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">yes</text>
+<rect x="100" y="683" width="470" height="81" rx="10" fill="white" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="335" y="723" text-anchor="middle" dominant-baseline="middle" font-size="22" font-weight="700" fill="#111827">保存该 host:port 的 SPKI pin</text>
+<path d="M573,724 L719,724" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="646" y="702" text-anchor="middle" dominant-baseline="middle" font-size="19" font-weight="400" fill="#4B5563">保存失败</text>
+<path d="M335,768 L335,843" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="390" y="806" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">保存成功</text>
+<rect x="100" y="850" width="470" height="90" rx="10" fill="#F7F9FC" stroke="#7893B7" stroke-width="1.8"/>
+<text x="335" y="881" text-anchor="middle" dominant-baseline="middle" font-size="23" font-weight="700" fill="#111827">允许发送 HTTP 请求与凭据</text>
+<text x="335" y="917" text-anchor="middle" dominant-baseline="middle" font-size="21" font-weight="400" fill="#4B5563">服务端身份确认后进入应用阶段</text>
+<rect x="628" y="760" width="193" height="180" rx="10" fill="#F7F9FC" stroke="#AEBBCC" stroke-width="1.8"/>
+<text x="724" y="796" text-anchor="middle" dominant-baseline="middle" font-size="23" font-weight="700" fill="#111827">拒绝本次连接</text>
+<text x="724" y="839" text-anchor="middle" dominant-baseline="middle" font-size="18" font-weight="400" fill="#4B5563">已知 pin 不匹配时</text>
+<text x="724" y="870" text-anchor="middle" dominant-baseline="middle" font-size="19" font-weight="400" fill="#4B5563">换钥须通过</text>
+<text x="724" y="900" text-anchor="middle" dominant-baseline="middle" font-size="19" font-weight="400" fill="#4B5563">显式管理操作</text>
+<text x="420" y="978" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">所有失败与拒绝路径：不发送凭据，不发起 HTTP 应用请求。</text>
+<text x="420" y="1008" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="400" fill="#4B5563">TLS 握手可能已经发生。</text>
+</g></svg>
