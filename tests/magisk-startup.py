@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -50,7 +51,26 @@ def main():
             'printf "%s\\n" "$*" >"$SSMCP_STATE/connected"\n'
         )
         command.chmod(0o755)
-        env = dict(os.environ, SSMCP_STATE=str(state), SSMCP_LANG="en")
+        real_flock = shutil.which("flock")
+        assert real_flock, "flock is required for the Magisk startup test"
+        wrappers = base / "wrappers"
+        wrappers.mkdir()
+        flock = wrappers / "flock"
+        flock.write_text(
+            f"#!{sys.executable}\n"
+            "import os\n"
+            "import sys\n"
+            "# Emulate a child launch that drops nonstandard descriptors.\n"
+            "os.closerange(3, 256)\n"
+            f"os.execv({real_flock!r}, [{real_flock!r}, *sys.argv[1:]])\n"
+        )
+        flock.chmod(0o755)
+        env = dict(
+            os.environ,
+            SSMCP_STATE=str(state),
+            SSMCP_LANG="en",
+            PATH=str(wrappers) + os.pathsep + os.environ.get("PATH", os.defpath),
+        )
 
         def install():
             return subprocess.check_output(["sh", "-c", INSTALLER, "installer", module], env=env, text=True)
