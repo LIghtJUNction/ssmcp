@@ -411,4 +411,4 @@ url = "http://127.0.0.1:7330/mcp"
 
 `cargo test --locked` 运行 Rust 测试。`make test` 还会使用 Python 和 OpenSSL 夹具运行跨平台 MCP 检查与完整 Linux HTTPS 测试。发布工作流在六种原生架构上运行 `tests/portable-smoke.py`，并实际执行各平台的已发布客户端安装器。[测试命令与覆盖范围](docs/platforms.md)
 
-[MIT 许可证](LICENSE)
+[软件：MIT 许可证](LICENSE)
