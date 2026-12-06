@@ -137,7 +137,7 @@ url = "http://127.0.0.1:4100/mcp"
 # "/files/project" = "dir:~/Documents/project"
 ```
 
-Run `ssmcp your-name@mcp.example.com` with your chosen connection name and approve the first connection in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
+Run `ssmcp your-name@mcp.example.com` with your chosen connection name and verify the server identity before approving publishing in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
 
 While publishing, add `https://mcp.example.com/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
 
@@ -218,6 +218,21 @@ To continue a selection when the client opens a fresh MCP session per tool call,
 
 A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
 
+## Server identity
+
+Before sending HTTP requests or publishing credentials, SSMCP verifies the TLS certificate chain and hostname, then checks the SHA-256 fingerprint of the peer certificate's public key (SPKI). The first foreground connection displays the exact host, port, and fingerprint. Verify it with the server operator and type `yes` to save that identity. A matching saved key connects automatically. A changed key blocks the connection and displays both fingerprints; renewing a certificate with the same key does not change its identity.
+
+Each HTTPS authority is separate, including a delegated discovery endpoint or relay. `--background`, redirected input, and the Android menu never approve an unknown server. Preconfigure them only after verifying the exact identity, using the same OS account and state directory as the publisher:
+
+```sh
+ssmcp trust list
+ssmcp trust add mcp.example.com:443 'SHA256:VERIFIED_BASE64_FINGERPRINT'
+```
+
+Replace the example fingerprint with the complete value you verified. `trust add` is idempotent for the same key and refuses to overwrite another key. For a verified rotation, first run `ssmcp trust remove HOST:PORT 'SHA256:EXACT_OLD_FINGERPRINT'`, then approve the new key separately. Pins do not bypass CA, hostname, or certificate-validity checks. Saved OAuth credentials do not establish a server's public-key identity.
+
+Trust is stored in `$XDG_STATE_HOME/ssmcp/known_servers.json`, defaulting to `~/.local/state/ssmcp/known_servers.json` on Linux/macOS and `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` on Windows. Unix trust files use mode `0600`; updates are locked and replaced atomically. The Android module uses its publisher state root, so set the same `XDG_STATE_HOME` when managing its trust records.
+
 ## Authorize publishing
 
 On a [Meter-enabled relay](docs/commercial.md), choose an available connection name or use one from your account page. Connect directly:
@@ -226,7 +241,7 @@ On a [Meter-enabled relay](docs/commercial.md), choose an available connection n
 ssmcp user@mcp.example.com
 ```
 
-You can also use a configured alias, such as `ssmcp work`. On the first connection, the command opens browser authorization, registers the connection name with your account, and continues publishing. Later connections reuse and refresh the saved credentials.
+You can also use a configured alias, such as `ssmcp work`. After server identity is trusted, the first connection opens browser authorization, registers the connection name with your account, and continues publishing. Later connections reuse and refresh the saved credentials.
 
 In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
 
@@ -240,7 +255,7 @@ Before enabling a systemd publisher, run the connection command under the servic
 
 ## Background publishing
 
-This section covers Linux systemd. See the [platform guide](docs/getting-started.md) for macOS launchd and Windows Task Scheduler. `--background` reuses saved authorization; the service manager keeps the process running.
+This section covers Linux systemd. See the [platform guide](docs/getting-started.md) for macOS launchd and Windows Task Scheduler. `--background` requires trusted server identities and reuses saved authorization; the service manager keeps the process running.
 
 The Arch `ssmcp` and `ssmcp-bin` packages install system and user variants of `ssmcp.service`, plus the receiver unit `ssmcpd.service`. To install the units from source, run `sudo make install-systemd`.
 

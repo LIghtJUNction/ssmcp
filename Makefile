@@ -17,6 +17,7 @@ test:
 	$(CARGO) test --locked --target-dir "$(CARGO_TARGET_DIR)"
 	$(CARGO) build --locked --bins --target-dir "$(CARGO_TARGET_DIR)"
 	python3 tests/portable-smoke.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
+	python3 tests/server-trust.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 
 install: build

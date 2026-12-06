@@ -8,7 +8,7 @@ use axum::http::{HeaderValue, Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use rustls::{
     ClientConfig, RootCertStore,
-    pki_types::{CertificateDer, pem::PemObject},
+    pki_types::{CertificateDer, ServerName, pem::PemObject},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -18,10 +18,12 @@ use tokio::{
     time::{Instant, interval_at, sleep, timeout},
 };
 use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
-    connect_async_tls_with_config,
+    MaybeTlsStream, WebSocketStream, client_async_with_config,
     tungstenite::{Message, client::IntoClientRequest},
 };
+
+use tokio_rustls::TlsConnector;
+use url::Url;
 
 use super::{
     CHUNK_SIZE, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
@@ -89,6 +91,7 @@ impl Client {
         destination: &str,
         config: &Host,
         proxy: Arc<PublisherProxy>,
+        browser: Option<Browser>,
     ) -> Result<Self> {
         #[cfg(not(target_os = "linux"))]
         if config
@@ -108,7 +111,7 @@ impl Client {
                 Ok::<_, crate::Error>(HeaderValue::from_str(name)?)
             })
             .transpose()?;
-        let authorization = Arc::new(Session::new(destination, config).await?);
+        let authorization = Arc::new(Session::new(destination, config, browser).await?);
         let tls = authorization.tls();
         let mut nonce = [0; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
@@ -156,11 +159,14 @@ impl Client {
         if let Some(name) = &self.publisher_name {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }
-        // Avoid reporting peer-provided response bodies or headers in diagnostics.
-        let (channel, response) = timeout(IO_TIMEOUT, async {
-            let config = Some(websocket_config());
-            let tls = Some(Connector::Rustls(self.tls.clone()));
-            if let Some(connection) = &self.tunnel_connect {
+        let url = Url::parse(self.url.as_ref())?;
+        let host = url
+            .host_str()
+            .ok_or("missing tunnel host")?
+            .trim_matches(['[', ']']);
+        let port = url.port_or_known_default().ok_or("missing tunnel port")?;
+        let stream = timeout(IO_TIMEOUT, async {
+            let stream = if let Some(connection) = &self.tunnel_connect {
                 let socket = if connection.address.is_ipv4() {
                     TcpSocket::new_v4()?
                 } else {
@@ -170,14 +176,26 @@ impl Client {
                 if let Some(interface) = &connection.interface {
                     socket.bind_device(Some(interface.as_bytes()))?;
                 }
-                let stream = socket.connect(connection.address).await?;
-                stream.set_nodelay(true)?;
-                client_async_tls_with_config(request, stream, config, tls).await
+                socket.connect(connection.address).await?
             } else {
-                connect_async_tls_with_config(request, config, true, tls).await
-            }
+                TcpStream::connect((host, port)).await?
+            };
+            stream.set_nodelay(true)?;
+            Ok::<_, crate::Error>(
+                TlsConnector::from(self.tls.clone())
+                    .connect(ServerName::try_from(host.to_owned())?, stream)
+                    .await?,
+            )
         })
-        .await?
+        .await??;
+        // The TCP override never changes SNI or the logical TLS authority. Check
+        // this exact connection before tungstenite can send Authorization.
+        self.authorization
+            .verify_tunnel_peer(stream.get_ref().1.peer_certificates(), browser)?;
+        // Avoid reporting peer-provided response bodies or headers in diagnostics.
+        let (channel, response) = timeout(IO_TIMEOUT,
+            client_async_with_config(request, MaybeTlsStream::Rustls(stream), Some(websocket_config()))
+        ).await?
         .map_err(|error| -> crate::Error {
             match error {
                 tokio_tungstenite::tungstenite::Error::Http(response)

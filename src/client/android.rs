@@ -568,7 +568,7 @@ mod runtime {
                 control_lock(state).map_err(|_| "another module operation is in progress")?;
             let path = state.join("config.toml");
             if let Some((destination, host)) = configured_publisher(&path, &read_config(&path)?)? {
-                Session::for_android(&destination, &host, state)
+                Session::for_android(&destination, &host, state, browser)
                     .await?
                     .ensure_authorized(browser)
                     .await?;

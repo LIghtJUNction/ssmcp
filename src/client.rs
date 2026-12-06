@@ -15,11 +15,14 @@ use crate::{
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
-On first connection, approve publishing in your browser. SSMCP then continues automatically.
+On first connection, verify and accept the displayed TLS public-key fingerprint, then approve publishing in your browser.
+Unknown or changed server identities are blocked before HTTP or credentials.
+Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Mounts reload automatically when the publisher's TOML file changes.
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
---background uses saved authorization and defaults to the target from [background].
+--background requires an already trusted server and saved authorization; it never asks for trust.
+It defaults to the target from [background].
 ssmcp@.service instances publish the alias or user@host specified by the instance name.
 ";
 const MISSING_BACKGROUND_TARGET: &str = "set target in the [background] table to run the service";
@@ -32,6 +35,11 @@ fn usage() -> ExitCode {
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, rest @ ..] = args.as_slice()
+        && command == "trust"
+    {
+        return crate::server_trust::command(rest);
+    }
     #[cfg(target_os = "android")]
     if let [command, path] = args.as_slice()
         && command == "--android-log"
@@ -208,7 +216,7 @@ async fn publish(
         }
     }
     let proxy = PublisherProxy::new(mounts);
-    let tunnel = tunnel::Client::new(destination, host, proxy.clone()).await?;
+    let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser).await?;
     let authority = tunnel.relay_authority().to_owned();
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));

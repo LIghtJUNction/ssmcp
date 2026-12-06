@@ -116,7 +116,7 @@ if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
 
 演示会保留安装步骤选定的 `$ssmcpExe`。新终端会从 `PATH` 查找；如果要使用某个特定安装版本，请先把 `$ssmcpExe` 设为该程序的完整路径，再运行这段命令。
 
-把 `your-name@mcp.example.com` 换成你的连接名和接收端。首次连接时在浏览器完成授权，并保持发布进程运行。示例提供两个只读资源和一个空的 Meta 目录：
+把 `your-name@mcp.example.com` 换成你的连接名和接收端。首次连接时先核实并确认显示的[服务器公钥指纹](../README.zh-CN.md#服务器身份)，再在浏览器完成授权，并保持发布进程运行。示例提供两个只读资源和一个空的 Meta 目录：
 
 | 挂载路径 | 本地来源 | 用途 |
 | --- | --- | --- |
@@ -159,11 +159,12 @@ TOML 中的 Windows 路径可使用正斜杠，例如 `"C:/Users/Alice/Documents
 | 默认配置 | `$HOME/.config/ssmcp/config.toml` | `%USERPROFILE%\.config\ssmcp\config.toml` |
 | 资源环境变量 | 所选配置同目录的 `ssmcp.env` | 相同 |
 | 已保存的 OAuth 授权 | `$HOME/.local/state/ssmcp/oauth` | `%USERPROFILE%\AppData\Local\ssmcp\oauth` |
+| 受信任的服务器身份 | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | `~/` 使用的家目录 | `HOME` | `USERPROFILE` |
 
 Windows 本地资源的 `~/` 修复已进入当前源码。使用发布版 0.12.17 时，在原生 PowerShell 下为文件和技能挂载填写绝对路径；上面的相对路径演示适用于该发布版。
 
-`-F FILE` 明确指定配置文件。非空的 `XDG_CONFIG_HOME` 会把默认配置改为该目录下的 `ssmcp/config.toml`。绝对路径的 `XDG_STATE_HOME` 会把授权状态改为该目录下的 `ssmcp/oauth`。Windows 默认配置在 `.config`，默认授权状态在 `AppData\Local`。
+`-F FILE` 明确指定配置文件。非空的 `XDG_CONFIG_HOME` 会把默认配置改为该目录下的 `ssmcp/config.toml`。绝对路径的 `XDG_STATE_HOME` 会把授权状态和服务器信任分别放在该目录下的 `ssmcp/oauth` 与 `ssmcp/known_servers.json`。Windows 默认配置在 `.config`，默认授权状态在 `AppData\Local`。
 
 在 `ssmcp.env` 中每行写一条 `NAME=value`，在支持的 TOML 设置中用 `${NAME}` 或 `${NAME:-默认值}` 引用。进程环境变量优先。Unix 下含有凭据的文件使用 `chmod 600`；Windows 下通过文件权限限制为发布账号可访问。
 
@@ -188,7 +189,7 @@ Linux 上，`ssmcp config read` 将用户配置作为 JSON 字符串返回；文
 
 ## 后台运行
 
-先用后台任务将使用的系统账号、配置文件和状态目录完成一次前台授权。启动后台任务前，停止对应的前台发布进程。`--background` 复用已保存授权并关闭交互登录，不会让进程自行脱离终端；由操作系统的服务管理器维持运行。
+先用后台任务将使用的系统账号、配置文件和状态目录建立服务器信任，并完成一次前台授权。启动后台任务前，停止对应的前台发布进程。`--background` 要求服务器身份已受信任，复用已保存授权，不进行交互确认或登录，不会让进程自行脱离终端；由操作系统的服务管理器维持运行。
 
 ### Linux
 

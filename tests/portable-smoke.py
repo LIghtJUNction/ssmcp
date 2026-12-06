@@ -221,7 +221,7 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
         else:
             env["HOME"] = str(home)
             state = home / ".local/state"
-        FIXTURE["seed_publisher"](state, secret, "1", origin, "github-1")
+        FIXTURE["seed_publisher"](state, secret, "1", origin, "github-1", cert)
 
         receiver, _ = stack.enter_context(FIXTURE["running"](
             [daemon, "-F", server], dict(env, SSMCP_TOKEN_KEY=secret),

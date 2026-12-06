@@ -30,7 +30,7 @@ use tokio::{
 use tokio_rustls::TlsConnector;
 use url::{Position, Url};
 
-use crate::{Result, config::Host, tunnel};
+use crate::{Result, config::Host, server_trust::Store, tunnel};
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -104,6 +104,7 @@ struct Listener {
 
 pub(crate) struct Session {
     tls: Arc<ClientConfig>,
+    trust: Store,
     issuer: Url,
     resource: Url,
     requested: Url,
@@ -142,20 +143,36 @@ fn plain_endpoint(url: &Url) -> bool {
 
 async fn request(
     tls: &Arc<ClientConfig>,
+    trust: &Store,
+    interactive: bool,
+    purpose: &str,
     method: Method,
     url: &Url,
     body: Option<(&str, String)>,
 ) -> Result<Response<Bytes>> {
-    timeout(Duration::from_secs(12), async {
-        let host = url
-            .host_str()
-            .ok_or("missing OAuth host")?
-            .trim_matches(['[', ']']);
-        let port = url.port_or_known_default().ok_or("missing OAuth port")?;
+    let host = url
+        .host_str()
+        .ok_or("missing OAuth host")?
+        .trim_matches(['[', ']']);
+    let port = url.port_or_known_default().ok_or("missing OAuth port")?;
+    let stream = timeout(Duration::from_secs(12), async {
         let stream = TcpStream::connect((host, port)).await?;
-        let stream = TlsConnector::from(tls.clone())
-            .connect(ServerName::try_from(host.to_owned())?, stream)
-            .await?;
+        Ok::<_, crate::Error>(
+            TlsConnector::from(tls.clone())
+                .connect(ServerName::try_from(host.to_owned())?, stream)
+                .await?,
+        )
+    })
+    .await??;
+    // Complete CA, hostname and handshake verification before checking the actual
+    // peer key. Human confirmation is deliberately outside network timeouts.
+    trust.verify(
+        url,
+        stream.get_ref().1.peer_certificates(),
+        interactive,
+        purpose,
+    )?;
+    timeout(Duration::from_secs(12), async {
         let mut builder = Request::builder()
             .method(method)
             .uri(&url[Position::BeforePath..Position::AfterQuery])
@@ -231,12 +248,23 @@ fn decode_json<T: DeserializeOwned>(response: Response<Bytes>) -> Result<T> {
 
 async fn discover_publisher(
     tls: &Arc<ClientConfig>,
+    trust: &Store,
+    interactive: bool,
     requested: &Url,
 ) -> Result<(Url, Url, Option<ConnectionName>)> {
     let mut resource = requested.clone();
     let path = format!("/.well-known/oauth-protected-resource{}", resource.path());
     let discovery = resource.join(&path)?;
-    let response = request(tls, Method::GET, &discovery, None).await?;
+    let response = request(
+        tls,
+        trust,
+        interactive,
+        "publisher discovery",
+        Method::GET,
+        &discovery,
+        None,
+    )
+    .await?;
     if response.status() == StatusCode::NOT_FOUND {
         let issuer = resource.join("/")?;
         return Ok((resource, issuer, None));
@@ -257,7 +285,19 @@ async fn discover_publisher(
             return Err("publisher discovery redirect must use the same path over HTTPS".into());
         }
         resource = relay.join(resource.path())?;
-        request(tls, Method::GET, &relay, None).await?
+        request(
+            tls,
+            trust,
+            interactive,
+            &format!(
+                "publisher discovery delegated by {}",
+                requested.origin().ascii_serialization()
+            ),
+            Method::GET,
+            &relay,
+            None,
+        )
+        .await?
     } else {
         response
     };
@@ -288,8 +328,12 @@ async fn discover_publisher(
 }
 
 impl Session {
-    pub(crate) async fn new(destination: &str, host: &Host) -> Result<Self> {
-        Self::at(destination, host, state_directory(None)?).await
+    pub(crate) async fn new(
+        destination: &str,
+        host: &Host,
+        browser: Option<Browser>,
+    ) -> Result<Self> {
+        Self::at(destination, host, state_directory(None)?, browser).await
     }
 
     #[cfg(target_os = "android")]
@@ -297,23 +341,37 @@ impl Session {
         destination: &str,
         host: &Host,
         state: &std::path::Path,
+        browser: Browser,
     ) -> Result<Self> {
         Self::at(
             destination,
             host,
             state_directory(Some(state.join(".local/state")))?,
+            Some(browser),
         )
         .await
     }
 
-    async fn at(destination: &str, host: &Host, directory: PathBuf) -> Result<Self> {
+    async fn at(
+        destination: &str,
+        host: &Host,
+        directory: PathBuf,
+        browser: Option<Browser>,
+    ) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
         let requested = Url::parse(&format!(
             "https://{hostname}:{}/tunnel/{username}",
             host.server_port
         ))?;
         let tls = Arc::new(tunnel::client_tls(host)?);
-        let (resource, issuer, name) = discover_publisher(&tls, &requested).await.map_err(|error| {
+        let trust = Store::at(
+            directory
+                .parent()
+                .ok_or("missing SSMCP state root")?
+                .to_owned(),
+        )?;
+        let interactive = matches!(browser, Some(Browser::Terminal));
+        let (resource, issuer, name) = discover_publisher(&tls, &trust, interactive, &requested).await.map_err(|error| {
             format!(
                 "cannot discover SSMCP publishing at {hostname}. Check the relay address: {error}"
             )
@@ -327,6 +385,7 @@ impl Session {
         let key = key.finish();
         Ok(Self {
             tls,
+            trust,
             issuer,
             resource,
             requested,
@@ -337,6 +396,19 @@ impl Session {
 
     pub(crate) fn tls(&self) -> Arc<ClientConfig> {
         self.tls.clone()
+    }
+
+    pub(crate) fn verify_tunnel_peer(
+        &self,
+        certificates: Option<&[rustls::pki_types::CertificateDer<'_>]>,
+        browser: Option<Browser>,
+    ) -> Result<()> {
+        self.trust.verify(
+            &self.resource,
+            certificates,
+            matches!(browser, Some(Browser::Terminal)),
+            "publisher tunnel",
+        )
     }
 
     pub(crate) fn relay_authority(&self) -> &str {
@@ -356,7 +428,18 @@ impl Session {
         url: Url,
         body: Option<(&str, String)>,
     ) -> Result<T> {
-        decode_json(request(&self.tls, method, &url, body).await?)
+        decode_json(
+            request(
+                &self.tls,
+                &self.trust,
+                false,
+                "OAuth endpoint",
+                method,
+                &url,
+                body,
+            )
+            .await?,
+        )
     }
 
     async fn metadata(&self) -> Result<Metadata> {
