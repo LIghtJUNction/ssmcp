@@ -9,6 +9,8 @@ SSMCP mounts and forwards MCP services. It ships two independent commands.
 
 English · [简体中文](README.zh-CN.md)
 
+**Want your AI to control Codex or Claude Code on your own computer?** Use [p2mcp](https://github.com/LIghtJUNction/p2mcp) with SSMCP. Launch your local harness with `p2mcp wrap codex` or `p2mcp wrap claude`, then connect your AI through SSMCP.
+
 ## Install the client
 
 Linux and macOS:
