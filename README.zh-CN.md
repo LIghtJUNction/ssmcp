@@ -250,7 +250,7 @@ systemctl --user start "$unit"
 
 系统级对应 `sudo systemctl start "$unit"`，使用系统级配置里的别名或地址。切换同一个账号前，先停止原来的发布服务。
 
-同一账号可在一台或多台机器上同时发布多个连接。接收端会自动为额外连接分配 `/mcp/_hosts` 下的内部路径。
+同一账号可以同时发布多台设备，托管服务按账号合计流量。在根 MCP 的 shell 中运行 `ls /_hosts` 查看在线设备，运行 `ls /_hosts/DEVICE` 查看设备挂载。用 `exec /_hosts/DEVICE/MOUNT` 选择 MCP，再将返回的上下文填入 `resume CONTEXT call TOOL {}` 调用工具。也可通过 `/mcp/_hosts/DEVICE` 直接连接设备。在设备的 `[hosts."user@server"]` 配置中设置 `publisher_name`，重启后仍使用同一路径。
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 

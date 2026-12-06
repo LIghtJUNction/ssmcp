@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     Result,
-    config::{Config, Host, MountPlan},
+    config::{Config, Host, MountPlan, TunnelConnect},
     proxy::PublisherProxy,
 };
 
@@ -27,6 +27,8 @@ struct ReloadTarget {
     destination: String,
     port: u16,
     ca_file: Option<PathBuf>,
+    publisher_name: Option<String>,
+    tunnel_connect: Option<TunnelConnect>,
 }
 
 impl ReloadTarget {
@@ -41,8 +43,10 @@ impl ReloadTarget {
         if destination != self.destination
             || host.server_port != self.port
             || host.ca_file != self.ca_file
+            || host.publisher_name != self.publisher_name
+            || host.tunnel_connect != self.tunnel_connect
         {
-            return Err("the publisher destination, server_port or ca_file changed; restart to apply connection settings".into());
+            return Err("publisher connection settings changed; restart to apply them".into());
         }
         config.mounts_for(destination, host)
     }
@@ -61,6 +65,8 @@ impl ConfigFile {
             destination: destination.to_owned(),
             port: host.server_port,
             ca_file: host.ca_file.clone(),
+            publisher_name: host.publisher_name.clone(),
+            tunnel_connect: host.tunnel_connect.clone(),
         });
         let path = Arc::new(self.path);
         let mut applied = self.contents;

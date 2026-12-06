@@ -187,14 +187,17 @@ async fn publish(
             Mount::Native(_) => files += 1,
         }
     }
-    let endpoint = tunnel::endpoint("/");
     let proxy = PublisherProxy::new(mounts);
     let tunnel = tunnel::Client::new(destination, host, proxy.clone()).await?;
     let authority = tunnel.relay_authority().to_owned();
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
     let result = tokio::select! {
-        result = tunnel.run(browser, || {
+        result = tunnel.run(browser, |publisher_name| {
+            let endpoint = match publisher_name {
+                Some(name) => tunnel::endpoint(&format!("{}/{name}", tunnel::PUBLISHERS_DIR)),
+                None => tunnel::endpoint("/"),
+            };
             eprintln!(
                 "{source} -> https://{authority}{endpoint} ({username}) | \
                  MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli} · File {files} · Directory {directories}"

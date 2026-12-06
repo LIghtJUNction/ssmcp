@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use crate::Result;
 
 pub(super) const SESSION_HEADER: &str = "mcp-session-id";
-pub(super) const PROTOCOL_HEADER: &str = "mcp-protocol-version";
-pub(super) const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+pub(crate) const PROTOCOL_HEADER: &str = "mcp-protocol-version";
+pub(crate) const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-pub(super) fn valid_protocol_header(headers: &HeaderMap) -> bool {
+pub(crate) fn valid_protocol_header(headers: &HeaderMap) -> bool {
     let mut versions = headers.get_all(PROTOCOL_HEADER).iter();
     versions
         .next()
@@ -55,7 +55,7 @@ pub(super) fn new_id() -> Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-pub(super) fn request_id(message: &Value) -> std::result::Result<Option<String>, StatusCode> {
+pub(crate) fn request_id(message: &Value) -> std::result::Result<Option<String>, StatusCode> {
     if message["jsonrpc"] != "2.0" {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -72,7 +72,7 @@ pub(super) fn request_id(message: &Value) -> std::result::Result<Option<String>,
     }
 }
 
-pub(super) fn reply(
+pub(crate) fn reply(
     result: std::result::Result<Option<Value>, StatusCode>,
     id: Option<String>,
 ) -> Response {

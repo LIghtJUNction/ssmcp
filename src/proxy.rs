@@ -1,6 +1,6 @@
 mod cli;
 mod local;
-mod mcp;
+pub(crate) mod mcp;
 mod meta;
 mod skill;
 mod stdio;

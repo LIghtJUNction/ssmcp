@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    config::Host,
+    config::{Host, TunnelConnect},
     proxy::PublisherProxy,
     publisher_oauth::{Browser, Session},
 };
@@ -13,12 +13,13 @@ use rustls::{
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::duplex,
-    net::TcpStream,
+    net::{TcpSocket, TcpStream},
     task::JoinSet,
     time::{Instant, interval_at, sleep, timeout},
 };
 use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
+    connect_async_tls_with_config,
     tungstenite::{Message, client::IntoClientRequest},
 };
 
@@ -29,6 +30,7 @@ use super::{
 
 struct Channel {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    publisher_name: Option<String>,
     #[cfg(target_os = "android")]
     _status: Option<crate::client::android::Connection>,
 }
@@ -76,6 +78,8 @@ pub(crate) struct Client {
     tls: Arc<ClientConfig>,
     proxy: Arc<PublisherProxy>,
     session: HeaderValue,
+    publisher_name: Option<HeaderValue>,
+    tunnel_connect: Option<TunnelConnect>,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
 }
@@ -86,6 +90,24 @@ impl Client {
         config: &Host,
         proxy: Arc<PublisherProxy>,
     ) -> Result<Self> {
+        #[cfg(not(target_os = "linux"))]
+        if config
+            .tunnel_connect
+            .as_ref()
+            .is_some_and(|connection| connection.interface.is_some())
+        {
+            return Err("tunnel_connect.interface is only supported on Linux".into());
+        }
+        let publisher_name = config
+            .publisher_name
+            .as_deref()
+            .map(|name| {
+                if !crate::config::valid_publisher(name) {
+                    return Err("invalid publisher_name; use a name other than default".into());
+                }
+                Ok::<_, crate::Error>(HeaderValue::from_str(name)?)
+            })
+            .transpose()?;
         let authorization = Arc::new(Session::new(destination, config).await?);
         let tls = authorization.tls();
         let mut nonce = [0; 16];
@@ -102,6 +124,8 @@ impl Client {
             tls,
             proxy,
             session: HeaderValue::from_str(&session)?,
+            publisher_name,
+            tunnel_connect: config.tunnel_connect.clone(),
             #[cfg(target_os = "android")]
             status: None,
         })
@@ -129,16 +153,30 @@ impl Client {
         request
             .headers_mut()
             .insert(SESSION_HEADER, self.session.clone());
+        if let Some(name) = &self.publisher_name {
+            request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
+        }
         // Avoid reporting peer-provided response bodies or headers in diagnostics.
-        let (channel, response) = timeout(
-            IO_TIMEOUT,
-            connect_async_tls_with_config(
-                request,
-                Some(websocket_config()),
-                true,
-                Some(Connector::Rustls(self.tls.clone())),
-            ),
-        )
+        let (channel, response) = timeout(IO_TIMEOUT, async {
+            let config = Some(websocket_config());
+            let tls = Some(Connector::Rustls(self.tls.clone()));
+            if let Some(connection) = &self.tunnel_connect {
+                let socket = if connection.address.is_ipv4() {
+                    TcpSocket::new_v4()?
+                } else {
+                    TcpSocket::new_v6()?
+                };
+                #[cfg(target_os = "linux")]
+                if let Some(interface) = &connection.interface {
+                    socket.bind_device(Some(interface.as_bytes()))?;
+                }
+                let stream = socket.connect(connection.address).await?;
+                stream.set_nodelay(true)?;
+                client_async_tls_with_config(request, stream, config, tls).await
+            } else {
+                connect_async_tls_with_config(request, config, true, tls).await
+            }
+        })
         .await?
         .map_err(|error| -> crate::Error {
             match error {
@@ -173,17 +211,27 @@ impl Client {
             .get(PUBLISHER_HEADER)
             .and_then(|header| header.to_str().ok())
             .filter(|name| crate::config::valid_publisher(name));
+        if let Some(name) = &self.publisher_name
+            && assigned != name.to_str().ok()
+        {
+            return Err("the relay did not acknowledge publisher_name".into());
+        }
         self.proxy.set_publisher(assigned);
         Ok(Channel {
             socket: channel,
+            publisher_name: assigned.map(str::to_owned),
             #[cfg(target_os = "android")]
             _status: self.status.as_ref().map(|status| status.connected()),
         })
     }
 
-    pub(crate) async fn run(self, browser: Option<Browser>, ready: impl FnOnce()) -> Result<()> {
+    pub(crate) async fn run(
+        self,
+        browser: Option<Browser>,
+        ready: impl FnOnce(Option<&str>),
+    ) -> Result<()> {
         let first = self.dial(browser).await?;
-        ready();
+        ready(first.publisher_name.as_deref());
 
         let mut waiting = JoinSet::new();
         let mut active = JoinSet::new();
