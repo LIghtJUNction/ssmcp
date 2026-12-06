@@ -5,9 +5,24 @@ Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps
 ## Configure the publisher
 
 1. Open **Action → Edit configuration**. Uncomment `[background]` and `target`, then set `target` to your connection name and receiver in `name@host` form. Save the configuration.
-2. Select **Start service**. On first use, approve the GitHub authorization in your browser. The receiver binds the connection name to your account and the service starts automatically. Check the connection status and recent logs. The publisher also starts at boot unless paused from the menu.
+2. Select **Start service**. For each new server, the menu shows its exact host, port, and TLS public-key fingerprint. Verify that fingerprint with the server operator, then select **Trust and continue** and confirm the displayed identity. If discovery names a separate relay, review its identity separately. Complete GitHub authorization when prompted; the service then starts. Check the connection status and recent logs. The publisher also starts at boot unless paused from the menu.
 
 The bundled config mounts `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell runs with the module user's root privileges. An upgrade refreshes stock configs and removes obsolete manual-login fields from customized configs while preserving their mounts, environment, and startup commands.
+
+## Server identity
+
+The Action menu uses normal TLS certificate and hostname verification before displaying a public-key fingerprint. An unknown identity stops that connection before any HTTP request or credential is sent. Confirmation applies only to the displayed identity and the saved configuration used to observe it. Saving the configuration, starting a new attempt, cancelling, or expiry of the menu invalidates that pending decision. Confirmation saves the exact identity and starts a new connection, which verifies TLS and the stored fingerprint again.
+
+Boot startup and reconnects never wait for a human or trust an unknown key. If a module upgrade introduces the trust requirement, open **Action → Start service** and review the identity; saved OAuth credentials do not silently establish trust. Normal module upgrades preserve approved identities. A changed key remains blocked and displays both fingerprints; the menu cannot overwrite an existing identity.
+
+The menu and supervisor share `/data/adb/ssmcp/.local/state/ssmcp/known_servers.json`, stored with mode `0600`. For a server rotation that you have verified, use a root terminal to remove only the exact old identity, then reopen the Action menu to review the new one:
+
+```sh
+XDG_STATE_HOME=/data/adb/ssmcp/.local/state \
+  /data/adb/modules/ssmcp/bin/ssmcp trust remove HOST:PORT 'SHA256:EXACT_OLD_FINGERPRINT'
+```
+
+Replace both placeholders with the existing record you verified. The same environment prefix works with `trust list` and explicit `trust add HOST:PORT 'SHA256:VERIFIED_FINGERPRINT'`; there is no accept-any option. The browser menu is bound to a random loopback port. Every trust action requires its private bearer token and exact Host; requests declaring another Origin are rejected.
 
 ## Action menu
 
@@ -15,10 +30,12 @@ Action opens a local browser menu with the GitHub guide, service controls, and *
 
 The action menu supports English and Simplified Chinese. The browser follows its preferred language and has a language selector. The terminal menu and setup guide follow Android's language. Set `SSMCP_LANG=en` or `SSMCP_LANG=zh-CN` to override the language when running `action.sh` from a terminal.
 
-Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, saved OAuth sign-in, and logs. It restores `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module. The service stays stopped until you configure it, select **Start service**, and authorize the connection again.
+Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, trusted server identities, saved OAuth sign-in, and logs. It restores `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module. The service stays stopped until you configure it, select **Start service**, review server identities, and authorize the connection again.
 
 The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The local Action menu shows recent logs and refreshes them while the menu is open.
 
 ## Build
 
-Set `ANDROID_NDK_HOME` to the installed NDK, then run `kam build packaging/magisk`. The build produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`.
+Use [Kam](https://github.com/MemDeco-WG/Kam), set `ANDROID_NDK_HOME` to the installed NDK, and install Rust's `aarch64-linux-android` target. Run `kam build packaging/magisk` from the SSMCP repository. The hook uses the NDK's Android API 26 compiler and produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`; `CARGO_TARGET_DIR` can point to an existing shared Cargo cache. The module version and version code must match `Cargo.toml`.
+
+On a Linux development host, `make test-magisk` checks installation and upgrade preservation, the shipped menu handlers, authenticated approval routes, and real TLS connections to controlled discovery and relay endpoints. It requires Python 3.11+, Node.js, OpenSSL, and Cargo. These host checks do not replace installing the Android archive and testing Action, authorization, boot, and reconnect behavior on a rooted device.

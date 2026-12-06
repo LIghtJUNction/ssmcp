@@ -6,6 +6,8 @@ mod server;
 pub(crate) use auth::Credentials;
 #[cfg(target_os = "linux")]
 pub(crate) use client::PublisherConflict;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) use client::connect_tls;
 pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
 pub(crate) use server::Server;

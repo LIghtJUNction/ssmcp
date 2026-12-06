@@ -1,6 +1,6 @@
 SSMCP first connection
 1. Open Action → Edit configuration. Uncomment [background] and target, enter your connection name and receiver as name@host, then save.
-2. Select Start service and approve authorization in your receiver's browser sign-in flow.
+2. Select Start service. Verify each displayed server fingerprint with its operator, then choose Trust and continue. Complete browser authorization when prompted; the service then starts.
 3. Check the connection status and recent logs.
 4. /mcp/bin/!sh runs the Android shell as the module user.
 Guide: https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

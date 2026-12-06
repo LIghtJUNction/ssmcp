@@ -10,6 +10,7 @@ const message = document.querySelector("#message");
 const config = document.querySelector("#config");
 const editor = document.querySelector("#config-text");
 const save = document.querySelector("#save");
+const trust = document.querySelector("#trust");
 const buttons = Array.from(document.querySelectorAll("button"));
 const headers = { Authorization: "Bearer " + token };
 const preferred = (navigator.languages || [navigator.language])
@@ -55,6 +56,13 @@ function render() {
   for (const button of buttons) button.disabled = !view || disconnected || busy || startPending;
   save.disabled ||= config.hidden || editor.value === savedConfig;
   editor.readOnly = busy || startPending;
+  const peer = view?.trust;
+  trust.hidden = !peer;
+  document.querySelector("#trust-server").textContent = peer ? "https://" + peer.authority : "";
+  document.querySelector("#trust-fingerprint").textContent = peer?.fingerprint || "";
+  document.querySelector("#trust-purpose").textContent = peer?.purpose || "";
+  document.querySelector("#trust-approve").disabled ||= !peer;
+  document.querySelector("#trust-reject").disabled ||= !peer;
 }
 
 function describe(feedback) {
@@ -167,6 +175,44 @@ async function startPublisher() {
   }
 }
 
+async function decideTrust(approve) {
+  const peer = view?.trust;
+  if (!peer || busy || disconnected) return;
+  if (!config.hidden && editor.value !== savedConfig) {
+    messageKey = "start_save_required";
+    messageDetail = "";
+    render();
+    return;
+  }
+  if (approve && !window.confirm(text("trust_confirm")
+    .replace("{server}", () => peer.authority)
+    .replace("{fingerprint}", () => peer.fingerprint))) return;
+  busy = true;
+  messageKey = null;
+  messageDetail = "";
+  let accepted = false;
+  render();
+  try {
+    const response = await fetch("/trust/" + (approve ? "approve" : "reject"), {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge: peer.challenge, authority: peer.authority, fingerprint: peer.fingerprint }),
+    });
+    accepted = response.ok;
+    if (!response.ok) {
+      const feedback = await response.json().catch(() => ({ key: "trust_failure" }));
+      messageKey = feedback.key;
+      messageDetail = feedback.detail;
+    }
+  } catch {
+    messageKey = "module_disconnected";
+  } finally {
+    busy = false;
+    await refresh();
+  }
+  if (accepted && approve) await startPublisher();
+}
+
 language.onchange = render;
 editor.oninput = render;
 save.onclick = saveConfig;
@@ -174,6 +220,8 @@ document.querySelector("#edit").onclick = editConfig;
 document.querySelector("#start").onclick = startPublisher;
 document.querySelector("#stop").onclick = () => control("stop");
 document.querySelector("#refresh").onclick = refresh;
+document.querySelector("#trust-approve").onclick = () => decideTrust(true);
+document.querySelector("#trust-reject").onclick = () => decideTrust(false);
 document.querySelector("#reset").onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };

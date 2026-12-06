@@ -321,10 +321,9 @@ pub(crate) use runtime::{Connection, PublisherStatus};
 #[cfg(target_os = "android")]
 pub(super) use runtime::{menu, start};
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod runtime {
     use std::{
-        env,
         process::Stdio,
         sync::{Arc, Mutex},
         time::Duration,
@@ -332,9 +331,10 @@ mod runtime {
 
     use super::*;
     use crate::publisher_oauth::{Browser, Session};
+    use crate::server_trust::{Store, UntrustedServer};
     use axum::{
         Router,
-        extract::State,
+        extract::{DefaultBodyLimit, State},
         http::{HeaderMap, StatusCode, header},
         response::{Html, IntoResponse, Response},
         routing::{get, post},
@@ -386,19 +386,22 @@ mod runtime {
             .into_response()
     }
 
+    #[cfg(target_os = "android")]
     #[derive(Clone)]
     pub(crate) struct PublisherStatus(Arc<Mutex<PublisherState>>);
 
+    #[cfg(target_os = "android")]
     struct PublisherState {
         status: Status,
         server: String,
         connections: usize,
     }
 
+    #[cfg(target_os = "android")]
     impl PublisherStatus {
         pub(crate) fn from_env(server: String) -> Option<Self> {
-            let module = PathBuf::from(env::var_os("SSMCP_ANDROID_MODULE")?);
-            let state = PathBuf::from(env::var_os("SSMCP_STATE")?);
+            let module = PathBuf::from(std::env::var_os("SSMCP_ANDROID_MODULE")?);
+            let state = PathBuf::from(std::env::var_os("SSMCP_STATE")?);
             Some(Self(Arc::new(Mutex::new(PublisherState {
                 status: Status::new(module, state),
                 server,
@@ -418,7 +421,9 @@ mod runtime {
         }
     }
 
+    #[cfg(target_os = "android")]
     pub(crate) struct Connection(PublisherStatus);
+    #[cfg(target_os = "android")]
     impl Drop for Connection {
         fn drop(&mut self) {
             let mut state = self.0.0.lock().expect("Android connection status");
@@ -431,12 +436,44 @@ mod runtime {
         }
     }
 
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TrustDecision {
+        challenge: String,
+        authority: String,
+        fingerprint: String,
+    }
+
+    struct PendingTrust {
+        challenge: String,
+        peer: UntrustedServer,
+        config: String,
+    }
+
+    impl PendingTrust {
+        fn matches(&self, decision: &TrustDecision) -> bool {
+            self.challenge == decision.challenge
+                && self.peer.authority == decision.authority
+                && self.peer.fingerprint == decision.fingerprint
+        }
+
+        fn value(&self) -> Value {
+            json!({
+                "challenge": self.challenge,
+                "authority": self.peer.authority,
+                "fingerprint": self.peer.fingerprint,
+                "purpose": self.peer.purpose,
+            })
+        }
+    }
+
     struct Menu {
         status: Status,
         token: String,
         host: String,
         operation: Arc<AsyncMutex<()>>,
         start: Mutex<Value>,
+        pending_trust: Mutex<Option<PendingTrust>>,
     }
 
     impl Menu {
@@ -480,6 +517,10 @@ mod runtime {
                 timeout(Duration::from_secs(12), command.status()).await
             };
             if matches!(result, Ok(Ok(status)) if status.success()) {
+                self.pending_trust
+                    .lock()
+                    .expect("Android server trust")
+                    .take();
                 if reset {
                     *self.start.lock().expect("Android start status") = Value::Null;
                 }
@@ -523,6 +564,10 @@ mod runtime {
             })();
             match result {
                 Ok(updated) => {
+                    self.pending_trust
+                        .lock()
+                        .expect("Android server trust")
+                        .take();
                     *self.start.lock().expect("Android start status") = Value::Null;
                     ([(header::CACHE_CONTROL, "no-store")], updated).into_response()
                 }
@@ -533,6 +578,85 @@ mod runtime {
             }
         }
 
+        fn trust_decision(&self, headers: &HeaderMap, contents: &str, approve: bool) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            if contents.len() > 2048 {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            }
+            let Ok(decision) = serde_json::from_str::<TrustDecision>(contents) else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            let Ok(_operation) = self.operation.try_lock() else {
+                return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
+            };
+            let Ok(_lock) = control_lock(&self.status.state) else {
+                return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
+            };
+            let mut pending = self.pending_trust.lock().expect("Android server trust");
+            let Some(observed) = pending.as_ref().filter(|peer| peer.matches(&decision)) else {
+                return json_response(StatusCode::CONFLICT, json!({"key": "trust_stale"}));
+            };
+            let unchanged = read_config(&self.status.state.join("config.toml"))
+                .is_ok_and(|current| current == observed.config);
+            if !unchanged {
+                pending.take();
+                *self.start.lock().expect("Android start status") = Value::Null;
+                return json_response(StatusCode::CONFLICT, json!({"key": "trust_stale"}));
+            }
+            if approve {
+                // Use the module's explicit state root, never the root manager's HOME.
+                let result = Store::at(self.status.state.join(".local/state/ssmcp"))
+                    .and_then(|store| store.approve(&observed.peer));
+                if let Err(error) = result {
+                    pending.take();
+                    return json_response(
+                        StatusCode::CONFLICT,
+                        json!({"key": "trust_failure", "detail": error.to_string()}),
+                    );
+                }
+            }
+            pending.take();
+            *self.start.lock().expect("Android start status") = json!({
+                "key": if approve { "trust_saved" } else { "trust_cancelled" }
+            });
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        async fn prepare_start(&self) -> Result<()> {
+            {
+                let _lock = control_lock(&self.status.state)
+                    .map_err(|_| "another module operation is in progress")?;
+                let path = self.status.state.join("config.toml");
+                let contents = read_config(&path)?;
+                if let Err(error) =
+                    prepare_publisher(&self.status.state, &contents, Browser::AndroidMenu).await
+                {
+                    if let Some(peer) = error.downcast_ref::<UntrustedServer>() {
+                        *self.pending_trust.lock().expect("Android server trust") =
+                            Some(PendingTrust {
+                                challenge: nonce()?,
+                                peer: peer.clone(),
+                                config: contents,
+                            });
+                    }
+                    return Err(error);
+                }
+            }
+            Ok(())
+        }
+
+        async fn start_flow(&self) -> Result<()> {
+            self.prepare_start().await?;
+            launch_publisher(
+                &self.status.module,
+                &self.status.state,
+                Browser::AndroidMenu,
+            )
+            .await
+        }
+
         fn start(self: Arc<Self>, headers: &HeaderMap) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
@@ -540,24 +664,45 @@ mod runtime {
             let Ok(operation) = self.operation.clone().try_lock_owned() else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
             };
+            self.pending_trust
+                .lock()
+                .expect("Android server trust")
+                .take();
             *self.start.lock().expect("Android start status") = json!({"key": "start_pending"});
             tokio::spawn(async move {
                 let _operation = operation;
-                let result = start(
-                    &self.status.module,
-                    &self.status.state,
-                    Browser::AndroidMenu,
-                )
-                .await;
-                *self.start.lock().expect("Android start status") = match result {
+                let result = self.start_flow().await;
+                let feedback = match result {
                     Ok(()) => json!({"key": "start_success"}),
+                    Err(_)
+                        if self
+                            .pending_trust
+                            .lock()
+                            .expect("Android server trust")
+                            .is_some() =>
+                    {
+                        json!({"key": "trust_required"})
+                    }
                     Err(error) => json!({"key": "start_failure", "detail": error.to_string()}),
                 };
+                *self.start.lock().expect("Android start status") = feedback;
             });
             StatusCode::ACCEPTED.into_response()
         }
     }
 
+    async fn prepare_publisher(state: &Path, contents: &str, browser: Browser) -> Result<()> {
+        let path = state.join("config.toml");
+        if let Some((destination, host)) = configured_publisher(&path, contents)? {
+            Session::for_android(&destination, &host, state, browser)
+                .await?
+                .ensure_authorized(browser)
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
     pub(in crate::client) async fn start(
         module: &Path,
         state: &Path,
@@ -567,13 +712,12 @@ mod runtime {
             let _lock =
                 control_lock(state).map_err(|_| "another module operation is in progress")?;
             let path = state.join("config.toml");
-            if let Some((destination, host)) = configured_publisher(&path, &read_config(&path)?)? {
-                Session::for_android(&destination, &host, state, browser)
-                    .await?
-                    .ensure_authorized(browser)
-                    .await?;
-            }
+            prepare_publisher(state, &read_config(&path)?, browser).await?;
         }
+        launch_publisher(module, state, browser).await
+    }
+
+    async fn launch_publisher(module: &Path, state: &Path, browser: Browser) -> Result<()> {
         let mut command = Command::new("/system/bin/sh");
         command
             .arg(module.join("control.sh"))
@@ -593,18 +737,8 @@ mod runtime {
         Ok(())
     }
 
-    pub(in crate::client) async fn menu(module: PathBuf, state: PathBuf) -> Result<()> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let host = listener.local_addr()?.to_string();
-        let context = Arc::new(Menu {
-            status: Status::new(module, state),
-            token: nonce()?,
-            host,
-            operation: Arc::new(AsyncMutex::new(())),
-            start: Mutex::new(Value::Null),
-        });
-        let url = format!("http://{}/#{}", context.host, context.token);
-        let router = Router::new()
+    fn router(context: Arc<Menu>) -> Router {
+        Router::new()
             .route("/", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 if !menu.accepts(&headers) {
                     return StatusCode::FORBIDDEN.into_response();
@@ -630,6 +764,8 @@ mod runtime {
                 }
                 let mut status = menu.status.read();
                 status["start"] = menu.start.lock().expect("Android start status").clone();
+                status["trust"] = menu.pending_trust.lock().expect("Android server trust")
+                    .as_ref().map(PendingTrust::value).unwrap_or(Value::Null);
                 let log = menu.status.state.join("service.log");
                 let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
                 match recent {
@@ -654,7 +790,29 @@ mod runtime {
             .route("/reset", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("reset", &headers).await
             }))
-            .with_state(context.clone());
+            .route("/trust/approve", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                menu.trust_decision(&headers, &contents, true)
+            }).layer(DefaultBodyLimit::max(2048)))
+            .route("/trust/reject", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                menu.trust_decision(&headers, &contents, false)
+            }).layer(DefaultBodyLimit::max(2048)))
+            .with_state(context)
+    }
+
+    #[cfg(target_os = "android")]
+    pub(in crate::client) async fn menu(module: PathBuf, state: PathBuf) -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let host = listener.local_addr()?.to_string();
+        let context = Arc::new(Menu {
+            status: Status::new(module, state),
+            token: nonce()?,
+            host,
+            operation: Arc::new(AsyncMutex::new(())),
+            start: Mutex::new(Value::Null),
+            pending_trust: Mutex::new(None),
+        });
+        let url = format!("http://{}/#{}", context.host, context.token);
+        let router = router(context.clone());
         let browser = Command::new("/system/bin/am")
             .args([
                 "start",
@@ -688,6 +846,11 @@ mod runtime {
             } => result?,
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        include!("android-menu-tests.rs");
     }
 }
 
