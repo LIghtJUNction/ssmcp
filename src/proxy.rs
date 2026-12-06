@@ -5,7 +5,7 @@ mod meta;
 mod skill;
 mod stdio;
 
-pub(crate) use meta::split_direct_call;
+pub(crate) use meta::{is_guide_path, split_direct_call};
 
 use axum::{
     body::Body,

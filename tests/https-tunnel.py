@@ -466,6 +466,73 @@ def verify_meta_reload(connect, token, config, diagnostics, started, request, up
     reload(original)
 
 
+def verify_usage_guide(shell, path="/SKILLS.md"):
+    expected = (Path(__file__).resolve().parent.parent / "SKILLS.md").read_text(encoding="utf-8")
+    entry, = shell.structured("ls " + json.dumps({"path": path}))["entries"]
+    assert entry["path"] == path and entry["kind"] == "file"
+    assert entry["permissions"] == "read-only"
+    assert entry["size"] == len(expected.encode("utf-8"))
+    result = shell.shell(f"read {path}")
+    assert result["content"] == [{"type": "text", "text": expected}]
+    assert result["structuredContent"] == {"path": path, "text": expected}, result
+    encoded = shell.structured("read " + json.dumps({"path": path, "encoding": "base64"}))
+    assert base64.b64decode(encoded["base64"]) == expected.encode("utf-8")
+    for verb, fields in (
+        ("write", {"text": "changed"}),
+        ("create", {"text": "changed"}),
+        ("edit", {"old_text": "SSMCP usage", "new_text": "changed"}),
+    ):
+        result = shell.shell(verb + " " + json.dumps({"path": path, **fields}))
+        assert result["isError"] and "read-only" in result["content"][0]["text"], result
+
+
+def verify_device_files(connect, token, device):
+    with contextlib.closing(Meta(connect, token)) as shell:
+        verify_usage_guide(shell, f"{device}/SKILLS.md")
+        assert shell.structured('ls {"path":"/"}') == shell.structured("ls /")
+        assert shell.structured('ls {"path":""}') == shell.structured("ls /")
+        assert shell.structured("ls " + json.dumps({"path": device})) == shell.structured(f"ls {device}")
+        assert shell.structured('ls {"path":"/_hosts"}') == shell.structured("ls /_hosts")
+        assert shell.shell('ls {"path":"/_hosts","unexpected":true}')["isError"]
+        note = f"{device}/native-files/device notes.txt"
+        for verb, fields, status in (
+            ("create", {"text": "first"}, "created"),
+            ("edit", {"old_text": "first", "new_text": "second"}, "edited"),
+            ("write", {"text": "final"}, "written"),
+        ):
+            result = shell.structured(verb + " " + json.dumps({"path": note, **fields}))
+            assert result == {"path": note, "status": status}, result
+        result = shell.shell("read " + json.dumps({"path": note}))
+        assert result["content"] == [{"type": "text", "text": "final"}]
+        assert result["structuredContent"] == {"path": note, "text": "final"}
+        assert shell.shell("read " + json.dumps({"path": note, "unexpected": True}))["isError"]
+        assert shell.shell("create " + json.dumps({"path": note, "text": "overwrite"}))["isError"]
+        binary = f"{device}/native-files/device binary"
+        shell.structured("create " + json.dumps({"path": binary, "base64": "AP8="}))
+        assert shell.structured("read " + json.dumps({"path": binary, "encoding": "base64"})) == {
+            "path": binary, "base64": "AP8=",
+        }
+        readonly = f"{device}/read-only/text notes.txt"
+        assert shell.shell("write " + json.dumps({"path": readonly, "text": "denied"}))["isError"]
+
+    for verb in ("exec", "enter", "cd", "chroot"):
+        with contextlib.closing(Meta(connect, token)) as constructor:
+            selected = constructor.structured(verb + " " + json.dumps({"path": f"{device}/native-files"}))
+            context = selected["context"]
+            assert context.startswith(device.rsplit("/", 1)[-1] + ":")
+        with contextlib.closing(Meta(connect, token)) as caller:
+            result = caller.shell(f"resume {context} read " + json.dumps({"path": "device notes.txt"}))
+            local = "/device notes.txt" if verb == "chroot" else "/native-files/device notes.txt"
+            assert result["structuredContent"] == {"path": local, "text": "final"}
+            assert result["content"] == [{"type": "text", "text": "final"}]
+            assert caller.structured(f"resume {context} cd .")["context"] == context
+            if verb == "chroot":
+                assert caller.structured(f"resume {context} ls ..")["path"] == "/"
+                assert caller.shell(f"resume {context} read ../SKILLS.md")["isError"]
+            if verb == "enter":
+                assert caller.structured(f"resume {context} exit")["cwd"] == "/"
+
+
 def verify_native_files(connect, token, folder, outside):
     shell = Meta(connect, token)
     entries = {item["name"]: item for item in shell.structured("ls")["entries"]}
@@ -833,7 +900,7 @@ public_url = "https://localhost:{tls_port}"
             wait_for_listener(process, tls_port)
             assert request(connect(), "GET", "/mcp")[0] == 401
             offline = Meta(connect, token)
-            assert offline.structured("ls")["entries"] == []
+            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["SKILLS.md"]
             offline.close()
             verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh)
             foreign_headers = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(token_key, "789", "publish", origin + "/tunnel/fixture-admin"))
@@ -1001,7 +1068,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     assert exchange(connect(), "GET", "/mcp/other", headers=with_token)[0] == 401
     assert exchange(connect(), "GET", "/tunnel/fixture-admin", headers=with_token)[0] == 401
     current = Meta(connect, issued["access_token"])
-    assert current.structured("ls")["entries"] == []
+    assert [entry["name"] for entry in current.structured("ls")["entries"]] == ["SKILLS.md"]
     current.close()
 
     values = {"grant_type": "refresh_token", "client_id": client_id,
@@ -1011,7 +1078,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     assert json.loads(body)["refresh_token"] != issued["refresh_token"]
     assert form("/oauth/token", values)[0] == 400
     refreshed = Meta(connect, json.loads(body)["access_token"])
-    assert refreshed.structured("ls")["entries"] == []
+    assert [entry["name"] for entry in refreshed.structured("ls")["entries"]] == ["SKILLS.md"]
     refreshed.close()
 
     legacy = {"grant_type": "refresh_token", "client_id": old_client,
@@ -1024,7 +1091,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     assert 0 < migrated["expires_in"] <= 400
     assert form("/oauth/token", legacy)[0] == 400
     restored = Meta(connect, migrated["access_token"])
-    assert restored.structured("ls")["entries"] == []
+    assert [entry["name"] for entry in restored.structured("ls")["entries"]] == ["SKILLS.md"]
     restored.close()
     assert form("/oauth/token", dict(legacy, refresh_token=migrated["refresh_token"]))[0] == 200
 
@@ -1764,7 +1831,8 @@ ca_file = {ca_file}
         with running([daemon, "-F", server], server_env) as (process, _):
             wait_for_listener(process, tls_port)
             offline = Meta(connect, alice)
-            assert offline.structured("ls")["entries"] == []
+            verify_usage_guide(offline)
+            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["SKILLS.md"]
             with contextlib.closing(connect()) as connection:
                 stolen = {**offline.headers, "Authorization": f"Bearer {bob}"}
                 connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', stolen)
@@ -1985,7 +2053,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "github-1@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
-                assert offline.structured("ls")["entries"] == []
+                assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["SKILLS.md"]
                 offline.close()
                 verify_meta(connect, alice, started)
                 verify_direct_call(connect, alice, started)
@@ -2036,12 +2104,14 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     try:
                         assert isolated.structured("ls /_hosts")["entries"] == []
                         assert isolated.shell(f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http")["isError"]
+                        assert isolated.shell(f"read {endpoint.removeprefix('/mcp')}/SKILLS.md")["isError"]
                         assert isolated.shell(
                             f"call {endpoint.removeprefix('/mcp')}/meta/cat/http echo {{}}"
                         )["isError"]
                     finally:
                         isolated.close()
                     device = endpoint.removeprefix("/mcp")
+                    verify_device_files(connect, alice, device)
                     mounts = initial.structured(f"ls {device}")
                     assert mounts["path"] == device
                     assert f"{device}/meta" in [entry["path"] for entry in mounts["entries"]]
@@ -2071,6 +2141,19 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         result = resumed.shell(f"resume {selected['context']} {command}")
                         assert result["content"][0]["text"] == "from another device"
                         assert resumed.shell(f"resume {selected['context']} {direct_call}") == direct_result
+                        for failed in (False, True):
+                            expected = {
+                                **direct_result, "isError": failed,
+                                "content": [
+                                    *direct_result["content"],
+                                    {"type": "image", "mimeType": "image/png", "data": (
+                                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+                                        "/x8AAusB9Wl6u9sAAAAASUVORK5CYII="
+                                    )},
+                                ],
+                            }
+                            command = "call echo " + json.dumps({"result": expected})
+                            assert resumed.shell(f"resume {selected['context']} {command}") == expected
                     finally:
                         resumed.close()
                     publisher.terminate()

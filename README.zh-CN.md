@@ -192,6 +192,8 @@ laptop -> https://mcp.example.com/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill
 
 Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命令。
 
+先在资源树根目录执行 `read /SKILLS.md`，读取内置的只读使用说明。内容涵盖设备选择、工具调用、文件操作、上下文恢复和技能挂载，无需配置挂载，发布端离线时也可读取。`/SKILLS.md` 及其子路径保留给这份说明。
+
 | 命令 | 用途 |
 | --- | --- |
 | `help` | 查看帮助。 |
@@ -210,11 +212,11 @@ Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命
 
 已知工具名时，可以用 `call /dev/tools/notes read_note {"id":"42"}` 一次完成调用。绝对挂载路径以当前 shell 的根为起点。每次直接调用都会打开并关闭自己的下游 MCP 会话，保持当前目录和选择不变，也不会创建 shell 上下文；客户端每次新建 MCP 会话时仍可使用。对 stdio 挂载，每次调用都会启动并结束下游进程。
 
-需要查看工具定义或在多次调用之间保留下游会话时，先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，此时目录为空。在空目录初始化的会话可以重新连接查看后来上线的挂载。
+需要查看工具定义或在多次调用之间保留下游会话时，先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，根目录仍提供内置的 `SKILLS.md`。在这个视图初始化的会话可以重新连接查看后来上线的挂载。
 
 用 `enter /bash` 进入一层并保留当前目录与选择，再用 `exit` 返回。 `exec /bash` 会替换当前层的选择。
 
-如果客户端每次调用都创建一个新的 MCP 会话，而你需要续接先前的选择，可用 `exec` 或 `enter` 返回的 `context`。例如执行 `enter /bash` 后，运行 `resume <context> call bash {"args":["-c","printf hello"]}`，最后用 `resume <context> exit` 返回。上下文限同一端点使用，空闲五分钟后过期。
+如果客户端每次调用都创建一个新的 MCP 会话，而你需要续接先前的选择或目录状态，可用 `exec`、`enter`、`cd` 或 `chroot` 返回的 `context`。例如执行 `enter /bash` 后，运行 `resume <context> call bash {"args":["-c","printf hello"]}`，最后用 `resume <context> exit` 返回。上下文限同一端点使用，空闲五分钟后过期。
 
 可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
 

@@ -102,31 +102,60 @@ impl Relay {
             return ShellDispatch::Forward(None);
         };
         let (verb, argument) = split(command.trim());
-        let catalog = verb == "ls" && argument.trim_end_matches('/') == PUBLISHERS_DIR;
+        let resumed = verb == "resume";
+        let path_argument = argument
+            .starts_with('{')
+            .then(|| serde_json::from_str::<Value>(argument).ok())
+            .flatten();
+        let path = path_argument
+            .as_ref()
+            .and_then(|arguments| arguments["path"].as_str())
+            .unwrap_or(argument);
+        let catalog = verb == "ls"
+            && path.trim_end_matches('/') == PUBLISHERS_DIR
+            && path_argument.as_ref().is_none_or(|arguments| {
+                arguments
+                    .as_object()
+                    .is_some_and(|fields| fields.len() == 1)
+            });
         let target = if verb == "resume" {
             let (context, tail) = split(argument);
             context.split_once(':').and_then(|(host, context)| {
                 (valid_device(host) && valid_context(context) && !tail.is_empty())
-                    .then(|| (host, format!("resume {context} {tail}")))
+                    .then(|| (host.to_owned(), format!("resume {context} {tail}")))
             })
         } else if verb == "call" {
             split_direct_call(argument).and_then(|(path, call)| {
                 path.strip_prefix("/_hosts/").and_then(|path| {
                     let (host, mount) = path.split_once('/').unwrap_or((path, ""));
-                    valid_device(host).then(|| (host, format!("call /{mount} {call}")))
+                    valid_device(host).then(|| (host.to_owned(), format!("call /{mount} {call}")))
                 })
             })
-        } else if matches!(verb, "ls" | "exec") {
-            argument.strip_prefix("/_hosts/").and_then(|path| {
+        } else if matches!(
+            verb,
+            "ls" | "read" | "edit" | "write" | "create" | "cd" | "chroot" | "exec" | "enter"
+        ) {
+            path.strip_prefix("/_hosts/").and_then(|path| {
                 let (host, mount) = path.split_once('/').unwrap_or((path, ""));
-                valid_device(host).then(|| (host, format!("{verb} /{mount}")))
+                valid_device(host).then(|| {
+                    let path = format!("/{mount}");
+                    let arguments = match &path_argument {
+                        Some(arguments) => {
+                            let mut arguments = arguments.clone();
+                            arguments["path"] = json!(path);
+                            arguments.to_string()
+                        }
+                        None => path,
+                    };
+                    (host.to_owned(), format!("{verb} {arguments}"))
+                })
             })
         } else {
             None
         };
         if !catalog && target.is_none() {
             return ShellDispatch::Forward(match (verb, argument) {
-                ("ls", "" | "/") => Some(Decoration::RootListing),
+                ("ls", _) if matches!(path, "" | "/") => Some(Decoration::RootListing),
                 ("help", "") => Some(Decoration::Help),
                 _ => None,
             });
@@ -145,14 +174,12 @@ impl Relay {
         }
         let response = match target {
             Some((host, command)) => {
-                let host = host.to_owned();
                 let (verb, argument) = split(&command);
-                let (verb, argument) = if verb == "resume" {
+                let (verb, _) = if verb == "resume" {
                     split(split(argument).1)
                 } else {
                     (verb, argument)
                 };
-                let direct_call = verb == "call" && split_direct_call(argument).is_some();
                 rpc["params"]["arguments"]["command"] = json!(command);
                 let mut result = match publisher {
                     Some(peer) => match send_shell(&peer, &rpc).await {
@@ -161,22 +188,26 @@ impl Relay {
                     },
                     None => tool_error("Device is offline or unavailable"),
                 };
-                if !direct_call && let Some(data) = result.get_mut("structuredContent") {
+                if verb != "call"
+                    && let Some(data) = result.get_mut("structuredContent")
+                {
                     if let Some(context) = data["context"]
                         .as_str()
                         .filter(|context| valid_context(context))
                     {
                         data["context"] = json!(format!("{host}:{context}"));
-                        result = output(data.take());
-                    } else if let Some(path) = data["path"].as_str() {
+                    } else if !resumed && let Some(path) = data["path"].as_str() {
                         data["path"] = json!(device_path(&host, path));
-                        if let Some(entries) = data["entries"].as_array_mut() {
+                        if let Some(entries) = data.get_mut("entries").and_then(Value::as_array_mut)
+                        {
                             for entry in entries {
                                 if let Some(path) = entry["path"].as_str() {
                                     entry["path"] = json!(device_path(&host, path));
                                 }
                             }
                         }
+                    }
+                    if verb != "read" {
                         result = output(data.take());
                     }
                 }
