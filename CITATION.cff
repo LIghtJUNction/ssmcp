@@ -1,24 +1,20 @@
 cff-version: 1.2.0
-message: "Please cite the public SSMCP paper when discussing its design. Software and paper have separate licenses; see paper/README.md."
+message: "Please cite the SSMCP paper when discussing its design. Software and paper have separate licenses; see paper/README.md."
 type: software
 title: "SSMCP"
 authors:
   - family-names: "lightjunction"
-    email: "lightjunction.me@gmail.com"
-    affiliation: "郑州大学"
 repository-code: "https://github.com/LIghtJUNction/ssmcp"
 url: "https://github.com/LIghtJUNction/ssmcp"
 license: MIT
 preferred-citation:
-  type: report
+  type: generic
   title: "SSMCP：安全私有的 MCP 服务器聚合网关设计与实现"
   authors:
     - family-names: "lightjunction"
-      email: "lightjunction.me@gmail.com"
-      affiliation: "郑州大学"
   year: 2026
   date-released: "2026-12-07"
-  version: "0.1"
-  notes: "Public draft v0.1."
-  url: "https://github.com/LIghtJUNction/ssmcp/tree/main/paper"
+  version: "0.2"
+  notes: "开源论文基础版 v0.2。"
+  url: "https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2"
   license: CC-BY-4.0

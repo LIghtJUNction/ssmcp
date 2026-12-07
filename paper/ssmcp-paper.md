@@ -1,19 +1,15 @@
 ---
 title: "SSMCP：安全私有的 MCP 服务器聚合网关设计与实现"
 author: "lightjunction"
-email: "lightjunction.me@gmail.com"
-affiliation: "郑州大学"
 date: "2026-12-07"
-version: "公开初稿 v0.1"
+version: "开源论文基础版 v0.2"
 license: "CC-BY-4.0"
 ---
 
 # SSMCP：安全私有的 MCP 服务器聚合网关设计与实现
 
 作者：**lightjunction**
-邮箱：**lightjunction.me@gmail.com**
-作者单位：**郑州大学**
-版本：公开初稿 v0.1，2026 年 12 月 7 日
+版本：开源论文基础版 v0.2，2026 年 12 月 7 日
 
 ## 摘要
 
@@ -21,7 +17,7 @@ license: "CC-BY-4.0"
 
 本文设计并实现 SSMCP，将私人设备上的 MCP 服务、命令行程序、文件目录和技能文档显式挂载，经设备主动建立的 HTTPS/WSS 隧道，聚合到受信任的 MCP 网关。系统由设备侧发布端 ssmcp 和接收端 ssmcpd 组成。安全设计围绕通信对端、账户、发布设备、资源和会话五个对象展开：发布端在常规 TLS 校验之外使用 SPKI 公钥固定确认对端，使用带有效期、用途和资源绑定的签名 Bearer 令牌或局域网账户令牌确认身份，以账户和发布隧道绑定会话，并对文件路径、凭据转发、命令生命周期和消息规模实施独立限制。
 
-本文依据固定源码提交分析各机制的实现，并通过 Rust 单元测试与本地隔离集成夹具核验认证、信任建立、账户隔离及资源访问行为。评价范围是功能正确性与已列举安全边界，不包含对 SSH 的吞吐量优越性证明。系统的“私有”指部署和资源发布可由使用者控制；网关会终止 TLS，受信任的网关及最终获准读取数据的客户端能够看到相应内容。文件接口的路径限制也不会把同机运行的任意命令变成沙箱程序。明确这些边界，是使用本系统的前提。
+本文以软件版本 0.12.19、固定提交 a741509 为实现基线，分析各机制并通过 Rust 单元测试与本地隔离集成夹具核验认证、信任建立、账户隔离及资源访问行为。记录结果为 30 项单元测试通过、1 项忽略，以及四组集成夹具通过；评价范围是功能正确性与已列举安全边界。系统的“私有”指部署和资源发布可由使用者控制；网关会终止 TLS，受信任的网关及最终获准读取数据的客户端能够看到相应内容。文件接口的路径限制也不会把同机运行的任意命令变成沙箱程序。明确这些边界，是解释验证结果和选择部署方式的前提。
 
 **关键词：**模型上下文协议；MCP 网关；私有部署；安全聚合；公钥固定；会话隔离
 
@@ -31,15 +27,15 @@ SSH provides a practical way to access devices and run remote commands. When an 
 
 This paper presents SSMCP, a self-hostable gateway that aggregates explicitly mounted MCP servers, command-line programs, files, directories, and skill documents. A device-side publisher, ssmcp, establishes outbound HTTPS/WSS connections to a receiver, ssmcpd. The receiver exposes the selected capabilities through MCP. Its security design combines ordinary TLS verification and publisher-side SPKI public-key pinning, HMAC-authenticated bearer credentials bound to scope and resource, account and publisher-aware session binding, and adapter-specific constraints on file access, forwarding, process lifetime, and message size.
 
-The implementation is examined at a fixed source revision and evaluated using Rust unit tests and isolated local integration fixtures. The evaluation concerns functional behavior and specified security boundaries; it does not establish a performance advantage over SSH. The gateway terminates TLS and is therefore part of the trusted computing base. Likewise, a mounted command inherits the publisher's operating-system privileges. Private deployment and explicit resource exposure provide a useful control boundary, while confidentiality against a compromised gateway and operating-system isolation for arbitrary commands remain outside the implemented guarantees.
+The implementation is examined at version 0.12.19 and source revision a741509, using Rust unit tests and isolated local integration fixtures. The recorded run contains 30 passing unit tests, one ignored test, and four passing integration suites. The evaluation concerns functional behavior and specified security boundaries; it does not establish a performance advantage over SSH. The gateway terminates TLS and is therefore part of the trusted computing base. Likewise, a mounted command inherits the publisher's operating-system privileges. Private deployment and explicit resource exposure provide a useful control boundary, while confidentiality against a compromised gateway and operating-system isolation for arbitrary commands remain outside the implemented guarantees.
 
 **Keywords:** Model Context Protocol; MCP gateway; private deployment; public-key pinning; session isolation
 
-## 1 绪论
+## 1 引言
 
 ### 1.1 从 SSH 控制设备开始
 
-需要操作一台远程设备时，最容易想到的办法是先 SSH 登录，再运行命令。查看日志、修改文件、启动进程，通常都能在一个终端里完成。SSH 的协议目标包括安全远程登录及其他网络服务，具备加密传输、服务端认证、用户认证和多路连接能力，因此本文的问题起点不是“SSH 不安全”。[1]
+需要操作一台远程设备时，最容易想到的办法是先 SSH 登录，再运行命令。查看日志、修改文件、启动进程，通常都能在一个终端里完成。SSH 的协议目标包括安全远程登录及其他网络服务，具备加密传输、服务端认证、用户认证和多路连接能力。本文以这些传输与认证能力为起点，关注连接之后仍需组织的应用接口与权限关系。[1]
 
 不便出现在连接之后。人可以根据经验识别命令输出，知道报错发生在哪台机器，也能记住当前目录和环境变量。模型客户端需要把这些隐含状态变成可处理的信息。它需要知道有哪些工具、参数是什么、结果属于哪次调用、哪部分是错误，以及断线之后是否可以继续使用原来的会话。如果直接开放一个终端，这些信息往往分散在提示符、脚本约定和文本输出里；每增加一台设备，就需要继续维护这些约定。
 
@@ -53,11 +49,15 @@ The implementation is examined at a fixed source revision and evaluated using Ru
 
 设计目标分为三个方面。第一，接入应明确：发布端读取配置并主动建立隧道，接收端按账户和发布名称组织资源，不要求把每个本地 MCP 服务分别开放到公网。第二，授权应能够沿调用链解释：令牌对应哪个账户、允许哪类用途、绑定哪个入口，会话连接到哪个发布者，都应有确定规则。第三，失败应可控制：未知信任不能靠后台自动接受，过期会话不能悄悄切换到其他设备，超时进程和超限消息应被清理或拒绝。
 
+这些目标对应三个可检验的研究问题。**RQ1：资源接入。** 在统一 MCP 入口下，显式挂载的 HTTP、stdio、CLI、文件和技能资源能否完成发现与调用，并保留各自的输入输出规则？**RQ2：访问边界。** 面对错误凭据、变化的服务端公钥、跨账户会话和越界文件路径，负责该对象的检查能否拒绝访问？**RQ3：生命周期。** 在账户撤销、挂载变化、会话删除及连接结束后，后续操作能否维持正确归属并按规则释放资源？第 4 至 6 章解释机制，第 7 章将问题对应到已有夹具和可观察结果；性能比较与全平台安全性留作独立评价。
+
 本文不把“安全”当作没有条件的结论。安全设计必须先说明攻击者能够做什么、系统信任什么，以及哪一层负责哪一种限制。本文也不把“私有”解释为所有数据永远留在设备上；只要客户端获准读取一个文件，文件内容就会沿调用链到达客户端。私有部署的价值在于部署控制和显式暴露范围，而不是取消数据流动。
 
 ### 1.3 主要工作与论文结构
 
 本文的主要工作包括三个部分。其一，给出发布端、接收端和多类资源适配器的聚合结构，并解释出站隧道如何连接设备侧资源与远端 MCP 入口。其二，围绕 TLS 信任、令牌认证、账户与会话绑定、文件约束、进程权限和资源限额整理实现的安全机制及剩余风险。其三，在固定源码基线上提供自动化验证入口、机器可读结果和可重建的公开论文。
+
+本稿的文献、实现与实验分别标明依据：协议语义引用对应版本的标准文档，实现分析指向固定源码，执行结果指向同一基线的验证记录。后续主线开发可以改变产品能力，但只有在重新核对实现并提供对应证据后，才纳入本文的实现与结果描述。文稿版本 v0.2 表示本开源论文基础版的修订，不改变软件基线 0.12.19。[10]
 
 这些工作属于网关的工程设计、实现与验证。本文不提出新的密码原语，也不声称替代 SSH 的全部管理能力。后续章节先介绍相关技术和威胁模型，再说明架构与安全设计，最后报告验证结果、适用范围和仍需改进的部分。
 
@@ -69,7 +69,7 @@ MCP 为客户端和服务端提供统一的消息与能力协商方式。工具�
 
 协议格式并不自动形成授权策略。一个工具声明了参数类型，能够帮助调用方正确组织请求，却不能由此推导出调用方有权读取某个目录或运行某个命令。MCP 的授权与安全建议将令牌受众、身份绑定和会话安全作为需要实现者处理的问题；会话标识本身不能代替认证。[4][5]
 
-本文公开日期已晚于 MCP 2026-07-28 版本发布。该版本的 Streamable HTTP 对 GET、协议会话及请求级流式响应作了调整。[11] 本文不将代码中已有的旧版本处理逻辑描述为对所有后续版本自动兼容。协议演进带来的迁移工作在第 8 章讨论。
+本文公开日期已晚于 MCP 2026-07-28 版本发布。该版本的 Streamable HTTP 移除了独立 GET 流、协议层会话和 initialize 握手，采用逐请求元数据；持续变更通知通过 POST 发起 subscriptions/listen 订阅获取。[11] 本文的实现分析与实验仍使用前述固定基线，协议演进带来的迁移工作在第 8 章讨论。
 
 ### 2.2 SSH、直接接入与聚合网关
 
@@ -308,6 +308,8 @@ Meta 会话与恢复上下文的空闲期限为 5 分钟，并由每 30 秒执�
 
 清理与正常返回同样重要。关闭 stdio 会话要处理进程退出，Meta 临时调用要释放下游资源，异常连接需要归还并发额度。当前实现使用超时、会话回收与进程组管理处理这些生命周期。已有夹具会检查删除会话、挂载变化和连接关闭后的行为；这些验证说明被覆盖路径的清理有效，不能推广成对任意恶意进程的绝对控制。[10]
 
+恢复时还要区分传输恢复、会话延续和业务操作结果。隧道重新建立后，会话能否继续使用仍取决于身份与配置检查；如果写文件或启动进程的请求已到达上游，而响应在返回途中丢失，客户端超时本身无法判定副作用是否已经发生。重试这类操作前，应通过上游状态或其自身的幂等接口核对结果。本文对恢复的结论限定为已验证的身份、上下文和清理行为；跨断线的恰好一次执行、通用事务回滚及任意工具的安全重试，均未作为本次评价已经实现的保证。
+
 ### 6.3 部署时的具体决策
 
 部署者首先确定网关是否由自己管理，再确定发布端以哪个系统账户运行，最后选择要开放的挂载。顺序不能倒过来：若先以高权限启动发布端并开放通用 shell，之后只调整某个文件入口的只读选项，并不能降低 shell 已经拥有的权限。
@@ -318,9 +320,9 @@ Meta 会话与恢复上下文的空闲期限为 5 分钟，并由每 30 秒执�
 
 ### 6.4 公开产物与复现入口
 
-公开目录同时保存可编辑 Markdown、原创 SVG 图、PDF 构建脚本、验证脚本与机器可读结果。论文中的固定代码限额来自源码，测试通过情况和执行时间来自 validation.json，两种证据分开记录。读者可以检查原文，也可以重新运行脚本得到自己的结果。
+公开目录同时保存可编辑 Markdown、Typst 排版入口、原创 SVG 图、PDF 构建脚本、验证脚本与机器可读结果。论文中的固定代码限额来自源码，测试通过情况和执行时间来自 validation.json，两种证据分开记录。读者可以检查原文，也可以重新运行脚本得到自己的结果。
 
-验证入口如下，默认构建目录位于仓库内。这个示例适用于 Cargo 依赖已经缓存的环境；首次获取依赖时移除 --offline。
+验证入口如下，默认构建目录位于仓库内。这个示例适用于 Cargo 依赖已经缓存的环境；首次获取依赖时移除 `--offline`。
 
 ```sh
 python3 paper/verify.py --target-dir target --offline
@@ -328,13 +330,15 @@ python3 paper/verify.py --target-dir target --offline
 
 脚本对共享构建目录持有锁，先核对运行代码、清单、锁文件和测试文件未偏离记录基线，再执行 Rust 测试、构建两个二进制和运行四组 Python 夹具。它记录命令、返回码、耗时、工具链和二进制摘要；公开报告使用占位目标目录，不包含机器的私人绝对路径。原始临时日志不随论文发布。
 
-PDF 从同一 Markdown 构建，字体与工具链要求见本目录说明。构建只产生临时 DOCX 与图像，最终公开 PDF 使用固定作者元数据。PDF 内容通过 Git LFS 保存，普通 Git 提交保存指针；LFS 减少普通 Git 历史中的二进制负担，但不同 PDF 版本仍然占用 LFS 对象存储。[14]
+Markdown 是唯一正文源，构建脚本通过 Pandoc 转换出临时 Typst 正文，再由 ssmcp-paper.typ 统一排版。模板采用 daskol/typst-templates 中的 bloated-neurips 0.8.0 与 neurips2026 版式，使用中性的预印本页脚和 Noto CJK 字体，作者区只署名 lightjunction。模板依据的上游固定提交为 174844bda981e48334bf8c02c906abaab61d8ac1；其作者 Daniel Bershatsky 的版权与 MIT 许可声明在模板来源记录中保留。[14] 模板来源署名与本文作者署名分别记录，具体依赖与构建命令见本目录说明。
+
+生成的 PDF 在本地忽略目录中构建，并作为 GitHub Release 附件分发；源码仓库保存正文、排版与构建所需的文本和图表源文件。这样，读者可以直接获取阅读版本，也可以从指定文稿与模板重建产物，后续文稿修订保持可审查。
 
 ## 7 验证方法与实验结果
 
 ### 7.1 评价问题与环境
 
-本次评价回答三个具体问题：正常配置能否完成资源发现和调用，已经列举的非法输入是否按规则被拒绝，以及账户、会话和进程在配置变化或连接结束后能否保持预期关系。评价不使用生产账户、不访问真实身份提供商，也不把远端设备中的真实资料作为测试样本。HTTPS 夹具未启用 --meter 或 --oauth 可选路径，因此不把它们作为已运行的授权服务测试。
+本次评价沿用第 1.2 节的研究问题：RQ1 检查正常配置下的资源发现与调用，RQ2 检查所列非法输入的拒绝行为，RQ3 检查账户、会话和进程在配置变化或连接结束后的关系。评价不使用生产账户、不访问真实身份提供商，也不把远端设备中的真实资料作为测试样本。HTTPS 夹具未启用 `--meter` 或 `--oauth` 可选路径，因此不把它们作为已运行的授权服务测试。
 
 实验使用 Linux x86_64，Rust 与 Cargo 1.100.0，Python 3.14.10，OpenSSL 4.1.0，构建为 debug 配置。测试以本地生成的证书、临时账户、回环上游和临时文件构造输入，运行的是实际 ssmcp、ssmcpd 二进制与仓库中的夹具，不是对架构图的模拟。开始时间为 2026 年 12 月 7 日 07:18:26（UTC+8）。
 
@@ -342,12 +346,12 @@ PDF 从同一 Markdown 构建，字体与工具链要求见本目录说明。构
 
 ### 7.2 整体执行结果
 
-修正测试进程的环境隔离后，六个步骤均以返回码 0 完成。其中 Rust 单元测试为 30 项通过、0 项失败、1 项忽略；四组 Python 集成夹具均完成。忽略项需要 tests/magisk-trust.py 提供受控 TLS 对端，未在这次 Linux 本地验证中执行，因此不计入通过数量。
+在第 7.4 节所述的隔离测试环境中，六个步骤均以返回码 0 完成。其中 Rust 单元测试为 30 项通过、0 项失败、1 项忽略；四组 Python 集成夹具均完成。忽略项需要 tests/magisk-trust.py 提供受控 TLS 对端，未在这次 Linux 本地验证中执行，因此不计入通过数量。
 
 | 验证步骤 | 结果 | 墙钟耗时 / 秒 |
 | --- | --- | ---: |
-| cargo test --locked | 30 通过，1 忽略，0 失败 | 5.901 |
-| cargo build --bins --locked | 两个运行产物构建成功 | 0.075 |
+| `cargo test --locked` | 30 通过，1 忽略，0 失败 | 5.901 |
+| `cargo build --bins --locked` | 两个运行产物构建成功 | 0.075 |
 | portable-smoke.py | 通过 | 3.518 |
 | server-trust.py | 通过 | 14.338 |
 | lan-tunnel.py | 通过 | 1.063 |
@@ -368,15 +372,17 @@ PDF 从同一 Markdown 构建，字体与工具链要求见本目录说明。构
 | 会话生命周期 | 删除、配置变化、上下文与端点关系、进程退出 | HTTPS 夹具通过；支持被覆盖生命周期行为 |
 | 代理与流式结果 | 上游凭据、增量事件、Meta 调用、无发布者初始化 | HTTPS 夹具通过；说明基础路由与协议路径可用 |
 
+机制与验证的对应遵循同一条证据链：先从固定源码定位检查与执行位置，再使用夹具观察允许或拒绝的结果。RQ1 由正常访问与代理场景回答；RQ2 由信任、账户及文件边界场景回答；RQ3 由撤销、配置变化和会话清理场景回答。源码中存在某个分支，仅说明该机制已被实现；本次运行实际覆盖的输入及结果才构成实验结论。四组夹具的数量也不表示四种完整安全证明，表中每项结论均限定于列出的场景。
+
 这些测试不能证明不存在其他攻击路径。尤其是对抗性同机竞态、外部 OAuth 服务的全部组合、长期负载和恶意子进程资源消耗，没有由这张表完整覆盖。论文将对应限制留在威胁模型和讨论中，避免让“测试通过”替代对验证范围的说明。
 
-### 7.4 首次失败与环境隔离
+### 7.4 环境控制与复现约束
 
-首次执行 HTTPS 夹具时，Meta 中的 stdio 调用没有返回预期 structuredContent，夹具因直接索引该字段而失败。进一步检查发现，运行环境继承了 SSMCP_ENV_LOADED=1。这个标记用于告诉发布端配置已经加载，而夹具需要加载自己生成的 ssmcp.env；继承标记使后续阶段跳过了夹具的环境内容，导致延迟解析的挂载缺少所需变量。
+验证入口显式控制影响配置解析的继承环境。SSMCP_ENV_LOADED=1 用于告诉发布端配置已经加载，而 HTTPS 夹具需要加载自己生成的 ssmcp.env；继承该标记会使后续阶段跳过夹具的环境内容，进而影响依赖环境变量的延迟挂载解析。因此，验证脚本只在测试子进程中移除这个标记，让夹具读取其受控配置。
 
-验证脚本随后只在测试子进程中移除这个继承标记，并重新执行整批检查。第二次 HTTPS 夹具通过。此次处理没有修改产品代码和原有 tests 文件，也没有将第一次失败记为通过。这个案例说明，测试入口本身也需要控制环境；只固定二进制版本而不固定必要的环境语义，仍可能得到难以解释的结果。
+第 7.2 节报告的是在这一环境约束下完成的整批验证，产品代码和原有 tests 文件保持记录基线。固定源码、二进制和工具链之外，复现还需要固定配置来源及必要的环境语义。脚本隔离只作用于测试子进程，使用者的日常环境保持原状。
 
-它还暴露了测试诊断上的改进方向：夹具直接索引成功字段时，原始工具错误会被 KeyError 掩盖。未来可以先断言响应类型并保留安全的错误信息，使失败更容易定位。本文记录这个观察，不将其扩大为产品接口已经发生某种安全突破。
+诊断信息的质量也影响复现效率。若夹具直接索引 structuredContent 等成功字段，错误响应可能被二次 KeyError 掩盖。后续可先检查响应类型与错误字段，再断言预期内容，并对需要保留的诊断输出作敏感信息处理。这属于夹具的可维护性改进，不计入本次产品功能或安全验证的新增结果。
 
 ### 7.5 结果的适用范围
 
@@ -406,9 +412,9 @@ PDF 从同一 Markdown 构建，字体与工具链要求见本目录说明。构
 
 ### 8.4 协议演进与后续验证
 
-本文代码基线实现的 MCP 版本与用于对照的 2026-07-28 传输规范并不相同。2026-07-28 版本调整了 Streamable HTTP 的会话与请求处理方式；后续适配需要重新检查根会话、GET 流、重连及删除路径，不能简单地把版本字符串加入支持列表。[3][11]
+本文代码基线实现的 MCP 版本与用于对照的 2026-07-28 传输规范并不相同。对于 Streamable HTTP，新版移除了独立 GET 流、协议层会话与 initialize 握手，要求通过逐请求元数据解释调用，并以 POST 订阅承载持续通知。[11] 后续适配需要分别核对旧版的根会话、初始化、重连与删除路径，以及新版的请求元数据、请求级响应和订阅生命周期。版本协商应选择已经实现并验证的处理路径，新增版本声明需要配套的协议夹具。[3][11]
 
-进一步评价可以在相同硬件、网络、任务和权限条件下，对直接 MCP、SSH 承载的结构化接口与 SSMCP 进行比较，分别报告连接建立、冷启动、稳定调用、P50/P95 延迟、吞吐量和内存开销。只有控制这些条件，才能把协议适配成本与网络、进程启动和业务工具耗时分开。本公开稿未实施该比较，结论保持在已完成的工程验证范围内。
+进一步评价可以在相同硬件、网络、任务和权限条件下，对直接 MCP、SSH 承载的结构化接口与 SSMCP 进行比较，分别报告连接建立、冷启动、稳定调用、P50/P95 延迟、吞吐量和内存开销。只有控制这些条件，才能把协议适配成本与网络、进程启动和业务工具耗时分开。本基础版未实施该比较，结论保持在已完成的工程验证范围内。
 
 ## 9 结论
 
@@ -446,12 +452,12 @@ PDF 从同一 Markdown 构建，字体与工具链要求见本目录说明。构
 
 [13] Creative Commons. **Attribution 4.0 International (CC BY 4.0)**. 访问日期：2026-12-07. [许可证](https://creativecommons.org/licenses/by/4.0/).
 
-[14] GitHub. **About Git Large File Storage**. 访问日期：2026-12-07. [GitHub Docs](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage).
+[14] Bershatsky D. **Typst: Templates**. 固定提交 174844bda981e48334bf8c02c906abaab61d8ac1，MIT 许可，访问日期：2026-12-07. [固定模板源码](https://github.com/daskol/typst-templates/tree/174844bda981e48334bf8c02c906abaab61d8ac1).
 
-## 公开声明与尾注
+## 版本与许可
 
-本稿为《SSMCP：安全私有的 MCP 服务器聚合网关设计与实现》公开初稿 v0.1。作者署名为 lightjunction，邮箱为 lightjunction.me@gmail.com，作者单位为郑州大学。公开版本不表示已经完成学校的定稿、答辩或评审流程。
+本稿为《SSMCP：安全私有的 MCP 服务器聚合网关设计与实现》开源论文基础版 v0.2，作者署名为 lightjunction。本文公开正文、图表及复现入口，供阅读、引用和后续修订；实现与实验结论以所标明的固定源码和验证记录为准。
 
 © 2026 lightjunction。除另有标注的第三方材料外，本文正文、原创图表及公开 PDF 采用 Creative Commons Attribution 4.0 International（CC BY 4.0）许可。欢迎引用、分享、转载与改编；请保留作者署名、论文标题、出处及许可证链接，并说明修改。[13] 论文对应软件继续按项目代码许可证使用。
 
-建议引用：lightjunction. SSMCP：安全私有的 MCP 服务器聚合网关设计与实现[R/OL]. 公开初稿 v0.1，2026. https://github.com/LIghtJUNction/ssmcp/tree/main/paper.
+建议引用：lightjunction. SSMCP：安全私有的 MCP 服务器聚合网关设计与实现[R/OL]. 开源论文基础版 v0.2，2026. https://github.com/LIghtJUNction/ssmcp/tree/main/paper.

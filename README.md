@@ -435,20 +435,40 @@ url = "http://127.0.0.1:7330/mcp"
 
 Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp/p2mcp` to the external AI as a Streamable HTTP MCP server and sign in with the publishing account. Call `list_models` to verify the connection. From the SSMCP root shell, `call /p2mcp list_models {}` reaches the same mount in one command. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
-## Thesis
+## Open-source paper
 
 **SSMCP: Design and Implementation of a Secure and Private MCP Server Aggregation Gateway**
 
-Author: **lightjunction** · Email: **lightjunction.me@gmail.com** · Affiliation: **郑州大学 (Zhengzhou University)**
+Author: **lightjunction**
 
-Public draft **v0.1 · 2026-12-07**: [PDF](paper/ssmcp-thesis.pdf) · [Markdown source](paper/ssmcp-thesis.md) · [Publication and reproduction notes](paper/README.md).
+Open-source foundation **v0.2 · 2026-12-07**: [PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf) · [Markdown source](paper/ssmcp-paper.md) · [Typst layout](paper/ssmcp-paper.typ) · [Build and reproduction notes](paper/README.md).
 
-The paper starts with the practical costs of SSH-based device control, then describes SSMCP's architecture, security boundaries, and measured local verification. The gateway terminates TLS; mounted commands retain the publisher's operating-system privileges. [Validation results](paper/validation.json) report 30 Rust tests passed, 1 ignored, and four local integration suites passed.
+The paper explains the aggregation architecture, trust boundaries, resource access, and session lifecycle. Its implementation baseline is **0.12.19 at a741509**. The [recorded validation](paper/validation.json) contains **30 Rust tests passed, 1 ignored, and four local integration suites passed**. This paper revision preserves those results; it does not report a new application test run. The gateway terminates TLS, and mounted commands retain the publisher's operating-system privileges.
 
-Thesis text and original figures use [CC BY 4.0](paper/LICENSE); quotation, redistribution, and adaptation are welcome with attribution. See [CITATION.cff](CITATION.cff) and [BibTeX](paper/citation.bib). The PDF is tracked with Git LFS; software remains MIT-licensed.
+Paper text, original figures, and the PDF use [CC BY 4.0](paper/LICENSE). The repository contains editable sources; the PDF is distributed as a Release asset. Software remains MIT-licensed.
+
+### Citation
+
+> lightjunction. SSMCP：安全私有的 MCP 服务器聚合网关设计与实现. Open-source paper v0.2, 2026-12-07. https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2.
+
+```bibtex
+@misc{lightjunction2026ssmcp,
+  author = {{lightjunction}},
+  title = {{SSMCP}：安全私有的 {MCP} 服务器聚合网关设计与实现},
+  year = {2026},
+  month = dec,
+  date = {2026-12-07},
+  version = {0.2},
+  howpublished = {开源论文基础版},
+  note = {开源论文基础版 v0.2；CC BY 4.0},
+  url = {https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2}
+}
+```
+
+Machine-readable metadata: [CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib).
 
 ## Development
 
 Run `cargo test --locked` for the Rust tests. `make test` also runs the portable MCP checks and the full Linux HTTPS suite using Python and OpenSSL fixtures. The release workflow runs `tests/portable-smoke.py` on all six native architectures and exercises each platform's published-client installer. [Test commands and coverage](docs/platforms.md)
 
-[Software: MIT](LICENSE) · [Thesis: CC BY 4.0](paper/LICENSE)
+[Software: MIT](LICENSE) · [Paper: CC BY 4.0](paper/LICENSE)

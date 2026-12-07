@@ -1,45 +1,30 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "author": "lightjunction",
+  "paper_version": "0.2",
   "release_date": "2026-12-07",
-  "version": "0.1",
-  "source_commit": "a741509c5d371fca9d7c060c79448a9d773a8662",
+  "renderer": "typst 0.15.1 (9dfd3a08)",
+  "pandoc": "pandoc 3.1.11.1",
+  "template": {
+    "repository": "https://github.com/daskol/typst-templates",
+    "commit": "174844bda981e48334bf8c02c906abaab61d8ac1",
+    "package": "bloated-neurips 0.8.0",
+    "entrypoint": "neurips2026",
+    "mode": "preprint"
+  },
+  "source_sha256": {
+    "paper/ssmcp-paper.md": "a0dd6344f6aa5335d90177dab55e9d3cc37e2ff7dc0504dfd2f3e6bd9fa707e0",
+    "paper/ssmcp-paper.typ": "40c9b6f8f2698c711942603f8385db249af55a4a6b2f537816040985f6e3f37e",
+    "paper/build_pdf.py": "f9300a0335aaf14fb6ae1500d857489148513b56a004cde43e98093361b736fe",
+    "paper/figures/architecture.svg": "5bda588830d4ae88562921075dbf54998a9d7ac38e9058d9b028a57ed90d6701",
+    "paper/figures/trust-flow.svg": "e07cb59905f7d820107cf2937400a0ba76cc5d4f27d6081bb4dc465aeb61dece",
+    "paper/vendor/daskol/font-config.typ": "ea61fc07c4023072923b95dd566ccd61c816d92542adae81749e0214440d6199",
+    "paper/vendor/daskol/neurips2023.typ": "d9a5ab2c6de3e7ee9b93fe0084ed869a95b2d9e6e71f725c63e2b48ce3f949cc",
+    "paper/vendor/daskol/neurips2026.typ": "300f87ab4d4a829ef6efdb402c8f8d9c128891550904f5611370ebb085bfafd3"
+  },
   "pdf": {
-    "pages": 22,
-    "bytes": 1104759,
-    "author": "lightjunction",
-    "toc_entries": 13,
-    "bookmarks": 49
-  },
-  "sha256": {
-    "ssmcp-thesis.md": "6d8999f531903c53f495e80030442ffbfba2bd282ce00694c9941f224b745129",
-    "ssmcp-thesis.pdf": "e296fd6f828418fde3891b6edd2ced672e39d928d5ec6fa5e1a9b061e36247b0",
-    "build_pdf.py": "669b06af765893af22613a53f78f004a5f482dfe174a83159c3b0a1a5fe0100d",
-    "validation.json": "4d6ea59667c967e36ec28e731ca7a80d9c4c83e8f9973c221bfadfecde9fea9e",
-    "figures/architecture.svg": "4cee526a071f9e8bbf49027d17a5c37ff25bddc2c5d2128d0f80bba5ffe40788",
-    "figures/trust-flow.svg": "ca411c5c052ec9367ad86103e19b33a2b75512b09c367368248e612cd1308b04"
-  },
-  "toolchain": {
-    "python": "3.12.16",
-    "pandoc": "3.1.11.1",
-    "libreoffice": "26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
-    "python-docx": "1.2.0",
-    "pypdf": "6.21.4",
-    "CairoSVG": "2.9.1",
-    "fonts": [
-      "Noto Serif CJK SC",
-      "Noto Sans CJK SC",
-      "DejaVu Sans Mono"
-    ]
-  },
-  "checks": {
-    "all_pages_rendered_and_reviewed": true,
-    "two_builds_byte_identical": true,
-    "toc_links_and_page_numbers_reviewed": true,
-    "fonts_embedded": true,
-    "metadata_author_is_public_alias": true,
-    "no_attachments_or_xmp": true,
-    "no_private_paths_or_local_file_links": true,
-    "only_authorized_email_present": true
-  },
-  "determinism_scope": "Identical source, toolchain and fonts; other toolchain versions can change pagination or output bytes."
+    "file": "ssmcp-paper.pdf",
+    "bytes": 521806,
+    "sha256": "ebeb9edf6760df2b26d3bc5cb67bbd2c592ce6a252a53a551cac5852681dc123"
+  }
 }

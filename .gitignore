@@ -82,3 +82,6 @@ __pycache__/
 /docs/qa/**/*.dll
 /docs/qa/**/*.so
 /docs/qa/**/*.dylib
+
+# Generated paper PDFs are distributed as Release assets.
+/paper/*.pdf
