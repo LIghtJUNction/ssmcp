@@ -78,16 +78,89 @@ fn latest_log(path: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(complete).into_owned())
 }
 
+fn configured_publishers(
+    path: &Path,
+    contents: &str,
+) -> Result<Vec<(String, crate::config::Host)>> {
+    let config = crate::config::Config::parse(path, contents)?;
+    let targets: Vec<_> = config
+        .background_targets()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    targets
+        .into_iter()
+        .map(|target| {
+            crate::config::Config::parse(path, contents)?.resolve_publisher(path, &target)
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn configured_publisher(
     path: &Path,
     contents: &str,
 ) -> Result<Option<(String, crate::config::Host)>> {
-    let config = crate::config::Config::parse(path, contents)?;
-    let Some(target) = config.background_target() else {
-        return Ok(None);
-    };
-    let target = target.to_owned();
-    config.resolve_publisher(path, &target).map(Some)
+    Ok(configured_publishers(path, contents)?.into_iter().next())
+}
+
+fn model_name(model: &str) -> Option<String> {
+    let mut name = String::new();
+    for character in model.chars() {
+        if character.is_ascii_alphanumeric() {
+            name.push(character.to_ascii_lowercase());
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+        if name.len() >= 64 {
+            break;
+        }
+    }
+    let name = name.trim_end_matches('-').to_owned();
+    crate::config::valid_publisher(&name).then_some(name)
+}
+
+fn detected_device_name() -> String {
+    for property in [
+        "ro.product.model",
+        "ro.product.vendor.model",
+        "ro.product.device",
+    ] {
+        if let Ok(output) = std::process::Command::new("/system/bin/getprop")
+            .arg(property)
+            .output()
+            && output.status.success()
+            && let Some(name) = model_name(&String::from_utf8_lossy(&output.stdout))
+        {
+            return name;
+        }
+    }
+    "android".to_owned()
+}
+
+fn ensure_named_config(path: &Path, detected: impl FnOnce() -> String) -> Result<()> {
+    let contents = fs::read_to_string(path)?;
+    let mut document = contents.parse::<toml_edit::DocumentMut>()?;
+    if let Some(value) = document.get("publisher_name") {
+        if let Some(name) = value.as_str() {
+            if crate::config::valid_publisher(name) {
+                return Ok(());
+            }
+            if !name.is_empty() && name != "default" {
+                return Err("invalid publisher_name; use a device name of at most 64 ASCII letters, digits, dots, underscores or hyphens".into());
+            }
+        } else {
+            return Err("publisher_name must be a string".into());
+        }
+    }
+    document["publisher_name"] = toml_edit::value(detected());
+    let updated = document.to_string();
+    crate::config::Config::parse(path, &updated)?;
+    atomic_write(path, updated.as_bytes(), 0o600)
+}
+
+pub(super) fn ensure_device_name(path: &Path) -> Result<()> {
+    ensure_named_config(path, detected_device_name)
 }
 
 const CONFIG_NOTE: &str = "# Starting the service opens browser authorization when needed.";
@@ -188,6 +261,8 @@ pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
     if updated != original {
         atomic_write(path, updated.as_bytes(), 0o600)?;
     }
+    #[cfg(target_os = "android")]
+    ensure_device_name(path)?;
     Ok(())
 }
 
@@ -238,10 +313,15 @@ impl Status {
 
     pub(super) fn update(&self, state: &str, server: Option<&str>) -> Result<()> {
         let description = match (state, server) {
-            ("connected", Some(server)) if !server.contains(['\r', '\n']) => self
-                .locale
-                .text("status_connected")
-                .replace("{server}", server),
+            (kind @ ("connected" | "partial"), Some(server)) if !server.contains(['\r', '\n']) => {
+                self.locale
+                    .text(if kind == "partial" {
+                        "status_partial"
+                    } else {
+                        "status_connected"
+                    })
+                    .replace("{server}", server)
+            }
             ("connecting", None) => self.locale.text("status_connecting").to_owned(),
             ("stopped", None) => self.locale.text("status_stopped").to_owned(),
             ("failed", None) => self.locale.text("status_failed").to_owned(),
@@ -399,34 +479,83 @@ mod runtime {
 
     #[cfg(target_os = "android")]
     #[derive(Clone)]
-    pub(crate) struct PublisherStatus(Arc<Mutex<PublisherState>>);
+    pub(crate) struct PublisherStatus {
+        shared: Arc<Mutex<PublisherState>>,
+        server: String,
+    }
 
     #[cfg(target_os = "android")]
     struct PublisherState {
         status: Status,
-        server: String,
-        connections: usize,
+        servers: std::collections::BTreeMap<String, usize>,
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn connection_view(
+        servers: &std::collections::BTreeMap<String, usize>,
+    ) -> (&'static str, Option<String>) {
+        let connected = servers.values().filter(|count| **count > 0).count();
+        if connected == 0 {
+            return ("connecting", None);
+        }
+        if connected == servers.len() {
+            return (
+                "connected",
+                Some(servers.keys().cloned().collect::<Vec<_>>().join(", ")),
+            );
+        }
+        let detail = servers
+            .iter()
+            .map(|(server, count)| format!("{} {server}", if *count > 0 { "✓" } else { "…" }))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        ("partial", Some(detail))
+    }
+
+    #[cfg(target_os = "android")]
+    impl PublisherState {
+        fn update(&self) {
+            let (kind, servers) = connection_view(&self.servers);
+            if let Err(error) = self.status.update(kind, servers.as_deref()) {
+                eprintln!("ssmcp: cannot update Android status: {error}");
+            }
+        }
     }
 
     #[cfg(target_os = "android")]
     impl PublisherStatus {
         pub(crate) fn from_env(server: String) -> Option<Self> {
+            static SHARED: std::sync::OnceLock<Arc<Mutex<PublisherState>>> =
+                std::sync::OnceLock::new();
             let module = PathBuf::from(std::env::var_os("SSMCP_ANDROID_MODULE")?);
             let state = PathBuf::from(std::env::var_os("SSMCP_STATE")?);
-            Some(Self(Arc::new(Mutex::new(PublisherState {
-                status: Status::new(module, state),
-                server,
-                connections: 0,
-            }))))
+            let shared = SHARED
+                .get_or_init(|| {
+                    Arc::new(Mutex::new(PublisherState {
+                        status: Status::new(module, state),
+                        servers: std::collections::BTreeMap::new(),
+                    }))
+                })
+                .clone();
+            {
+                let mut state = shared.lock().expect("Android connection status");
+                if !state.servers.contains_key(&server) {
+                    state.servers.insert(server.clone(), 0);
+                    state.update();
+                }
+            }
+            Some(Self { shared, server })
         }
 
         pub(crate) fn connected(&self) -> Connection {
-            let mut state = self.0.lock().expect("Android connection status");
-            state.connections += 1;
-            if state.connections == 1
-                && let Err(error) = state.status.update("connected", Some(&state.server))
-            {
-                eprintln!("ssmcp: cannot update Android status: {error}");
+            let mut state = self.shared.lock().expect("Android connection status");
+            let count = state
+                .servers
+                .get_mut(&self.server)
+                .expect("registered Android server");
+            *count += 1;
+            if *count == 1 {
+                state.update();
             }
             Connection(self.clone())
         }
@@ -437,12 +566,14 @@ mod runtime {
     #[cfg(target_os = "android")]
     impl Drop for Connection {
         fn drop(&mut self) {
-            let mut state = self.0.0.lock().expect("Android connection status");
-            state.connections -= 1;
-            if state.connections == 0
-                && let Err(error) = state.status.update("connecting", None)
-            {
-                eprintln!("ssmcp: cannot update Android status: {error}");
+            let mut state = self.0.shared.lock().expect("Android connection status");
+            let count = state
+                .servers
+                .get_mut(&self.0.server)
+                .expect("registered Android server");
+            *count -= 1;
+            if *count == 0 {
+                state.update();
             }
         }
     }
@@ -639,8 +770,7 @@ mod runtime {
             {
                 let _lock = control_lock(&self.status.state)
                     .map_err(|_| "another module operation is in progress")?;
-                let path = self.status.state.join("config.toml");
-                let contents = read_config(&path)?;
+                let contents = start_config(&self.status.state)?;
                 if let Err(error) =
                     prepare_publisher(&self.status.state, &contents, Browser::AndroidMenu).await
                 {
@@ -659,13 +789,19 @@ mod runtime {
         }
 
         async fn start_flow(&self) -> Result<()> {
-            self.prepare_start().await?;
+            {
+                let _lock = control_lock(&self.status.state)
+                    .map_err(|_| "another module operation is in progress")?;
+                start_config(&self.status.state)?;
+            }
+            // A receiver awaiting trust or login must not block healthy receivers.
             launch_publisher(
                 &self.status.module,
                 &self.status.state,
                 Browser::AndroidMenu,
             )
-            .await
+            .await?;
+            self.prepare_start().await
         }
 
         fn start(self: Arc<Self>, headers: &HeaderMap) -> Response {
@@ -705,14 +841,56 @@ mod runtime {
         }
     }
 
+    // Call while holding control.lock so naming and validation precede startup.
+    fn start_config(state: &Path) -> Result<String> {
+        let path = state.join("config.toml");
+        ensure_device_name(&path)?;
+        let contents = read_config(&path)?;
+        if configured_publishers(&path, &contents)?.is_empty() {
+            return Err(MissingPublisher.into());
+        }
+        Ok(contents)
+    }
+
+    async fn authorize_each<F>(attempts: impl IntoIterator<Item = F>) -> Result<()>
+    where
+        F: std::future::Future<Output = Result<()>>,
+    {
+        let mut first_error = None;
+        for attempt in attempts {
+            if let Err(error) = attempt.await {
+                // Preserve the concrete challenge for the explicit trust UI.
+                if error.is::<UntrustedServer>() {
+                    return Err(error);
+                }
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     async fn prepare_publisher(state: &Path, contents: &str, browser: Browser) -> Result<()> {
         let path = state.join("config.toml");
-        let (destination, host) = configured_publisher(&path, contents)?.ok_or(MissingPublisher)?;
-        Session::for_android(&destination, &host, state, browser)
-            .await?
-            .ensure_authorized(browser)
-            .await?;
-        Ok(())
+        let publishers = configured_publishers(&path, contents)?;
+        if publishers.is_empty() {
+            return Err(MissingPublisher.into());
+        }
+        authorize_each(
+            publishers
+                .into_iter()
+                .map(|(destination, host)| async move {
+                    Session::for_android(&destination, &host, state, browser)
+                        .await?
+                        .ensure_authorized(browser)
+                        .await
+                }),
+        )
+        .await
     }
 
     #[cfg(target_os = "android")]
@@ -724,10 +902,11 @@ mod runtime {
         {
             let _lock =
                 control_lock(state).map_err(|_| "another module operation is in progress")?;
-            let path = state.join("config.toml");
-            prepare_publisher(state, &read_config(&path)?, browser).await?;
+            start_config(state)?;
         }
-        launch_publisher(module, state, browser).await
+        launch_publisher(module, state, browser).await?;
+        let _lock = control_lock(state).map_err(|_| "another module operation is in progress")?;
+        prepare_publisher(state, &start_config(state)?, browser).await
     }
 
     async fn launch_publisher(module: &Path, state: &Path, browser: Browser) -> Result<()> {
@@ -814,6 +993,14 @@ mod runtime {
 
     #[cfg(target_os = "android")]
     pub(in crate::client) async fn menu(module: PathBuf, state: PathBuf) -> Result<()> {
+        {
+            let _lock =
+                control_lock(&state).map_err(|_| "another module operation is in progress")?;
+            if let Err(error) = ensure_device_name(&state.join("config.toml")) {
+                // Keep the editor available so an invalid config can be repaired.
+                eprintln!("ssmcp: cannot set the Android device name: {error}");
+            }
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let host = listener.local_addr()?.to_string();
         let context = Arc::new(Menu {
@@ -864,6 +1051,100 @@ mod runtime {
     #[cfg(test)]
     mod tests {
         include!("android-menu-tests.rs");
+
+        #[test]
+        fn connection_view_tracks_all_receivers_and_overlapping_connections() {
+            let mut servers = std::collections::BTreeMap::new();
+            assert_eq!(super::connection_view(&servers), ("connecting", None));
+            servers.insert("alice@one.example".to_owned(), 0);
+            servers.insert("bob@two.example".to_owned(), 0);
+            assert_eq!(super::connection_view(&servers), ("connecting", None));
+            servers.insert("alice@one.example".to_owned(), 2);
+            assert_eq!(
+                super::connection_view(&servers),
+                (
+                    "partial",
+                    Some("✓ alice@one.example · … bob@two.example".into())
+                )
+            );
+            servers.insert("bob@two.example".to_owned(), 1);
+            assert_eq!(
+                super::connection_view(&servers),
+                (
+                    "connected",
+                    Some("alice@one.example, bob@two.example".into())
+                )
+            );
+            servers.insert("alice@one.example".to_owned(), 1);
+            assert_eq!(super::connection_view(&servers).0, "connected");
+            servers.insert("alice@one.example".to_owned(), 0);
+            assert_eq!(
+                super::connection_view(&servers),
+                (
+                    "partial",
+                    Some("… alice@one.example · ✓ bob@two.example".into())
+                )
+            );
+            servers.insert("bob@two.example".to_owned(), 0);
+            assert_eq!(super::connection_view(&servers), ("connecting", None));
+        }
+
+        #[tokio::test]
+        async fn authorization_continues_after_errors_and_preserves_the_first() {
+            let attempts: Vec<Result<()>> = vec![
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "first receiver offline",
+                )
+                .into()),
+                Ok(()),
+                Err("last receiver needs login".into()),
+            ];
+            let visited = std::cell::Cell::new(0);
+            let error = super::authorize_each(attempts.into_iter().map(|result| {
+                visited.set(visited.get() + 1);
+                std::future::ready(result)
+            }))
+            .await
+            .unwrap_err();
+            assert_eq!(visited.get(), 3);
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::ConnectionRefused
+            );
+            assert_eq!(error.to_string(), "first receiver offline");
+            super::authorize_each([std::future::ready(Ok(()))])
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn authorization_surfaces_each_explicit_trust_challenge() {
+            for authority in ["one.example:443", "two.example:443"] {
+                let attempts: Vec<Result<()>> = vec![
+                    Err("previous receiver offline".into()),
+                    Err(UntrustedServer {
+                        authority: authority.into(),
+                        fingerprint: "SHA256:observed-key".into(),
+                        purpose: "publisher discovery".into(),
+                    }
+                    .into()),
+                    Ok(()),
+                ];
+                let visited = std::cell::Cell::new(0);
+                let error = super::authorize_each(attempts.into_iter().map(|result| {
+                    visited.set(visited.get() + 1);
+                    std::future::ready(result)
+                }))
+                .await
+                .unwrap_err();
+                assert_eq!(visited.get(), 2);
+                assert_eq!(
+                    error.downcast_ref::<UntrustedServer>().unwrap().authority,
+                    authority
+                );
+            }
+        }
     }
 }
 
@@ -1005,6 +1286,13 @@ ca_file = "receiver.pem"
             fs::read_to_string(&property).unwrap(),
             "id=ssmcp\nname=SSMCP\ndescription=✅ 已连接到 example.org:8443\n"
         );
+        let partial = "✓ example.org:8443 · … other.example:9443";
+        status.update("partial", Some(partial)).unwrap();
+        assert_eq!(status.read()["state"], "partial");
+        assert_eq!(status.read()["server"], partial);
+        let description = fs::read_to_string(&property).unwrap();
+        assert!(description.starts_with("id=ssmcp\nname=SSMCP\ndescription="));
+        assert!(description.contains(partial));
         let stale_start = start.parse::<u64>().unwrap() + 1;
         fs::write(
             directory.join("supervisor.pid"),
@@ -1020,5 +1308,145 @@ ca_file = "receiver.pem"
                 .ends_with("description=❌ Stopped\n")
         );
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_model_names_are_stable_valid_and_bounded() {
+        for (model, expected) in [
+            ("  Pixel 9 Pro XL\n", "pixel-9-pro-xl"),
+            ("SM-S9380", "sm-s9380"),
+            ("Nothing_Phone (3a)", "nothing-phone-3a"),
+        ] {
+            assert_eq!(model_name(model).as_deref(), Some(expected));
+        }
+        for model in ["", "--", "手机", "DEFAULT"] {
+            assert_eq!(model_name(model), None, "{model}");
+        }
+        assert_eq!(model_name(&"A".repeat(80)), Some("a".repeat(64)));
+        assert_eq!(
+            model_name(&format!("{} B", "A".repeat(63))),
+            Some("a".repeat(63))
+        );
+    }
+
+    #[test]
+    fn android_device_name_is_persisted_once_without_rewriting_mounts() {
+        let directory = std::env::temp_dir().join(format!("ssmcp-name-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        fs::write(&path, "# keep my setup\n[background]\ntargets = ['alice@one.example', 'bob@two.example']\n[mounts]\n'/custom' = 'meta' # keep this mount\n").unwrap();
+        ensure_named_config(&path, || model_name("Pixel 9 Pro").unwrap()).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let document = saved.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(document["publisher_name"].as_str(), Some("pixel-9-pro"));
+        assert_eq!(document["mounts"]["/custom"].as_str(), Some("meta"));
+        assert!(saved.contains("# keep my setup") && saved.contains("# keep this mount"));
+        let publishers = configured_publishers(&path, &saved).unwrap();
+        assert_eq!(publishers.len(), 2);
+        assert!(
+            publishers
+                .iter()
+                .all(|(_, host)| host.publisher_name.as_deref() == Some("pixel-9-pro"))
+        );
+        ensure_named_config(&path, || panic!("saved model name must be reused")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_custom_names_are_kept_and_legacy_defaults_are_replaced() {
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-custom-name-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        let custom = "publisher_name = 'My_Phone-9' # custom\n[hosts.\"alice@one.example\"]\npublisher_name = 'work-phone'\n";
+        fs::write(&path, custom).unwrap();
+        ensure_named_config(&path, || {
+            panic!("custom name must not trigger device detection")
+        })
+        .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+        for old in ["", "default"] {
+            fs::write(&path, format!("publisher_name = {old:?}\n[hosts.\"alice@one.example\"]\npublisher_name = 'work-phone'\n")).unwrap();
+            ensure_named_config(&path, || "pixel-9".into()).unwrap();
+            let saved = fs::read_to_string(&path).unwrap();
+            let config = crate::config::Config::parse(&path, &saved).unwrap();
+            assert_eq!(
+                config
+                    .host("alice@direct.example")
+                    .unwrap()
+                    .1
+                    .publisher_name
+                    .as_deref(),
+                Some("pixel-9")
+            );
+            assert_eq!(
+                config
+                    .host("alice@one.example")
+                    .unwrap()
+                    .1
+                    .publisher_name
+                    .as_deref(),
+                Some("work-phone")
+            );
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_invalid_custom_names_are_reported_without_overwriting_config() {
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-invalid-name-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        for contents in ["publisher_name = 'my phone'\n", "publisher_name = 7\n"] {
+            fs::write(&path, contents).unwrap();
+            assert!(
+                ensure_named_config(&path, || panic!("invalid custom name must be reported"))
+                    .is_err()
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_resolves_every_background_target_with_independent_options() {
+        let path = Path::new("/data/adb/ssmcp/config.toml");
+        let publishers = configured_publishers(
+            path,
+            r#"
+publisher_name = "pixel-9"
+[background]
+targets = ["second", "alice@one.example"]
+[hosts."alice@one.example"]
+server_port = 8443
+ca_file = "one.pem"
+[hosts."bob@two.example"]
+alias = "second"
+server_port = 9443
+ca_file = "two.pem"
+publisher_name = "work-phone"
+"#,
+        )
+        .unwrap();
+        assert_eq!(publishers.len(), 2);
+        assert_eq!(publishers[0].0, "bob@two.example");
+        assert_eq!(publishers[0].1.server_port, 9443);
+        assert_eq!(
+            publishers[0].1.ca_file.as_deref(),
+            Some(Path::new("/data/adb/ssmcp/two.pem"))
+        );
+        assert_eq!(
+            publishers[0].1.publisher_name.as_deref(),
+            Some("work-phone")
+        );
+        assert_eq!(publishers[1].0, "alice@one.example");
+        assert_eq!(publishers[1].1.server_port, 8443);
+        assert_eq!(
+            publishers[1].1.ca_file.as_deref(),
+            Some(Path::new("/data/adb/ssmcp/one.pem"))
+        );
+        assert_eq!(publishers[1].1.publisher_name.as_deref(), Some("pixel-9"));
     }
 }

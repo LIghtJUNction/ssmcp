@@ -22,6 +22,9 @@ use environment::Environment;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     background: Option<Background>,
+    publisher_name: Option<String>,
+    #[serde(skip, default = "default_host")]
+    default_host: Host,
     #[serde(default)]
     imports: Vec<imports::Import>,
     #[serde(skip)]
@@ -45,7 +48,8 @@ pub(crate) struct Config {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Background {
-    target: String,
+    target: Option<String>,
+    targets: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +89,39 @@ const DEFAULT_HOST: Host = Host {
     mounts: BTreeMap::new(),
 };
 
-type MountConfig = BTreeMap<String, toml::Spanned<String>>;
+fn default_host() -> Host {
+    DEFAULT_HOST
+}
+
+type MountConfig = BTreeMap<String, toml::Spanned<MountSpec>>;
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum MountSpec {
+    Reference(String),
+    Options(MountOptions),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MountOptions {
+    resource: String,
+    #[serde(default)]
+    read_only: bool,
+}
+
+impl MountSpec {
+    fn resource(&self) -> &str {
+        match self {
+            Self::Reference(resource) => resource,
+            Self::Options(options) => &options.resource,
+        }
+    }
+
+    fn read_only(&self) -> bool {
+        matches!(self, Self::Options(options) if options.read_only)
+    }
+}
 pub(crate) type Mounts = BTreeMap<String, Mount>;
 
 struct AutomaticMount {
@@ -96,7 +132,7 @@ struct AutomaticMount {
 }
 
 enum MountTarget<'a> {
-    Reference(&'a str),
+    Reference(&'a MountSpec),
     Imported(&'a Arc<imports::Resource>),
 }
 
@@ -116,11 +152,21 @@ impl MountPlan {
             ));
             return false;
         }
+        if reserved_mount(path) {
+            self.conflicts.push(format!(
+                "mount path {path:?} is reserved for receiver namespaces. Skipping {source}."
+            ));
+            return false;
+        }
         let ancestor = path.match_indices('/').rev().find_map(|(end, _)| {
             let parent = if end == 0 { "/" } else { &path[..end] };
-            (parent != path && matches!(self.routes.get(parent), Some(Mount::Native(_))))
-                .then(|| self.origins.get(parent))
-                .flatten()
+            (parent != path
+                && matches!(
+                    self.routes.get(parent).map(Mount::unrestricted),
+                    Some(Mount::Native(_))
+                ))
+            .then(|| self.origins.get(parent))
+            .flatten()
         });
         if let Some(origin) = ancestor {
             self.conflicts.push(format!(
@@ -154,17 +200,44 @@ pub(crate) enum Mount {
     Skill(PathBuf),
     Skills,
     Native(Arc<native::NativeMount>),
+    ReadOnly(Arc<Mount>),
 }
 
 impl Mount {
+    pub(crate) fn unrestricted(&self) -> &Self {
+        match self {
+            Self::ReadOnly(mount) => mount.unrestricted(),
+            _ => self,
+        }
+    }
+
     pub(crate) fn is_meta(&self) -> bool {
-        matches!(self, Self::Meta | Self::Skills | Self::Native(_))
+        matches!(
+            self.unrestricted(),
+            Self::Meta | Self::Skills | Self::Native(_)
+        )
+    }
+
+    pub(crate) fn read_only(&self) -> bool {
+        match self {
+            Self::ReadOnly(_) => true,
+            Self::Native(mount) => mount.read_only(),
+            _ => false,
+        }
+    }
+
+    fn with_read_only(self) -> Self {
+        if self.read_only() {
+            self
+        } else {
+            Self::ReadOnly(Arc::new(self))
+        }
     }
 
     pub(crate) fn resolve(&self) -> Result<&Self> {
-        match self {
+        match self.unrestricted() {
             Self::Imported(resource) => resource.resolve(),
-            _ => Ok(self),
+            mount => Ok(mount),
         }
     }
 }
@@ -275,6 +348,11 @@ fn native_reference(reference: &str) -> Option<(bool, &str)> {
         .strip_prefix("file:")
         .map(|path| (false, path))
         .or_else(|| reference.strip_prefix("dir:").map(|path| (true, path)))
+        .or_else(|| {
+            reference
+                .strip_prefix("directory:")
+                .map(|path| (true, path))
+        })
 }
 
 fn open_native(base: &Path, path: &str, directory: bool, read_only: bool) -> Result<Mount> {
@@ -286,10 +364,21 @@ fn open_native(base: &Path, path: &str, directory: bool, read_only: bool) -> Res
     Ok(Mount::Native(Arc::new(mount)))
 }
 
+fn reserved_mount(path: &str) -> bool {
+    ["/_hosts", "/_host", "/_users", "/_"]
+        .iter()
+        .any(|reserved| {
+            path == *reserved
+                || path
+                    .strip_prefix(*reserved)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        })
+}
+
 fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
     for (path, resource) in mounts {
         let canonical = canonical_mount(path);
-        let resource = resource.get_ref();
+        let resource = resource.get_ref().resource();
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
         }
@@ -299,15 +388,10 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
             )
             .into());
         }
-        if canonical == crate::tunnel::PUBLISHERS_DIR
-            || canonical
-                .strip_prefix(crate::tunnel::PUBLISHERS_DIR)
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
-            return Err(format!(
-                "{section} mount {path:?}: /_hosts is reserved for publisher names"
-            )
-            .into());
+        if reserved_mount(canonical) {
+            return Err(
+                format!("{section} mount {path:?} is reserved for receiver namespaces").into(),
+            );
         }
         if let Some((_, target)) = native_reference(resource) {
             if target.trim().is_empty() || target.contains('\0') {
@@ -364,7 +448,7 @@ impl Config {
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) fn resolve_publisher(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
         let destination = self.host(target)?.0.to_owned();
-        let mut host = self.hosts.remove(&destination).unwrap_or(DEFAULT_HOST);
+        let mut host = self.hosts.remove(&destination).unwrap_or(self.default_host);
         if let Some(parent) = path.parent() {
             for file in [&mut host.ca_file, &mut host.lan_token_file]
                 .into_iter()
@@ -428,13 +512,26 @@ impl Config {
     }
 
     pub(crate) fn parse(path: &Path, contents: &str) -> Result<Self> {
-        let config: Self =
+        let mut config: Self =
             toml::from_str(contents).map_err(|error| format!("{}: {error}", path.display()))?;
+        config.default_host.publisher_name = config.publisher_name.clone();
+        for host in config.hosts.values_mut() {
+            if host.publisher_name.is_none() {
+                host.publisher_name = config.publisher_name.clone();
+            }
+        }
         config.validate()?;
         Ok(config)
     }
 
     fn validate(&self) -> Result<()> {
+        if self
+            .publisher_name
+            .as_deref()
+            .is_some_and(|name| !valid_publisher(name))
+        {
+            return Err("publisher_name must be 1-64 ASCII letters, digits, dots, underscores or hyphens, start with a letter, digit or underscore, and must not be default".into());
+        }
         validate_mounts("[mounts]", &self.mounts)?;
         for resource in self.resources.keys() {
             if !valid_mount(resource) {
@@ -465,18 +562,50 @@ impl Config {
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());
             }
+            if host
+                .publisher_name
+                .as_deref()
+                .is_some_and(|name| !valid_publisher(name))
+            {
+                return Err(format!(
+                    "{destination}: invalid publisher_name; choose a name other than default"
+                )
+                .into());
+            }
             validate_mounts(destination, &host.mounts)?;
         }
         if let Some(background) = &self.background {
-            self.host(&background.target)?;
+            if background.target.is_some() == background.targets.is_some() {
+                return Err("[background] requires exactly one of target or targets".into());
+            }
+            let targets = self.background_targets();
+            if targets.is_empty() {
+                return Err("[background].targets must contain at least one destination".into());
+            }
+            let mut destinations = BTreeSet::new();
+            for target in targets {
+                let (destination, _) = self.host(target)?;
+                if !destinations.insert(destination) {
+                    return Err(format!("duplicate background destination {destination:?}").into());
+                }
+            }
         }
         Ok(())
     }
 
     pub(crate) fn background_target(&self) -> Option<&str> {
-        self.background
-            .as_ref()
-            .map(|background| background.target.as_str())
+        let targets = self.background_targets();
+        (targets.len() == 1).then(|| targets[0])
+    }
+
+    pub(crate) fn background_targets(&self) -> Vec<&str> {
+        let Some(background) = &self.background else {
+            return Vec::new();
+        };
+        match &background.targets {
+            Some(targets) => targets.iter().map(String::as_str).collect(),
+            None => background.target.iter().map(String::as_str).collect(),
+        }
     }
 
     /// Resolve the selected host's mounts in configuration order.
@@ -492,12 +621,13 @@ impl Config {
                     .map(|(path, value)| (host_section.as_str(), path, value)),
             )
             .map(|(section, key, value)| {
-                let reference = value.get_ref();
+                let declaration = value.get_ref();
+                let reference = declaration.resource();
                 (
                     value.span().start,
                     canonical_mount(key),
                     format!("{section} {key:?} = {reference:?}"),
-                    MountTarget::Reference(reference),
+                    MountTarget::Reference(declaration),
                 )
             });
         let automatic = self.automatic_mounts.iter().map(|mount| {
@@ -519,14 +649,15 @@ impl Config {
             if !plan.claim(path, source.clone()) {
                 continue;
             }
-            let reference = match target {
-                MountTarget::Reference(reference) => reference,
+            let declaration = match target {
+                MountTarget::Reference(declaration) => declaration,
                 MountTarget::Imported(resource) => {
                     plan.routes
                         .insert(path.to_owned(), Mount::Imported(resource.clone()));
                     continue;
                 }
             };
+            let reference = declaration.resource();
             let mount = self.resolve_mount(path, reference)?;
             if let Mount::Native(native) = &mount {
                 if path == "/" && !native.is_directory() {
@@ -570,7 +701,14 @@ impl Config {
                     }
                 }
             }
-            plan.routes.insert(path.to_owned(), mount);
+            plan.routes.insert(
+                path.to_owned(),
+                if declaration.read_only() {
+                    mount.with_read_only()
+                } else {
+                    mount
+                },
+            );
         }
 
         let mut directories = BTreeSet::from(["/".to_owned()]);
@@ -583,6 +721,23 @@ impl Config {
         }
         for directory in directories {
             plan.routes.entry(directory).or_insert(Mount::Meta);
+        }
+        let read_only: Vec<_> = plan
+            .routes
+            .iter()
+            .filter(|(_, mount)| mount.read_only())
+            .map(|(path, _)| path.clone())
+            .collect();
+        for (path, mount) in &mut plan.routes {
+            if read_only.iter().any(|parent| {
+                parent == "/"
+                    || parent == path
+                    || path
+                        .strip_prefix(parent.as_str())
+                        .is_some_and(|tail| tail.starts_with('/'))
+            }) {
+                *mount = mount.clone().with_read_only();
+            }
         }
         Ok(plan)
     }
@@ -682,10 +837,9 @@ impl Config {
     }
 
     pub(crate) fn host<'a>(&'a self, target: &'a str) -> Result<(&'a str, &'a Host)> {
-        static DIRECT_HOST: Host = DEFAULT_HOST;
         match self.find_host(target) {
             Some(host) => Ok(host),
-            None if valid_destination(target) => Ok((target, &DIRECT_HOST)),
+            None if valid_destination(target) => Ok((target, &self.default_host)),
             None if target.contains('@') => Err(format!("invalid destination {target:?}").into()),
             None => Err(format!("no configured alias {target:?}").into()),
         }
@@ -881,5 +1035,207 @@ url = "http://127.0.0.1:4100/mcp"
             panic!("expected a non-loopback resource to be rejected");
         };
         assert!(error.to_string().contains("loopback"));
+    }
+
+    #[test]
+    fn mount_options_preserve_strings_and_inherit_read_only() {
+        let config: Config = toml::from_str(
+            r#"
+[mounts]
+"/safe" = { resource = "meta", read_only = true }
+"/safe/tool" = { resource = "!printf", read_only = false }
+"/unsafe" = "!printf"
+[hosts."alice@server"]
+"#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        let (name, host) = config.host("alice@server").unwrap();
+        let routes = config.mounts_for(name, host).unwrap().routes;
+        assert!(routes["/safe"].is_meta());
+        assert!(routes["/safe"].read_only());
+        assert!(routes["/safe/tool"].read_only());
+        assert!(matches!(
+            routes["/safe/tool"].resolve().unwrap(),
+            Mount::Cli { .. }
+        ));
+        assert!(!routes["/unsafe"].read_only());
+    }
+
+    #[test]
+    fn mount_options_reject_missing_and_misspelled_fields() {
+        for value in [
+            r#"{ read_only = true }"#,
+            r#"{ resource = "meta", read_only = "true" }"#,
+            r#"{ resource = "meta", readonly = true }"#,
+        ] {
+            assert!(toml::from_str::<Config>(&format!("[mounts]\n\"/safe\" = {value}\n")).is_err());
+        }
+    }
+
+    #[test]
+    fn receiver_namespaces_cannot_be_mounted_or_imported() {
+        for path in [
+            "/_hosts",
+            "/_host",
+            "/_users",
+            "/_",
+            "/_users/alice",
+            "/_/actions",
+        ] {
+            let config: Config =
+                toml::from_str(&format!("[mounts]\n{path:?} = \"meta\"\n")).unwrap();
+            assert!(config.validate().is_err(), "{path}");
+            let mut plan = super::MountPlan::default();
+            assert!(!plan.claim(path, "automatic import".into()));
+        }
+        assert!(!super::reserved_mount("/_users-not-reserved"));
+    }
+
+    #[test]
+    fn background_targets_preserve_legacy_and_list_order() {
+        let path = std::path::Path::new("config.toml");
+        let empty = Config::parse(path, "").unwrap();
+        assert!(empty.background_targets().is_empty());
+        assert_eq!(empty.background_target(), None);
+        for input in [
+            "[background]\ntarget = 'alice@one.example'\n",
+            "[background]\ntargets = ['alice@one.example']\n",
+        ] {
+            let config = Config::parse(path, input).unwrap();
+            assert_eq!(config.background_targets(), ["alice@one.example"]);
+            assert_eq!(config.background_target(), Some("alice@one.example"));
+        }
+        let config = Config::parse(
+            path,
+            r#"
+[background]
+targets = ["second", "alice@one.example"]
+[hosts."bob@two.example"]
+alias = "second"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.background_targets(), ["second", "alice@one.example"]);
+        assert_eq!(config.background_target(), None);
+        assert_eq!(config.host("second").unwrap().0, "bob@two.example");
+    }
+
+    #[test]
+    fn background_rejects_conflicting_missing_and_empty_targets() {
+        let path = std::path::Path::new("config.toml");
+        for input in [
+            "[background]\n",
+            "[background]\ntarget = 'alice@one.example'\ntargets = ['bob@two.example']\n",
+            "[background]\ntargets = []\n",
+            "[background]\ntarget = ''\n",
+            "[background]\ntargets = ['alice@one.example', '']\n",
+            "[background]\ntargets = ['missing-alias']\n",
+            "[background]\ntargets = ['alice@one.example', 7]\n",
+        ] {
+            assert!(Config::parse(path, input).is_err(), "accepted {input}");
+        }
+    }
+
+    #[test]
+    fn background_rejects_duplicate_resolved_destinations() {
+        let path = std::path::Path::new("config.toml");
+        for targets in [
+            r#"["alice@one.example", "alice@one.example"]"#,
+            r#"["phone", "alice@one.example"]"#,
+            r#"["alice@one.example", "phone"]"#,
+        ] {
+            let input = format!(
+                "[background]\ntargets = {targets}\n[hosts.\"alice@one.example\"]\nalias = 'phone'\n"
+            );
+            let error = Config::parse(path, &input).err().expect("duplicate target");
+            assert!(
+                error
+                    .to_string()
+                    .contains("duplicate background destination")
+            );
+        }
+        let config = Config::parse(
+            path,
+            "[background]\ntargets = ['alice@one.example', 'bob@one.example']\n",
+        )
+        .unwrap();
+        assert_eq!(config.background_targets().len(), 2);
+    }
+
+    #[test]
+    fn publisher_name_inherits_for_configured_and_direct_hosts() {
+        let path = std::path::Path::new("config.toml");
+        let config = Config::parse(
+            path,
+            r#"
+publisher_name = "pixel-9"
+[hosts."alice@one.example"]
+alias = "phone"
+[hosts."alice@two.example"]
+publisher_name = "custom-phone"
+"#,
+        )
+        .unwrap();
+        for target in ["phone", "alice@one.example", "alice@direct.example"] {
+            assert_eq!(
+                config.host(target).unwrap().1.publisher_name.as_deref(),
+                Some("pixel-9")
+            );
+        }
+        assert_eq!(
+            config
+                .host("alice@two.example")
+                .unwrap()
+                .1
+                .publisher_name
+                .as_deref(),
+            Some("custom-phone")
+        );
+        let unnamed = Config::parse(path, "[hosts.\"alice@one.example\"]\n").unwrap();
+        assert!(
+            unnamed
+                .host("alice@one.example")
+                .unwrap()
+                .1
+                .publisher_name
+                .is_none()
+        );
+        assert!(
+            unnamed
+                .host("alice@direct.example")
+                .unwrap()
+                .1
+                .publisher_name
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn publisher_name_validation_applies_globally_and_per_host() {
+        let path = std::path::Path::new("config.toml");
+        for name in [
+            String::new(),
+            "default".into(),
+            "-phone".into(),
+            ".phone".into(),
+            "my phone".into(),
+            "my/phone".into(),
+            "手机".into(),
+            "a".repeat(65),
+        ] {
+            for prefix in ["", "[hosts.\"alice@one.example\"]\n"] {
+                let input = format!("{prefix}publisher_name = {name:?}\n");
+                assert!(Config::parse(path, &input).is_err(), "accepted {input}");
+            }
+        }
+        for name in [
+            "Pixel_9-Pro.test".to_owned(),
+            "_phone".into(),
+            "a".repeat(64),
+        ] {
+            let input = format!("publisher_name = {name:?}\n");
+            Config::parse(path, &input).unwrap();
+        }
     }
 }

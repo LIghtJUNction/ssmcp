@@ -119,3 +119,51 @@ Treat separate SSMCP deployments independently. Keep their URLs, authentication,
 Capture the actual harness terminal when a screenshot is requested. Use the available desktop backend and the installed tools' current interface; window-manager syntax varies by version. Capture a readable window or region, check for overlays, and restore temporary focus or display changes. Do not draw a replacement terminal image.
 
 CLI output is limited to 256 KiB per stream. Base64 adds about one third to the file size. Save a screenshot once, then transfer that existing file in chunks of at most 156,000 raw bytes if needed. Decode chunks before combining bytes, or make every non-final base64 chunk cover a multiple of three raw bytes. Keep image data out of printed text and return the actual image artifact.
+
+
+## Users, access permissions, and human actions
+
+On an account receiver with its access service enabled, `/_host` selects this session's own device and `/_hosts` lists your connected devices. `/_users` lists your own account and users who explicitly made their connection name public. A visible name does not grant access to its resources.
+
+`/_users/NAME/` is the permitted projection of that user's ordinary mount root. Root entries beginning with `_` are excluded, and reserved namespaces cannot be entered through this projection. Use `/_users/NAME/~DEVICE/PATH` when sharing or accessing a specific device. These paths describe SSMCP mounts; local filesystem paths must first be explicitly mounted.
+
+Mounts accept the existing string syntax or a parameter table:
+
+```toml
+[mounts]
+"/notes" = { resource = "dir:/srv/notes", read_only = true }
+```
+
+`read_only` is a publisher-enforced ceiling inherited by child mounts. It cannot be widened by sharing, chmod, or a password unlock. Ordinary MCP/CLI tool execution is restricted on a read-only mount; native file reads and explicitly supported built-in reads remain available. The mount table accepts `resource` and `read_only`; configure virtual Linux permissions through the receiver's `chmod` or `access` command.
+
+Resource modes use owner/group/other `rwx` bits and default to `700`. Files require `r` to read and `w` to modify. Directory listing uses `r`; traversal uses `x`; creating entries also requires directory `w`. Generic MCP calls require both `w` and `x` and must pass read-only and lock checks. Permissions are rechecked on every operation, including resumed contexts and existing MCP sessions.
+
+Use the receiver's shell commands to request human-approved changes:
+
+```text
+chmod {"path":"/_hosts/light/notes","mode":"750","group":["alice"]}
+share {"path":"/_hosts/light/notes","user":"alice","permissions":"r-x","expires_in":604800}
+lock {"path":"/_hosts/light/notes"}
+access {"kind":"permissions","path":"/_hosts/light/notes","read_only":true}
+access {"kind":"change_password","path":"/_hosts/light/notes"}
+access {"kind":"reset_password","path":"/_hosts/light/notes"}
+access {"kind":"remove_password","path":"/_hosts/light/notes"}
+access {"kind":"revoke","path":"/_hosts/light/notes","user":"alice"}
+user {"visible":true}
+```
+
+The server returns `status: "human_action_required"`, an `action_id`, a same-instance `url`, and `expires_at`. Deliver that exact URL to the user. The person must open it and authenticate as the expected account before confirming or entering a password. Do not collect passwords in chat, place them in MCP arguments, or submit the human decision for the user. Check the actual decision with `action ACTION_ID`; a timeout or an unchanged `pending` status is not approval.
+
+Actions expire after ten minutes and can succeed once. Permission changes and stale recipient identities require a fresh request. Password locks add a condition to existing permission; knowing the password does not grant access. Unlocks are tied to the initiating account, client authorization, resource, and lock version for up to thirty minutes, bounded by the client authorization lifetime. After a human unlock, retry from the original client. Password changes, resets, or access changes can invalidate previous unlocks. Action results never contain passwords.
+
+For generic questions, use a confirmation or a fixed set of choices:
+
+```text
+human {"kind":"confirm","question":"Continue with this operation?"}
+human {"kind":"choice","question":"Which option should be used?","choices":["Option A","Option B"]}
+action ACTION_ID
+```
+
+A generic answer records the human's choice. Subsequent work still uses the appropriate tool and that tool's permissions. Use resource-specific actions for sharing, mode changes, and password management so the confirmation is bound to the resource and proposed change.
+
+Human pages use `/_/actions/ID`, or `/ssmcp/_/actions/ID` on an instance configured with that prefix. Keep links, authentication, permissions, and action results within the originating instance. Never substitute a link from another SSMCP deployment. See `docs/access.md` for the complete workflow and permission table.

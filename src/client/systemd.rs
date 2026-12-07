@@ -2,7 +2,10 @@ use std::{env, error::Error, os::unix::fs::MetadataExt, process, time::Duration}
 
 use tokio::{process::Command, time::timeout};
 
-pub(super) async fn explain_conflict(destination: &str, error: &dyn Error) -> crate::Error {
+pub(super) async fn explain_conflict(
+    destination: &str,
+    error: &(dyn Error + Send + Sync),
+) -> crate::Error {
     let mut message = format!("{destination}: {error}");
     let (user, system) = tokio::join!(running_units(true), running_units(false));
     for (units, scope, command) in [

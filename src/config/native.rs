@@ -106,6 +106,10 @@ impl NativeMount {
         Ok(mount)
     }
 
+    pub(crate) fn read_only(&self) -> bool {
+        self.read_only
+    }
+
     pub(crate) fn is_directory(&self) -> bool {
         self.file.is_none()
     }

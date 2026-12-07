@@ -4,10 +4,23 @@ Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps
 
 ## Configure the publisher
 
-1. Open **Action → Edit configuration**. Uncomment `[background]` and `target`, then set `target` to your connection name and receiver in `name@host` form. Save the configuration.
-2. Select **Start service**. For each new server, the menu shows its exact host, port, and TLS public-key fingerprint. Verify that fingerprint with the server operator, then select **Trust and continue** and confirm the displayed identity. If discovery names a separate relay, review its identity separately. Complete GitHub authorization when prompted; the service then starts. Check the connection status and recent logs. The publisher also starts at boot unless paused from the menu.
+1. Open **Action → Edit configuration**. Uncomment `[background]` and set `target` to your connection name and receiver in `name@host` form, or use a `targets` list for several receivers. Save the configuration.
+2. Select **Start service**. For each new server, the menu shows its exact host, port, and TLS public-key fingerprint. Verify that fingerprint with the server operator, then select **Trust and continue** and confirm the displayed identity. If discovery names a separate relay, review its identity separately. Complete GitHub authorization when prompted. Already authorized receivers can connect while another receiver awaits authorization. Check the connection status and recent logs. The publisher also starts at boot unless paused from the menu.
 
 The bundled config mounts `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell runs with the module user's root privileges. An upgrade refreshes stock configs and removes obsolete manual-login fields from customized configs while preserving their mounts, environment, and startup commands.
+
+### Device name and multiple receivers
+
+The module derives the initial device name from Android's model properties, converts it to a path-safe name, and saves it as a top-level `publisher_name`. It never publishes the phone under the placeholder `default`. Set `publisher_name = "my-phone"` before `[background]` to choose your own name; upgrades and reconnects keep that value. Give two phones of the same model different names when publishing to the same account.
+
+```toml
+publisher_name = "my-phone"
+
+[background]
+targets = ["alice@first.example", "alice@second.example"]
+```
+
+Use either `target` or `targets`, then restart after changing the target list. Each receiver has separate trust, authorization, mounts and retries. The Action menu remains available when the configuration needs repair. The module status shows each receiver and a partial-connection state when only some are online.
 
 ## Server identity
 
@@ -38,9 +51,9 @@ The service log is `/data/adb/ssmcp/service.log`. The current file and two rotat
 
 ## Network recovery and upgrades
 
-An established publisher reconnects automatically after the receiver restarts or the phone loses its network. Repeated failures increase the delay from 2 to 4, 8, 16, and at most 30 seconds per idle connection. The module shows **Connecting** when all connections are lost and **Connected** after a tunnel returns. Keep the saved configuration, authorization, and trusted server identities in place; ordinary network interruptions do not require reinitialization.
+The background publisher retries both initial connection failures and interruptions after startup, including temporary DNS failures, receiver restarts and phone network changes. Repeated failures increase the delay from 2 to 4, 8, 16, and at most 30 seconds per idle connection. The module shows **Connecting** when all receivers are unavailable, **Partially connected** when some are online, and **Connected** when every configured receiver has a tunnel. Keep the saved configuration, authorization, and trusted server identities in place; ordinary network interruptions do not require reinitialization.
 
-A complete request can finish its sending direction while continuing to receive the response. A fully interrupted request fails and is not replayed automatically, because the remote action may already have run. Check the result before manually repeating an action with side effects.
+Receivers with HTTP connection reuse keep completed requests on existing WSS channels, reducing repeated TLS handshakes. Each device has a bounded connection pool; a disconnected TCP connection still needs to be replaced. A complete request can finish its sending direction while continuing to receive the response. A fully interrupted request fails and is not replayed automatically, because the remote action may already have run. Check the result before manually repeating an action with side effects.
 
 Install the new `ssmcp-magisk-arm64.zip` over the existing module to preserve configuration and sign-in. Reboot after installation to activate the new module files, then open Action to check its status. Use **Reinitialize** only when you intend to erase the module's configuration, sign-in, trust records, and logs.
 

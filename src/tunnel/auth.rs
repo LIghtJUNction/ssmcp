@@ -96,6 +96,18 @@ impl Credentials {
         hmac::verify(key, payload.as_bytes(), &signature).ok()?;
         let (subject, grant) = claims.split_once('~')?;
         let (token_scope, resource_hash) = grant.split_once('~')?;
+        let resource_hash = if let Some((hash, nonce)) = resource_hash.split_once('~') {
+            if nonce.len() != 32
+                || !nonce
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return None;
+            }
+            hash
+        } else {
+            resource_hash
+        };
         let hash = digest::digest(&digest::SHA256, resource.as_bytes());
         if token_scope != scope.name()
             || resource_hash != BASE64URL_NOPAD.encode(hash.as_ref())
@@ -112,5 +124,120 @@ impl Credentials {
             return None;
         }
         Some(Account::OAuth(subject))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &[u8] = b"nonce-regression-test-signing-key";
+    const RESOURCE: &str = "https://receiver.example/mcp";
+    const NONCE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn credentials() -> Credentials {
+        Credentials::OAuth(hmac::Key::new(hmac::HMAC_SHA256, SECRET))
+    }
+
+    fn signed(subject: &str, scope: Scope, resource: &str, nonce: Option<&str>) -> String {
+        let audience =
+            BASE64URL_NOPAD.encode(digest::digest(&digest::SHA256, resource.as_bytes()).as_ref());
+        let suffix = nonce.map_or_else(String::new, |nonce| format!("~{nonce}"));
+        let expires = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 600;
+        let payload = format!(
+            "gh-oauth1.{subject}~{}~{audience}{suffix}.{expires}",
+            scope.name()
+        );
+        let signature = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, SECRET),
+            payload.as_bytes(),
+        );
+        format!("{payload}.{}", BASE64URL_NOPAD.encode(signature.as_ref()))
+    }
+
+    fn headers(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        headers
+    }
+
+    #[test]
+    fn accepts_legacy_and_nonce_access_tokens() {
+        let credentials = credentials();
+        let oidc_subject = format!("oidc-{}", "a".repeat(64));
+        for subject in ["42", oidc_subject.as_str()] {
+            for scope in [Scope::Mcp, Scope::Publish] {
+                for nonce in [None, Some(NONCE)] {
+                    let token = signed(subject, scope, RESOURCE, nonce);
+                    let headers = headers(&token);
+                    let account = credentials
+                        .bearer(&headers, scope, RESOURCE)
+                        .expect("valid token");
+                    assert_eq!(
+                        account.key(),
+                        if subject.starts_with("oidc-") {
+                            subject.to_owned()
+                        } else {
+                            format!("github:github-{subject}")
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_nonce_tampering_and_mismatched_grants() {
+        let credentials = credentials();
+        let token = signed("42", Scope::Mcp, RESOURCE, Some(NONCE));
+        let tampered = token.replacen(
+            &format!("~{NONCE}."),
+            "~ffffffffffffffffffffffffffffffff.",
+            1,
+        );
+        assert_ne!(token, tampered);
+        assert!(
+            credentials
+                .bearer(&headers(&tampered), Scope::Mcp, RESOURCE)
+                .is_none()
+        );
+        assert!(
+            credentials
+                .bearer(&headers(&token), Scope::Publish, RESOURCE)
+                .is_none()
+        );
+        assert!(
+            credentials
+                .bearer(&headers(&token), Scope::Mcp, "https://another.example/mcp")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rejects_signed_malformed_nonce_fields() {
+        let credentials = credentials();
+        for nonce in [
+            String::new(),
+            "a".repeat(31),
+            "a".repeat(33),
+            "A".repeat(32),
+            format!("{}g", "a".repeat(31)),
+            format!("{NONCE}~extra"),
+        ] {
+            let token = signed("42", Scope::Mcp, RESOURCE, Some(&nonce));
+            assert!(
+                credentials
+                    .bearer(&headers(&token), Scope::Mcp, RESOURCE)
+                    .is_none(),
+                "{nonce}"
+            );
+        }
     }
 }

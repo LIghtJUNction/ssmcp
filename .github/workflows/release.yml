@@ -59,6 +59,7 @@ jobs:
           done
           if [[ "$RUNNER_OS" == Linux ]]; then
             python3 tests/https-tunnel.py --bin-dir target/release
+            python3 tests/background-multi.py --bin-dir target/release
           fi
           mkdir -p dist
           cp LICENSE README.md README.zh-CN.md target/release/

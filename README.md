@@ -9,6 +9,8 @@ SSMCP mounts and forwards MCP services. It ships two independent commands.
 
 English · [简体中文](README.zh-CN.md)
 
+Mounts accept per-mount read-only options. Hosted accounts can share individual resources with Linux-style permissions and password locks; human-only steps return a same-site confirmation link. See [users, resource permissions, and human actions](docs/access.md).
+
 **Want your AI to control Codex or Claude Code on your own computer?** Use [p2mcp](https://github.com/LIghtJUNction/p2mcp) with SSMCP. Launch your local harness with `p2mcp wrap codex` or `p2mcp wrap claude`, then connect your AI through SSMCP.
 
 ## Install the client
@@ -293,6 +295,31 @@ Left-click the Omarchy widget to manage mounts. Right-click to open the publishe
 
 Each account can publish multiple devices at once. Hosted traffic quotas apply to the account across its devices. In the root MCP shell, use `ls /_hosts` to find connected devices, then `ls /_hosts/DEVICE` to inspect their mounts. Invoke a known tool with `call /_hosts/DEVICE/MOUNT TOOL {}`. Both the receiver and publisher must support direct calls for this device-qualified form. To discover tools or keep a selection, use `exec /_hosts/DEVICE/MOUNT` and then `resume CONTEXT call TOOL {}`, using the context returned by `exec`. Devices can also be connected directly under `/mcp/_hosts/DEVICE`. To keep a device's path stable across restarts, set `publisher_name` in its `[hosts."user@server"]` entry.
 
+
+### Connect several servers from one background process
+
+Use `targets` instead of `target` to publish to several receivers:
+
+```toml
+publisher_name = "my-device"
+
+[background]
+targets = ["primary", "secondary"]
+
+[hosts."alice@first.example"]
+alias = "primary"
+
+[hosts."alice@second.example"]
+alias = "secondary"
+```
+
+Complete trust verification and sign-in for each receiver before unattended startup. Run `ssmcp --background` or the regular `ssmcp.service` once. Each target has its own authorization, connection pool and retry loop. A receiver that is initially unavailable, loses DNS resolution, or restarts does not stop the other targets. Retry delays grow from 2 to at most 30 seconds.
+
+Set either `target` or a nonempty `targets` list. Duplicate destinations, including an alias and its full address, are rejected. Restart after changing the target list or connection settings; each target's mounts continue to reload independently. The top-level `publisher_name` sets a stable device name for every receiver; a host-specific name overrides it.
+
+On Android, the module derives its initial device name from the phone model and saves it in `publisher_name`. A custom name is preserved. The status lists each receiver and distinguishes a partially connected device from a fully disconnected one.
+
+The receiver reuses completed HTTP connections over their existing WSS channels. Each device keeps at most two reusable HTTP connections in addition to its two spare channels. Interrupted requests are not replayed automatically.
 
 ## Run the server
 

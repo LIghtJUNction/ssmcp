@@ -23,10 +23,11 @@ Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Mounts reload automatically when the publisher's TOML file changes.
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
 --background requires an already trusted server and saved authorization; it never asks for trust.
-It defaults to the target from [background].
+It connects to target or every entry in targets from [background] in one process.
 ssmcp@.service instances publish the alias or user@host specified by the instance name.
 ";
-const MISSING_BACKGROUND_TARGET: &str = "set target in the [background] table to run the service";
+const MISSING_BACKGROUND_TARGET: &str =
+    "set target or targets in the [background] table to run the service";
 
 fn usage() -> ExitCode {
     eprintln!("{CLIENT_USAGE}");
@@ -134,13 +135,10 @@ pub async fn run() -> Result<ExitCode> {
             &contents,
             config::environment::Environment::default(),
         )?;
-        let target = match target {
-            Some(target) => target,
-            None => config
-                .background_target()
-                .ok_or(MISSING_BACKGROUND_TARGET)?,
+        return match target {
+            Some(target) => publish(&config, target, None, None).await,
+            None => background(config, None).await,
         };
-        return publish(&config, target, None, None).await;
     }
 
     let (target, browser) = match args {
@@ -160,8 +158,25 @@ pub async fn run() -> Result<ExitCode> {
         None => None,
     };
     let (path, contents) = config::read_config(path.as_deref())?;
+    #[cfg(target_os = "android")]
+    let contents = if env::var_os("SSMCP_ANDROID_MODULE").is_some() {
+        android::ensure_device_name(&path)?;
+        std::fs::read_to_string(&path)?
+    } else {
+        contents
+    };
     let config = config::Config::load_file_contents(&path, &contents)?;
-    let follow_background = target.is_none();
+    if target.is_none() {
+        return background(
+            config,
+            Some(reload::ConfigFile {
+                path,
+                contents,
+                follow_background: false,
+            }),
+        )
+        .await;
+    }
     let target = match target {
         Some(target) => target,
         None => match config.background_target() {
@@ -181,10 +196,90 @@ pub async fn run() -> Result<ExitCode> {
         Some(reload::ConfigFile {
             path,
             contents,
-            follow_background,
+            follow_background: false,
         }),
     )
     .await
+}
+
+async fn background(config: config::Config, file: Option<reload::ConfigFile>) -> Result<ExitCode> {
+    let targets: Vec<String> = config
+        .background_targets()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    if targets.is_empty() {
+        #[cfg(target_os = "android")]
+        if env::var_os("SSMCP_ANDROID_MODULE").is_some() {
+            println!("ssmcp: {MISSING_BACKGROUND_TARGET}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        return Err(MISSING_BACKGROUND_TARGET.into());
+    }
+    #[cfg(target_os = "android")]
+    for target in &targets {
+        let (destination, _) = config.host(target)?;
+        let _ = android::PublisherStatus::from_env(destination.to_owned());
+    }
+    let config = std::sync::Arc::new(config);
+    let mut publishers = tokio::task::JoinSet::new();
+    for target in targets {
+        let config = config.clone();
+        let file = file.clone();
+        publishers.spawn(async move {
+            let mut failures = 0u32;
+            loop {
+                let started = tokio::time::Instant::now();
+                let result = async {
+                    let (current, file) = match &file {
+                        Some(file) => {
+                            let contents = tokio::fs::read_to_string(&file.path).await?;
+                            let current =
+                                config::Config::load_file_contents(&file.path, &contents)?;
+                            let file = reload::ConfigFile {
+                                path: file.path.clone(),
+                                contents,
+                                follow_background: false,
+                            };
+                            (std::sync::Arc::new(current), Some(file))
+                        }
+                        None => (config.clone(), None),
+                    };
+                    publish(&current, &target, None, file).await
+                }
+                .await;
+                match result {
+                    Ok(_) => return,
+                    Err(error) => {
+                        if started.elapsed() >= std::time::Duration::from_secs(30) {
+                            failures = 0;
+                        }
+                        let seconds = (2u64 << failures.min(4)).min(30);
+                        failures = failures.saturating_add(1);
+                        eprintln!("ssmcp {target}: {error}; retrying in {seconds} seconds");
+                        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+                    }
+                }
+            }
+        });
+    }
+    loop {
+        tokio::select! {
+            result = shutdown() => {
+                publishers.abort_all();
+                while publishers.join_next().await.is_some() {}
+                result?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            result = publishers.join_next() => {
+                match result {
+                    Some(Ok(())) => {},
+                    Some(Err(error)) => return Err(error.into()),
+                    None => return Ok(ExitCode::SUCCESS),
+                }
+            }
+        }
+    }
 }
 
 async fn publish(
@@ -206,7 +301,7 @@ async fn publish(
     let (mut mcp, mut meta, mut skill, mut skills, mut cli) = (0, 0, 0, 0, 0);
     let (mut files, mut directories) = (0, 0);
     for mount in mounts.values() {
-        match mount {
+        match mount.unrestricted() {
             Mount::Http { .. } | Mount::Stdio(_) | Mount::Imported(_) => mcp += 1,
             Mount::Meta => meta += 1,
             Mount::Skill(_) => skill += 1,
@@ -214,13 +309,16 @@ async fn publish(
             Mount::Cli { .. } => cli += 1,
             Mount::Native(mount) if mount.is_directory() => directories += 1,
             Mount::Native(_) => files += 1,
+            Mount::ReadOnly(_) => unreachable!("unwrapped mount options"),
         }
     }
     let proxy = PublisherProxy::new(mounts);
+    #[cfg(target_os = "android")]
+    let status = android::PublisherStatus::from_env(destination.to_owned());
     let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser).await?;
     let authority = tunnel.relay_authority().to_owned();
     #[cfg(target_os = "android")]
-    let tunnel = tunnel.with_android_status(android::PublisherStatus::from_env(authority.clone()));
+    let tunnel = tunnel.with_android_status(status);
     let result = tokio::select! {
         result = tunnel.run(browser, |publisher_name| {
             let endpoint = match publisher_name {

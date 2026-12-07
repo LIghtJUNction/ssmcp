@@ -7,7 +7,7 @@ use data_encoding::BASE64URL_NOPAD;
 use ring::digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, value};
 
 use crate::Result;
 use crate::config::{
@@ -33,6 +33,7 @@ struct Mount {
     kind: &'static str,
     editable: bool,
     order: usize,
+    read_only: bool,
 }
 
 fn revision(contents: Option<&str>) -> String {
@@ -72,14 +73,14 @@ fn mount_rows(
     let mut rows = Vec::new();
     for (key, entry) in mounts {
         let path = canonical_mount(key);
-        let source = entry.get_ref();
+        let source = entry.get_ref().resource();
         let order = entry.span().start;
         let named = source
             .strip_prefix("resource:")
             .and_then(|name| resources.get(name));
         let kind = match (named, source.starts_with("resource:")) {
             _ if source.starts_with("file:") => "file",
-            _ if source.starts_with("dir:") => "directory",
+            _ if source.starts_with("dir:") || source.starts_with("directory:") => "directory",
             (Some(resource), _) => resource.kind,
             (None, true) => "resource",
             _ if skill_collection(path) => "skills",
@@ -91,7 +92,7 @@ fn mount_rows(
                 .map_or("resource", |resource| resource.kind),
         };
         if kind == "skills" {
-            let location = named.map_or(source.as_str(), |item| item.source.as_str());
+            let location = named.map_or(source, |item| item.source.as_str());
             if let Ok(skills) = local_path(base, location).and_then(|dir| discover_skills(&dir)) {
                 rows.extend(skills.into_iter().map(|(name, directory)| Mount {
                     path: format!("{path}/{name}"),
@@ -100,16 +101,18 @@ fn mount_rows(
                     kind: "skill",
                     editable: false,
                     order,
+                    read_only: entry.get_ref().read_only(),
                 }));
             }
         }
         rows.push(Mount {
             path: path.into(),
             key: key.clone(),
-            source: source.clone(),
+            source: source.to_owned(),
             kind,
             editable: true,
             order,
+            read_only: entry.get_ref().read_only(),
         });
     }
     rows
@@ -135,6 +138,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
                             kind: description.kind,
                             editable: false,
                             order,
+                            read_only: false,
                         });
                     }
                     resources.insert(name, description);
@@ -172,16 +176,16 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
     for mounts in reusable {
         for (key, entry) in mounts {
             let path = canonical_mount(key);
-            let source = entry.get_ref();
+            let source = entry.get_ref().resource();
             if source.starts_with("resource:") {
                 continue;
             }
             let (kind, source) = if let Some((directory, target)) = native_reference(source) {
                 (if directory { "directory" } else { "file" }, target)
             } else if skill_collection(path) {
-                ("skills", source.as_str())
+                ("skills", source)
             } else if skill_mount(path) {
-                ("skill", source.as_str())
+                ("skill", source)
             } else if let Some(program) = source.strip_prefix('!') {
                 ("cli", program)
             } else {
@@ -230,6 +234,7 @@ pub(super) struct Edit {
     path: Option<String>,
     kind: Option<Kind>,
     source: Option<String>,
+    read_only: Option<bool>,
     #[serde(default)]
     args: Vec<String>,
 }
@@ -304,20 +309,41 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
     {
         return Err(format!("mount {target} already exists").into());
     }
+    let read_only = change.read_only.unwrap_or_else(|| {
+        change
+            .previous
+            .as_deref()
+            .and_then(|previous| mounts.get(previous))
+            .and_then(Item::as_table_like)
+            .and_then(|previous| previous.get("read_only"))
+            .and_then(Item::as_bool)
+            .unwrap_or(false)
+    });
     match (change.previous.as_deref(), change.path, reference) {
         (Some(previous), Some(target), Some(new)) if previous == target => {
-            *mounts.get_mut(previous).ok_or("mount no longer exists")? = value(new);
+            *mounts.get_mut(previous).ok_or("mount no longer exists")? =
+                mount_value(new, read_only);
         }
         (previous, target, reference) => {
             if let Some(previous) = previous {
                 mounts.remove(previous).ok_or("mount no longer exists")?;
             }
             if let Some((target, reference)) = target.zip(reference) {
-                mounts.insert(&target, value(reference));
+                mounts.insert(&target, mount_value(reference, read_only));
             }
         }
     }
     write_document(path, original, document)
+}
+
+fn mount_value(reference: String, read_only: bool) -> Item {
+    if !read_only {
+        return value(reference);
+    }
+    let mut options = InlineTable::new();
+    options.insert("resource", reference.into());
+    options.insert("read_only", true.into());
+    value(options)
 }
 
 #[derive(Deserialize)]
@@ -369,7 +395,7 @@ fn insert_resource(
     source: &str,
     args: Vec<String>,
 ) -> Result<()> {
-    if source.is_empty() || source.contains(' ') {
+    if source.is_empty() || source.contains('\0') {
         return Err("missing local source".into());
     }
     let resources = table(document.as_table_mut(), "resources")?;
@@ -434,4 +460,32 @@ fn write_document(path: &Path, original: Option<String>, document: DocumentMut) 
     }
     Config::parse(path, &contents)?;
     save(path, Update { original, contents })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_without_a_mount_option_preserves_readonly() {
+        let random = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "ssmcp-editor-readonly-{}",
+            data_encoding::HEXLOWER.encode(&random.expose())
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        let original = "[mounts]\n\"/safe\" = {resource = \"meta\", read_only = true}\n";
+        std::fs::write(&path, original).unwrap();
+        let request: Edit = serde_json::from_value(json!({
+            "revision": revision(Some(original)), "previous":"/safe", "path":"/renamed",
+            "kind":"folder", "source":""
+        }))
+        .unwrap();
+        edit(&path, request).unwrap();
+        let result = inspect(&path).unwrap();
+        assert_eq!(result["shared"][0]["path"], "/renamed");
+        assert_eq!(result["shared"][0]["read_only"], true);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

@@ -1,4 +1,6 @@
+mod access;
 mod hosts;
+mod keepalive;
 
 use axum::{
     body::Body,
@@ -7,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{SinkExt, StreamExt};
-use hyper::{client, server, service::service_fn, upgrade};
+use hyper::{server, service::service_fn, upgrade};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::{
     ServerConfig,
@@ -69,6 +71,7 @@ struct RootSession {
 #[derive(Default)]
 struct Publisher {
     idle: Mutex<Vec<oneshot::Sender<DuplexStream>>>,
+    http: keepalive::Pool,
     available: Notify,
     owner: Mutex<Option<(HeaderValue, usize)>>,
 }
@@ -157,6 +160,28 @@ fn conflict(code: &'static str, message: &'static str) -> Response {
     (StatusCode::CONFLICT, [(PUBLISHER_ERROR, code)], message).into_response()
 }
 
+// Public aliases may select a device, but cannot expose its internal protocol.
+fn internal_mount(path: &str) -> bool {
+    let mut segments = path.split('/').skip(1);
+    match segments.next() {
+        Some("_") => true,
+        Some("_host") => segments.next() == Some("_"),
+        Some("_hosts") => {
+            let _ = segments.next();
+            segments.next() == Some("_")
+        }
+        Some("_users") => {
+            let _ = segments.next();
+            match segments.next() {
+                Some(device) if device.starts_with('~') => segments.next() == Some("_"),
+                Some("_") => true,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 pub(super) struct Relay {
     pub(super) credentials: Credentials,
     meter: Option<Meter>,
@@ -165,6 +190,7 @@ pub(super) struct Relay {
     publishers_changed: Notify,
     root_sessions: Mutex<HashMap<(String, HeaderValue), RootSession>>,
     empty_meta: Arc<Proxy>,
+    access_sessions: access::AccessSessions,
 }
 
 pub(crate) struct Server {
@@ -222,6 +248,7 @@ impl Server {
                 publishers_changed: Notify::new(),
                 root_sessions: Mutex::new(HashMap::new()),
                 empty_meta: Proxy::empty_meta(),
+                access_sessions: access::AccessSessions::default(),
             }),
         })
     }
@@ -307,6 +334,9 @@ impl Relay {
             path if valid_mount(path) => path,
             _ => return StatusCode::NOT_FOUND.into_response(),
         };
+        if internal_mount(mount) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         if !same_origin(request.headers()) {
             return StatusCode::FORBIDDEN.into_response();
         }
@@ -347,7 +377,11 @@ impl Relay {
         {
             return status.into_response();
         }
-        self.forward(&key, request, billing).await
+        if self.meter.is_some() {
+            self.access_forward(&key, request, billing).await
+        } else {
+            self.forward(&key, request, billing).await
+        }
     }
 
     async fn upgrade(
@@ -456,11 +490,14 @@ impl Relay {
                 HeaderValue::from_str(name).expect("validated publisher name"),
             );
         }
+        let name = name.to_owned();
         let upgraded = upgrade::on(request);
         self.publishers_changed.notify_waiters();
         tokio::spawn(async move {
             let _permit = permit;
-            let _ = serve_channel(upgraded, lease).await;
+            if let Err(error) = serve_channel(upgraded, lease).await {
+                eprintln!("ssmcp publisher {name}: {error}");
+            }
         });
         reply
     }
@@ -705,11 +742,19 @@ async fn send_to_publisher(
     publisher: &Publisher,
     mut request: Request,
 ) -> std::result::Result<Response, StatusCode> {
-    let (local, remote) = duplex(CHUNK_SIZE);
-    if !publisher.give(remote).await {
-        eprintln!("MCP request timed out waiting for a publisher channel");
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    }
+    let mut connection = match publisher.http.take().await {
+        Some(connection) => connection,
+        None => {
+            let (local, remote) = duplex(CHUNK_SIZE);
+            if !publisher.give(remote).await {
+                eprintln!("MCP request timed out waiting for a publisher channel");
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            keepalive::Connection::connect(local)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+    };
     *request.version_mut() = Version::HTTP_11;
     let headers = request.headers_mut();
     strip_hop_headers(headers);
@@ -719,18 +764,12 @@ async fn send_to_publisher(
         *origin = HeaderValue::from_static(RELAY_ORIGIN);
     }
     headers.insert(header::HOST, HeaderValue::from_static(RELAY_HOST));
-    headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
-    let (mut sender, connection) = client::conn::http1::handshake(TokioIo::new(local))
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    sender
+    let response = connection
+        .sender
         .send_request(request)
         .await
-        .map(|response| response.map(Body::new))
-        .map_err(|_| StatusCode::BAD_GATEWAY)
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok(publisher.http.response(response, connection))
 }
 
 async fn public_response(response: Response, billing: Option<(&Meter, HeaderValue)>) -> Response {
@@ -789,11 +828,81 @@ async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease) -> Result<()>
                     match frame.transpose()? {
                         Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.flush()).await??,
                         Some(Message::Pong(_)) => {},
-                        _ => return Err("idle client closed".into()),
+                        Some(Message::Close(_)) | None => return Ok(()),
+                        _ => return Err("unexpected idle tunnel frame".into()),
                     }
             }
         }
     };
     timeout(IO_TIMEOUT, channel.send(Message::text(START))).await??;
     bridge(channel, stream).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn public_routes_hide_internal_mounts_without_meter() {
+        let relay = Relay {
+            credentials: Credentials::OAuth(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                b"public-route-test-key",
+            )),
+            meter: None,
+            public_url: "https://receiver.example".into(),
+            accounts: Mutex::new(BTreeMap::new()),
+            publishers_changed: Notify::new(),
+            root_sessions: Mutex::new(HashMap::new()),
+            empty_meta: Proxy::empty_meta(),
+            access_sessions: access::AccessSessions::default(),
+        };
+        let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
+        let permit = Arc::new(permit);
+        for path in [
+            "/mcp/_",
+            "/mcp/_/",
+            "/mcp/_/meta",
+            "/mcp/_/meta?view=1",
+            "/mcp/_host/_/meta",
+            "/mcp/_hosts/laptop/_",
+            "/mcp/_hosts/laptop/_/meta/",
+            "/mcp/_users/alice/_/meta",
+            "/mcp/_users/alice/~laptop/_/meta",
+            "/mcp/%5f/meta",
+            "/mcp/_hosts/laptop/%5f/meta",
+            "/mcp/_hosts/laptop/./_/meta",
+            "/mcp/_users/alice//_/meta",
+        ] {
+            for method in [Method::GET, Method::POST, Method::DELETE, Method::OPTIONS] {
+                let request = Request::builder()
+                    .method(method.clone())
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap();
+                let response = relay.route(request, permit.clone()).await;
+                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+                assert!(!response.headers().contains_key(header::WWW_AUTHENTICATE));
+            }
+        }
+        for path in [
+            "/mcp",
+            "/mcp/",
+            "/mcp/docs/_/meta",
+            "/mcp/_notes",
+            "/mcp/_host",
+            "/mcp/_hosts",
+            "/mcp/_hosts/laptop/docs",
+            "/mcp/_hosts/laptop/_notes",
+            "/mcp/_users/alice",
+            "/mcp/_users/alice/docs/_/meta",
+            "/mcp/_users/alice/~laptop/docs",
+            "/mcp/_users/alice/~laptop/_notes",
+        ] {
+            let request = Request::post(path).body(Body::empty()).unwrap();
+            let response = relay.route(request, permit.clone()).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+            assert!(response.headers().contains_key(header::WWW_AUTHENTICATE));
+        }
+    }
 }

@@ -9,6 +9,7 @@ use super::{
     public_response, send_to_publisher, valid_publisher,
 };
 use crate::proxy::{
+    INTERNAL_META_ENDPOINT, MOUNT_CATALOG_MEDIA_TYPE,
     mcp::{PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header},
     split_direct_call,
 };
@@ -188,7 +189,7 @@ impl Relay {
                 };
                 rpc["params"]["arguments"]["command"] = json!(command);
                 let mut result = match publisher {
-                    Some(peer) => match send_shell(&peer, &rpc).await {
+                    Some(peer) => match send_legacy_shell(&peer, &rpc).await {
                         Ok(result) => result,
                         Err(message) => tool_error(message),
                     },
@@ -244,7 +245,11 @@ impl Relay {
         })
     }
 
-    async fn wait_for_named_publisher(&self, key: &str, name: &str) -> Option<Arc<Publisher>> {
+    pub(super) async fn wait_for_named_publisher(
+        &self,
+        key: &str,
+        name: &str,
+    ) -> Option<Arc<Publisher>> {
         timeout(ASSIGN_TIMEOUT, async {
             loop {
                 let changed = self.publishers_changed.notified();
@@ -268,7 +273,10 @@ impl Relay {
         .ok()
     }
 
-    fn connected_devices(&self, key: &str) -> impl Iterator<Item = (String, Arc<Publisher>)> {
+    pub(super) fn connected_devices(
+        &self,
+        key: &str,
+    ) -> impl Iterator<Item = (String, Arc<Publisher>)> {
         let accounts = self.accounts.lock().expect("accounts poisoned");
         accounts
             .get(key)
@@ -312,13 +320,71 @@ fn device_path(host: &str, path: &str) -> String {
     format!("{PUBLISHERS_DIR}/{host}{}", path.trim_end_matches('/'))
 }
 
-async fn send_shell(
+fn catalog_meta_endpoint(
+    content_type: &HeaderValue,
+    bytes: &[u8],
+) -> Result<&'static str, &'static str> {
+    const UNAVAILABLE: &str = "Device directory catalog is unavailable; upgrade its publisher";
+    if content_type == MOUNT_CATALOG_MEDIA_TYPE {
+        let catalog: Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
+        if catalog["version"] == 1 && catalog["meta_endpoint"] == INTERNAL_META_ENDPOINT {
+            return Ok(INTERNAL_META_ENDPOINT);
+        }
+        return Err(UNAVAILABLE);
+    }
+    // Older publishers generate this text response before consulting any mount.
+    // They retain their existing root shell behavior; raw shell verification
+    // independently requires the newer typed catalog.
+    let mime = content_type.to_str().map_err(|_| UNAVAILABLE)?;
+    if mime == "text/plain" || mime.starts_with("text/plain;") {
+        return Ok("/");
+    }
+    Err(UNAVAILABLE)
+}
+
+async fn device_meta_endpoint(publisher: &Publisher) -> Result<&'static str, &'static str> {
+    let request = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/")
+        .header(header::ACCEPT, MOUNT_CATALOG_MEDIA_TYPE)
+        .body(Body::empty())
+        .expect("valid internal publisher catalog request");
+    let response = send_to_publisher(publisher, request)
+        .await
+        .map_err(|_| "Device connection unavailable")?;
+    if !response.status().is_success() {
+        return Err("Device directory catalog is unavailable");
+    }
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .cloned()
+        .ok_or("Device returned no directory catalog type")?;
+    let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
+        .await
+        .map_err(|_| "Device directory catalog exceeded its limit")?;
+    catalog_meta_endpoint(&content_type, &bytes)
+}
+
+pub(super) async fn send_shell(publisher: &Publisher, rpc: &Value) -> Result<Value, &'static str> {
+    let endpoint = device_meta_endpoint(publisher).await?;
+    send_shell_at(endpoint, publisher, rpc).await
+}
+
+// Non-Meter host contexts retain the public endpoint that created them.
+async fn send_legacy_shell(publisher: &Publisher, rpc: &Value) -> Result<Value, &'static str> {
+    send_shell_at("/", publisher, rpc).await
+}
+
+async fn send_shell_at(
+    endpoint: &str,
     publisher: &Publisher,
     rpc: &Value,
 ) -> std::result::Result<Value, &'static str> {
     let initial = send_to_publisher(
         publisher,
         device_request(
+            endpoint,
             Method::POST,
             None,
             Some(&json!({
@@ -340,7 +406,7 @@ async fn send_shell(
     let result = async {
         let notification = send_to_publisher(
             publisher,
-            device_request(Method::POST, Some(&session), Some(&initialized)),
+            device_request(endpoint, Method::POST, Some(&session), Some(&initialized)),
         )
         .await
         .map_err(|_| "Device initialization failed")?;
@@ -349,7 +415,7 @@ async fn send_shell(
         }
         let response = send_to_publisher(
             publisher,
-            device_request(Method::POST, Some(&session), Some(rpc)),
+            device_request(endpoint, Method::POST, Some(&session), Some(rpc)),
         )
         .await
         .map_err(|_| "Device shell unavailable")?;
@@ -366,16 +432,21 @@ async fn send_shell(
     .await;
     let _ = send_to_publisher(
         publisher,
-        device_request(Method::DELETE, Some(&session), None),
+        device_request(endpoint, Method::DELETE, Some(&session), None),
     )
     .await;
     result
 }
 
-fn device_request(method: Method, session: Option<&HeaderValue>, rpc: Option<&Value>) -> Request {
+fn device_request(
+    endpoint: &str,
+    method: Method,
+    session: Option<&HeaderValue>,
+    rpc: Option<&Value>,
+) -> Request {
     let mut request = Request::builder()
         .method(method)
-        .uri("/")
+        .uri(endpoint)
         .header(header::CONTENT_TYPE, "application/json")
         .header(PROTOCOL_HEADER, PROTOCOLS[0])
         .body(rpc.map_or_else(Body::empty, |rpc| Body::from(rpc.to_string())))
@@ -449,17 +520,65 @@ fn device_entry(path: &str, name: &str) -> Value {
         "path": path, "resourceType": "meta"})
 }
 
-fn output(value: Value) -> Value {
+pub(super) fn output(value: Value) -> Value {
     json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value})
 }
 
-fn tool_error(message: &'static str) -> Value {
+pub(super) fn tool_error(message: &'static str) -> Value {
     json!({"content": [{"type": "text", "text": message}], "isError": true})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalog_negotiation_uses_only_the_reserved_internal_endpoint() {
+        let vendor = HeaderValue::from_static(MOUNT_CATALOG_MEDIA_TYPE);
+        let current = json!({"version":1,"meta_endpoint":INTERNAL_META_ENDPOINT});
+        assert_eq!(
+            catalog_meta_endpoint(&vendor, current.to_string().as_bytes()).unwrap(),
+            INTERNAL_META_ENDPOINT
+        );
+        for value in [
+            json!({"version":2,"meta_endpoint":INTERNAL_META_ENDPOINT}),
+            json!({"version":1,"meta_endpoint":"/docs"}),
+            json!({"version":1}),
+        ] {
+            assert!(catalog_meta_endpoint(&vendor, value.to_string().as_bytes()).is_err());
+        }
+        assert_eq!(
+            catalog_meta_endpoint(
+                &HeaderValue::from_static("text/plain; charset=utf-8"),
+                b"/\n/docs"
+            )
+            .unwrap(),
+            "/"
+        );
+        assert!(
+            catalog_meta_endpoint(
+                &HeaderValue::from_static("application/json"),
+                current.to_string().as_bytes()
+            )
+            .is_err()
+        );
+        assert!(catalog_meta_endpoint(&vendor, b"invalid json").is_err());
+    }
+
+    #[test]
+    fn device_requests_preserve_the_negotiated_internal_endpoint() {
+        let session = HeaderValue::from_static("fixture-session");
+        let request = device_request(
+            INTERNAL_META_ENDPOINT,
+            Method::POST,
+            Some(&session),
+            Some(&json!({"method":"ping"})),
+        );
+        assert_eq!(request.uri().path(), INTERNAL_META_ENDPOINT);
+        assert_eq!(request.headers()[MCP_SESSION_HEADER], session);
+        let legacy = device_request("/", Method::DELETE, Some(&session), None);
+        assert_eq!(legacy.uri().path(), "/");
+    }
+
     use std::{
         future::{Future, poll_fn},
         task::Poll,
@@ -477,6 +596,7 @@ mod tests {
             publishers_changed: Default::default(),
             root_sessions: Default::default(),
             empty_meta: crate::proxy::Proxy::empty_meta(),
+            access_sessions: Default::default(),
         }
     }
 
