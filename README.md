@@ -435,15 +435,6 @@ url = "http://127.0.0.1:7330/mcp"
 
 Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp/p2mcp` to the external AI as a Streamable HTTP MCP server and sign in with the publishing account. Call `list_models` to verify the connection. From the SSMCP root shell, `call /p2mcp list_models {}` reaches the same mount in one command. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
-## Thesis
-
-**SSMCP: Design and Implementation of a Secure and Private MCP Server Aggregation Gateway**
-
-Author: **lightjunction** · Email: **lightjunction.me@gmail.com** · Affiliation: **郑州大学 (Zhengzhou University)**
-
-
-
-
 ## Development
 
 Run `cargo test --locked` for the Rust tests. `make test` also runs the portable MCP checks and the full Linux HTTPS suite using Python and OpenSSL fixtures. The release workflow runs `tests/portable-smoke.py` on all six native architectures and exercises each platform's published-client installer. [Test commands and coverage](docs/platforms.md)
