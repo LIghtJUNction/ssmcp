@@ -167,6 +167,7 @@ impl PublisherProxy {
         http1::Builder::new()
             .half_close(true)
             .timer(TokioTimer::new())
+            .header_read_timeout(None)
             .serve_connection(TokioIo::new(stream), service)
             .await?;
         Ok(())
@@ -456,6 +457,65 @@ mod tests {
             builder = builder.header(header::ACCEPT, accept);
         }
         builder.body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn publisher_http_connection_survives_31_seconds_idle() {
+        let (peer, stream) = duplex(64 * 1024);
+        let proxy = PublisherProxy::new(Mounts::new());
+        let mut serving = tokio::spawn(proxy.serve(stream));
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(peer))
+            .await
+            .unwrap();
+        let driver = tokio::spawn(connection);
+
+        for request in 0..2 {
+            let response = timeout(
+                Duration::from_secs(2),
+                sender.send_request(options_request(Some(MOUNT_CATALOG_MEDIA_TYPE))),
+            )
+            .await
+            .expect("publisher request stalled")
+            .expect("the same publisher HTTP connection must remain reusable");
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                MOUNT_CATALOG_MEDIA_TYPE
+            );
+            let body = timeout(
+                Duration::from_secs(2),
+                to_bytes(Body::new(response.into_body()), 64 * 1024),
+            )
+            .await
+            .expect("publisher response stalled")
+            .unwrap();
+            assert!(!body.is_empty());
+
+            if request == 0 {
+                // Exercise the real PublisherProxy server after a completed
+                // response, without opening another connection or sending HTTP
+                // bytes during Hyper's default 30-second header timeout.
+                tokio::select! {
+                    biased;
+                    result = &mut serving => {
+                        panic!("publisher closed an idle reusable HTTP connection: {result:?}");
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(31)) => {}
+                }
+            }
+        }
+
+        drop(sender);
+        timeout(Duration::from_secs(2), driver)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        timeout(Duration::from_secs(2), serving)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]

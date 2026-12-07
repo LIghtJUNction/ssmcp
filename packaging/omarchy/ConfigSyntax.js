@@ -108,14 +108,14 @@ const sections = [
   "[hosts.\"alice@example.com\"]", "[hosts.\"alice@example.com\".mounts]"
 ]
 const keys = {
-  background: ['target = '],
+  background: ['target = ', 'targets = []'],
   imports: ['path = ""', 'prefix = "/codex"', 'mount = true'],
   resources: ['type = "stdio"', 'type = "streamable-http"', 'type = "file"', 'type = "directory"',
     'path = ""', 'read_only = true', 'url = "http://127.0.0.1:4100/mcp"',
     'command = ""', 'args = []', 'cwd = "."', 'env = {}', 'env_vars = []',
     'headers = {}', 'http_headers = {}', 'env_http_headers = {}',
     'bearer_token_env_var = ""', 'bearer_token_file = ""'],
-  hosts: ['alias = ""', 'server_port = 443', 'ca_file = ""']
+  hosts: ['alias = ""', 'publisher_name = ""', 'server_port = 443', 'ca_file = ""']
 }
 
 function matches(text, pattern) {
@@ -158,7 +158,7 @@ function complete(text, cursor) {
     }
     if (search && !search.startsWith('"')) search = '"' + search
   } else if (search.startsWith("[") || !section) {
-    values = sections
+    values = sections.concat(['publisher_name = ""'])
   } else if (mounts) {
     values = ['"/example" = "resource:/local/example"',
       ...cliExamples.map(([path, program]) => `"${path}" = "${program}"`),

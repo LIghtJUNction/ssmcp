@@ -70,6 +70,7 @@
   "mountRemove": "Remove mount",
   "mountExists": "Mount %1 already exists.",
   "mountShared": "All receivers",
+  "mountReadOnly": "Read only",
   "mountBrowse": "Browse",
   "mountCancel": "Cancel",
   "mountArgs": "Arguments, one per line",

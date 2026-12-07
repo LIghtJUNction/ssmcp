@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "Backend.js" as Backend
 import "ConfigSyntax.js" as Syntax
 
 FocusScope {
@@ -47,10 +48,8 @@ FocusScope {
     } else {
       pendingContents = input.text
     }
-    const command = ["/usr/bin/ssmcp", "config", action]
     editorProcess.stdinEnabled = action === "save"
-    editorProcess.command = scope === "system"
-      ? ["/usr/bin/pkexec"].concat(command, ["--system"]) : command
+    editorProcess.command = Backend.config(scope, action)
     editorProcess.running = true
   }
 

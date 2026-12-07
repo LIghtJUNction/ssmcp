@@ -70,6 +70,7 @@
   "mountRemove": "移除挂载",
   "mountExists": "挂载 %1 已存在。",
   "mountShared": "所有接收端",
+  "mountReadOnly": "只读",
   "mountBrowse": "浏览",
   "mountCancel": "取消",
   "mountArgs": "每行一个参数",
