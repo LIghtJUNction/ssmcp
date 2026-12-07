@@ -1,4 +1,6 @@
-# SSMCP v0.13.2
+# SSMCP v0.13.2（未发布候选）
+
+> **状态：未发布。** v0.13.2 的 [Windows 原生构建检查](https://github.com/LIghtJUNction/ssmcp/actions/runs/47872397345)在 x86-64、ARM64 两个任务中因只读目录测试的清理步骤失败，未达到正式发布条件。冻结的 `v0.13.2` tag 保持不变，相关修正见 [v0.13.3](release-notes-0.13.3.md)。以下保留当时的功能说明及 Linux 本机验证记录，不代表 v0.13.2 已发布或通过全部平台检查。
 
 本版汇总 v0.12.20 之后的资源访问、多站后台发布、Android 模块和 Omarchy 更新。v0.13.0、v0.13.1 保留为原有 Android 预览版本。
 

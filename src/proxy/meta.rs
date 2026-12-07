@@ -930,6 +930,9 @@ mod read_only_tests {
             "original"
         );
         assert!(!directory.join("new.txt").exists());
+        // Release capability directory handles before deleting the Windows fixture.
+        drop(shell);
+        drop(proxy);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
