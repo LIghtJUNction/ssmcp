@@ -14,13 +14,55 @@ Dispatch the workflow from the frozen tag. Set `release_tag` to that existing ta
 | --- | --- |
 | Frozen source | Commit the release source and version metadata, create the tag, and use its resolved commit SHA for all builds. Keep the v0.13.0 and v0.13.1 preview tags and the unpublished v0.13.2 candidate tag unchanged. |
 | `build` | Build and test native Linux, macOS and Windows packages for x86-64 and ARM64 from that tag. Protocol checks use the newly built binaries. This mode does not use an older `latest` installation as evidence for the candidate. |
-| Android | Build the ARM64 module locally from the same SHA with Kam 0.6.12 and NDK r30. Record the actual NDK revision from `source.properties`, its file hash, and the client binary and module ZIP digests. |
+| Android | Build the ARM64 module locally from the same SHA with Kam 0.6.16 and NDK r30. Record the actual NDK revision from `source.properties`, its file hash, and the client binary and module ZIP digests. |
 | Complete release | Assemble and check the assets with `scripts/release-artifacts.py`. Publish the complete stable release with `latest=false`, so the versioned download URLs are available without changing the default stable entry point. |
 | `verify-installers` | Run all six native installer jobs against that exact release tag. Promote the release to `latest` only after those jobs pass. |
 
 The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to avoid a checksum referring to the archive that contains it. Generate AUR recipes and `.SRCINFO` separately using the final source archive checksum. Later AUR metadata and verification records can be committed to `main` without moving the release tag.
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
+
+## Release verification: v0.13.4 — 2026-12-08 (Asia/Taipei)
+
+Frozen release source: [`9897483bb7725af8980fb35844622f3737948829`](https://github.com/LIghtJUNction/ssmcp/commit/9897483bb7725af8980fb35844622f3737948829), tag `v0.13.4`. Release binaries, the Android module and the source archive use this commit. The later AUR recipe and evidence update on `main` leaves the tag and the source identity in the published manifest unchanged.
+
+Primary records: [v0.13.4 release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.13.4), [RELEASE-MANIFEST.json](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.13.4/RELEASE-MANIFEST.json), [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.13.4/SHA256SUMS), and the [versioned release API](https://api.github.com/repos/LIghtJUNction/ssmcp/releases/tags/v0.13.4).
+
+### Native builds and published installers
+
+[Build run 47895520118](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118) and [installer run 47898918205](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205) both completed all six native jobs successfully. The build was dispatched on `main` at the frozen commit and checked out the input tag `v0.13.4`; the installer run was dispatched on that tag. Both runs report the full frozen SHA above.
+
+| Target | Native build and Rust tests | Fixed-version installer |
+| --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118/job/146896909713); 107 passed, 0 failed, 1 ignored | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205/job/146908885608) |
+| `aarch64-unknown-linux-gnu` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118/job/146896909765); 107 passed, 0 failed, 1 ignored | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205/job/146908885651) |
+| `x86_64-apple-darwin` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118/job/146896909688); 82 passed, 0 failed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205/job/146908885601) |
+| `aarch64-apple-darwin` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118/job/146896909291); 82 passed, 0 failed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205/job/146908885652) |
+| `x86_64-pc-windows-msvc` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118/job/146896909750); 79 passed, 0 failed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205/job/146908885599) |
+| `aarch64-pc-windows-msvc` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47895520118/job/146896910041); 79 passed, 0 failed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47898918205/job/146908885356) |
+
+The native jobs built both executables, ran the portable protocol fixture against the new binaries, and packaged the matching architecture. Both Linux jobs also passed the HTTPS and background multi-target fixtures. The portable and HTTPS fixtures include the new paged-read and append operations.
+
+The single ignored Rust test in each Linux batch requires the controlled TLS peers provided by `tests/magisk-trust.py`; these CI workflows did not execute it. It is separate from the Python `tests/background-multi.py` fixture, which passed in both Linux release jobs.
+
+The complete stable release was first published with `latest=false`. The six installer jobs then downloaded their versioned packages, verified their checksums, installed into paths containing a space and checked the installed client version. Windows used `-NoModifyPath`. After those jobs passed, v0.13.4 was promoted to `latest`.
+
+### Published assets and packaging
+
+The stable release has **18 assets**. Each published asset's GitHub-reported SHA-256 digest and size matched the locally finalized file, including the manifest and checksum file. `verify-published` passed for the exact frozen tag and SHA, and the GitHub latest API subsequently identified stable release `472774487` as `v0.13.4`.
+
+The Android module was cross-built from the same frozen source using **Kam 0.6.16**, **NDK 30.0.16248370** and **Rust 1.100.0**. Its manifest records the actual packager and compiler identity, NDK properties hash, dependency lock hash, module digest and embedded client digest. The Arch binary package was built as `ssmcp-bin 0.13.4-1` and passed final asset verification.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Android module `ssmcp-magisk-arm64.zip` | `b29b432a33927182490fcd58e4715fef68074234d45c5feab45cc331db3b8e6c` |
+| Android `bin/ssmcp` inside the module | `9671d6f22b7ce468252a12a6797b205b23850b03923c122bb793782d173e7628` |
+| Arch `ssmcp-bin-0.13.4-1-x86_64.pkg.tar.zst` | `0c609880e955bb8025495e167260b027e406a995a47fcaac3b53a04ff3c315e5` |
+| Frozen source archive | `c2f26f73dacbe15261bf017d325f7088765ed5dce192674587012f20d03e07cb` |
+
+The AUR `PKGBUILD` and `.SRCINFO` files now match the recipes generated from these final assets. As in the preceding release, the source archive excludes `packaging/aur` and `packaging/aur-bin`, so updating their checksums on `main` does not create a self-referential archive digest.
+
+Rooted-phone installation, boot, screen-off behavior and network switching were not validated for this module. The Meter-dependent resource-access end-to-end fixture was updated with append coverage but was not part of these release runs.
 
 ## Release verification: v0.13.3 — 2026-12-08 (Asia/Taipei)
 
