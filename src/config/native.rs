@@ -1,8 +1,11 @@
 //! Capability-scoped access to one configured file or directory.
 
+#[cfg(test)]
+mod tests;
+
 use std::{
     ffi::OsString,
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path},
     sync::Mutex,
     time::UNIX_EPOCH,
@@ -17,7 +20,7 @@ use serde::Serialize;
 
 use crate::Result;
 
-const FILE_LIMIT: usize = 256 * 1024;
+pub(crate) const FILE_LIMIT: usize = 256 * 1024;
 const ENTRY_LIMIT: usize = 4096;
 const TEMP_PREFIX: &str = ".ssmcp-edit-";
 
@@ -191,6 +194,64 @@ impl NativeMount {
         read_bounded(open_regular(&dir, name, Access::Read)?)
     }
 
+    pub(crate) fn read_range(
+        &self,
+        path: &str,
+        offset: u64,
+        limit: usize,
+    ) -> io::Result<ReadChunk> {
+        let (dir, name) = self.file_location(path)?;
+        let file = open_regular(&dir, name, Access::Read)?;
+        let size = file.metadata()?.len();
+        read_range(file, size, offset, limit)
+    }
+
+    pub(crate) fn append(&self, path: &str, bytes: &[u8]) -> Result<(usize, u64)> {
+        if self.read_only {
+            return Err("mount is read-only".into());
+        }
+        if bytes.len() > FILE_LIMIT {
+            return Err("append exceeds 256 KiB".into());
+        }
+        let _guard = self
+            .writes
+            .lock()
+            .map_err(|_| "file writer is unavailable")?;
+        let (dir, name) = self.file_location(path)?;
+        let mut file = open_regular(&dir, name, Access::Append)?;
+        // One OS append operation keeps successful records together, including
+        // writers using another mount of the same file. Never seek to its size.
+        let written = loop {
+            match file.write(bytes) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => {
+                    break result.map_err(|error| {
+                        io::Error::other(format!("append failed: {error}; inspect before retrying"))
+                    })?;
+                }
+            }
+        };
+        if written != bytes.len() {
+            return Err(format!(
+                "append wrote {written} of {} bytes; inspect the file before retrying",
+                bytes.len()
+            )
+            .into());
+        }
+        file.sync_all().map_err(|error| {
+            io::Error::other(format!(
+                "append wrote {written} bytes but sync failed: {error}; inspect before retrying"
+            ))
+        })?;
+        // Other appenders may already have advanced the observed size.
+        let size = file.metadata().map_err(|error| {
+            io::Error::other(format!(
+                "append wrote {written} bytes but metadata failed: {error}; inspect before retrying"
+            ))
+        })?.len();
+        Ok((written, size))
+    }
+
     pub(crate) fn write(&self, path: &str, action: WriteAction<'_>) -> Result<()> {
         if self.read_only {
             return Err("mount is read-only".into());
@@ -270,6 +331,42 @@ pub(crate) enum WriteAction<'a> {
     Edit { old: &'a str, new: &'a str },
 }
 
+pub(crate) struct ReadChunk {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+}
+
+pub(crate) fn read_range(
+    mut file: impl Read + Seek,
+    size: u64,
+    offset: u64,
+    limit: usize,
+) -> io::Result<ReadChunk> {
+    if !(1..=FILE_LIMIT).contains(&limit) {
+        return Err(io::Error::other("limit must be between 1 and 262144 bytes"));
+    }
+    if offset > size {
+        return Err(io::Error::other(
+            "offset exceeds current file size; the file may have been truncated",
+        ));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let count = (size - offset).min(limit as u64);
+    let mut bytes = Vec::with_capacity(count as usize);
+    file.take(count).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != count {
+        return Err(io::Error::other(
+            "file changed during read; inspect before continuing",
+        ));
+    }
+    Ok(ReadChunk {
+        bytes,
+        offset,
+        size,
+    })
+}
+
 fn read_bounded(file: impl Read) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take((FILE_LIMIT + 1) as u64).read_to_end(&mut bytes)?;
@@ -322,6 +419,7 @@ enum Access {
     Read,
     Write,
     Update,
+    Append,
 }
 
 fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
@@ -334,6 +432,7 @@ fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
         Access::Read => options.read(true),
         Access::Write => options.write(true),
         Access::Update => options.read(true).write(true),
+        Access::Append => options.append(true),
     };
     options.follow(FollowSymlinks::No);
     #[cfg(unix)]

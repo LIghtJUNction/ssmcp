@@ -6,7 +6,7 @@ pub(crate) use meta::SKILLS as DEFAULT_SKILLS;
 mod skill;
 mod stdio;
 
-pub(crate) use meta::{is_guide_path, split_direct_call};
+pub(crate) use meta::{is_guide_path, read_text_file, split_direct_call};
 
 use axum::{
     body::{Body, to_bytes},
