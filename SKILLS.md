@@ -1,73 +1,121 @@
 ---
 name: ssmcp
-description: Browse resources published by SSMCP, read mounted files, and call MCP or CLI tools on a chosen device. Use when a connected SSMCP shell is available.
+description: Browse mounted files and tools on a chosen device, or control Codex, Claude Code, and other configured harnesses through a published p2mcp mount. Use when an SSMCP shell is available.
 ---
 
 # SSMCP usage
 
-Read this guide once at the resource-tree root with `read /SKILLS.md`. Reuse the discovered paths and tool schemas while they remain valid. This file is built in and read-only; it needs no mount configuration.
+Read this guide once with `read {"path":"/SKILLS.md"}` at the resource-tree root. Reuse known paths, tool schemas, and live contexts. This built-in file is read-only and needs no mount configuration.
 
-## Discover only the target
+## Start at the requested device
 
-1. Run `ls /_hosts` to find connected devices when using an account-level receiver. Run `ls` to see the current publisher's mounts.
-2. Run `ls /_hosts/light` to inspect a listed device named `light`. Replace example names with the exact names returned by the shell.
-3. Read a listed file with `read /_hosts/light/notes.txt`. Inspect an MCP with `exec /_hosts/light/bash` and retain its tool definitions and any returned `context`.
-4. Call the required tool using its advertised name and JSON schema. Inspect additional directories or tools only when the task needs them.
+If the device is known, run `ls /_hosts/DEVICE` directly. Use `ls /_hosts` only to discover or recover a device; use `ls /` on a single-publisher endpoint. Inspect only the mounts needed for the task.
 
-The shell accepts one SSMCP command per call. Its paths describe published resources. Use a mounted CLI tool for operating-system commands, pipelines, or scripts.
+Prefer a listed `p2mcp` mount for controlling a configured AI harness. Use a listed shell/CLI mount for ordinary host commands, launching the harness, and capturing its terminal. Use native file operations for mounted files. Names such as `DEVICE`, `PROJECT`, and `CONTEXT` below are placeholders; copy actual paths and IDs from results.
 
-## Call a tool
+SSMCP accepts one resource-shell command per call. Its paths identify published resources, not arbitrary OS paths. Run OS commands, pipelines, and scripts through an advertised CLI tool.
 
-For independent calls with a known schema, use an absolute mount path:
+## Control a harness with p2mcp
+
+p2mcp forwards the harness's model requests to you. Complete the loop: receive a request, respond with native tool calls, read their results, and continue the same conversation.
+
+### Locate or launch one conversation
+
+Select the listed controller once and retain its tool schemas and returned context:
 
 ```text
-call /_hosts/light/bash bash {"args":["-c","pwd"]}
+exec /_hosts/DEVICE/p2mcp
+resume CONTEXT call list_sessions {"workspace":"/absolute/PROJECT","active":true}
 ```
 
-This example requires a listed `bash` mount exposing a tool named `bash`. Each direct call opens and closes a downstream MCP session; a stdio mount starts and stops its process per call. The current shell directory and selection stay unchanged.
+Match the exact workspace and task preview before taking control. Reuse the intended conversation unless the user requested a new one. A single active request can still belong to another task. `list_models` is useful only when the configured model itself needs discovery or diagnosis.
 
-For a sequence that needs the same downstream session, select the mount with `exec` and retain the returned context. If the caller opens a fresh MCP session for each tool call, use:
+An empty active list can mean that the harness is executing a tool or retrying. If its conversation ID is known, receive from that conversation with a bounded wait. Otherwise, query the same workspace without the active filter and check the intended process before creating a replacement.
+
+After confirming that no reusable harness exists and the task permits a new session, launch the configured harness on that device using a published execution capability:
+
+```sh
+p2mcp wrap codex -C /absolute/PROJECT "AUTHORIZED TASK"
+```
+
+Use a real PTY or an installed terminal for an interactive harness, retain its process identity, and preserve its configured permissions. A non-interactive task may use the harness's advertised batch mode. After an uncertain launch, check the process and filtered sessions before launching again. Inspect `wrap --help` or the harness's help only when its invocation is unknown.
+
+### Read the request without dumping the tool catalog
+
+Start with the selected active request:
+
+```text
+resume CONTEXT call receive {"request_id":"REQUEST_ID","include_tools":false}
+resume CONTEXT call inspect_request {"request_id":"REQUEST_ID","path":"/tools","limit":16384}
+```
+
+Read the native instructions and relevant messages. Inspect only the tool definitions needed for the next action. `inspect_request` uses a JSON Pointer inside the native request; `/tools` is not inside the receive envelope. Follow `next_offset` with the same request and path when a page is incomplete; use `/tools/INDEX` after locating an entry. Partial inspection does not produce a context cursor. For a large message history, inspect `/input` (or the protocol\'s actual message field) and its entries in bounded pages. Reuse a receive cursor only after the preceding context has been retained or reconstructed.
+
+Retain the complete receive result and its `cursor`. Prefer `structuredContent`, parsing text only when it is absent. Keep raw results available without printing both copies, the entire tool catalog, or binary data into the conversation. Do not omit instructions or tool results needed to choose the next action.
+
+### Respond, inspect results, and repeat
+
+Use the actual native tool name and schema. For a request that advertises `exec_command`, a minimal read-only call is:
+
+```text
+resume CONTEXT call respond {"request_id":"REQUEST_ID","text":"I will inspect the project.","tool_calls":[{"id":"UNIQUE_CALL_ID","name":"exec_command","type":"function","arguments":{"cmd":"pwd","workdir":"/absolute/PROJECT","yield_time_ms":1000,"max_output_tokens":1000}}]}
+resume CONTEXT call receive {"conversation_id":"CONVERSATION_ID","cursor":"CURSOR","include_tools":false,"wait_ms":10000}
+```
+
+Generate a fresh tool-call ID and preserve an advertised namespace. Function tools use `arguments`; custom tools use `type: "custom"` and raw `input`. Do not substitute a shell command for a native tool whose schema differs.
+
+Keep `conversation_id` across turns. Each response or retry can create a new `request_id`; respond to the newly returned active request. `session_id` is a legacy request-ID alias, not the conversation ID. Use `session_hash` by itself when choosing the short-ID form.
+
+Inspect exit codes and actual outputs before proceeding. `delivered: true` means the response reached the harness. Continue until the requested task is complete and checked, then send final text through `respond`. If a request ended, receive the next active request in the same conversation; never repeat a completed mutation merely to recover control. Omit `cursor` to recover a full view when the preceding context has been lost.
+
+## Call other mounted tools
+
+After discovering a mount and its schema, independent calls can use an absolute path:
+
+```text
+call /_hosts/DEVICE/bash bash {"args":["-c","pwd"]}
+```
+
+This example requires a listed `bash` mount exposing `bash(args)`. A direct call opens and closes a downstream MCP session; a stdio mount starts and stops its process per call. For repeated calls needing the same downstream session, select the mount with `exec` and reuse its returned context:
 
 ```text
 resume CONTEXT call bash {"args":["-c","pwd"]}
 ```
 
-Replace `CONTEXT` with the exact returned value, including a device prefix such as `light:`. Do not guess IDs. In a persistent MCP session, `call bash {"args":["-c","pwd"]}` uses the current selection.
+Preserve `content`, `structuredContent`, `isError`, and `_meta`; display only the useful result. On errors, read the text content too. For CLI tools, inspect `stdout`, `stderr`, and `exitCode`.
 
-Preserve the entire tool result, including `content`, `structuredContent`, `isError`, and `_meta`. For CLI tools, inspect `stdout`, `stderr`, and `exitCode`; a successful delivery does not mean the program succeeded.
+## Read and edit mounted files
 
-## Read and edit files
-
-Use paths returned by `ls`. JSON paths support spaces and preserve additional operation fields:
+Use listed paths. JSON form preserves whitespace and operation fields:
 
 ```text
-read {"path":"/_hosts/light/files/my notes.txt"}
-read {"path":"/_hosts/light/files/image.png","encoding":"base64"}
-edit {"path":"/_hosts/light/files/my notes.txt","old_text":"draft","new_text":"reviewed"}
-write {"path":"/_hosts/light/files/my notes.txt","text":"replacement"}
-create {"path":"/_hosts/light/files/new.txt","text":"new file"}
+read {"path":"/_hosts/DEVICE/files/my notes.txt"}
+read {"path":"/_hosts/DEVICE/files/image.png","encoding":"base64"}
+edit {"path":"/_hosts/DEVICE/files/my notes.txt","old_text":"draft","new_text":"reviewed"}
+write {"path":"/_hosts/DEVICE/files/my notes.txt","text":"replacement"}
+create {"path":"/_hosts/DEVICE/files/new.txt","text":"new file"}
 ```
 
-`edit` requires exactly one match; include surrounding text when needed. `write` replaces an existing file, and `create` refuses to overwrite one. Use `base64` instead of `text` for binary writes. File operations are limited to 256 KiB and remain inside their configured mount; read-only mounts reject changes.
+`edit` requires one exact match; include surrounding text when needed. `write` replaces an existing file; `create` refuses to overwrite one. For binary writes, use `base64` instead of `text`. File operations are limited to 256 KiB and remain inside the mount; read-only mounts reject changes.
 
-## Keep directory state
+For a listed `$skill` mount, use `exec` and its advertised read tool. List a `$$skills` collection only when a required skill needs discovery.
 
-- `cd PATH` changes the working directory; `cd` returns to the current root.
-- `chroot PATH` sets a narrower root. Absolute paths then start there, and `..` stays within it.
-- `exec PATH` selects an MCP or enters a Meta directory; bare `exec` clears the MCP selection.
+## Keep state and recover
+
+- `cd PATH` changes directory; bare `cd` returns to the current root.
+- `chroot PATH` narrows the session root; `..` cannot escape it.
+- `exec PATH` selects an MCP or enters a Meta directory; bare `exec` clears the selection.
 - `enter PATH` saves the current state; `exit` restores it.
-- `ls`, `read`, `cd`, `chroot`, `exec`, and `enter` accept a JSON `path` field.
+- `ls`, `read`, `cd`, `chroot`, `exec`, and `enter` accept JSON `path` fields.
 
-When a state-changing command returns `context`, keep it and use `resume CONTEXT COMMAND` across fresh MCP sessions. Paths in resumed shell results remain relative to that context's root. Contexts belong to the same authenticated account and endpoint and expire after five minutes of inactivity.
+When a command returns `context`, retain its complete value, including a device prefix. Use `resume CONTEXT COMMAND` across fresh MCP sessions. Paths remain relative to that context's root. Contexts belong to the same account and endpoint and expire after five idle minutes; reselect the same mount if one expires.
 
-## Read mounted skills
+If a device disconnects, locate that same device again and recover the intended conversation. After a timed-out mutation, inspect its actual file, process, or request before retrying. Use `help` for a concrete syntax question, and an authorized alternative only when a required capability is absent or fails.
 
-A mount named `$skill` exposes a skill through its advertised tools. Run `exec` on its listed path, then use the returned read tool. A `$$skills` directory contains discovered skill mounts; list only the needed collection.
+Treat separate SSMCP deployments independently. Keep their URLs, authentication, contexts, account data, and human-action links tied to the originating instance.
 
-## Recover a connection
+## Screenshots and bounded output
 
-If a context expires, reselect the same mount and use the new context. If a device disconnects, refresh `ls /_hosts` and locate the same device before continuing. After a timed-out mutation, inspect the affected file, process, or request before retrying.
+Capture the actual harness terminal when a screenshot is requested. Use the available desktop backend and the installed tools' current interface; window-manager syntax varies by version. Capture a readable window or region, check for overlays, and restore temporary focus or display changes. Do not draw a replacement terminal image.
 
-A mounted harness controller may provide conversation, workspace, request, and cursor selectors. Use the tool schemas returned by `exec`: select the existing conversation and workspace, read its current request, retain its cursor, and respond to the actual request ID. An ended request requires locating the next request in that same conversation.
-
-Use `help` for syntax details. When a capability or mount is absent, report the observed error and use an authorized available route.
+CLI output is limited to 256 KiB per stream. Base64 adds about one third to the file size. Save a screenshot once, then transfer that existing file in chunks of at most 156,000 raw bytes if needed. Decode chunks before combining bytes, or make every non-final base64 chunk cover a multiple of three raw bytes. Keep image data out of printed text and return the actual image artifact.
