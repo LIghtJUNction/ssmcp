@@ -2,12 +2,28 @@ name: Release binaries
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Build frozen sources or verify an already published version
+        type: choice
+        options: [build, verify-installers]
+        default: build
+        required: true
+      release_tag:
+        description: Existing immutable version tag, for example v0.13.2
+        type: string
+        required: true
+      source_sha:
+        description: Exact 40-character commit SHA of that tag
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: inputs.mode == 'build'
     strategy:
       fail-fast: false
       matrix:
@@ -22,58 +38,95 @@ jobs:
     timeout-minutes: 30
     env:
       TARGET: ${{ matrix.target }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      RUSTUP_TOOLCHAIN: 1.100.0-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_tag }}
           persist-credentials: false
+      - name: Install the pinned native Rust toolchain
+        shell: bash
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Verify frozen tag and synchronized versions
+        shell: bash
+        run: |
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" scripts/release-artifacts.py check-source --tag "$RELEASE_TAG" --source-sha "$SOURCE_SHA"
+          [[ $(rustc -vV | sed -n 's/^host: //p' | tr -d '\r') == "$TARGET" ]]
       - run: cargo test --locked
       - run: cargo build --locked --release --bins
-      - name: Exercise native MCP publishing and local resources
+      - name: Exercise freshly built native binaries
         shell: bash
         run: |
           python=python3
           if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
           "$python" tests/portable-smoke.py --bin-dir target/release
-      - name: Install the published client on Linux and macOS
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          sh scripts/install.sh --dir "$RUNNER_TEMP/ssmcp installed/bin"
-          "$RUNNER_TEMP/ssmcp installed/bin/ssmcp" --version
-      - name: Install the published client on Windows
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $install = Join-Path $env:RUNNER_TEMP 'ssmcp installed\bin'
-          & .\scripts\install.ps1 -InstallDir $install -NoModifyPath
-          & (Join-Path $install 'ssmcp.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'Installed client failed to start.' }
-      - name: Check native executables and package them
-        shell: bash
-        run: |
-          expected=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
-          suffix=
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          for program in ssmcp ssmcpd; do
-            [[ $(target/release/"$program$suffix" --version) == "$program $expected" ]]
-          done
           if [[ "$RUNNER_OS" == Linux ]]; then
-            python3 tests/https-tunnel.py --bin-dir target/release
-            python3 tests/background-multi.py --bin-dir target/release
+            "$python" tests/https-tunnel.py --bin-dir target/release
+            "$python" tests/background-multi.py --bin-dir target/release
           fi
-          mkdir -p dist
-          cp LICENSE README.md README.zh-CN.md target/release/
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            python -m zipfile -c "dist/ssmcp-$TARGET.zip" target/release/{ssmcp.exe,ssmcpd.exe,LICENSE,README.md,README.zh-CN.md}
-          elif [[ "$RUNNER_OS" == Linux ]]; then
-            tar -czf "dist/ssmcp-$TARGET.tar.gz" -C target/release ssmcp ssmcpd LICENSE README.md README.zh-CN.md \
-              -C "$GITHUB_WORKSPACE" packaging/systemd packaging/omarchy
-          else
-            tar -czf "dist/ssmcp-$TARGET.tar.gz" -C target/release ssmcp ssmcpd LICENSE README.md README.zh-CN.md
-          fi
+      - name: Package binaries and record build identity
+        shell: bash
+        run: |
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" scripts/release-artifacts.py package-native \
+            --tag "$RELEASE_TAG" --source-sha "$SOURCE_SHA" --target "$TARGET" \
+            --bin-dir target/release --out dist --run-id "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ssmcp-${{ matrix.target }}
           path: dist/*
           compression-level: 0
           if-no-files-found: error
+
+  verify-installers:
+    if: inputs.mode == 'verify-installers'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm }
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: aarch64-apple-darwin, runner: macos-15 }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2025 }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      TARGET: ${{ matrix.target }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_tag }}
+          persist-credentials: false
+      - name: Verify the published manifest belongs to the frozen tag
+        shell: bash
+        run: |
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" scripts/release-artifacts.py check-source --tag "$RELEASE_TAG" --source-sha "$SOURCE_SHA"
+          "$python" scripts/release-artifacts.py verify-published --tag "$RELEASE_TAG" --source-sha "$SOURCE_SHA"
+      - name: Install this exact release on Linux and macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          install="$RUNNER_TEMP/ssmcp installed/bin"
+          sh scripts/install.sh --version "$RELEASE_TAG" --dir "$install"
+          [[ $("$install/ssmcp" --version) == "ssmcp ${RELEASE_TAG#v}" ]]
+      - name: Install this exact release on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $install = Join-Path $env:RUNNER_TEMP 'ssmcp installed\bin'
+          & .\scripts\install.ps1 -Version $env:RELEASE_TAG -InstallDir $install -NoModifyPath
+          $reported = (& (Join-Path $install 'ssmcp.exe') --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $reported -ne ('ssmcp ' + $env:RELEASE_TAG.TrimStart('v'))) {
+            throw 'Installed executable does not match the requested release.'
+          }

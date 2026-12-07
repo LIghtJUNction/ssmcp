@@ -103,6 +103,15 @@ impl Proxy {
         self.meta.contains(owner, headers)
     }
 
+    pub(crate) fn touch_meta_session(
+        &self,
+        owner: &str,
+        endpoint: &str,
+        headers: &HeaderMap,
+    ) -> bool {
+        self.meta.touch(owner, endpoint, headers)
+    }
+
     pub(crate) async fn serve_catalog(
         self: &Arc<Self>,
         owner: &str,
@@ -327,7 +336,7 @@ async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) 
     if read_only {
         request = match read_only_request(request, matches!(mount, Mount::Skill(_))).await {
             Ok(request) => request,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
     }
     let (upstream, upstream_headers) = match mount {
@@ -415,25 +424,25 @@ fn read_only_method(message: &serde_json::Value, skill: bool) -> bool {
 async fn read_only_request(
     request: Request,
     skill: bool,
-) -> std::result::Result<Request, Response> {
+) -> std::result::Result<Request, Box<Response>> {
     if matches!(*request.method(), Method::GET | Method::DELETE) {
         return Ok(request);
     }
     if request.method() != Method::POST {
-        return Err(StatusCode::METHOD_NOT_ALLOWED.into_response());
+        return Err(Box::new(StatusCode::METHOD_NOT_ALLOWED.into_response()));
     }
     let (parts, body) = request.into_parts();
     let bytes = to_bytes(body, 1024 * 1024)
         .await
-        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE.into_response())?;
+        .map_err(|_| Box::new(StatusCode::PAYLOAD_TOO_LARGE.into_response()))?;
     let message = serde_json::from_slice::<serde_json::Value>(&bytes)
-        .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+        .map_err(|_| Box::new(StatusCode::BAD_REQUEST.into_response()))?;
     if !read_only_method(&message, skill) {
-        return Err(mcp::rpc_error(
+        return Err(Box::new(mcp::rpc_error(
             message["id"].clone(),
             -32003,
             "mount is read-only; tool execution and state-changing methods are disabled",
-        ));
+        )));
     }
     Ok(Request::from_parts(parts, Body::from(bytes)))
 }
