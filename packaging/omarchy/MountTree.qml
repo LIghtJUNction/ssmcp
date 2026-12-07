@@ -5,6 +5,7 @@ import QtQuick.Dialogs
 import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "Backend.js" as Backend
 
 FocusScope {
   id: root
@@ -49,10 +50,8 @@ FocusScope {
     message = ""
     diagnostic = ""
     change = payload
-    const command = ["/usr/bin/ssmcp", "config", action]
     worker.stdinEnabled = action !== "tree"
-    worker.command = scope === "system"
-      ? ["/usr/bin/pkexec"].concat(command, ["--system"]) : command
+    worker.command = Backend.config(scope, action)
     worker.running = true
   }
 
@@ -137,6 +136,7 @@ FocusScope {
     if (sourceField.text) nameField.text += sourceField.text.split("/").pop()
     argsField.text = ""
     sharedBox.checked = !target
+    readOnlyBox.checked = false
     nameField.forceActiveFocus()
   }
 
@@ -151,13 +151,14 @@ FocusScope {
       : kind === "cli" ? row.source.slice(1) : row.source.replace(/^(file|dir):/, "")
     argsField.text = ""
     sharedBox.checked = row.host === null
+    readOnlyBox.checked = Boolean(row.read_only)
     nameField.forceActiveFocus()
   }
 
-  function mount(path, kind, source, hostName, previous, args) {
+  function mount(path, kind, source, hostName, previous, args, readOnly) {
     request("mount", {
       revision: snapshot.revision, host: hostName || null, previous: previous || null,
-      path: path, kind: kind, source: source, args: args || []
+      path: path, kind: kind, source: source, args: args || [], read_only: Boolean(readOnly)
     })
   }
 
@@ -395,6 +396,11 @@ FocusScope {
           text: strings.t("mountShared")
           enabled: !root.editorEntry && !!root.target
         }
+        CheckBox {
+          id: readOnlyBox
+          visible: !root.creatingLocal
+          text: strings.t("mountReadOnly")
+        }
       }
       RowLayout {
         Layout.fillWidth: true
@@ -446,7 +452,7 @@ FocusScope {
             }
             root.mount(path, root.kinds[kindBox.currentIndex], sourceField.text.trim(),
               sharedBox.checked ? null : root.target, previous,
-              argsField.text === "" ? [] : argsField.text.split("\n"))
+              argsField.text === "" ? [] : argsField.text.split("\n"), readOnlyBox.checked)
           }
         }
       }
@@ -568,6 +574,12 @@ FocusScope {
               elide: Text.ElideMiddle
               textFormat: Text.PlainText
               font.pixelSize: Commons.Style.font.body
+            }
+            Text {
+              visible: !pane.local && Boolean(row.modelData.read_only)
+              text: strings.t("mountReadOnly")
+              color: Commons.Color.muted
+              font.pixelSize: Commons.Style.font.bodySmall
             }
             Text {
               visible: !row.modelData.folder && row.modelData.kind !== undefined

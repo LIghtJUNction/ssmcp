@@ -150,12 +150,14 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
     for (name, resource) in &config.resources {
         resources.insert(name.clone(), describe(name.clone(), resource));
     }
-    let primary = config
-        .background_target()
-        .and_then(|value| config.host(value).ok())
-        .map(|(name, _)| name);
+    let background = config
+        .background_targets()
+        .into_iter()
+        .map(|target| config.host(target).map(|(name, _)| name))
+        .collect::<Result<Vec<_>>>()?;
+    let primary = background.first().copied();
     let mut targets: BTreeSet<&str> = config.hosts.keys().map(String::as_str).collect();
-    targets.extend(primary);
+    targets.extend(background);
     let mut hosts = Vec::new();
     for target in targets {
         let (_, host) = config.host(target)?;
@@ -465,6 +467,70 @@ fn write_document(path: &Path, original: Option<String>, document: DocumentMut) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inspect_contents(contents: &str) -> Value {
+        let random = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "ssmcp-editor-background-{}",
+            data_encoding::HEXLOWER.encode(&random.expose())
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        std::fs::write(&path, contents).unwrap();
+        let result = inspect(&path);
+        std::fs::remove_dir_all(directory).unwrap();
+        result.unwrap()
+    }
+
+    #[test]
+    fn tree_includes_background_targets_without_host_tables() {
+        let snapshot = inspect_contents(
+            r#"
+publisher_name = "desktop"
+[background]
+targets = ["alice@two.example", "alice@one.example"]
+[mounts]
+"/safe" = { resource = "meta", read_only = true }
+"#,
+        );
+        let hosts: Vec<_> = snapshot["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|host| host["target"].as_str().unwrap())
+            .collect();
+        assert_eq!(hosts, ["alice@one.example", "alice@two.example"]);
+        assert_eq!(snapshot["primary"], "alice@two.example");
+        assert_eq!(snapshot["shared"][0]["read_only"], true);
+    }
+
+    #[test]
+    fn tree_resolves_aliases_without_duplicate_hosts() {
+        let snapshot = inspect_contents(
+            r#"
+[background]
+targets = ["work", "alice@two.example"]
+[hosts."alice@one.example"]
+alias = "work"
+publisher_name = "my-laptop"
+server_port = 8443
+[hosts."alice@unused.example"]
+alias = "spare"
+"#,
+        );
+        let hosts = snapshot["hosts"].as_array().unwrap();
+        let targets: Vec<_> = hosts
+            .iter()
+            .map(|host| host["target"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            targets,
+            ["alice@one.example", "alice@two.example", "alice@unused.example"]
+        );
+        assert_eq!(snapshot["primary"], "alice@one.example");
+        assert_eq!(hosts[0]["alias"], "work");
+        assert_eq!(hosts[0]["address"], "one.example:8443");
+    }
 
     #[test]
     fn editing_without_a_mount_option_preserves_readonly() {

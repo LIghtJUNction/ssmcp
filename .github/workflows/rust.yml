@@ -3,19 +3,8 @@ name: Rust tests
 on:
   push:
     branches: [main]
-    paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.github/workflows/rust.yml'
   pull_request:
-    paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.github/workflows/rust.yml'
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,8 +18,19 @@ jobs:
   test:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --locked
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Run Rust regressions
+        run: cargo test --locked --all-targets
+      - name: Build Linux binaries
+        run: cargo build --locked --bins
+      - name: Exercise multiple targets over real TLS
+        timeout-minutes: 5
+        run: python3 tests/background-multi.py --bin-dir target/debug
