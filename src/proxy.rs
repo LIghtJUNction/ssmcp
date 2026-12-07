@@ -2,6 +2,7 @@ mod cli;
 mod local;
 pub(crate) mod mcp;
 mod meta;
+pub(crate) use meta::SKILLS as DEFAULT_SKILLS;
 mod skill;
 mod stdio;
 

@@ -39,7 +39,7 @@ const FRAME_LIMIT: usize = 8;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
 const SKILLS_PATH: &str = "/SKILLS.md";
-const SKILLS: &str = include_str!("../../SKILLS.md");
+pub(crate) const SKILLS: &str = include_str!("../../SKILLS.md");
 const HELP: &str = "help                         Show this help
 read /SKILLS.md              Read the built-in usage guide at the resource-tree root
 ls [path]                    List immediate children or show file metadata

@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    io::Read,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -27,6 +28,48 @@ use crate::proxy::{
     mcp::{PROTOCOLS, reply, request_id, valid_protocol_header},
     split_direct_call,
 };
+
+const GUIDE_PATH: &str = "/SKILLS.md";
+const MAX_GUIDE: u64 = 64 * 1024;
+
+fn site_guide() -> std::io::Result<String> {
+    let Some(path) = std::env::var_os("SSMCP_SKILLS_FILE") else {
+        return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
+    };
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut text = String::new();
+    file.take(MAX_GUIDE + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_GUIDE || text.trim().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid SKILLS.md",
+        ));
+    }
+    Ok(text)
+}
+
+fn read_guide(path: &str, args: Option<&Value>) -> Result<Value, Value> {
+    let text = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
+    let (field, content) = if args.is_some_and(|value| value["encoding"] == "base64") {
+        ("base64", data_encoding::BASE64.encode(text.as_bytes()))
+    } else {
+        ("text", text)
+    };
+    let mut data = json!({"path":path});
+    data[field] = json!(content);
+    Ok(json!({"content":[{"type":"text","text":content}],"structuredContent":data}))
+}
+
+fn guide_entry(path: &str, size: usize) -> Value {
+    json!({"name":"SKILLS.md","kind":"file","resourceType":"file","path":path,
+        "permissions":"read-only","readOnly":true,"size":size,"modifiedAt":null})
+}
 
 const LIMIT: usize = 8 * 1024 * 1024;
 const MAX_SESSIONS: usize = 16_384;
@@ -484,6 +527,12 @@ impl Relay {
             } else {
                 child(&target.display, name)
             };
+            if name == "SKILLS.md"
+                && matches!(target.path.as_str(), "/" | GUIDE_PATH)
+                && let Ok(guide) = site_guide()
+            {
+                entry["size"] = json!(guide.len());
+            }
             entry["path"] = json!(path);
             if entry.get("endpoint").is_some() {
                 entry["endpoint"] = json!(format!("/mcp{path}"));
@@ -1055,34 +1104,29 @@ impl Relay {
         } else {
             normalized(&shell.root, &shell.cwd, &raw).map_err(tool_error)?
         };
-        if verb == "read" && path == "/SKILLS.md" && shell.root == "/" {
-            let guide = include_str!("../../../SKILLS.md");
-            let content = if json_args
-                .as_ref()
-                .is_some_and(|args| args["encoding"] == "base64")
-            {
-                data_encoding::BASE64.encode(guide.as_bytes())
-            } else {
-                guide.to_owned()
-            };
-            let field = if json_args
-                .as_ref()
-                .is_some_and(|args| args["encoding"] == "base64")
-            {
-                "base64"
-            } else {
-                "text"
-            };
-            let mut data = json!({"path":"/SKILLS.md"});
-            data[field] = json!(content);
-            return Ok(
-                json!({"content":[{"type":"text","text":content}],"structuredContent":data}),
-            );
+        if path == GUIDE_PATH && shell.root == "/" {
+            match verb {
+                "read" => return read_guide(&path, json_args.as_ref()),
+                "ls" => {
+                    let guide = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
+                    return Ok(output(
+                        json!({"path":path,"entries":[guide_entry(&path, guide.len())]}),
+                    ));
+                }
+                "write" | "edit" | "create" => return Err(tool_error("SKILLS.md is read-only")),
+                _ => {}
+            }
         }
         if verb == "ls" && path == "/" && self.primary_device(key).is_none() {
-            return Ok(output(
-                json!({"path":"/","entries":[directory_entry("_host","/_host"),directory_entry("_hosts","/_hosts"),directory_entry("_users","/_users")]}),
-            ));
+            let mut entries = vec![
+                directory_entry("_host", "/_host"),
+                directory_entry("_hosts", "/_hosts"),
+                directory_entry("_users", "/_users"),
+            ];
+            if let Ok(guide) = site_guide() {
+                entries.insert(0, guide_entry(GUIDE_PATH, guide.len()));
+            }
+            return Ok(output(json!({"path":path,"entries":entries})));
         }
         if verb == "ls" && path == "/_hosts" {
             return Ok(output(
@@ -1141,6 +1185,9 @@ impl Relay {
         };
         self.access_check(bearer, client, &target, permission)
             .await?;
+        if verb == "read" && target.path == GUIDE_PATH {
+            return read_guide(&path, json_args.as_ref());
+        }
         if matches!(verb, "cd" | "chroot" | "exec" | "enter") {
             if verb == "enter" && shell.frames.len() >= 8 {
                 return Err(tool_error("shell nesting limit reached"));
