@@ -26,6 +26,8 @@ Replace both placeholders with the existing record you verified. The same enviro
 
 ## Action menu
 
+The menu recovers automatically after a temporary connection failure and preserves unsaved configuration text. **Check service status** stays available during startup and recovery. If its private authorization has expired, reopen Action. Starting an unconfigured module shows the configuration step before launching a service.
+
 Action opens a local browser menu with the GitHub guide, service controls, and **重新初始化** (Reinitialize). Run `action.sh` in an interactive root terminal for the same choices without a browser. The module description shows the connected receiver when its tunnel is online, the connecting state while it retries, and a red ❌ when stopped.
 
 The action menu supports English and Simplified Chinese. The browser follows its preferred language and has a language selector. The terminal menu and setup guide follow Android's language. Set `SSMCP_LANG=en` or `SSMCP_LANG=zh-CN` to override the language when running `action.sh` from a terminal.
@@ -33,6 +35,16 @@ The action menu supports English and Simplified Chinese. The browser follows its
 Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, trusted server identities, saved OAuth sign-in, and logs. It restores `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module. The service stays stopped until you configure it, select **Start service**, review server identities, and authorize the connection again.
 
 The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The local Action menu shows recent logs and refreshes them while the menu is open.
+
+## Network recovery and upgrades
+
+An established publisher reconnects automatically after the receiver restarts or the phone loses its network. Repeated failures increase the delay from 2 to 4, 8, 16, and at most 30 seconds per idle connection. The module shows **Connecting** when all connections are lost and **Connected** after a tunnel returns. Keep the saved configuration, authorization, and trusted server identities in place; ordinary network interruptions do not require reinitialization.
+
+A complete request can finish its sending direction while continuing to receive the response. A fully interrupted request fails and is not replayed automatically, because the remote action may already have run. Check the result before manually repeating an action with side effects.
+
+Install the new `ssmcp-magisk-arm64.zip` over the existing module to preserve configuration and sign-in. Reboot after installation to activate the new module files, then open Action to check its status. Use **Reinitialize** only when you intend to erase the module's configuration, sign-in, trust records, and logs.
+
+Version 0.12.20 adds the update feed used by Magisk and KernelSU. Install this ZIP once to enable future update checks in the module manager. The feed points to the exact release ZIP and changelog for each version.
 
 ## Build
 

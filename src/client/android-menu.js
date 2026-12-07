@@ -23,6 +23,10 @@ let messageDetail;
 let startFeedback;
 let savedConfig;
 let disconnected = false;
+let expired = false;
+let refreshTask;
+let poll;
+let retryDelay = 1500;
 let busy = false;
 
 function text(key) {
@@ -36,9 +40,9 @@ function render() {
   }
   message.textContent = describe(messageKey ? { key: messageKey, detail: messageDetail }
     : startFeedback || view?.start);
-  status.dataset.state = view?.state || "";
+  status.dataset.state = disconnected ? "failed" : view?.state || "";
   if (disconnected) {
-    status.textContent = text("menu_disconnected");
+    status.textContent = text(expired ? "menu_disconnected" : "menu_reconnecting");
   } else if (view) {
     const display = text("status_" + view.state) || view.description;
     status.textContent = display.replace("{server}", () => view.server || "");
@@ -54,6 +58,7 @@ function render() {
   }
   const startPending = view?.start?.key === "start_pending";
   for (const button of buttons) button.disabled = !view || disconnected || busy || startPending;
+  document.querySelector("#refresh").disabled = expired;
   save.disabled ||= config.hidden || editor.value === savedConfig;
   editor.readOnly = busy || startPending;
   const peer = view?.trust;
@@ -71,16 +76,32 @@ function describe(feedback) {
   return feedback.detail ? label + "\n" + feedback.detail : label;
 }
 
-async function refresh() {
-  try {
-    const response = await fetch("/status", { headers, cache: "no-store" });
-    if (!response.ok) throw new Error();
-    view = await response.json();
-  } catch {
-    disconnected = true;
-    clearInterval(poll);
-  }
-  render();
+function refresh() {
+  if (expired) return Promise.resolve();
+  if (refreshTask) return refreshTask;
+  clearTimeout(poll);
+  refreshTask = (async () => {
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch("/status", { headers, cache: "no-store", signal: controller.signal });
+      if (response.status === 401 || response.status === 403) expired = true;
+      if (!response.ok) throw new Error();
+      view = await response.json();
+      disconnected = false;
+      retryDelay = 1500;
+    } catch {
+      disconnected = true;
+      retryDelay = Math.min(retryDelay * 2, 15000);
+    } finally {
+      clearTimeout(deadline);
+    }
+  })().finally(() => {
+    refreshTask = null;
+    render();
+    if (!expired) poll = setTimeout(refresh, retryDelay);
+  });
+  return refreshTask;
 }
 
 async function control(action) {
@@ -225,6 +246,5 @@ document.querySelector("#trust-reject").onclick = () => decideTrust(false);
 document.querySelector("#reset").onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };
-const poll = setInterval(refresh, 1500);
 render();
 refresh();

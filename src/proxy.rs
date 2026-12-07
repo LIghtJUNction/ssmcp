@@ -149,6 +149,7 @@ impl PublisherProxy {
             }
         });
         http1::Builder::new()
+            .half_close(true)
             .timer(TokioTimer::new())
             .serve_connection(TokioIo::new(stream), service)
             .await?;
@@ -325,5 +326,96 @@ async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) 
             eprintln!("ssmcp upstream {upstream}: {error}");
             StatusCode::BAD_GATEWAY.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, duplex},
+        net::TcpListener,
+        sync::Notify,
+        time::timeout,
+    };
+
+    #[tokio::test]
+    async fn publisher_finishes_response_after_request_half_close() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = format!("http://{}/", listener.local_addr().unwrap());
+        let route = axum::routing::get({
+            let started = started.clone();
+            let release = release.clone();
+            move || {
+                let started = started.clone();
+                let release = release.clone();
+                async move {
+                    started.notify_one();
+                    release.notified().await;
+                    "complete response"
+                }
+            }
+        });
+        let server = tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().route("/", route))
+                .await
+                .unwrap();
+        });
+        let proxy = PublisherProxy::new(Mounts::from([(
+            "/".to_owned(),
+            Mount::Http {
+                uri: upstream.parse().unwrap(),
+                headers: HeaderMap::new(),
+            },
+        )]));
+        let (mut peer, local) = duplex(4096);
+        let mut connection = tokio::spawn(proxy.serve(local));
+        peer.write_all(
+            format!("GET / HTTP/1.1\r\nHost: {RELAY_HOST}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+        timeout(Duration::from_secs(2), started.notified())
+            .await
+            .unwrap();
+        peer.shutdown().await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(25), &mut connection)
+                .await
+                .is_err(),
+            "request half-close cancelled the response"
+        );
+        release.notify_one();
+        let mut response = String::new();
+        timeout(Duration::from_secs(2), peer.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.ends_with("complete response"), "{response}");
+        connection.await.unwrap().unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn publisher_rejects_truncated_request_headers() {
+        let proxy = PublisherProxy::new(Mounts::new());
+        let (mut peer, local) = duplex(4096);
+        let connection = tokio::spawn(proxy.serve(local));
+        peer.write_all(b"GET / HTTP/1.1\r\nHost:").await.unwrap();
+        peer.shutdown().await.unwrap();
+        let error = timeout(Duration::from_secs(2), connection)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<hyper::Error>()
+                .is_some_and(hyper::Error::is_incomplete_message),
+            "{error}"
+        );
     }
 }

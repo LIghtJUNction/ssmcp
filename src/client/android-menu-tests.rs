@@ -95,6 +95,23 @@ fn decision(peer: &Value) -> String {
 }
 
 #[tokio::test]
+async fn android_start_requires_a_configured_target() {
+    let fixture = Fixture::new(None).await;
+    let error = fixture.menu.start_flow().await.unwrap_err();
+    assert!(error.is::<MissingPublisher>(), "{error}");
+    assert_eq!(fixture.request("POST", "/start", "", &[]).await.0, 202);
+    timeout(Duration::from_secs(2), async {
+        while fixture.menu.start.lock().unwrap()["key"] == "start_pending" {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }).await.unwrap();
+    let (_, body) = fixture.request("GET", "/status", "", &[]).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["start"]["key"], "publisher_missing_target");
+    assert!(!fixture.menu.status.state.join("supervisor.pid").exists());
+    assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+}
+
+#[tokio::test]
 async fn android_trust_requires_local_authenticated_exact_once_decision() {
     let fixture = Fixture::new(None).await;
     let peer = fixture.record(1);
