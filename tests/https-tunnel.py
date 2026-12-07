@@ -547,16 +547,17 @@ def verify_meta_reload(connect, token, config, diagnostics, started, request, up
 
 
 def verify_usage_guide(shell, path="/SKILLS.md"):
-    expected = (Path(__file__).resolve().parent.parent / "SKILLS.md").read_text(encoding="utf-8")
+    expected_bytes = (Path(__file__).resolve().parent.parent / "SKILLS.md").read_bytes()
+    expected = expected_bytes.decode("utf-8")
     entry, = shell.structured("ls " + json.dumps({"path": path}))["entries"]
     assert entry["path"] == path and entry["kind"] == "file"
     assert entry["permissions"] == "read-only"
-    assert entry["size"] == len(expected.encode("utf-8"))
+    assert entry["size"] == len(expected_bytes), (entry["size"], len(expected_bytes))
     result = shell.shell(f"read {path}")
     assert result["content"] == [{"type": "text", "text": expected}]
     assert result["structuredContent"] == {"path": path, "text": expected}, result
     encoded = shell.structured("read " + json.dumps({"path": path, "encoding": "base64"}))
-    assert base64.b64decode(encoded["base64"]) == expected.encode("utf-8")
+    assert base64.b64decode(encoded["base64"]) == expected_bytes
     for verb, fields in (
         ("write", {"text": "changed"}),
         ("create", {"text": "changed"}),
