@@ -22,6 +22,48 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification: v0.13.3 — 2026-12-08 (Asia/Taipei)
+
+Frozen release source: [`983239250ee89a878bb7764f8123df72f5041bd9`](https://github.com/LIghtJUNction/ssmcp/commit/983239250ee89a878bb7764f8123df72f5041bd9), tag `v0.13.3`. Release binaries and the source archive use this commit. Later `main` commits that add generated AUR recipes or this verification record are metadata updates; they do not change the source identity recorded in the release manifest or move the tag.
+
+Primary publication records: [v0.13.3 release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.13.3), [RELEASE-MANIFEST.json](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.13.3/RELEASE-MANIFEST.json), and [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.13.3/SHA256SUMS). The stable release contains all 18 expected assets. Each published asset's GitHub-reported SHA-256 and size matched the locally finalized file. The public manifest, checksum file and Android update feed were also downloaded and checked. The Arch binary package was built with `makepkg` as v0.13.3-1 and its complete payload was compared with the release inputs.
+
+### Native source builds
+
+[Build run 47875168709](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709) completed all six native jobs successfully at 01:19:21 on 2026-12-08 (Asia/Taipei; 2026-12-07 17:19:21 UTC). Its `head_branch` is `v0.13.3` and its full source SHA is the frozen commit above.
+
+| Target | Native build and Rust tests | Fixed-version installer |
+| --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709/job/146824799327); 98 passed, 1 ignored | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731/job/146838313220) |
+| `aarch64-unknown-linux-gnu` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709/job/146824799217); 98 passed, 1 ignored | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731/job/146838313078) |
+| `x86_64-apple-darwin` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709/job/146824798795); 73 passed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731/job/146838313350) |
+| `aarch64-apple-darwin` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709/job/146824799302); 73 passed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731/job/146838313304) |
+| `x86_64-pc-windows-msvc` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709/job/146824799517); 71 passed, 0 failed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731/job/146838312773) |
+| `aarch64-pc-windows-msvc` | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47875168709/job/146824799116); 71 passed, 0 failed | [Passed](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731/job/146838312939) |
+
+The native jobs ran the Rust tests, built both executables, exercised the portable protocol fixture and packaged the matching architecture. The Linux jobs also ran the HTTPS and background multi-target fixtures. Both Windows jobs passed the read-only directory test that had blocked v0.13.2, including cleanup after releasing the directory handles.
+
+The one ignored test in each Linux Rust batch requires controlled TLS peers. The Android fixture ran that test separately in two controlled scenarios during local acceptance.
+
+### Published installer verification
+
+[Installer run 47878995731](https://github.com/LIghtJUNction/ssmcp/actions/runs/47878995731) passed all six native jobs using `release_tag=v0.13.3` and `source_sha=983239250ee89a878bb7764f8123df72f5041bd9`. The complete release was published with `latest=false` before this run. Each job downloaded its matching versioned client package, verified the release checksum, installed into an isolated path containing a space, and checked `ssmcp --version`. The Windows jobs used `-NoModifyPath`. These outcomes verify the published packages separately from the source-build results above.
+
+After all six installer jobs passed, v0.13.3 was promoted to `latest`. At 01:31:31 on 2026-12-08 (Asia/Taipei), the GitHub latest API returned stable release `472652858` with all 18 assets. The default [release manifest](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/RELEASE-MANIFEST.json) and [Android update feed](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-update.json) matched the locally finalized files byte for byte; they identify the frozen source SHA above and Android version code `1303`, respectively.
+
+### Android ARM64 artifact
+
+The module was cross-built locally from the same frozen SHA using Kam 0.6.12, NDK 30.0.16248370 and Rust 1.100.0, then checked against that source. The release manifest records the compiler output, Kam binary hash, NDK `source.properties` hash and dependency-lock identity.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `ssmcp-magisk-arm64.zip` | `ee8945215bcd4e0a967e106908f4c939a469228687794cde997576b7c179ffed` |
+| Android `bin/ssmcp` inside the module | `30aa319d4811cfce2e125700c6971c5cb4ba288a25a7eeaa522670791bc9db19` |
+
+These identify the Android ZIP and its embedded client. The publication manifest and checksum file are the primary records for the full asset set.
+
+Android host fixtures cover startup, upgrade preservation, menu recovery, trust and controlled TLS behavior. Rooted-device installation, boot, screen-off behavior and network switching remain unvalidated.
+
 ## Verified run: 2026-12-06
 
 Source: [`bf77f70d1e0babd28736bd40d9c373e76e1aa08c`](https://github.com/LIghtJUNction/ssmcp/commit/bf77f70d1e0babd28736bd40d9c373e76e1aa08c).
