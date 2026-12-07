@@ -193,7 +193,7 @@ impl Sessions {
             "ping" => json!({}),
             "tools/list" => json!({"tools": [{
                 "name": "shell",
-                    "description": "Run one command in this mounted MCP directory. Read /SKILLS.md at the resource-tree root for usage. Use help for syntax, call /mount tool JSON for a direct call, or resume with a returned context to continue in a fresh session.",
+                    "description": "Run one SSMCP shell command. Read /SKILLS.md once for the fast path. For a known device, list /_hosts/DEVICE directly. Prefer a listed p2mcp mount to control Codex or another harness. Reuse discovered schemas and returned contexts; use help for syntax.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"command": {"type": "string", "description": "One shell command"}},
