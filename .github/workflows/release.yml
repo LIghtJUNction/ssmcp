@@ -10,7 +10,7 @@ on:
         default: build
         required: true
       release_tag:
-        description: Existing immutable version tag, for example v0.13.2
+        description: Existing immutable version tag, for example v0.13.3
         type: string
         required: true
       source_sha:
