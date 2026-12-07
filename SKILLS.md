@@ -5,7 +5,7 @@ description: Browse mounted files and tools on a chosen device, or control Codex
 
 # SSMCP usage
 
-Read this guide once with `read {"path":"/SKILLS.md"}` at the resource-tree root. Reuse known paths, tool schemas, and live contexts. This built-in file is read-only and needs no mount configuration.
+Read this guide once with `read {"path":"/SKILLS.md"}` at the resource-tree root. Reuse known paths, tool schemas, and live contexts. The guide is available without mount configuration. On sites with an online editor, administrators can update it from the website.
 
 ## Start at the requested device
 
@@ -141,14 +141,14 @@ Resource modes use owner/group/other `rwx` bits and default to `700`. Files requ
 Use the receiver's shell commands to request human-approved changes:
 
 ```text
-chmod {"path":"/_hosts/light/notes","mode":"750","group":["alice"]}
-share {"path":"/_hosts/light/notes","user":"alice","permissions":"r-x","expires_in":604800}
-lock {"path":"/_hosts/light/notes"}
-access {"kind":"permissions","path":"/_hosts/light/notes","read_only":true}
-access {"kind":"change_password","path":"/_hosts/light/notes"}
-access {"kind":"reset_password","path":"/_hosts/light/notes"}
-access {"kind":"remove_password","path":"/_hosts/light/notes"}
-access {"kind":"revoke","path":"/_hosts/light/notes","user":"alice"}
+chmod {"path":"/_hosts/DEVICE/notes","mode":"750","group":["alice"]}
+share {"path":"/_hosts/DEVICE/notes","user":"alice","permissions":"r-x","expires_in":604800}
+lock {"path":"/_hosts/DEVICE/notes"}
+access {"kind":"permissions","path":"/_hosts/DEVICE/notes","read_only":true}
+access {"kind":"change_password","path":"/_hosts/DEVICE/notes"}
+access {"kind":"reset_password","path":"/_hosts/DEVICE/notes"}
+access {"kind":"remove_password","path":"/_hosts/DEVICE/notes"}
+access {"kind":"revoke","path":"/_hosts/DEVICE/notes","user":"alice"}
 user {"visible":true}
 ```
 

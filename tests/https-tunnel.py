@@ -903,6 +903,10 @@ public_url = "https://localhost:{tls_port}"
     metered_env = dict(os.environ, SSMCP_TOKEN_KEY=token_key, METER_SESSION_KEY=session_key,
                        METER_INTERNAL_KEY=usage_key, METER_GITHUB_SECRET="test-secret")
 
+    default_guide = Path(__file__).resolve().parent.parent / "SKILLS.md"
+    metered_env.update(SSMCP_SKILLS_DEFAULT=str(default_guide),
+                       SSMCP_SKILLS_FILE=str(scratch / "meter-data" / "SKILLS.md"))
+
     def fresh_token(kind, account, secret):
         payload = f"{kind}.{account}.{int(time.time()) + 600}"
         tag = hmac.digest(secret.encode(), payload.encode(), "sha256")
@@ -970,7 +974,19 @@ public_url = "https://localhost:{tls_port}"
         assert request(local(), "GET", "/account/admin")[0] == 401
         assert request(local(), "GET", "/account", normal)[0] == 200
         assert request(local(), "GET", "/account", web)[0] == 200
-        assert request(local(), "GET", "/account/admin", web)[0] == 200
+        status, admin = request(local(), "GET", "/account/admin", web)
+        assert status == 200 and b"/account/admin/skills" in admin
+        editor_path = "/account/admin/skills"
+        status, editor = request(local(), "GET", editor_path, web)
+        assert status == 200
+        revision = re.search(rb'name="revision" value="([0-9a-f]{64})"', editor)[1].decode()
+        guide = "# Site guide\n\nUpdated from the administrator page.\n"
+        edit = {"markdown": guide, "revision": revision}
+        assert request(local(), "GET", editor_path)[0] == 401
+        assert request(local(), "GET", editor_path, normal)[0] == 403
+        assert submit(editor_path, edit, normal)[0] == 403
+        assert submit(editor_path, edit, dict(web, Origin="https://other.invalid"))[0] == 403
+        assert request(local(), "GET", "/SKILLS.md") == (200, default_guide.read_bytes())
         assert submit("/account/settings/name", {"name": "fixture-admin"})[0] == 303
         assert submit("/account/settings/name", {"name": "fixture-admin"}, normal)[0] == 409
         assert submit("/account/settings/name", {"name": "fixture-user"}, normal)[0] == 303
@@ -1009,6 +1025,13 @@ public_url = "https://localhost:{tls_port}"
             assert request(connect(), "GET", "/mcp")[0] == 401
             offline = Meta(connect, token)
             assert offline.structured("ls /_hosts")["entries"] == []
+            verify_usage_guide(offline)
+            assert submit(editor_path, edit)[0] == 303
+            assert request(local(), "GET", "/SKILLS.md") == (200, guide.encode())
+            assert offline.structured("read /SKILLS.md")["text"] == guide
+            assert offline.structured("ls /SKILLS.md")["entries"][0]["size"] == len(guide.encode())
+            assert submit(editor_path, dict(edit, markdown="# Stale edit"))[0] == 409
+            assert offline.structured("read /SKILLS.md")["text"] == guide
             offline.close()
             verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh)
             foreign_headers = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(token_key, "789", "publish", origin + "/tunnel/fixture-admin"))
@@ -1019,6 +1042,8 @@ public_url = "https://localhost:{tls_port}"
             assert rejected.returncode and b"403" in rejected.stderr
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_account_publisher(publisher, token)
+                with contextlib.closing(Meta(connect, token)) as shell:
+                    assert shell.structured("read /_hosts/default/SKILLS.md")["text"] == guide
                 verify_mount(connect, token, "/mcp/notes", 128)
                 with running([client, "-F", publisher_file, "dev"], publisher_env) as (secondary, _):
                     edge_endpoint = automatic_endpoint(connect, secondary, token)
@@ -1087,6 +1112,7 @@ public_url = "https://localhost:{tls_port}"
         response, body = request(local(), "GET", "/account/settings", web)
         assert response == 200 and b"fixture-admin" in body and b"&lt;private-welcome&gt;" in body
         assert b"&lt;global-notice&gt;" in request(local(), "GET", "/")[1]
+        assert request(local(), "GET", "/SKILLS.md") == (200, guide.encode())
         assert remaining[0] in request(local(), "GET", "/account", normal)[1]
     print("PASS Meter settings, account administration, announcements, publisher alias, and metering")
 
