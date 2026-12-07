@@ -30,6 +30,7 @@ use crate::proxy::{
 
 const LIMIT: usize = 8 * 1024 * 1024;
 const MAX_SESSIONS: usize = 16_384;
+const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
 const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON path and base64 supported)\nwrite/edit/create JSON       Change a writable mounted file\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
@@ -48,6 +49,34 @@ struct Session {
     endpoint: String,
     activity: Instant,
     shell: Arc<AsyncMutex<Shell>>,
+}
+
+fn make_session_room(sessions: &mut HashMap<String, Session>, owner: &str) -> bool {
+    if sessions.len() >= MAX_SESSIONS {
+        return false;
+    }
+    if sessions.values().filter(|entry| entry.owner == owner).count() < OWNER_SESSION_LIMIT {
+        return true;
+    }
+    let oldest = sessions
+        .iter()
+        .filter(|(_, entry)| entry.owner == owner)
+        .filter_map(|(id, entry)| {
+            entry
+                .shell
+                .clone()
+                .try_lock_owned()
+                .ok()
+                .map(|guard| (id.clone(), entry.activity, guard))
+        })
+        .min_by_key(|(_, activity, _)| *activity);
+    let Some((id, _, _guard)) = oldest else {
+        return false;
+    };
+    // Keep the selected shell locked until its registry entry is removed.
+    // Saved contexts retain their Arc and their original identity bindings.
+    sessions.remove(&id);
+    true
 }
 
 #[derive(Clone)]
@@ -691,9 +720,7 @@ impl Relay {
                     .lock()
                     .expect("access sessions");
                 sessions.retain(|_, entry| entry.activity.elapsed() < IDLE);
-                if sessions.len() >= MAX_SESSIONS
-                    || sessions.values().filter(|entry| entry.owner == key).count() >= 128
-                {
+                if !make_session_room(&mut sessions, key) {
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
                 let home = endpoint
@@ -1198,6 +1225,129 @@ fn location(shell: &Shell) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quota_session(owner: &str, age: u64) -> Session {
+        Session {
+            owner: owner.into(),
+            client: "fixture-client".into(),
+            endpoint: "/".into(),
+            activity: Instant::now() - Duration::from_secs(age),
+            shell: Arc::new(AsyncMutex::new(Shell {
+                root: "/".into(),
+                cwd: "/".into(),
+                home: None,
+                selected: None,
+                frames: Vec::new(),
+            })),
+        }
+    }
+
+    fn owner_quota() -> HashMap<String, Session> {
+        (0..OWNER_SESSION_LIMIT)
+            .map(|index| (format!("session-{index}"), quota_session("owner-a", index as u64)))
+            .collect()
+    }
+
+    #[test]
+    fn session_quota_reclaims_the_least_recent_owned_session() {
+        let mut sessions = owner_quota();
+        let oldest = format!("session-{}", OWNER_SESSION_LIMIT - 1);
+        assert!(make_session_room(&mut sessions, "owner-a"));
+        assert_eq!(sessions.len(), OWNER_SESSION_LIMIT - 1);
+        assert!(!sessions.contains_key(&oldest));
+        assert!(sessions.contains_key("session-0"));
+        sessions.insert("replacement".into(), quota_session("owner-a", 0));
+        assert_eq!(sessions.len(), OWNER_SESSION_LIMIT);
+    }
+
+    #[test]
+    fn session_quota_preserves_busy_shells_and_selects_the_next_idle_one() {
+        let mut sessions = owner_quota();
+        let oldest = format!("session-{}", OWNER_SESSION_LIMIT - 1);
+        let next = format!("session-{}", OWNER_SESSION_LIMIT - 2);
+        let busy = sessions[&oldest].shell.clone().try_lock_owned().unwrap();
+        assert!(make_session_room(&mut sessions, "owner-a"));
+        assert!(sessions.contains_key(&oldest));
+        assert!(!sessions.contains_key(&next));
+        drop(busy);
+    }
+
+    #[test]
+    fn session_quota_does_not_jump_a_queued_shell_command() {
+        let mut sessions = owner_quota();
+        let oldest = format!("session-{}", OWNER_SESSION_LIMIT - 1);
+        let next = format!("session-{}", OWNER_SESSION_LIMIT - 2);
+        let shell = sessions[&oldest].shell.clone();
+        let busy = shell.clone().try_lock_owned().unwrap();
+        let mut waiting = Box::pin(shell.lock_owned());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::future::Future::poll(waiting.as_mut(), &mut context).is_pending());
+        drop(busy);
+        assert!(make_session_room(&mut sessions, "owner-a"));
+        assert!(sessions.contains_key(&oldest));
+        assert!(!sessions.contains_key(&next));
+        assert!(std::future::Future::poll(waiting.as_mut(), &mut context).is_ready());
+    }
+
+    #[test]
+    fn session_quota_rejects_when_all_owned_shells_are_busy() {
+        let mut sessions = owner_quota();
+        let busy: Vec<_> = sessions
+            .values()
+            .map(|entry| entry.shell.clone().try_lock_owned().unwrap())
+            .collect();
+        assert!(!make_session_room(&mut sessions, "owner-a"));
+        assert_eq!(sessions.len(), OWNER_SESSION_LIMIT);
+        drop(busy);
+    }
+
+    #[test]
+    fn session_quota_does_not_evict_other_owners_or_evict_below_the_limit() {
+        let mut sessions = owner_quota();
+        let other = quota_session("owner-b", 3600);
+        let original = other.shell.clone();
+        sessions.insert("other-owner".into(), other);
+        assert!(make_session_room(&mut sessions, "owner-b"));
+        assert_eq!(sessions.len(), OWNER_SESSION_LIMIT + 1);
+        assert!(make_session_room(&mut sessions, "owner-a"));
+        assert!(Arc::ptr_eq(&sessions["other-owner"].shell, &original));
+        assert_eq!(sessions["other-owner"].owner, "owner-b");
+        assert_eq!(sessions.len(), OWNER_SESSION_LIMIT);
+    }
+
+    #[test]
+    fn session_quota_keeps_saved_contexts_and_their_identity_bindings() {
+        let mut sessions = owner_quota();
+        let oldest = format!("session-{}", OWNER_SESSION_LIMIT - 1);
+        let saved = sessions[&oldest].clone();
+        saved.shell.try_lock().unwrap().cwd = "/_users".into();
+        let contexts = HashMap::from([("context".to_owned(), saved)]);
+        assert!(make_session_room(&mut sessions, "owner-a"));
+        assert!(!sessions.contains_key(&oldest));
+        let context = &contexts["context"];
+        assert_eq!(context.owner, "owner-a");
+        assert_eq!(context.client, "fixture-client");
+        assert_eq!(context.endpoint, "/");
+        assert_eq!(context.shell.try_lock().unwrap().cwd, "/_users");
+    }
+
+    #[test]
+    fn session_quota_keeps_the_global_hard_limit_without_eviction() {
+        let mut sessions: HashMap<_, _> = (0..MAX_SESSIONS)
+            .map(|index| {
+                (
+                    format!("session-{index}"),
+                    quota_session(&format!("owner-{}", index / OWNER_SESSION_LIMIT), 0),
+                )
+            })
+            .collect();
+        let original = sessions["session-0"].shell.clone();
+        assert!(!make_session_room(&mut sessions, "owner-0"));
+        assert!(!make_session_room(&mut sessions, "new-owner"));
+        assert_eq!(sessions.len(), MAX_SESSIONS);
+        assert!(Arc::ptr_eq(&sessions["session-0"].shell, &original));
+    }
+
     fn raw_target() -> Target {
         Target {
             owner: Some("alice".into()),
@@ -1306,3 +1456,4 @@ mod tests {
         assert_eq!(obj.unwrap()["text"], "hello");
     }
 }
+
