@@ -153,6 +153,10 @@ def oauth_fixture(secret, subject, scope, resource):
     return f"{payload}.{signature}"
 
 
+_oauth_fixture_tokens = {}
+_oauth_fixture_lock = threading.Lock()
+
+
 def oauth_fixture_connection(connection, secret, origin):
     original = connection.request
 
@@ -162,7 +166,15 @@ def oauth_fixture_connection(connection, secret, origin):
         if token.startswith("Bearer fixture-oauth:"):
             subject = token.removeprefix("Bearer fixture-oauth:")
             path = url.split("?", 1)[0].rstrip("/")
-            headers["Authorization"] = "Bearer " + oauth_fixture(secret, subject, "mcp", origin + path)
+            identity = (secret, subject, origin + path)
+            # A client reuses its access token for the whole MCP session. Signing
+            # each request again would change the receiver's client identity.
+            with _oauth_fixture_lock:
+                access_token = _oauth_fixture_tokens.get(identity)
+                if access_token is None or int(access_token.rsplit(".", 2)[1]) <= int(time.time()):
+                    access_token = oauth_fixture(secret, subject, "mcp", origin + path)
+                    _oauth_fixture_tokens[identity] = access_token
+            headers["Authorization"] = "Bearer " + access_token
         return original(method, url, body, headers, encode_chunked=encode_chunked)
 
     connection.request = request
@@ -318,7 +330,8 @@ ca_file = "cert.pem"
 def verify_mount(connect, token, mount, payload_size=0, upstream_path="/upstream"):
     connection = connect()
     try:
-        body = json.dumps({"method": "initialize", "id": 1, "payload": "x" * payload_size})
+        body = json.dumps({"jsonrpc": "2.0", "method": "initialize", "id": 1,
+                           "params": {"protocolVersion": "2025-11-25"}, "payload": "x" * payload_size})
         headers = {"Authorization": f"Bearer {token}"}
         connection.request("POST", f"{mount}?a=%2F", body, headers)
         with connection.getresponse() as response:
@@ -354,7 +367,7 @@ def verify_stdio(connect, token, started, unused):
             assert response.status == 400
         assert not started.exists()
         with post("initialize", 2) as response:
-            assert response.status == 200, response.status
+            assert response.status == 200, (response.status, response.read(), started.exists())
             headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
             assert json.load(response)["result"]["serverInfo"]["name"] == "notes"
         assert started.exists()
@@ -901,6 +914,20 @@ public_url = "https://localhost:{tls_port}"
     def connect():
         return oauth_fixture_connection(upstream_connect(), token_key, origin)
 
+    def wait_for_account_publisher(process, token, prefix="/mcp"):
+        expected = "/mcp/_hosts/default" if prefix == "/mcp" else prefix
+        deadline = time.monotonic() + 5
+        catalog = Meta(connect, token)
+        try:
+            while process.poll() is None and time.monotonic() < deadline:
+                if any(entry.get("endpoint") == expected
+                       for entry in catalog.structured("ls /_hosts")["entries"]):
+                    return
+                time.sleep(0.03)
+            raise AssertionError("account publisher unavailable")
+        finally:
+            catalog.close()
+
     def publisher_credentials(subject, username):
         state = (scratch / f"meter-oauth-{subject}-{username}").resolve()
         seed_publisher(state, token_key, subject, origin, username, cert)
@@ -981,7 +1008,7 @@ public_url = "https://localhost:{tls_port}"
             wait_for_listener(process, tls_port)
             assert request(connect(), "GET", "/mcp")[0] == 401
             offline = Meta(connect, token)
-            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["SKILLS.md"]
+            assert offline.structured("ls /_hosts")["entries"] == []
             offline.close()
             verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh)
             foreign_headers = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(token_key, "789", "publish", origin + "/tunnel/fixture-admin"))
@@ -991,13 +1018,19 @@ public_url = "https://localhost:{tls_port}"
             rejected = subprocess.run([client, "-F", publisher_file, "dev"], env=foreign, timeout=6, capture_output=True)
             assert rejected.returncode and b"403" in rejected.stderr
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
-                wait_for_publisher(connect, publisher, token)
+                wait_for_account_publisher(publisher, token)
                 verify_mount(connect, token, "/mcp/notes", 128)
                 with running([client, "-F", publisher_file, "dev"], publisher_env) as (secondary, _):
                     edge_endpoint = automatic_endpoint(connect, secondary, token)
-                    wait_for_publisher(connect, secondary, token, edge_endpoint)
+                    wait_for_account_publisher(secondary, token, edge_endpoint)
                     verify_mount(connect, token, f"{edge_endpoint}/notes", 128)
-                    verify_mount(connect, token, "/mcp", 128)
+                    account_root = Meta(connect, token)
+                    try:
+                        assert {entry["endpoint"] for entry in account_root.structured("ls /_hosts")["entries"]} == {
+                            "/mcp/_hosts/default", edge_endpoint,
+                        }
+                    finally:
+                        account_root.close()
                     nested = Meta(connect, token, f"{edge_endpoint}/meta/cat")
                     entries = nested.structured("ls")["entries"]
                     assert any(entry.get("endpoint") == f"{edge_endpoint}/meta/cat/http" for entry in entries)
@@ -1012,10 +1045,10 @@ public_url = "https://localhost:{tls_port}"
                     one = scratch / f"publisher-{subject}.toml"
                     one.write_text(config.read_text().replace("github-1@localhost", f"{username}@localhost"))
                     with running([client, "-F", one, "dev"], own_env) as (first, _):
-                        wait_for_publisher(connect, first, own_token)
+                        wait_for_account_publisher(first, own_token)
                         with running([client, "-F", one, "dev"], own_env) as (second, _):
                             endpoint = automatic_endpoint(connect, second, own_token)
-                            wait_for_publisher(connect, second, own_token, endpoint)
+                            wait_for_account_publisher(second, own_token, endpoint)
                             verify_mount(connect, own_token, f"{endpoint}/notes", 128)
                             verify_mount(connect, own_token, "/mcp/notes", 128)
                             if subject == "789":
@@ -1245,7 +1278,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
         assert exchange(connect(), "GET", "/mcp/other", headers=with_token)[0] == 401
         assert exchange(connect(), "GET", "/tunnel/fixture-admin", headers=with_token)[0] == 401
         current = Meta(connect, issued["access_token"])
-        assert [entry["name"] for entry in current.structured("ls")["entries"]] == ["SKILLS.md"]
+        assert current.structured("ls /_hosts")["entries"] == []
         current.close()
 
         values = {"grant_type": "refresh_token", "refresh_token": issued["refresh_token"], "resource": resource}
@@ -1259,7 +1292,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
         assert json.loads(body)["refresh_token"] != issued["refresh_token"]
         failed(token(values), "invalid_grant")
         refreshed = Meta(connect, json.loads(body)["access_token"])
-        assert [entry["name"] for entry in refreshed.structured("ls")["entries"]] == ["SKILLS.md"]
+        assert refreshed.structured("ls /_hosts")["entries"] == []
         refreshed.close()
 
     legacy = {"grant_type": "refresh_token", "client_id": old_client,
@@ -1272,7 +1305,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     assert 0 < migrated["expires_in"] <= 400
     assert form("/oauth/token", legacy)[0] == 400
     restored = Meta(connect, migrated["access_token"])
-    assert [entry["name"] for entry in restored.structured("ls")["entries"]] == ["SKILLS.md"]
+    assert restored.structured("ls /_hosts")["entries"] == []
     restored.close()
     assert form("/oauth/token", dict(legacy, refresh_token=migrated["refresh_token"]))[0] == 200
 

@@ -57,6 +57,38 @@ impl Meter {
         self.public_url.as_deref()
     }
 
+    pub(super) async fn access(
+        &self,
+        bearer: &HeaderValue,
+        query: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, StatusCode> {
+        let mut uri = self.endpoint.clone().into_parts();
+        uri.path_and_query = Some("/internal/access".parse().expect("static access route"));
+        let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let request = Request::post(uri)
+            .header(header::AUTHORIZATION, bearer)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-meter-key", &self.key)
+            .body(Body::from(query.to_string()))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        timeout(Duration::from_secs(5), async {
+            let response = self
+                .client
+                .request(request)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if !response.status().is_success() {
+                return Err(response.status());
+            }
+            let body = axum::body::to_bytes(Body::new(response.into_body()), 8 * 1024 * 1024)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)
+        })
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    }
+
     pub(super) async fn reserve(
         &self,
         bearer: &HeaderValue,

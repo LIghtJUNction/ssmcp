@@ -9,6 +9,8 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
 [English](README.md) · 简体中文
 
+挂载支持只读参数；托管账号可以按 Linux 风格权限共享文件、目录和 MCP，并设置口令锁。需要人确认或输入口令时，服务器返回本站链接。参见[用户资源、访问权限与人工确认](docs/access.md)。
+
 **想让你的 AI 控制你电脑上的 Codex 或 Claude Code 吗？** 使用 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 吧！通过 `p2mcp wrap codex` 或 `p2mcp wrap claude` 启动本地 harness，再通过 SSMCP 接入你的 AI。
 
 ## 安装客户端
@@ -292,6 +294,31 @@ systemctl --user start "$unit"
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
 左键点击 Omarchy 的 SSMCP 图标打开挂载管理，右键打开发布服务列表。可以把 `/codex/` 等本机目录中的资源拖到接收端树上。`/dev/` 这样的别名指向 `/mcp.example.com:443/`。右键接收端目录可创建 MCP、CLI、Skill、Skills 或目录挂载。点击 **TOML** 可切换到文本编辑。 插件默认使用英文。把 Omarchy 界面语言设为简体中文后，插件也会切换。 右键左栏空白处可登记本机资源，拖到右栏后才会创建挂载。实时日志会合并重复消息并显示次数。
+
+### 一个后台连接多个服务器
+
+将 `target` 改为 `targets` 列表，即可由一个进程同时发布到多个接收端：
+
+```toml
+publisher_name = "my-device"
+
+[background]
+targets = ["primary", "secondary"]
+
+[hosts."alice@first.example"]
+alias = "primary"
+
+[hosts."alice@second.example"]
+alias = "secondary"
+```
+
+先分别完成每个接收端的身份确认和登录，再运行一次 `ssmcp --background` 或常规 `ssmcp.service`。每个目标单独维护授权、连接池和重试。某站首次连接失败、DNS 暂时不可用或重启时，其余站点继续工作。失败后的重试间隔从 2 秒逐步增加，最长 30 秒。
+
+`target` 与非空 `targets` 列表只能选择一种；同一个地址与其别名也不能重复填写。目标列表和连接参数改动后需要重启，各目标的挂载仍可独立自动重载。顶层 `publisher_name` 为所有接收端设置稳定设备名，各主机内的同名字段可单独覆盖。
+
+Android 模块首次使用手机机型生成设备名，保存到 `publisher_name`，后续保留自定义名称。状态会列出各站连接情况，区分部分连接与全部断开。
+
+接收端会在已有 WSS 通道上复用已完成响应的 HTTP 连接。每台设备最多保留两条可复用连接，另有两条备用通道。已中断的请求不会自动重放。
 
 ## 运行服务器
 

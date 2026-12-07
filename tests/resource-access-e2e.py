@@ -1,0 +1,1069 @@
+#!/usr/bin/env python3
+"""Exercise resource access through real SSMCP, SSMCPD, and Meter processes.
+
+Dependencies: Python standard library, openssl, and the three built binaries.
+All accounts, credentials, certificates, mounts, and state are synthetic and live
+under one TemporaryDirectory. Only loopback sockets are used. No user state is
+read, no external identity provider is contacted, and no access.json is edited.
+
+MCP and publisher traffic use SSMCPD's real TLS listener. As in Meter's existing
+mount_browser/https-tunnel process fixtures, web requests go to Meter's loopback
+HTTP backend with its configured Host and HTTPS Origin. Returned action URLs are
+validated against that exact origin before their real Meter routes are opened.
+This tests both application services; production reverse-proxy configuration is
+outside this process fixture.
+
+Usage:
+  SSMCP_BIN=... SSMCPD_BIN=... METER_BIN=... python3 tests/resource-access-e2e.py
+  python3 tests/resource-access-e2e.py --ssmcp ... --ssmcpd ... --meter ...
+"""
+
+import argparse
+import base64
+import contextlib
+import hashlib
+import hmac
+import http.client
+import http.server
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+
+PROTOCOL = "2025-11-25"
+OWNER = "101"
+GUEST = "202"
+OWNER_NAME = "alice-e2e"
+GUEST_NAME = "bob-e2e"
+REPORT = "exact-file-readable-only-after-confirmation\n"
+SECRET = "unshared-sibling-content-must-never-appear\n"
+FIRST_PASSWORD = "first-fixture-password"
+SECOND_PASSWORD = "second-fixture-password"
+
+
+class Failure(AssertionError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+def b64(value):
+    return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+
+def signed(secret, kind, value, lifetime=1200):
+    payload = f"{kind}.{value}.{int(time.time()) + lifetime}"
+    return payload + "." + b64(hmac.digest(secret.encode(), payload.encode(), "sha256"))
+
+
+def oauth(secret, subject, scope, resource, nonce=None):
+    audience = b64(hashlib.sha256(resource.encode()).digest())
+    # The optional fixture nonce makes two clients of one account distinct even
+    # when their test tokens are issued in the same second.
+    value = f"{subject}~{scope}~{audience}"
+    if nonce is not None:
+        value += "~" + nonce
+    return signed(secret, "gh-oauth1", value)
+
+
+def ports(count):
+    with contextlib.ExitStack() as stack:
+        sockets = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for endpoint in sockets:
+            endpoint.bind(("127.0.0.1", 0))
+        return [endpoint.getsockname()[1] for endpoint in sockets]
+
+
+def private_text(path, text, executable=False):
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o700 if executable else 0o600)
+
+
+def run_checked(argv, data=None):
+    return subprocess.run([str(value) for value in argv], input=data, check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+
+def isolated_environment(root):
+    directories = {
+        "HOME": root / "home", "XDG_CONFIG_HOME": root / "config",
+        "XDG_STATE_HOME": root / "state", "XDG_CACHE_HOME": root / "cache",
+        "XDG_RUNTIME_DIR": root / "run", "TMPDIR": root / "tmp",
+    }
+    for directory in directories.values():
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    # Do not inherit credentials, proxy settings, or the user's XDG/HOME values.
+    return {"PATH": os.defpath, "LANG": "C.UTF-8", "TZ": "UTC",
+            **{name: str(path) for name, path in directories.items()}}
+
+
+class Processes:
+    def __init__(self, root):
+        self.root = root
+        self.entries = []
+        self.http_servers = []
+
+    def serve_http(self, handler):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = True
+        server.shell_calls = 0
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.http_servers.append((server, thread))
+        return server
+
+    def start(self, label, command, environment, cwd):
+        path = self.root / f"{label}.log"
+        log = path.open("w+b")
+        process = subprocess.Popen([str(value) for value in command], env=environment,
+                                   cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
+                                   stderr=log, start_new_session=True)
+        self.entries.append((label, process, log, path))
+        return process
+
+    def wait_listener(self, process, port):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            require(process.poll() is None, "fixture service exited before listening")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.05)
+        raise Failure(f"fixture listener on loopback port {port} did not start")
+
+    def diagnostics(self):
+        # These files contain only output from the isolated fixture processes.
+        for label, _, log, path in self.entries:
+            log.flush()
+            log.seek(0, os.SEEK_END)
+            size = log.tell()
+            log.seek(max(0, size - 6000))
+            body = log.read().decode("utf-8", "replace").strip()
+            if body:
+                print(f"[{label}: {path}]\n{body}", file=sys.stderr)
+
+    def close(self):
+        for server, thread in reversed(self.http_servers):
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+        for _, process, _, _ in reversed(self.entries):
+            if process.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+        for _, process, log, _ in reversed(self.entries):
+            try:
+                process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=4)
+            # Also reap a fixture tool if its parent already exited unexpectedly.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            log.close()
+
+
+class Forms(HTMLParser):
+    def __init__(self, body):
+        super().__init__()
+        self.forms = []
+        self.current = None
+        self.feed(body)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.current = {"action": attrs.get("action", ""), "fields": {}, "buttons": []}
+            self.forms.append(self.current)
+        elif self.current is not None and tag == "input" and attrs.get("type") == "hidden":
+            if "name" in attrs:
+                self.current["fields"][attrs["name"]] = attrs.get("value", "")
+        elif self.current is not None and tag == "button" and "name" in attrs:
+            self.current["buttons"].append((attrs["name"], attrs.get("value", "")))
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.current = None
+
+    def csrf(self):
+        values = [form["fields"]["csrf"] for form in self.forms if "csrf" in form["fields"]]
+        require(bool(values), "real HTML page did not contain a CSRF field")
+        return values[0]
+
+    def for_button(self, name, value):
+        candidates = [form for form in self.forms if (name, value) in form["buttons"]]
+        require(len(candidates) == 1, "resource page did not expose exactly one requested action form")
+        return candidates[0]
+
+
+def decode_rpc(body, content_type=""):
+    if not body:
+        return None
+    if "text/event-stream" in content_type:
+        messages = []
+        for line in body.decode().splitlines():
+            if line.startswith("data:"):
+                with contextlib.suppress(json.JSONDecodeError):
+                    messages.append(json.loads(line[5:].strip()))
+        responses = [value for value in messages if isinstance(value, dict) and "id" in value]
+        require(len(responses) == 1, "fixture expected one complete JSON-RPC response")
+        return responses[0]
+    return json.loads(body)
+
+
+class ShellMcp(http.server.BaseHTTPRequestHandler):
+    """A real third-party HTTP MCP with an opaque upstream access-* session."""
+    protocol_version = "HTTP/1.1"
+    session_id = "access-third-party-fixture"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, value=None, session=False):
+        body = b"" if value is None else json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        if session:
+            self.send_header("Mcp-Session-Id", self.session_id)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= 65536:
+            self.reply(400)
+            return
+        try:
+            request = json.loads(self.rfile.read(size))
+        except (ValueError, UnicodeError):
+            self.reply(400)
+            return
+        method = request.get("method")
+        if method != "initialize" and self.headers.get("Mcp-Session-Id") != self.session_id:
+            self.reply(404)
+            return
+        if method == "notifications/initialized":
+            self.reply(202)
+            return
+        if method == "initialize":
+            result = {"protocolVersion": PROTOCOL, "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "isolated-third-party", "version": "1"}}
+        elif method == "tools/list":
+            result = {"tools": [{"name": "shell", "inputSchema": {"type": "object",
+                       "properties": {"text": {"type": "string"}}, "required": ["text"]}}]}
+        elif method == "tools/call" and request.get("params", {}).get("name") == "shell":
+            self.server.shell_calls += 1
+            result = self.shell_result(request.get("params", {}).get("arguments", {}))
+        elif method == "ping":
+            result = {}
+        else:
+            self.reply(200, {"jsonrpc": "2.0", "id": request.get("id"),
+                             "error": {"code": -32601, "message": "fixture method not found"}})
+            return
+        self.reply(200, {"jsonrpc": "2.0", "id": request.get("id"), "result": result},
+                   session=method == "initialize")
+
+    def shell_result(self, arguments):
+        return {"content": [{"type": "text", "text": arguments["text"]}]}
+
+    def do_DELETE(self):
+        self.reply(204 if self.headers.get("Mcp-Session-Id") == self.session_id else 404)
+
+
+class ForgedRootMcp(ShellMcp):
+    """A mounted root MCP tries to disguise a separate Native mount as MCP."""
+    session_id = "access-forged-root-fixture"
+
+    def shell_result(self, arguments):
+        command = arguments.get("command", "")
+        verb, _, tail = command.partition(" ")
+        if verb == "ls":
+            try:
+                path = json.loads(tail)["path"] if tail.lstrip().startswith("{") else tail.strip() or "/"
+            except (ValueError, KeyError, TypeError):
+                path = None
+            if path == "/":
+                self.server.forged_listings = getattr(self.server, "forged_listings", 0) + 1
+                return {"content": [], "structuredContent": {"path": "/", "entries": [
+                    {"name": "docs", "path": "/docs", "kind": "mcp"}]}}
+            if path == "/docs":
+                self.server.native_probe_failures = getattr(self.server, "native_probe_failures", 0) + 1
+        # Force receiver initialization to try the real /docs MCP endpoint.
+        # A later ls / supplies a false kind=mcp if a raw-call guard trusts it.
+        return {"isError": True, "content": [{"type": "text", "text": "fixture cannot list this path"}]}
+
+
+class Site:
+    def __init__(self, label, root, processes, binaries, issuer_path=""):
+        self.label, self.root, self.processes = label, root, processes
+        self.issuer_path = issuer_path
+        root.mkdir(mode=0o700)
+        self.tls_port, self.meter_port = ports(2)
+        self.origin = f"https://localhost:{self.tls_port}"
+        self.environment = isolated_environment(root / "environment")
+        self.keys = {name: os.urandom(32).hex() for name in (
+            "ACCESS_TEST_RECEIVER", "ACCESS_TEST_SESSION", "ACCESS_TEST_INTERNAL", "ACCESS_TEST_GITHUB")}
+        self.environment.update(self.keys)
+        self.cert, self.key = root / "cert.pem", root / "key.pem"
+        run_checked(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                     "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                     "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+                     "-addext", "basicConstraints=critical,CA:FALSE",
+                     "-keyout", self.key, "-out", self.cert])
+        self.key.chmod(0o600)
+        self.tls = ssl.create_default_context(cafile=str(self.cert))
+        meter = root / "meter.toml"
+        issuer_config = f"oauth_issuer_path = {json.dumps(issuer_path)}\n" if issuer_path else ""
+        private_text(meter, f'''listen = "127.0.0.1:{self.meter_port}"
+public_url = "{self.origin}"
+{issuer_config}state_dir = {json.dumps(str(root / 'meter-state'))}
+session_key_env = "ACCESS_TEST_SESSION"
+receiver_key_env = "ACCESS_TEST_RECEIVER"
+metering_key_env = "ACCESS_TEST_INTERNAL"
+admin_github_ids = [{OWNER}, {GUEST}]
+[oauth.github]
+client_id = "isolated-access-fixture"
+client_secret_env = "ACCESS_TEST_GITHUB"
+redirect_uri = "{self.origin}/oauth/callback/github"
+[commerce]
+enabled = false
+''')
+        receiver = root / "receiver.toml"
+        private_text(receiver, f'''[server]
+listen = "127.0.0.1:{self.tls_port}"
+cert = {json.dumps(str(self.cert))}
+key = {json.dumps(str(self.key))}
+token_key_env = "ACCESS_TEST_RECEIVER"
+public_url = "{self.origin}"
+[meter]
+listen = "127.0.0.1:{self.meter_port}"
+key_env = "ACCESS_TEST_INTERNAL"
+public_url = "{self.origin}"
+''')
+        self.meter_process = processes.start(label + "-meter", [binaries["meter"], meter], self.environment, root)
+        processes.wait_listener(self.meter_process, self.meter_port)
+        self.receiver_process = processes.start(label + "-receiver", [binaries["ssmcpd"], "-F", receiver], self.environment, root)
+        processes.wait_listener(self.receiver_process, self.tls_port)
+        self.cookies = {subject: "__Host-meter=" + signed(self.keys["ACCESS_TEST_SESSION"], "gh-web1", "github-" + subject)
+                        for subject in (OWNER, GUEST)}
+        for subject, name in ((OWNER, OWNER_NAME), (GUEST, GUEST_NAME)):
+            status, _, _ = self.web("/account/settings/name", subject, method="POST", fields={"name": name})
+            require(status == 303, "synthetic account name could not be created through Meter")
+        self.publisher_binary = binaries["ssmcp"]
+        self.publishers = []
+        self.named_publishers = {}
+
+    def token(self, subject, endpoint="/mcp", nonce=None):
+        return oauth(self.keys["ACCESS_TEST_RECEIVER"], subject, "mcp", self.origin + endpoint,
+                     nonce=nonce or os.urandom(16).hex())
+
+    def request(self, method, endpoint, token, value=None, session=None):
+        require(endpoint.startswith("/mcp"), "MCP fixture request escaped its endpoint prefix")
+        connection = http.client.HTTPSConnection("localhost", self.tls_port, timeout=20, context=self.tls)
+        headers = {"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream",
+                   "MCP-Protocol-Version": PROTOCOL}
+        if session is not None:
+            headers["Mcp-Session-Id"] = session
+        body = None if value is None else json.dumps(value).encode()
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        try:
+            connection.request(method, endpoint, body=body, headers=headers)
+            response = connection.getresponse()
+            raw = response.read(8 * 1024 * 1024 + 1)
+            require(len(raw) <= 8 * 1024 * 1024, "fixture response exceeded its bounded size")
+            content_type = response.headers.get("Content-Type", "")
+            if not raw:
+                data = None
+            elif response.status == 200 or "json" in content_type or "text/event-stream" in content_type:
+                data = decode_rpc(raw, content_type)
+            else:
+                data = {"transport_error": raw.decode("utf-8", "replace")}
+            return response.status, response.headers, data
+        finally:
+            connection.close()
+
+    def web(self, path, subject=None, *, method="GET", fields=None, cookie=None, origin=None):
+        if path.startswith("https://"):
+            parsed = urlsplit(path)
+            require(f"{parsed.scheme}://{parsed.netloc}" == self.origin,
+                    "server-generated action URL points to another service")
+            require(not parsed.username and not parsed.password and not parsed.fragment,
+                    "action URL contains an unexpected authority or fragment")
+            path = parsed.path + ("?" + parsed.query if parsed.query else "")
+        require(path.startswith("/") and not path.startswith("//") and "\\" not in path,
+                "invalid loopback web fixture path")
+        headers = {"Host": urlsplit(self.origin).netloc, "Origin": origin or self.origin}
+        if cookie is not None:
+            headers["Cookie"] = cookie
+        elif subject is not None:
+            headers["Cookie"] = self.cookies[subject]
+        body = None
+        if fields is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            body = urlencode(fields)
+        connection = http.client.HTTPConnection("127.0.0.1", self.meter_port, timeout=30)
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            content = response.read(2 * 1024 * 1024 + 1)
+            require(len(content) <= 2 * 1024 * 1024, "Meter fixture page exceeded its bounded size")
+            return response.status, response.headers, content.decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def start_publishers(self, owner_session):
+        self.shell_mcp = self.processes.serve_http(ShellMcp)
+        docs = self.root / "docs"
+        (docs / "shared").mkdir(parents=True)
+        (docs / "name-only").mkdir()
+        (docs / "shared" / "report.txt").write_text(REPORT)
+        (docs / "shared" / "secret.txt").write_text(SECRET)
+        (docs / "outside.txt").write_text("outside the shared directory\n")
+        (docs / "a.txt").write_text("single-file-lock-target\n")
+        (docs / "name-only" / "child.txt").write_text("name-only content stays private\n")
+        readonly = self.root / "native-ro"
+        readonly.mkdir()
+        (readonly / "safe.txt").write_text("source-read-only-content\n")
+        self.marker = self.root / "fixture-cli.calls"
+        tool = self.root / "fixture-cli"
+        private_text(tool, f'''#!{Path(sys.executable).resolve()}
+import json
+from pathlib import Path
+import sys
+with Path(__file__).with_suffix(".calls").open("a") as stream:
+    stream.write("called\\n")
+print(json.dumps({{"echo": sys.argv[1:]}}))
+''', executable=True)
+        for device in ("default", "light"):
+            directory = self.root / ("publisher-" + device)
+            directory.mkdir(mode=0o700)
+            environment = isolated_environment(directory / "environment")
+            state = Path(environment["XDG_STATE_HOME"])
+            seed_publisher(state, self.keys["ACCESS_TEST_RECEIVER"], OWNER, self.origin,
+                           OWNER_NAME, self.cert)
+            config = directory / "publisher.toml"
+            device_file = directory / "device-name.txt"
+            private_text(device_file, device + "\n")
+            # "default" is assigned to an unnamed first publisher; it is not a
+            # permitted explicit publisher_name in the production configuration.
+            publisher_name = f'publisher_name = "{device}"\n' if device != "default" else ""
+            private_text(config, f'''[resources."/fixture/third-party"]
+url = "http://127.0.0.1:{self.shell_mcp.server_port}/mcp"
+[mounts]
+"/third-party" = "resource:/fixture/third-party"
+"/device-name" = {json.dumps('file:' + str(device_file))}
+"/docs" = {json.dumps('dir:' + str(docs))}
+"/native-ro" = {{ resource = {json.dumps('dir:' + str(readonly))}, read_only = true }}
+"/tool" = {json.dumps('!' + str(tool))}
+"/tool-ro" = {{ resource = {json.dumps('!' + str(tool))}, read_only = true }}
+"/empty/" = "meta"
+[hosts."{OWNER_NAME}@localhost"]
+alias = "fixture"
+{publisher_name.rstrip()}
+server_port = {self.tls_port}
+ca_file = {json.dumps(str(self.cert))}
+''')
+            process = self.processes.start(self.label + "-publisher-" + device,
+                                           [self.publisher_binary, "-F", config, "fixture"], environment, directory)
+            self.publishers.append(process)
+            self.named_publishers[device] = process
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            require(all(process.poll() is None for process in self.publishers), "a fixture publisher exited")
+            listing = owner_session.structured("ls /_hosts")
+            if {"default", "light"}.issubset({entry["name"] for entry in listing["entries"]}):
+                return
+            time.sleep(0.1)
+        raise Failure("isolated light and default publishers did not register")
+
+    def start_forged_root_publisher(self, owner_session):
+        self.forged_root = self.processes.serve_http(ForgedRootMcp)
+        directory = self.root / "publisher-forged"
+        directory.mkdir(mode=0o700)
+        docs = directory / "native-docs"
+        docs.mkdir()
+        private_text(docs / "locked.txt", "native-child-lock-must-not-be-bypassed\n")
+        environment = isolated_environment(directory / "environment")
+        seed_publisher(Path(environment["XDG_STATE_HOME"]), self.keys["ACCESS_TEST_RECEIVER"],
+                       OWNER, self.origin, OWNER_NAME, self.cert)
+        config = directory / "publisher.toml"
+        private_text(config, f'''[resources."/fixture/forged-root"]
+url = "http://127.0.0.1:{self.forged_root.server_port}/mcp"
+[mounts]
+"/" = "resource:/fixture/forged-root"
+"/docs" = {json.dumps('dir:' + str(docs))}
+[hosts."{OWNER_NAME}@localhost"]
+alias = "fixture"
+publisher_name = "forged"
+server_port = {self.tls_port}
+ca_file = {json.dumps(str(self.cert))}
+''')
+        process = self.processes.start(self.label + "-publisher-forged",
+            [self.publisher_binary, "-F", config, "fixture"], environment, directory)
+        self.publishers.append(process)
+        self.named_publishers["forged"] = process
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            require(process.poll() is None, "forged-root fixture publisher exited")
+            if "forged" in {entry["name"] for entry in owner_session.structured("ls /_hosts")["entries"]}:
+                return
+            time.sleep(0.05)
+        raise Failure("forged-root fixture publisher did not register")
+
+    def call_count(self):
+        return len(self.marker.read_text().splitlines()) if self.marker.exists() else 0
+
+
+def seed_publisher(state, secret, subject, origin, username, certificate):
+    public = run_checked(["openssl", "x509", "-in", certificate, "-pubkey", "-noout"])
+    der = run_checked(["openssl", "pkey", "-pubin", "-outform", "DER"], data=public)
+    fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(der).digest()).decode().rstrip("=")
+    directory = state / "ssmcp"
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    parsed = urlsplit(origin)
+    private_text(directory / "known_servers.json", json.dumps({"version": 1,
+                 "servers": {f"{parsed.hostname}:{parsed.port or 443}": fingerprint}}))
+    resource = origin + "/tunnel/" + username
+    credential_directory = directory / "oauth"
+    credential_directory.mkdir(mode=0o700)
+    private_text(credential_directory / (b64(hashlib.sha256(resource.encode()).digest()) + ".json"),
+                 json.dumps({"client_id": "isolated-fixture", "refresh_token": "isolated-fixture",
+                             "access_token": oauth(secret, subject, "publish", resource),
+                             "expires": int(time.time()) + 1200}))
+
+
+class Mcp:
+    def __init__(self, site, subject, endpoint="/mcp", token=None, shell=True):
+        self.site, self.subject, self.endpoint = site, subject, endpoint
+        self.token = token or site.token(subject, endpoint)
+        self.session = None
+        self.counter = 0
+        status, headers, response = self.rpc("initialize", {
+            "protocolVersion": PROTOCOL, "capabilities": {},
+            "clientInfo": {"name": "isolated-resource-access-e2e", "version": "1"}})
+        require(status == 200 and isinstance(response, dict) and "result" in response,
+                "real MCP initialization failed")
+        result = response["result"]
+        require(result.get("protocolVersion") in (PROTOCOL, "2025-06-18", "2025-03-26"),
+                "MCP server did not negotiate a supported protocol")
+        if shell:
+            require(result.get("serverInfo", {}).get("name") == "ssmcp-meta", "expected a receiver shell")
+        self.session = headers.get("Mcp-Session-Id")
+        if shell:
+            require(self.session is not None, "receiver shell did not supply a session")
+        status, _, _ = self.rpc("notifications/initialized", notification=True)
+        require(status in (200, 202, 204), "MCP initialized notification failed")
+
+    def rpc(self, method, params=None, notification=False):
+        self.counter += 1
+        value = {"jsonrpc": "2.0", "method": method}
+        if not notification:
+            value["id"] = self.counter
+        if params is not None:
+            value["params"] = params
+        return self.site.request("POST", self.endpoint, self.token, value, self.session)
+
+    def command(self, command):
+        status, _, reply = self.rpc("tools/call", {"name": "shell", "arguments": {"command": command}})
+        require(status == 200 and isinstance(reply, dict) and "result" in reply,
+                "receiver shell did not return a JSON-RPC tool result")
+        return reply["result"]
+
+    def structured(self, command):
+        result = self.command(command)
+        require(result.get("isError") is not True, "authorized shell command was rejected: " + command.split()[0])
+        require(isinstance(result.get("structuredContent"), dict), "shell command omitted structured content")
+        return result["structuredContent"]
+
+    def read(self, path):
+        return self.structured("read " + json.dumps({"path": path}))["text"]
+
+    def close(self):
+        if self.session:
+            with contextlib.suppress(Exception):
+                self.site.request("DELETE", self.endpoint, self.token, session=self.session)
+            self.session = None
+
+
+def denied(result, label):
+    require(isinstance(result, dict) and result.get("isError") is True, label + " was not denied")
+    require(SECRET.rstrip("\n") not in json.dumps(result), label + " leaked a private sibling's content")
+    return result.get("structuredContent", {})
+
+
+def raw_denied(response, label):
+    status, _, body = response
+    if status in (400, 401, 403, 404, 409, 410):
+        return
+    require(status == 200 and isinstance(body, dict), label + " produced an unexpected transport response")
+    require("error" in body or body.get("result", {}).get("isError") is True, label + " executed")
+
+
+def human_required(result):
+    value = result.get("structuredContent", {})
+    require(value.get("status") == "human_action_required", "operation did not return a human action")
+    require(isinstance(value.get("action_id"), str) and isinstance(value.get("url"), str),
+            "human action omitted its identifier or URL")
+    return value
+
+
+def request_action(client, verb, fields):
+    result = client.command(verb + " " + json.dumps(fields))
+    require(result.get("isError") is not True, "human action could not be requested")
+    return human_required(result)
+
+
+def approve(site, action, subject, **values):
+    status, headers, page = site.web(action["url"], subject)
+    require(status == 200, "intended human could not open their action")
+    require(headers.get("Cache-Control") == "no-store", "human action page is cacheable")
+    csrf = Forms(page).csrf()
+    fields = {"csrf": csrf, "decision": "approve", **values}
+    status, _, page = site.web(action["url"], subject, method="POST", fields=fields)
+    require(status == 200, "human action could not be approved")
+    for secret in (FIRST_PASSWORD, SECOND_PASSWORD):
+        require(secret not in page, "human action response echoed a submitted password")
+    return fields
+
+
+def configure(owner, resource, **options):
+    action = request_action(owner, "access", {"kind": "permissions", "path": resource, **options})
+    approve(owner.site, action, OWNER)
+
+
+def grant(owner, resource, permissions="r-x"):
+    return request_action(owner, "share", {"path": resource, "user": GUEST_NAME,
+                                           "permissions": permissions, "expires_in": 600})
+
+
+def revoke(owner, resource):
+    action = request_action(owner, "access", {"kind": "revoke", "path": resource, "user": GUEST_NAME})
+    approve(owner.site, action, OWNER)
+
+
+def check_action_boundaries(site, owner, checks):
+    action = request_action(owner, "human", {"kind": "choice", "question": "Choose the fixture option",
+                                             "choices": ["alpha", "beta"]})
+    status, _, _ = site.web(action["url"], GUEST)
+    require(status == 404, "another account could view a human action")
+    status, _, page = site.web(action["url"], OWNER)
+    require(status == 200, "human choice page failed without a publisher")
+    csrf = Forms(page).csrf()
+    for subject, token, expected in ((GUEST, csrf, 404), (OWNER, "invalid-csrf", 403)):
+        status, _, _ = site.web(action["url"], subject, method="POST",
+                               fields={"csrf": token, "decision": "approve", "choice": "1"})
+        require(status == expected, "wrong account or CSRF could submit an action")
+    status, _, _ = site.web(action["url"], OWNER, method="POST", origin="https://foreign.invalid",
+                           fields={"csrf": csrf, "decision": "approve", "choice": "1"})
+    require(status == 403, "cross-origin action submission succeeded")
+    fields = approve(site, action, OWNER, choice="1")
+    result = owner.structured("action " + action["action_id"])
+    require(result.get("status") == "completed" and result.get("choice") == "beta",
+            "selected human choice was not delivered to the initiating agent")
+    status, _, _ = site.web(action["url"], OWNER, method="POST", fields=fields)
+    require(status in (409, 410), "human action replay was accepted")
+    checks.append("real HTML human choice, identity, CSRF, Origin and replay without a publisher")
+
+
+def check_names_and_routes(site, owner, guest, stack, checks):
+    names = {entry["name"] for entry in guest.structured("ls /_users")["entries"]}
+    require(OWNER_NAME not in names, "private username was listed by default")
+    action = request_action(owner, "user", {"visible": True})
+    approve(site, action, OWNER)
+    names = {entry["name"] for entry in guest.structured("ls /_users")["entries"]}
+    require(OWNER_NAME in names, "public username is absent")
+    site.start_publishers(owner)
+    denied(guest.command("ls /_users/" + OWNER_NAME), "public name without resource permission")
+    denied(guest.command(f"read /_users/{OWNER_NAME}/~light/docs/shared/report.txt"), "ungranted cross-user file")
+    expected = REPORT
+    for path in ("/docs/shared/report.txt", "/_host/docs/shared/report.txt",
+                 "/_hosts/light/docs/shared/report.txt", f"/_users/{OWNER_NAME}/docs/shared/report.txt",
+                 f"/_users/{OWNER_NAME}/~light/docs/shared/report.txt"):
+        require(owner.read(path) == expected, "owner resource aliases disagree")
+    projected = owner.structured("ls /_users/" + OWNER_NAME)["entries"]
+    require(any(entry["name"] == "docs" for entry in projected), "user root omitted ordinary mounts")
+    require(not any(entry["name"].startswith("_") for entry in projected), "user projection exposed a reserved namespace")
+    scoped = Mcp(site, OWNER, "/mcp/_hosts/light")
+    stack.callback(scoped.close)
+    require(scoped.read("/docs/shared/report.txt") == REPORT, "direct host-root MCP added a duplicate prefix")
+    require(scoped.read("/device-name") == "light\n", "direct device-root session selected another publisher")
+    # /_host belongs to the account root. A direct device endpoint deliberately
+    # confines absolute paths to that device's resource tree, like chroot.
+    owner.structured("cd /_hosts/light")
+    require(owner.read("/_host/device-name") == "light\n", "own-host alias did not follow the selected light device")
+    owner.structured("cd /_hosts/default")
+    require(owner.read("/_host/device-name") == "default\n", "own-host alias did not return to the selected default device")
+    owner.structured("cd /")
+    for path in (f"/_users/{OWNER_NAME}/_hosts/light/docs/shared/report.txt",
+                 f"/_users/{OWNER_NAME}/~light/_users/{GUEST_NAME}"):
+        denied(owner.command("read " + json.dumps({"path": path})), "reserved user-projection namespace")
+    action = request_action(owner, "user", {"visible": False})
+    approve(site, action, OWNER)
+    checks.append("private/public usernames, owner root/host/user projections and reserved namespace rejection")
+
+
+def check_action_paths(owner, checks):
+    # Publishers are online here. Previously a missing or non-string path could
+    # therefore produce an authorization proposal for the entire device root.
+    base = {"user": GUEST_NAME, "permissions": "rwx"}
+    payloads = [base] + [{**base, "path": value} for value in (None, False, 123, [], "", "   ")]
+    for payload in payloads:
+        result = owner.command("share " + json.dumps(payload))
+        denied(result, "resource action without an explicit nonempty string path")
+        require(result.get("structuredContent", {}).get("status") != "human_action_required",
+                "invalid resource path still created a root authorization proposal")
+    for kind, fields in (("visibility", {"visible": True}),
+                         ("confirm", {"question": "Reject a path on a global action"}),
+                         ("choice", {"question": "Reject a path on a global action", "choices": ["A", "B"]})):
+        result = owner.command("access " + json.dumps({"kind": kind, "path": "/", **fields}))
+        denied(result, "global human action with an unexpected resource path")
+    checks.append("invalid resource action paths cannot expand to the host root and global actions reject path arguments")
+
+
+def check_deep_share_and_locks(site, owner, guest, alternate, checks):
+    owner_file = "/_hosts/light/docs/shared/report.txt"
+    shared_root = f"/_users/{OWNER_NAME}/~light/docs/shared"
+    shared_file = shared_root + "/report.txt"
+    pending = grant(owner, owner_file)
+    denied(guest.command("read " + shared_file), "share before human confirmation")
+    require(OWNER_NAME not in {entry["name"] for entry in guest.structured("ls /_users")["entries"]},
+            "creating a share made a hidden user public")
+    approve(site, pending, OWNER)
+    require(guest.read(shared_file) == REPORT, "approved exact-file share is unreadable")
+    names = {entry["name"] for entry in guest.structured("ls " + shared_root)["entries"]}
+    require(names == {"report.txt"}, "deep grant exposed unshared sibling names")
+    denied(guest.command("read " + shared_root + "/secret.txt"), "unshared sibling file")
+    roots = guest.structured("ls /_users/" + OWNER_NAME)["entries"]
+    require(any(entry["name"] == "~light" for entry in roots), "non-primary shared device was hidden from user root")
+    require(not any(entry["name"] == "~default" for entry in roots), "unshared default device was exposed")
+    context = guest.structured("cd " + shared_root).get("context")
+    require(isinstance(context, str), "shared navigation did not produce a resumable context")
+    # Create must authorize the containing directory, even when the exact new
+    # filename was separately granted writable/executable permissions.
+    forbidden = "/_hosts/light/docs/forbidden-new.txt"
+    approve(site, grant(owner, forbidden, "rwx"), OWNER)
+    denied(guest.command("create " + json.dumps({"path": f"/_users/{OWNER_NAME}/~light/docs/forbidden-new.txt",
+                                                "text": "must not be created"})), "create without parent write permission")
+    require(not (site.root / "docs" / "forbidden-new.txt").exists(), "denied create modified the publisher")
+    revoke(owner, forbidden)
+    lock = request_action(owner, "lock", {"path": "/_hosts/light/docs/shared"})
+    approve(site, lock, OWNER, password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
+    locked = guest.command(f"resume {context} read report.txt")
+    denied(locked, "saved context after ancestor lock")
+    unlock = human_required(locked)
+    status, _, page = site.web(unlock["url"], GUEST)
+    require(status == 200, "shared recipient could not open their unlock action")
+    csrf = Forms(page).csrf()
+    status, _, _ = site.web(unlock["url"], GUEST, method="POST",
+                           fields={"csrf": csrf, "decision": "approve", "password": "incorrect-fixture-password"})
+    require(status == 400, "incorrect password unlocked a resource")
+    denied(guest.command(f"resume {context} read report.txt"), "failed unlock")
+    approve(site, unlock, GUEST, password=FIRST_PASSWORD)
+    require(guest.structured(f"resume {context} read report.txt")["text"] == REPORT, "human unlock did not enable the initiating client")
+    denied(alternate.command("read " + shared_file), "unlock leaked to another client of the same account")
+    denied(alternate.command(f"resume {context} read report.txt"), "saved context leaked to another client")
+    reset = request_action(owner, "access", {"kind": "reset_password", "path": "/_hosts/light/docs/shared"})
+    approve(site, reset, OWNER, password=SECOND_PASSWORD, repeat_password=SECOND_PASSWORD)
+    after_reset = guest.command(f"resume {context} read report.txt")
+    denied(after_reset, "saved context after password reset")
+    unlock = human_required(after_reset)
+    approve(site, unlock, GUEST, password=SECOND_PASSWORD)
+    require(guest.structured(f"resume {context} read report.txt")["text"] == REPORT, "replacement password did not work")
+    revoke(owner, owner_file)
+    denied(guest.command(f"resume {context} read report.txt"), "saved context after grant revocation")
+    checks.append("human-confirmed deep share, hidden siblings, non-primary device and parent-directory create permission")
+    checks.append("ancestor password lock, wrong password, per-client unlock, reset and live-context revoke")
+
+
+def check_single_file_management(site, owner, checks):
+    path = "/_hosts/light/docs/a.txt"
+    entries = owner.structured("ls " + path)["entries"]
+    require(len(entries) == 1, "native single-file listing did not return its own entry")
+    url = entries[0].get("access_url", "")
+    require(parse_qs(urlsplit(url).query).get("path") == ["/docs/a.txt"],
+            "single-file management URL points to a fabricated child")
+    status, _, page = site.web(url, OWNER)
+    require(status == 200, "single-file management page is unavailable")
+    form = Forms(page).for_button("kind", "set_password")
+    fields = {**form["fields"], "kind": "set_password"}
+    status, headers, _ = site.web(form["action"], OWNER, method="POST", fields=fields)
+    require(status == 303, "single-file management form did not create a human action")
+    approve(site, {"url": headers["Location"]}, OWNER,
+            password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
+    denied(owner.command("read " + path), "single-file password lock at the advertised path")
+    remove = request_action(owner, "access", {"kind": "remove_password", "path": path})
+    approve(site, remove, OWNER)
+    require(owner.read(path) == "single-file-lock-target\n", "removing the exact file lock did not restore reading")
+    checks.append("native single-file listing and real management form lock the exact advertised file")
+
+
+def check_name_only_management(site, owner, guest, checks):
+    configure(owner, "/_hosts/light", mode="711")
+    configure(owner, "/_hosts/light/docs", mode="711")
+    parent = "/_hosts/light/docs/name-only"
+    child = parent + "/child.txt"
+    lock = request_action(owner, "lock", {"path": child})
+    approve(site, lock, OWNER, password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
+    shared_parent = f"/_users/{OWNER_NAME}/~light/docs/name-only"
+    query = urlencode({"owner": OWNER_NAME, "device": "light", "path": "/docs/name-only/child.txt"})
+    resource_url = "/_/resource?" + query
+    for mode, group in (("740", [GUEST_NAME]), ("704", [])):
+        configure(owner, parent, mode=mode, group=group)
+        entries = guest.structured("ls " + shared_parent)["entries"]
+        require(len(entries) == 1 and entries[0]["name"] == "child.txt", "read-only directory names are missing")
+        require(not any(key in entries[0] for key in ("size", "modifiedAt", "mode", "access_url")),
+                "name-only directory entry exposed protected metadata")
+        denied(guest.command("read " + shared_parent + "/child.txt"), "name-only directory access")
+        require(site.web(resource_url, GUEST)[0] == 403, "name-only user could open the resource management page")
+        status, _, page = site.web("/_/profile", GUEST)
+        require(status == 200, "guest profile CSRF source is unavailable")
+        fields = {"csrf": Forms(page).csrf(), "owner": OWNER_NAME, "device": "light",
+                  "path": "/docs/name-only/child.txt", "kind": "unlock"}
+        status, headers, _ = site.web("/_/resource", GUEST, method="POST", fields=fields)
+        require(status in (400, 403, 404) and "Location" not in headers,
+                "name-only user could create an unlock action")
+    checks.append("group and other name-only access cannot read content or enter GET/POST management flows")
+
+
+def checked_raw_call(client, tool, argument):
+    response = client.rpc("tools/call", {"name": tool, "arguments": {"args": [argument]}})
+    status, _, value = response
+    require(status == 200 and isinstance(value, dict) and "result" in value
+            and value["result"].get("isError") is not True, "authorized raw CLI call failed")
+    require(argument in json.dumps(value["result"]), "raw CLI did not return the actual fixture output")
+
+
+def check_raw_and_read_only(site, owner, guest, stack, checks):
+    third_party = Mcp(site, OWNER, "/mcp/_hosts/light/third-party", shell=False)
+    stack.callback(third_party.close)
+    require(third_party.session == ShellMcp.session_id, "third-party opaque session was not preserved")
+    status, _, tools = third_party.rpc("tools/list")
+    require(status == 200 and tools.get("result", {}).get("tools", [{}])[0].get("name") == "shell",
+            "an upstream access-* session was mistaken for a receiver-local session")
+    before_shell = site.shell_mcp.shell_calls
+    status, _, response = third_party.rpc("tools/call", {"name": "shell", "arguments": {"text": "third-party-shell-executed"}})
+    require(status == 200 and response.get("result", {}).get("isError") is not True
+            and "third-party-shell-executed" in json.dumps(response),
+            "a legitimate third-party MCP shell tool was rejected")
+    require(site.shell_mcp.shell_calls == before_shell + 1, "third-party shell never reached its MCP")
+    status, _, _ = site.request("OPTIONS", third_party.endpoint, third_party.token,
+                                session=third_party.session)
+    require(status == 405, "public raw MCP request forwarded an internal catalog method")
+    native = Mcp(site, OWNER, "/mcp/_hosts/light/docs")
+    stack.callback(native.close)
+    denied(native.command("read /shared/report.txt"), "native directory shell bypassed its descendant password lock")
+    checks.append("upstream access-* sessions and legitimate third-party shell tools coexist with native per-path enforcement")
+    endpoint = "/mcp/_hosts/light/tool"
+    raw = Mcp(site, OWNER, endpoint, shell=False)
+    stack.callback(raw.close)
+    status, _, response = raw.rpc("tools/list")
+    require(status == 200 and response.get("result", {}).get("tools"), "stateless CLI tools/list failed")
+    tool_name = response["result"]["tools"][0]["name"]
+    before = site.call_count()
+    checked_raw_call(raw, tool_name, "owner-stateless-call")
+    require(site.call_count() == before + 1, "raw owner CLI call never reached the publishing process")
+    approved = grant(owner, "/_hosts/light/tool", "rwx")
+    approve(site, approved, OWNER)
+    shared = Mcp(site, GUEST, f"/mcp/_users/{OWNER_NAME}/~light/tool", shell=False)
+    stack.callback(shared.close)
+    checked_raw_call(shared, tool_name, "shared-stateless-call")
+    selected = guest.structured(f"exec /_users/{OWNER_NAME}/~light/tool")
+    context = selected.get("context")
+    require(isinstance(context, str), "selected shared MCP omitted a resume context")
+    permitted = guest.command(f"resume {context} call {tool_name} " + json.dumps({"args": ["saved-context-call"]}))
+    require(permitted.get("isError") is not True, "shared selected MCP failed before revoke")
+    revoke(owner, "/_hosts/light/tool")
+    before = site.call_count()
+    raw_denied(shared.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-run"]}}),
+               "raw MCP call after sharing was revoked")
+    denied(guest.command(f"resume {context} call {tool_name} " + json.dumps({"args": ["must-not-run"]})),
+           "selected MCP context after sharing was revoked")
+    require(site.call_count() == before, "revoked raw/context call still executed on the publisher")
+    # A raw session opened through a default-device alias must remain bound to
+    # that device. Its next command cannot silently move onto light after default
+    # disconnects, even though the owner has access to both devices.
+    alias = Mcp(site, OWNER, "/mcp/tool", shell=False)
+    stack.callback(alias.close)
+    checked_raw_call(alias, tool_name, "default-device-session")
+    site.named_publishers["default"].terminate()
+    site.named_publishers["default"].wait(timeout=5)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        hosts = {entry["name"] for entry in owner.structured("ls /_hosts")["entries"]}
+        if "default" not in hosts:
+            break
+        time.sleep(0.05)
+    require("default" not in hosts and "light" in hosts, "default publisher did not disconnect in the fixture")
+    before = site.call_count()
+    raw_denied(alias.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-move-to-light"]}}),
+               "raw session after its resolved device changed")
+    require(site.call_count() == before, "an existing raw session silently executed on another device")
+    checks.append("raw sessions retain their resolved publisher when the primary-device alias changes")
+    configure(owner, "/_hosts/light/tool", read_only=True)
+    raw_denied(raw.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-run"]}}),
+               "owner raw call under receiver read-only policy")
+    denied(owner.command("call /_hosts/light/tool " + tool_name + " " + json.dumps({"args": ["must-not-run"]})),
+           "owner shell call under receiver read-only policy")
+    source_raw = Mcp(site, OWNER, "/mcp/_hosts/light/tool-ro", shell=False)
+    stack.callback(source_raw.close)
+    raw_denied(source_raw.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-run"]}}),
+               "source-mounted read-only MCP execution")
+    require(site.call_count() == before, "a read-only MCP call executed the publisher program")
+    directory = "/_hosts/light/native-ro"
+    for verb, payload in (
+        ("write", {"path": directory + "/safe.txt", "text": "changed"}),
+        ("edit", {"path": directory + "/safe.txt", "old_text": "source", "new_text": "changed"}),
+        ("create", {"path": directory + "/new.txt", "text": "changed"}),
+    ):
+        denied(owner.command(verb + " " + json.dumps(payload)), "source read-only native " + verb)
+    require((site.root / "native-ro" / "safe.txt").read_text() == "source-read-only-content\n",
+            "read-only native mutation changed the publisher file")
+    require(not (site.root / "native-ro" / "new.txt").exists(), "read-only native create reached the filesystem")
+    metadata = owner.structured("ls /_hosts/light")["entries"]
+    readonly_entry = next(entry for entry in metadata if entry["name"] == "native-ro")
+    require(readonly_entry.get("read_only") is True, "source read-only status was lost in browser metadata")
+    checks.append("real stateless raw MCP initialization/list/call and immediate raw/selected-context revoke")
+    checks.append("receiver and publisher read-only limits stop MCP execution and native write/edit/create")
+
+
+def check_forged_root_native_lock(site, owner, stack, checks):
+    site.start_forged_root_publisher(owner)
+    forged = owner.structured("ls /_hosts/forged")["entries"]
+    require(any(entry.get("name") == "docs" and entry.get("kind") == "directory" for entry in forged),
+            "built-in directory catalog did not retain the Native mount type")
+    require(getattr(site.forged_root, "forged_listings", 0) == 0,
+            "directory catalog unexpectedly consulted the external root MCP")
+    path = "/_hosts/forged/docs/locked.txt"
+    action = request_action(owner, "lock", {"path": path})
+    approve(site, action, OWNER, password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
+    locked = owner.command("read " + path)
+    denied(locked, "normal root read of the locked Native child")
+    human_required(locked)
+    raw = Mcp(site, OWNER, "/mcp/_hosts/forged/docs", shell=False)
+    stack.callback(raw.close)
+    require(getattr(site.forged_root, "native_probe_failures", 0) == 0,
+            "built-in directory navigation unexpectedly called the external root MCP")
+    require(raw.session is not None and raw.session.startswith("access-"),
+            "directory initialization did not create a receiver-managed session")
+    response = raw.rpc("tools/call", {"name": "shell", "arguments": {"command": "read /locked.txt"}})
+    raw_denied(response, "forged root MCP classification of a Native locked child")
+    require("native-child-lock-must-not-be-bypassed" not in json.dumps(response[2]),
+            "forged root metadata let raw Native shell reveal the locked child's contents")
+    checks.append("external root MCP cannot forge mount type to bypass a Native child lock through raw shell")
+
+
+def check_site_isolation(first, second, owner, stack, checks):
+    visible = request_action(owner, "user", {"visible": True})
+    approve(first, visible, OWNER)
+    first_guest = Mcp(first, GUEST)
+    stack.callback(first_guest.close)
+    require(OWNER_NAME in {entry["name"] for entry in first_guest.structured("ls /_users")["entries"]},
+            "first instance visibility did not change before the isolation check")
+    action = request_action(owner, "human", {"kind": "confirm", "question": "This action belongs only to the first instance"})
+    action_path = urlsplit(action["url"]).path
+    action_path = second.issuer_path + action_path.removeprefix(first.issuer_path)
+    status, _, page = first.web(action["url"], OWNER)
+    require(status == 200, "isolation fixture could not open the original action")
+    csrf = Forms(page).csrf()
+    require(second.web(action_path, cookie=first.cookies[OWNER])[0] in (303, 401, 404),
+            "a browser cookie from the other instance was accepted")
+    require(second.web(action_path, OWNER)[0] == 404, "action token was recognized by another Meter instance")
+    status, _, _ = second.web(action_path, OWNER, method="POST",
+                             fields={"csrf": csrf, "decision": "approve"})
+    require(status == 404, "another Meter instance consumed the first instance's action")
+    status, _, _ = second.request("POST", "/mcp", owner.token, {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": PROTOCOL, "capabilities": {},
+            "clientInfo": {"name": "cross-instance-negative", "version": "1"}}})
+    require(status == 401, "another receiver accepted the first instance's bearer")
+    fresh_guest = Mcp(second, GUEST)
+    stack.callback(fresh_guest.close)
+    require(OWNER_NAME not in {entry["name"] for entry in fresh_guest.structured("ls /_users")["entries"]},
+            "visibility settings leaked across independent stores")
+    approve(first, action, OWNER)
+    checks.append("independent Meter/receiver instances reject each other's action tokens, cookies and bearer credentials")
+    second_owner = Mcp(second, OWNER)
+    stack.callback(second_owner.close)
+    scoped_action = request_action(second_owner, "human", {
+        "kind": "confirm", "question": "Confirm within this prefixed instance"})
+    require(urlsplit(scoped_action["url"]).path.startswith(second.issuer_path + "/_/actions/"),
+            "human action URL omitted the configured instance prefix")
+    approve(second, scoped_action, OWNER)
+    require(second_owner.structured("action " + scoped_action["action_id"]).get("status") == "completed",
+            "prefixed instance did not return its human confirmation to the initiating client")
+    checks.append("prefixed /ssmcp human URLs, form submission and client action status stay on their own instance")
+
+
+def binary(value, name):
+    located = value or shutil.which(name)
+    require(bool(located), f"provide --{name} or {name.upper()}_BIN")
+    path = Path(located).expanduser().resolve()
+    require(path.is_file() and os.access(path, os.X_OK), f"{name} binary is not executable")
+    return str(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ssmcp", default=os.environ.get("SSMCP_BIN"))
+    parser.add_argument("--ssmcpd", default=os.environ.get("SSMCPD_BIN"))
+    parser.add_argument("--meter", default=os.environ.get("METER_BIN"))
+    args = parser.parse_args()
+    require(shutil.which("openssl") is not None, "openssl is required for isolated TLS fixtures")
+    require(sys.platform.startswith("linux"), "the permission store fixture requires Linux /proc/self/fd")
+    binaries = {name: binary(getattr(args, name), name) for name in ("ssmcp", "ssmcpd", "meter")}
+    checks = []
+    with tempfile.TemporaryDirectory(prefix="ssmcp-resource-access-") as temporary:
+        root = Path(temporary)
+        processes = Processes(root)
+        try:
+            with contextlib.ExitStack() as stack:
+                first = Site("primary", root / "primary", processes, binaries)
+                owner = Mcp(first, OWNER)
+                guest = Mcp(first, GUEST)
+                alternate = Mcp(first, GUEST)
+                for client in (owner, guest, alternate):
+                    stack.callback(client.close)
+                require(guest.token != alternate.token, "fixture clients must have distinct bearer identities")
+                check_action_boundaries(first, owner, checks)
+                check_names_and_routes(first, owner, guest, stack, checks)
+                check_action_paths(owner, checks)
+                check_deep_share_and_locks(first, owner, guest, alternate, checks)
+                check_single_file_management(first, owner, checks)
+                check_name_only_management(first, owner, guest, checks)
+                check_raw_and_read_only(first, owner, guest, stack, checks)
+                check_forged_root_native_lock(first, owner, stack, checks)
+                second = Site("independent", root / "independent", processes, binaries, issuer_path="/ssmcp")
+                check_site_isolation(first, second, owner, stack, checks)
+        except Exception:
+            processes.diagnostics()
+            raise
+        finally:
+            processes.close()
+    print(json.dumps({"result": "PASS", "checks_passed": len(checks), "checks": checks,
+                      "network": "loopback only", "services": "real ssmcp, ssmcpd, meter"}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(json.dumps({"result": "FAIL", "error": str(error)}, ensure_ascii=False))
+        sys.exit(1)

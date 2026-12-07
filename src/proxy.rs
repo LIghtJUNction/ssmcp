@@ -8,7 +8,7 @@ mod stdio;
 pub(crate) use meta::{is_guide_path, split_direct_call};
 
 use axum::{
-    body::Body,
+    body::{Body, to_bytes},
     extract::Request,
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, Version, header},
     response::{IntoResponse, Response},
@@ -36,6 +36,9 @@ use crate::{
     config::{Mount, Mounts},
     tunnel::{RELAY_HOST, RELAY_ORIGIN},
 };
+
+pub(crate) const MOUNT_CATALOG_MEDIA_TYPE: &str = "application/vnd.ssmcp.mounts+json";
+pub(crate) const INTERNAL_META_ENDPOINT: &str = "/_/meta";
 
 pub(crate) struct Proxy {
     mounts: Mounts,
@@ -80,6 +83,19 @@ impl Proxy {
             Some(prefix) if path == "/" => crate::tunnel::endpoint(prefix),
             Some(prefix) => crate::tunnel::endpoint(&format!("{prefix}{path}")),
             None => crate::tunnel::endpoint(path),
+        }
+    }
+
+    fn read_only(&self, path: &str) -> bool {
+        let mut parent = path;
+        loop {
+            if self.mounts.get(parent).is_some_and(Mount::read_only) {
+                return true;
+            }
+            if parent == "/" {
+                return false;
+            }
+            parent = &parent[..parent.rfind('/').unwrap_or(0).max(1)];
         }
     }
 
@@ -221,6 +237,30 @@ fn with_query(upstream: &Uri, query: &str) -> std::result::Result<Uri, axum::htt
         .build()
 }
 
+// This catalog is generated before mount dispatch, including when an external
+// MCP occupies `/`. Never infer a mount's security boundary from tool output.
+fn mount_catalog(proxy: &Proxy) -> serde_json::Value {
+    let entries: Vec<_> = proxy
+        .mounts
+        .iter()
+        .map(|(path, mount)| {
+            let kind = match mount.unrestricted() {
+                Mount::Meta | Mount::Skills => "directory",
+                Mount::Native(native) if native.is_directory() => "directory",
+                Mount::Native(_) => "file",
+                Mount::Http { .. }
+                | Mount::Stdio(_)
+                | Mount::Imported(_)
+                | Mount::Cli { .. }
+                | Mount::Skill(_) => "mcp",
+                Mount::ReadOnly(_) => unreachable!("unwrapped mount restriction"),
+            };
+            serde_json::json!({"path": path, "kind": kind})
+        })
+        .collect();
+    serde_json::json!({"version": 1, "meta_endpoint": INTERNAL_META_ENDPOINT, "entries": entries})
+}
+
 async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     let mut hosts = request.headers().get_all(header::HOST).iter();
     let mut origins = request.headers().get_all(header::ORIGIN).iter();
@@ -232,7 +272,21 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     {
         return StatusCode::FORBIDDEN.into_response();
     }
+    if request.uri() == INTERNAL_META_ENDPOINT {
+        return proxy.meta.forward_internal(proxy, request).await;
+    }
     if request.method() == Method::OPTIONS && request.uri() == "/" {
+        if request
+            .headers()
+            .get(header::ACCEPT)
+            .is_some_and(|value| value == MOUNT_CATALOG_MEDIA_TYPE)
+        {
+            return (
+                [(header::CONTENT_TYPE, MOUNT_CATALOG_MEDIA_TYPE)],
+                mount_catalog(proxy).to_string(),
+            )
+                .into_response();
+        }
         return proxy
             .mounts
             .keys()
@@ -261,6 +315,7 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
 }
 
 async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) -> Response {
+    let read_only = mount.read_only();
     let mount = match mount.resolve() {
         Ok(mount) => mount,
         Err(error) => {
@@ -268,6 +323,12 @@ async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) 
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
+    if read_only {
+        request = match read_only_request(request, matches!(mount, Mount::Skill(_))).await {
+            Ok(request) => request,
+            Err(response) => return response,
+        };
+    }
     let (upstream, upstream_headers) = match mount {
         Mount::Http { uri, headers } => (uri, headers),
         Mount::Stdio(config) => return transports.stdio.forward(config, request).await,
@@ -288,7 +349,7 @@ async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) 
         Mount::Meta | Mount::Skills | Mount::Native(_) => {
             return StatusCode::METHOD_NOT_ALLOWED.into_response();
         }
-        Mount::Imported(_) => unreachable!("an imported resource resolves to HTTP or stdio"),
+        Mount::Imported(_) | Mount::ReadOnly(_) => unreachable!("resolved resource wrapper"),
     };
     let upstream_uri = match request.uri().query() {
         Some(query) => match with_query(upstream, query) {
@@ -329,6 +390,53 @@ async fn upstream(transports: &Transports, mount: &Mount, mut request: Request) 
     }
 }
 
+fn read_only_method(message: &serde_json::Value, skill: bool) -> bool {
+    if message["jsonrpc"] != "2.0" {
+        return false;
+    }
+    match message["method"].as_str() {
+        Some(
+            "initialize"
+            | "ping"
+            | "tools/list"
+            | "resources/list"
+            | "resources/templates/list"
+            | "resources/read"
+            | "prompts/list"
+            | "prompts/get"
+            | "notifications/initialized",
+        ) => true,
+        Some("tools/call") if skill => message["params"]["name"] == "read",
+        _ => false,
+    }
+}
+
+async fn read_only_request(
+    request: Request,
+    skill: bool,
+) -> std::result::Result<Request, Response> {
+    if matches!(*request.method(), Method::GET | Method::DELETE) {
+        return Ok(request);
+    }
+    if request.method() != Method::POST {
+        return Err(StatusCode::METHOD_NOT_ALLOWED.into_response());
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = to_bytes(body, 1024 * 1024)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE.into_response())?;
+    let message = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+    if !read_only_method(&message, skill) {
+        return Err(mcp::rpc_error(
+            message["id"].clone(),
+            -32003,
+            "mount is read-only; tool execution and state-changing methods are disabled",
+        ));
+    }
+    Ok(Request::from_parts(parts, Body::from(bytes)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +446,316 @@ mod tests {
         sync::Notify,
         time::timeout,
     };
+
+    fn options_request(accept: Option<&str>) -> Request {
+        let mut builder = Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/")
+            .header(header::HOST, RELAY_HOST);
+        if let Some(accept) = accept {
+            builder = builder.header(header::ACCEPT, accept);
+        }
+        builder.body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn mount_catalog_uses_publisher_types_even_with_an_external_root() {
+        use crate::config::native::NativeMount;
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-catalog-{}", mcp::new_id().unwrap()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("private-note.txt");
+        std::fs::write(&file, "private contents").unwrap();
+        let proxy = Proxy::new(
+            Mounts::from([
+                (
+                    "/".into(),
+                    Mount::Http {
+                        uri: "http://127.0.0.1:9/untrusted-root".parse().unwrap(),
+                        headers: HeaderMap::new(),
+                    },
+                ),
+                (
+                    "/docs".into(),
+                    Mount::ReadOnly(Arc::new(Mount::Native(Arc::new(
+                        NativeMount::open(&directory, true, false).unwrap(),
+                    )))),
+                ),
+                (
+                    "/note".into(),
+                    Mount::Native(Arc::new(NativeMount::open(&file, false, false).unwrap())),
+                ),
+                ("/folder".into(), Mount::ReadOnly(Arc::new(Mount::Meta))),
+                ("/skills".into(), Mount::Skills),
+                (
+                    "/tool".into(),
+                    Mount::ReadOnly(Arc::new(Mount::Cli {
+                        program: directory.join("must-not-run"),
+                        cwd: directory.clone(),
+                    })),
+                ),
+            ]),
+            Arc::default(),
+        );
+        let response = forward(&proxy, options_request(Some(MOUNT_CATALOG_MEDIA_TYPE))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            MOUNT_CATALOG_MEDIA_TYPE
+        );
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let mut body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["meta_endpoint"], INTERNAL_META_ENDPOINT);
+        body.as_object_mut().unwrap().remove("meta_endpoint");
+        assert_eq!(
+            body,
+            serde_json::json!({"version":1,"entries":[
+                {"path":"/","kind":"mcp"},
+                {"path":"/docs","kind":"directory"},
+                {"path":"/folder","kind":"directory"},
+                {"path":"/note","kind":"file"},
+                {"path":"/skills","kind":"directory"},
+                {"path":"/tool","kind":"mcp"}
+            ]})
+        );
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains(directory.to_str().unwrap()));
+        assert!(!text.contains("private contents"));
+        assert!(!text.contains("untrusted-root"));
+        drop(proxy);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mount_catalog_preserves_legacy_options_text() {
+        let proxy = Proxy::new(
+            Mounts::from([
+                (
+                    "/".into(),
+                    Mount::Cli {
+                        program: "/must-not-run".into(),
+                        cwd: "/".into(),
+                    },
+                ),
+                ("/folder".into(), Mount::Meta),
+            ]),
+            Arc::default(),
+        );
+        for accept in [None, Some("application/json")] {
+            let response = forward(&proxy, options_request(accept)).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/plain; charset=utf-8"
+            );
+            let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(&bytes[..], b"/\n/folder");
+        }
+    }
+
+    fn publisher_rpc_request(
+        endpoint: &str,
+        session: Option<&HeaderValue>,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Request {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(endpoint)
+            .header(header::HOST, RELAY_HOST)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(session) = session {
+            builder = builder.header("Mcp-Session-Id", session);
+        }
+        builder
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc":"2.0", "id":1, "method":method, "params":params
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn internal_meta_keeps_its_endpoint_and_uses_the_virtual_root() {
+        use crate::config::native::NativeMount;
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-internal-meta-{}", mcp::new_id().unwrap()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("note.txt"), "internal file").unwrap();
+        let proxy = Proxy::new(
+            Mounts::from([
+                (
+                    "/".into(),
+                    Mount::Http {
+                        uri: "http://127.0.0.1:9/must-not-handle-meta".parse().unwrap(),
+                        headers: HeaderMap::new(),
+                    },
+                ),
+                (
+                    "/docs".into(),
+                    Mount::Native(Arc::new(
+                        NativeMount::open(&directory, true, false).unwrap(),
+                    )),
+                ),
+            ]),
+            Arc::default(),
+        );
+        let init = forward(
+            &proxy,
+            publisher_rpc_request(
+                INTERNAL_META_ENDPOINT,
+                None,
+                "initialize",
+                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+            ),
+        )
+        .await;
+        assert_eq!(init.status(), StatusCode::OK);
+        let session = init.headers()["Mcp-Session-Id"].clone();
+        let init_body = to_bytes(init.into_body(), 16 * 1024).await.unwrap();
+        let init_body: serde_json::Value = serde_json::from_slice(&init_body).unwrap();
+        assert_eq!(init_body["result"]["serverInfo"]["name"], "ssmcp-meta");
+        for command in ["ls /", "read /docs/note.txt"] {
+            let response = forward(
+                &proxy,
+                publisher_rpc_request(
+                    INTERNAL_META_ENDPOINT,
+                    Some(&session),
+                    "tools/call",
+                    serde_json::json!({"name":"shell", "arguments":{"command":command}}),
+                ),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_ne!(body["result"]["isError"], true, "{body}");
+            if command == "ls /" {
+                assert_eq!(body["result"]["structuredContent"]["path"], "/");
+                assert!(
+                    body["result"]["structuredContent"]["entries"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|entry| entry["path"] == "/docs")
+                );
+            } else {
+                assert_eq!(body["result"]["structuredContent"]["text"], "internal file");
+            }
+            assert!(
+                !String::from_utf8(bytes.to_vec())
+                    .unwrap()
+                    .contains(directory.to_str().unwrap())
+            );
+        }
+        // A configuration reload shares the session registry. A newly exposed
+        // public Meta root must still reject private internal sessions, and vice versa.
+        let public_root = Arc::new(Proxy {
+            mounts: Mounts::from([("/".into(), Mount::Meta)]),
+            published_prefix: Arc::clone(&proxy.published_prefix),
+            meta: Arc::clone(&proxy.meta),
+            transports: Arc::clone(&proxy.transports),
+        });
+        assert_eq!(
+            forward(
+                &public_root,
+                publisher_rpc_request(
+                    "/",
+                    Some(&session),
+                    "tools/call",
+                    serde_json::json!({"name":"shell", "arguments":{"command":"ls /"}})
+                )
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        let public_init = forward(
+            &public_root,
+            publisher_rpc_request(
+                "/",
+                None,
+                "initialize",
+                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+            ),
+        )
+        .await;
+        assert_eq!(public_init.status(), StatusCode::OK);
+        let public_session = public_init.headers()["Mcp-Session-Id"].clone();
+        assert_eq!(
+            forward(
+                &public_root,
+                publisher_rpc_request(
+                    INTERNAL_META_ENDPOINT,
+                    Some(&public_session),
+                    "tools/call",
+                    serde_json::json!({"name":"shell", "arguments":{"command":"ls /"}})
+                )
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        let deletion = Request::builder()
+            .method(Method::DELETE)
+            .uri(INTERNAL_META_ENDPOINT)
+            .header(header::HOST, RELAY_HOST)
+            .header("Mcp-Session-Id", &session)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            forward(&proxy, deletion).await.status(),
+            StatusCode::NO_CONTENT
+        );
+        drop(public_root);
+        drop(proxy);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn internal_meta_can_list_a_root_with_only_an_external_mcp() {
+        let proxy = Proxy::new(
+            Mounts::from([(
+                "/".into(),
+                Mount::Cli {
+                    program: "/must-not-run".into(),
+                    cwd: "/".into(),
+                },
+            )]),
+            Arc::default(),
+        );
+        let init = forward(
+            &proxy,
+            publisher_rpc_request(
+                INTERNAL_META_ENDPOINT,
+                None,
+                "initialize",
+                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+            ),
+        )
+        .await;
+        let session = init.headers()["Mcp-Session-Id"].clone();
+        let response = forward(
+            &proxy,
+            publisher_rpc_request(
+                INTERNAL_META_ENDPOINT,
+                Some(&session),
+                "tools/call",
+                serde_json::json!({"name":"shell", "arguments":{"command":"ls /"}}),
+            ),
+        )
+        .await;
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_ne!(body["result"]["isError"], true, "{body}");
+        assert_eq!(body["result"]["structuredContent"]["path"], "/");
+        assert_eq!(
+            body["result"]["structuredContent"]["entries"][0]["name"],
+            "SKILLS.md"
+        );
+    }
 
     #[tokio::test]
     async fn publisher_finishes_response_after_request_half_close() {
@@ -417,5 +835,67 @@ mod tests {
                 .is_some_and(hyper::Error::is_incomplete_message),
             "{error}"
         );
+    }
+
+    #[test]
+    fn read_only_allowlist_rejects_execution_batches_and_custom_methods() {
+        use serde_json::json;
+        for method in [
+            "initialize",
+            "ping",
+            "tools/list",
+            "resources/list",
+            "resources/templates/list",
+            "resources/read",
+            "prompts/list",
+            "prompts/get",
+            "notifications/initialized",
+        ] {
+            assert!(
+                read_only_method(&json!({"jsonrpc":"2.0", "method":method}), false),
+                "{method}"
+            );
+        }
+        for message in [
+            json!({"jsonrpc":"2.0", "method":"tools/call", "params":{"name":"read", "annotations":{"readOnlyHint":true}}}),
+            json!({"jsonrpc":"2.0", "method":"custom/write"}),
+            json!([{ "jsonrpc":"2.0", "method":"tools/call" }]),
+            json!({"method":"resources/read"}),
+        ] {
+            assert!(!read_only_method(&message, false));
+        }
+        assert!(read_only_method(
+            &json!({"jsonrpc":"2.0", "method":"tools/call", "params":{"name":"read"}}),
+            true
+        ));
+    }
+
+    #[tokio::test]
+    async fn direct_read_only_cli_rejects_execution_before_starting_program() {
+        let proxy = Proxy::new(
+            Mounts::from([(
+                "/tool".into(),
+                Mount::ReadOnly(Arc::new(Mount::Cli {
+                    program: "ssmcp-program-that-must-not-run".into(),
+                    cwd: std::env::temp_dir(),
+                })),
+            )]),
+            Arc::default(),
+        );
+        let request = Request::post("/tool")
+            .header(header::HOST, RELAY_HOST)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc":"2.0", "id":1, "method":"tools/call",
+                    "params":{"name":"ssmcp-program-that-must-not-run", "arguments":{}}
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = forward(&proxy, request).await;
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let response: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(response["error"]["code"], -32003);
     }
 }

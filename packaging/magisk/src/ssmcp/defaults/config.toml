@@ -1,6 +1,11 @@
+# The phone model supplies publisher_name on first start; customize it here.
+# publisher_name = "my-phone"
+
 # Uncomment and fill in the connection settings before starting the service.
 # [background]
 # target = "your-name@mcp.example.com"
+# Or connect to several receivers from one background process:
+# targets = ["your-name@mcp.example.com", "your-name@other.example.com"]
 
 # Optional Streamable HTTP resource on this device.
 # [resources."/local/notes"]

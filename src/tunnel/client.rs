@@ -296,7 +296,7 @@ impl Client {
                 }
                 Some(result) = active.join_next() => {
                     if let Err(error) = result? {
-                        eprintln!("ssmcp stream: {error}");
+                        eprintln!("ssmcp stream {}: {error}", self.relay_authority());
                     }
                 }
             }
@@ -325,7 +325,8 @@ impl Client {
                     let delay = retry_delay(failures);
                     failures = failures.saturating_add(1);
                     eprintln!(
-                        "ssmcp tunnel: {error}; reconnecting in {} seconds",
+                        "ssmcp tunnel {}: {error}; reconnecting in {} seconds",
+                        self.relay_authority(),
                         delay.as_secs()
                     );
                     sleep(delay).await;

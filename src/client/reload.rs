@@ -16,6 +16,7 @@ use super::{MISSING_BACKGROUND_TARGET, report_mount_diagnostics};
 // Require two successive samples to match before applying an in-place save.
 const CONFIG_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
+#[derive(Clone)]
 pub(super) struct ConfigFile {
     pub(super) path: PathBuf,
     pub(super) contents: String,

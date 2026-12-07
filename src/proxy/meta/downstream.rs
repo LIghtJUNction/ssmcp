@@ -40,12 +40,7 @@ impl Downstream {
     pub(super) async fn connect(proxy: &Arc<Proxy>, path: String) -> Result<Self> {
         let mut target = Self {
             transports: Arc::clone(&proxy.transports),
-            mount: proxy
-                .mounts
-                .get(&path)
-                .ok_or("mount not found")?
-                .resolve()?
-                .clone(),
+            mount: proxy.mounts.get(&path).ok_or("mount not found")?.clone(),
             path,
             session: None,
             version: None,
@@ -55,7 +50,7 @@ impl Downstream {
         timeout(NETWORK_TIMEOUT, target.initialize())
             .await
             .map_err(|_| "MCP initialize timed out")??;
-        if matches!(target.mount, Mount::Stdio(_)) {
+        if matches!(target.mount.resolve()?, Mount::Stdio(_)) {
             let request = target.request(Method::GET, None)?;
             let transports = Arc::clone(&target.transports);
             let mount = target.mount.clone();
@@ -152,7 +147,6 @@ impl Downstream {
         let unchanged = proxy
             .mounts
             .get(&self.path)
-            .and_then(|mount| mount.resolve().ok())
             .is_some_and(|mount| same_mount(&self.mount, mount));
         if unchanged {
             Ok(())
@@ -218,6 +212,12 @@ impl Drop for Downstream {
 }
 
 fn same_mount(previous: &Mount, current: &Mount) -> bool {
+    if previous.read_only() != current.read_only() {
+        return false;
+    }
+    let (Ok(previous), Ok(current)) = (previous.resolve(), current.resolve()) else {
+        return false;
+    };
     match (previous, current) {
         (
             Mount::Http {
@@ -306,4 +306,22 @@ async fn sse_response(body: Body, id: u64) -> Result<Value> {
         }
     }
     Err("upstream event stream ended before the RPC response".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_mount_readonly_invalidates_selected_mcp() {
+        let mount = Mount::Cli {
+            program: "printf".into(),
+            cwd: std::env::temp_dir(),
+        };
+        let locked = Mount::ReadOnly(Arc::new(mount.clone()));
+        assert!(same_mount(&mount, &mount));
+        assert!(same_mount(&locked, &locked));
+        assert!(!same_mount(&mount, &locked));
+        assert!(!same_mount(&locked, &mount));
+    }
 }

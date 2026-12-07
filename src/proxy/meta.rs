@@ -96,6 +96,23 @@ impl Sessions {
         request: Request,
         catalog: Option<&Arc<Mounts>>,
     ) -> Response {
+        self.forward_with_root(proxy, owner, request, catalog, None)
+            .await
+    }
+
+    pub(super) async fn forward_internal(&self, proxy: &Arc<Proxy>, request: Request) -> Response {
+        self.forward_with_root(proxy, "ssmcp-internal-meta", request, None, Some("/"))
+            .await
+    }
+
+    async fn forward_with_root(
+        &self,
+        proxy: &Arc<Proxy>,
+        owner: &str,
+        request: Request,
+        catalog: Option<&Arc<Mounts>>,
+        shell_root: Option<&str>,
+    ) -> Response {
         if !valid_protocol_header(request.headers()) {
             return StatusCode::BAD_REQUEST.into_response();
         }
@@ -168,7 +185,9 @@ impl Sessions {
             }
             let entry = Entry {
                 owner: owner.to_owned(),
-                shell: Arc::new(AsyncMutex::new(Shell::new(path.clone()))),
+                shell: Arc::new(AsyncMutex::new(Shell::new(
+                    shell_root.unwrap_or(&path).to_owned(),
+                ))),
                 endpoint: path,
                 activity: Instant::now(),
             };
@@ -418,6 +437,9 @@ impl Shell {
                 if is_guide_path(&path) {
                     return Err("the built-in usage guide is read-only".into());
                 }
+                if proxy.read_only(&path) {
+                    return Err("mount is read-only".into());
+                }
                 let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
                 let mount = mount.clone();
                 let relative = relative.to_owned();
@@ -445,6 +467,9 @@ impl Shell {
                 let path = self.resolve(&arguments.path)?;
                 if is_guide_path(&path) {
                     return Err("the built-in usage guide is read-only".into());
+                }
+                if proxy.read_only(&path) {
+                    return Err("mount is read-only".into());
                 }
                 let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
                 let mount = mount.clone();
@@ -493,7 +518,7 @@ impl Shell {
                 }
                 let path = self.resolve(&path_arg(target)?)?;
                 let mount = mounts.get(&path).ok_or("mount not found")?;
-                if matches!(mount, Mount::Native(native) if !native.is_directory()) {
+                if matches!(mount.unrestricted(), Mount::Native(native) if !native.is_directory()) {
                     return Err("use read for a mounted file".into());
                 }
                 let (cwd, active, tools) = if mount.is_meta() {
@@ -547,7 +572,8 @@ impl Shell {
                 if let Some(target) = mount {
                     let path = self.resolve(target)?;
                     let mount = mounts.get(&path).ok_or("mount not found")?;
-                    if matches!(mount, Mount::Native(native) if !native.is_directory()) {
+                    if matches!(mount.unrestricted(), Mount::Native(native) if !native.is_directory())
+                    {
                         return Err("use read for a mounted file".into());
                     }
                     if mount.is_meta() {
@@ -678,7 +704,7 @@ fn native_target<'a, 'p>(
     }
     let mut parent = path;
     loop {
-        match proxy.mounts.get(parent) {
+        match proxy.mounts.get(parent).map(Mount::unrestricted) {
             Some(Mount::Native(mount)) => {
                 return Some((mount, path[parent.len()..].trim_start_matches('/')));
             }
@@ -727,6 +753,11 @@ fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value>
         data["name"] = json!(name);
         data["path"] = json!(relative(entry));
         data["resourceType"] = data["kind"].clone();
+        data["readOnly"] = json!(proxy.read_only(entry));
+        if proxy.read_only(entry) {
+            data["nativePermissions"] = data["permissions"].clone();
+            data["permissions"] = json!("read-only");
+        }
         data
     };
     let mut entries: Vec<Value> = if let Some((mount, tail)) = native_target(proxy, path) {
@@ -760,24 +791,24 @@ fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value>
             .map_while(|(path, mount)| path.strip_prefix(&prefix).map(|name| (path, name, mount)))
             .filter(|(_, name, _)| !name.is_empty() && !name.contains('/'))
             .map(|(path, name, mount)| {
-                if let Mount::Native(native) = mount {
+                if let Mount::Native(native) = mount.unrestricted() {
                     return match native.info("") {
                         Ok(info) => make_native(path, name, info),
                         Err(_) => {
                             let kind = if native.is_directory() { "directory" } else { "file" };
-                            json!({"name": name, "kind": kind, "resourceType": kind, "path": relative(path)})
+                            json!({"name": name, "kind": kind, "resourceType": kind, "path": relative(path), "readOnly": proxy.read_only(path)})
                         }
                     };
                 }
                 let kind = if is_virtual_directory(mounts, path) { "directory" } else { "mcp" };
-                let resource_type = match mount {
+                let resource_type = match mount.unrestricted() {
                     Mount::Meta => "meta",
                     Mount::Skills => "skills",
                     Mount::Skill(_) => "skill",
                     Mount::Cli { .. } => "cli2mcp",
                     _ => "mcp",
                 };
-                json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": proxy.published_endpoint(path)})
+                json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": proxy.published_endpoint(path), "readOnly": proxy.read_only(path), "permissions": if proxy.read_only(path) { "read-only" } else { "read-write" }})
             }).collect()
     };
     if path == "/" {
@@ -824,7 +855,7 @@ fn prefix(path: &str) -> String {
 }
 
 fn is_virtual_directory(mounts: &Mounts, path: &str) -> bool {
-    if mounts.get(path).is_some_and(Mount::is_meta) {
+    if path == "/" || mounts.get(path).is_some_and(Mount::is_meta) {
         return true;
     }
     let prefix = prefix(path);
@@ -836,4 +867,87 @@ fn is_virtual_directory(mounts: &Mounts, path: &str) -> bool {
 
 fn output(value: Value) -> Value {
     json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value})
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn readonly_native_mount_lists_and_reads_but_blocks_all_writes() {
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-mount-readonly-{}", new_id().unwrap()));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("note.txt"), "original").unwrap();
+        let native = NativeMount::open(&directory, true, false).unwrap();
+        let proxy = Proxy::new(
+            Mounts::from([
+                ("/".into(), Mount::Meta),
+                (
+                    "/docs".into(),
+                    Mount::ReadOnly(Arc::new(Mount::Native(Arc::new(native)))),
+                ),
+            ]),
+            Arc::default(),
+        );
+        let mut shell = Shell::new("/".into());
+        let listing = shell.run(&proxy, "ls /docs", None).await.unwrap();
+        assert_eq!(
+            listing["structuredContent"]["entries"][0]["permissions"],
+            "read-only"
+        );
+        assert_eq!(listing["structuredContent"]["entries"][0]["readOnly"], true);
+        let read = shell
+            .run(&proxy, "read /docs/note.txt", None)
+            .await
+            .unwrap();
+        assert_eq!(read["structuredContent"]["text"], "original");
+        for command in [
+            r#"write {"path":"/docs/note.txt","text":"changed"}"#,
+            r#"edit {"path":"/docs/note.txt","old_text":"original","new_text":"changed"}"#,
+            r#"create {"path":"/docs/new.txt","text":"changed"}"#,
+        ] {
+            let error = shell.run(&proxy, command, None).await.unwrap_err();
+            assert!(error.to_string().contains("read-only"), "{error}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(directory.join("note.txt")).unwrap(),
+            "original"
+        );
+        assert!(!directory.join("new.txt").exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn shell_cannot_execute_a_readonly_mcp_directly_or_after_selection() {
+        let proxy = Proxy::new(
+            Mounts::from([
+                ("/".into(), Mount::Meta),
+                (
+                    "/tool".into(),
+                    Mount::ReadOnly(Arc::new(Mount::Cli {
+                        program: "ssmcp-program-that-must-not-run".into(),
+                        cwd: std::env::temp_dir(),
+                    })),
+                ),
+            ]),
+            Arc::default(),
+        );
+        let mut shell = Shell::new("/".into());
+        let error = shell
+            .run(
+                &proxy,
+                "call /tool ssmcp-program-that-must-not-run {}",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("read-only"), "{error}");
+        shell.run(&proxy, "exec /tool", None).await.unwrap();
+        let error = shell
+            .run(&proxy, "call ssmcp-program-that-must-not-run {}", None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("read-only"), "{error}");
+    }
 }
