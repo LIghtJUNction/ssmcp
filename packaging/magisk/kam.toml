@@ -1,8 +1,8 @@
 [prop]
 id = "ssmcp"
 name = "SSMCP"
-version = "v0.13.3"
-versionCode = 1303
+version = "v0.13.4"
+versionCode = 1304
 author = "LIghtJUNction"
 description = "❌ Stopped"
 updateJson = "https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-update.json"
