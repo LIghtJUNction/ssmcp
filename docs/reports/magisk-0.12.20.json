@@ -1,0 +1,61 @@
+{
+  "version": "0.12.20",
+  "source_commit": "9533ea97dcc308343d5878c7d6c55b5dc15a2316",
+  "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.12.20",
+  "official_build": "https://github.com/LIghtJUNction/ssmcp/actions/runs/47807182825",
+  "official_build_targets_passed": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc"
+  ],
+  "local_checks": [
+    {
+      "command": "cargo test --locked --lib",
+      "passed": 34,
+      "failed": 0,
+      "separate_tls_fixture": true
+    },
+    {
+      "command": "python3 tests/magisk-startup.py",
+      "result": "passed"
+    },
+    {
+      "command": "node tests/magisk-menu.js",
+      "result": "passed"
+    },
+    {
+      "command": "python3 tests/magisk-trust.py --cargo cargo --target-dir /var/tmp/project-z-cargo-target",
+      "result": "passed, including changed-key rejection"
+    },
+    {
+      "command": "python3 tests/https-tunnel.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "result": "passed, including relay restart without replay"
+    },
+    {
+      "command": "cargo clippy --locked --all-targets -- -D warnings",
+      "result": "passed"
+    },
+    {
+      "command": "python3 tests/portable-smoke.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "result": "passed"
+    }
+  ],
+  "android": {
+    "asset": "ssmcp-magisk-arm64.zip",
+    "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.12.20/ssmcp-magisk-arm64.zip",
+    "bytes": 1971113,
+    "sha256": "5fcb7da6ead70068971b7146c509c37617110df2ef75136d5780d2b04451cef1",
+    "architecture": "arm64-v8a",
+    "min_android_api": 26,
+    "physical_device_tested": false
+  },
+  "distribution": {
+    "asset_count": 17,
+    "remote_digests_verified": true,
+    "checksums_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.12.20/SHA256SUMS",
+    "update_feed": "https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-update.json"
+  }
+}
