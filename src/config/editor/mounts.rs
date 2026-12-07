@@ -525,7 +525,11 @@ alias = "spare"
             .collect();
         assert_eq!(
             targets,
-            ["alice@one.example", "alice@two.example", "alice@unused.example"]
+            [
+                "alice@one.example",
+                "alice@two.example",
+                "alice@unused.example"
+            ]
         );
         assert_eq!(snapshot["primary"], "alice@one.example");
         assert_eq!(hosts[0]["alias"], "work");

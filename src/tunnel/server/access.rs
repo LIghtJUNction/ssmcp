@@ -55,7 +55,12 @@ fn make_session_room(sessions: &mut HashMap<String, Session>, owner: &str) -> bo
     if sessions.len() >= MAX_SESSIONS {
         return false;
     }
-    if sessions.values().filter(|entry| entry.owner == owner).count() < OWNER_SESSION_LIMIT {
+    if sessions
+        .values()
+        .filter(|entry| entry.owner == owner)
+        .count()
+        < OWNER_SESSION_LIMIT
+    {
         return true;
     }
     let oldest = sessions
@@ -1244,7 +1249,12 @@ mod tests {
 
     fn owner_quota() -> HashMap<String, Session> {
         (0..OWNER_SESSION_LIMIT)
-            .map(|index| (format!("session-{index}"), quota_session("owner-a", index as u64)))
+            .map(|index| {
+                (
+                    format!("session-{index}"),
+                    quota_session("owner-a", index as u64),
+                )
+            })
             .collect()
     }
 
@@ -1456,4 +1466,3 @@ mod tests {
         assert_eq!(obj.unwrap()["text"], "hello");
     }
 }
-
