@@ -2,7 +2,25 @@
 
 [English setup](getting-started.md) · [中文入门](getting-started.zh-CN.md)
 
-The [native workflow](../.github/workflows/release.yml) builds and runs both executables on six host architectures.
+The [official workflow](../.github/workflows/release.yml) separates native source builds from verification of published installers. Both modes use an existing release tag and its full commit SHA.
+
+## Current release gates
+
+This section describes the procedure from v0.13.2 onward, not the result of a completed run. The historical evidence below keeps its original source revisions and outcomes.
+
+Dispatch the workflow from the frozen tag. Set `release_tag` to that existing tag, `source_sha` to its 40-character commit SHA, and `mode` to `build` or `verify-installers`. A tag/SHA mismatch must fail before building or installing. The workflow has `contents: read`; it does not create tags, publish releases, or promote `latest`.
+
+| Stage | Required work |
+| --- | --- |
+| Frozen source | Commit the release source and version metadata, create the tag, and use its resolved commit SHA for all builds. Keep the v0.13.0 and v0.13.1 preview tags unchanged. |
+| `build` | Build and test native Linux, macOS and Windows packages for x86-64 and ARM64 from that tag. Protocol checks use the newly built binaries. This mode does not use an older `latest` installation as evidence for the candidate. |
+| Android | Build the ARM64 module locally from the same SHA with Kam 0.6.12 and NDK r30. Record the actual NDK revision from `source.properties`, its file hash, and the client binary and module ZIP digests. |
+| Complete release | Assemble and check the assets with `scripts/release-artifacts.py`. Publish the complete stable release with `latest=false`, so the versioned download URLs are available without changing the default stable entry point. |
+| `verify-installers` | Run all six native installer jobs against that exact release tag. Promote the release to `latest` only after those jobs pass. |
+
+The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to avoid a checksum referring to the archive that contains it. Generate AUR recipes and `.SRCINFO` separately using the final source archive checksum. Later AUR metadata and verification records can be committed to `main` without moving the release tag.
+
+Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
 ## Verified run: 2026-12-06
 
@@ -77,14 +95,16 @@ python3 tests/portable-smoke.py --bin-dir target/debug
 
 In Windows PowerShell, use `python` instead of `python3`. Specifying `--target-dir target` avoids accidentally testing old binaries when a global Cargo configuration selects another output directory. The smoke test rejects a binary whose version differs from Cargo.toml.
 
-On Linux, `make test` builds into its selected Cargo target directory and runs both Python suites.
+On Linux, `make test` builds into its selected Cargo target directory and runs the Rust and Python suites listed in the Makefile.
 
 ## Installer checks
 
-Each native workflow job runs the matching installer against the latest published release in an isolated directory whose name contains a space, then starts the installed client with `--version`. Windows uses `-NoModifyPath` so the job does not modify user PATH. Downloads and checksum verification occur on the hosted runner.
+Run `mode=verify-installers` after the complete release for `release_tag` is published with `latest=false`. Each native job downloads the matching client from that explicit version, verifies the release checksum, installs into an isolated directory whose name contains a space, and checks `ssmcp --version` against the requested version. Windows uses `-NoModifyPath` so the job does not modify user PATH. Downloads and checksum verification occur on the hosted runner.
 
-The source build and published-client installation are separate results: the installer reports the release it downloaded, while the protocol test uses the binaries just built from the job's source commit. A successful source workflow does not publish a new release.
+Source-build and installer outcomes are separate records tied to the same tag and SHA. The `build` mode tests the newly compiled programs; `verify-installers` checks the published client packages. All six installer jobs must pass before promotion to `latest`. Neither workflow mode publishes or promotes the release.
 
 ## Interactive checks
 
 The protocol fixture signs its own short-lived credentials for its local receiver. Real browser OAuth, remote-provider behavior, and background-job login/logout lifecycles are covered by the manual steps in the setup guides. Native loopback results do not assert completion of those external interactions.
+
+Android host verification covers the module's startup, upgrade preservation, menu, trust and controlled TLS fixtures. Those results apply to the source revisions recorded with each run. During preparation for v0.13.2, ADB reported no attached device. Installation, boot, screen-off behavior and network switching on a rooted Android device remain unvalidated; native platform builds and host fixtures do not establish those results.

@@ -1,6 +1,6 @@
 [package]
 name = "ssmcp"
-version = "0.13.1"
+version = "0.13.2"
 edition = "2024"
 rust-version = "1.100"
 description = "Mount local MCP endpoints and forward them over HTTPS"
@@ -60,6 +60,9 @@ tokio-util = { version = "0.7.20", features = ["codec"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 toml_edit = { version = "0.25.20", default-features = false, features = ["parse", "display"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }
 
 [profile.release]
 opt-level = "s"

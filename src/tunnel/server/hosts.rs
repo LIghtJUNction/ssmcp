@@ -5,8 +5,8 @@ use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use super::{
-    ASSIGN_TIMEOUT, DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher, Relay,
-    public_response, send_to_publisher, valid_publisher,
+    ASSIGN_TIMEOUT, DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher,
+    ROOT_SESSION_IDLE, Relay, public_response, send_to_publisher, valid_publisher,
 };
 use crate::proxy::{
     INTERNAL_META_ENDPOINT, MOUNT_CATALOG_MEDIA_TYPE,
@@ -16,14 +16,19 @@ use crate::proxy::{
 use axum::{
     body::Body,
     extract::Request,
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use std::{collections::BTreeMap, sync::Arc};
-use tokio::time::timeout;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tokio::{
+    sync::oneshot,
+    time::{Instant, timeout},
+};
 
 const SHELL_LIMIT: usize = 1024 * 1024;
 const RESULT_LIMIT: usize = 8 * 1024 * 1024;
+const ROOT_KEEPALIVE_RESPONSE_LIMIT: usize = 4096;
+const ACTIVE_SESSION_RENEWAL: Duration = Duration::from_secs(60);
 
 pub(super) enum ShellDispatch {
     Forward(Option<Decoration>),
@@ -169,72 +174,202 @@ impl Relay {
                 _ => None,
             });
         }
-        let publisher = if let Some((name, _)) = &target {
-            self.wait_for_named_publisher(key, name).await
-        } else {
-            None
-        };
-        if let Some((meter, bearer)) = billing
-            && let Err(status) = meter.reserve(bearer, true, bytes.len()).await
+        if !bound
+            && !self
+                .empty_meta
+                .touch_meta_session(key, request.uri().path(), request.headers())
         {
-            return ShellDispatch::Respond(status.into_response());
+            return ShellDispatch::Respond(StatusCode::NOT_FOUND.into_response());
         }
-        let response = match target {
-            Some((host, command)) => {
-                let (verb, argument) = split(&command);
-                let (verb, _) = if verb == "resume" {
-                    split(split(argument).1)
-                } else {
-                    (verb, argument)
-                };
-                rpc["params"]["arguments"]["command"] = json!(command);
-                let mut result = match publisher {
-                    Some(peer) => match send_legacy_shell(&peer, &rpc).await {
-                        Ok(result) => result,
-                        Err(message) => tool_error(message),
-                    },
-                    None => tool_error("Device is offline or unavailable"),
-                };
-                if verb != "call"
-                    && let Some(data) = result.get_mut("structuredContent")
-                {
-                    if let Some(context) = data["context"]
-                        .as_str()
-                        .filter(|context| valid_context(context))
+        let dispatch = async {
+            let publisher = if let Some((name, _)) = &target {
+                self.wait_for_named_publisher(key, name).await
+            } else {
+                None
+            };
+            if let Some((meter, bearer)) = billing
+                && let Err(status) = meter.reserve(bearer, true, bytes.len()).await
+            {
+                return ShellDispatch::Respond(status.into_response());
+            }
+            let response = match target {
+                Some((host, command)) => {
+                    let (verb, argument) = split(&command);
+                    let (verb, _) = if verb == "resume" {
+                        split(split(argument).1)
+                    } else {
+                        (verb, argument)
+                    };
+                    rpc["params"]["arguments"]["command"] = json!(command);
+                    let mut result = match publisher {
+                        Some(peer) => match send_legacy_shell(&peer, &rpc).await {
+                            Ok(result) => result,
+                            Err(message) => tool_error(message),
+                        },
+                        None => tool_error("Device is offline or unavailable"),
+                    };
+                    if verb != "call"
+                        && let Some(data) = result.get_mut("structuredContent")
                     {
-                        data["context"] = json!(format!("{host}:{context}"));
-                    } else if !resumed && let Some(path) = data["path"].as_str() {
-                        data["path"] = json!(device_path(&host, path));
-                        if let Some(entries) = data.get_mut("entries").and_then(Value::as_array_mut)
+                        if let Some(context) = data["context"]
+                            .as_str()
+                            .filter(|context| valid_context(context))
                         {
-                            for entry in entries {
-                                if let Some(path) = entry["path"].as_str() {
-                                    entry["path"] = json!(device_path(&host, path));
+                            data["context"] = json!(format!("{host}:{context}"));
+                        } else if !resumed && let Some(path) = data["path"].as_str() {
+                            data["path"] = json!(device_path(&host, path));
+                            if let Some(entries) =
+                                data.get_mut("entries").and_then(Value::as_array_mut)
+                            {
+                                for entry in entries {
+                                    if let Some(path) = entry["path"].as_str() {
+                                        entry["path"] = json!(device_path(&host, path));
+                                    }
                                 }
                             }
                         }
+                        if verb != "read" {
+                            result = output(data.take());
+                        }
                     }
-                    if verb != "read" {
-                        result = output(data.take());
-                    }
+                    result
                 }
-                result
+                None => {
+                    let entries: Vec<_> = self
+                        .connected_devices(key)
+                        .map(|(name, _)| device_entry(&format!("{PUBLISHERS_DIR}/{name}"), &name))
+                        .collect();
+                    output(json!({"path": PUBLISHERS_DIR, "entries": entries}))
+                }
+            };
+            let response = reply(
+                Ok(Some(
+                    json!({"jsonrpc": "2.0", "id": rpc["id"], "result": response}),
+                )),
+                None,
+            );
+            ShellDispatch::Respond(public_response(response, billing.clone()).await)
+        };
+        let (completed, completion) = oneshot::channel();
+        let dispatch = async {
+            let response = dispatch.await;
+            let _ = completed.send(Instant::now());
+            response
+        };
+        let (response, ()) = tokio::join!(
+            dispatch,
+            self.maintain_host_session(
+                key,
+                request.uri().path(),
+                request.headers(),
+                bound,
+                completion
+            )
+        );
+        response
+    }
+
+    async fn maintain_host_session(
+        &self,
+        key: &str,
+        endpoint: &str,
+        headers: &HeaderMap,
+        bound: bool,
+        mut completion: oneshot::Receiver<Instant>,
+    ) {
+        // This future is joined with the actual command, never spawned. Even a
+        // fast command gets its first renewal; a long one renews while pending.
+        // Cancellation drops both futures, and an idle session has no timer.
+        loop {
+            self.renew_host_session(key, endpoint, headers, bound).await;
+            let renewed = Instant::now();
+            match timeout(ACTIVE_SESSION_RENEWAL, &mut completion).await {
+                Ok(Ok(completed)) => {
+                    if completed > renewed {
+                        self.renew_host_session(key, endpoint, headers, bound).await;
+                    }
+                    break;
+                }
+                Ok(Err(_)) => break,
+                Err(_) => {}
             }
-            None => {
-                let entries: Vec<_> = self
-                    .connected_devices(key)
-                    .map(|(name, _)| device_entry(&format!("{PUBLISHERS_DIR}/{name}"), &name))
-                    .collect();
-                output(json!({"path": PUBLISHERS_DIR, "entries": entries}))
+        }
+    }
+
+    async fn renew_host_session(
+        &self,
+        key: &str,
+        endpoint: &str,
+        headers: &HeaderMap,
+        bound: bool,
+    ) {
+        if bound {
+            self.keep_bound_session_alive(key, headers).await;
+        } else {
+            // A concurrent DELETE or an already expired entry stays gone.
+            self.empty_meta.touch_meta_session(key, endpoint, headers);
+        }
+    }
+
+    async fn keep_bound_session_alive(&self, key: &str, headers: &HeaderMap) {
+        let session = headers.get(MCP_SESSION_HEADER).and_then(|id| {
+            let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+            let session = sessions.get_mut(&(key.to_owned(), id.clone()))?;
+            if session.last_request.elapsed() >= ROOT_SESSION_IDLE {
+                return None;
+            }
+            session.last_request = Instant::now();
+            Some(session.clone())
+        });
+        let Some(session) = session else {
+            return;
+        };
+        // Keep this control traffic scoped to the request and serialize it per
+        // root session. The timeout also bounds waiting for an earlier ping.
+        let keepalive = async {
+            let _guard = session.keepalive.lock().await;
+            let publisher = self
+                .accounts
+                .lock()
+                .expect("accounts poisoned")
+                .get(key)
+                .into_iter()
+                .flat_map(BTreeMap::values)
+                .filter_map(|publisher| publisher.upgrade())
+                .find(|publisher| publisher.connected() && publisher.accepts(&session.publisher));
+            let Some(publisher) = publisher else {
+                return;
+            };
+            let mut nonce = [0; 16];
+            if ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).is_err()
+            {
+                return;
+            }
+            let rpc = json!({
+                "jsonrpc": "2.0",
+                "id": data_encoding::HEXLOWER.encode(&nonce),
+                "method": "ping"
+            });
+            let mut request =
+                device_request("/", Method::POST, Some(&session.upstream_id), Some(&rpc));
+            request.headers_mut().remove(PROTOCOL_HEADER);
+            if let Some(version) = headers.get(PROTOCOL_HEADER) {
+                request
+                    .headers_mut()
+                    .insert(PROTOCOL_HEADER, version.clone());
+            }
+            request.headers_mut().insert(
+                header::ACCEPT,
+                HeaderValue::from_static("application/json, text/event-stream"),
+            );
+            if let Ok(response) = send_to_publisher(&publisher, request).await {
+                let _ = to_bytes(response.into_body(), ROOT_KEEPALIVE_RESPONSE_LIMIT).await;
             }
         };
-        let response = reply(
-            Ok(Some(
-                json!({"jsonrpc": "2.0", "id": rpc["id"], "result": response}),
-            )),
-            None,
-        );
-        ShellDispatch::Respond(public_response(response, billing.clone()).await)
+        // Qualified commands bypass the original shell, but must keep its
+        // existing state alive. An offline/expired origin must not prevent
+        // access to another device; never reinitialize or replay a tool here.
+        let _ = timeout(ASSIGN_TIMEOUT, keepalive).await;
     }
 
     pub(super) fn publisher_name(&self, key: &str, publisher: &Arc<Publisher>) -> Option<String> {
@@ -723,3 +858,6 @@ mod tests {
         assert_eq!(actual, expected);
     }
 }
+
+#[cfg(test)]
+mod ttl_tests;

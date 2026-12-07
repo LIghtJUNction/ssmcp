@@ -21,14 +21,14 @@ use std::{
     net::SocketAddr,
     path::Path,
     sync::{Arc, Mutex, Weak},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     io::{DuplexStream, duplex},
     net::TcpListener,
     sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot},
     task::JoinSet,
-    time::timeout,
+    time::{Instant, timeout},
 };
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::{
@@ -65,6 +65,7 @@ struct RootSession {
     publisher: HeaderValue,
     upstream_id: HeaderValue,
     last_request: Instant,
+    keepalive: Arc<tokio::sync::Mutex<()>>,
     disconnected_since: Option<Instant>,
 }
 
@@ -726,6 +727,7 @@ impl Relay {
                                 publisher,
                                 upstream_id,
                                 last_request: Instant::now(),
+                                keepalive: Arc::new(tokio::sync::Mutex::new(())),
                                 disconnected_since: None,
                             },
                         );

@@ -89,6 +89,21 @@ impl Sessions {
         })
     }
 
+    pub(super) fn touch(&self, owner: &str, endpoint: &str, headers: &HeaderMap) -> bool {
+        let Ok(Some(id)) = session_id(headers) else {
+            return false;
+        };
+        let mut entries = self.entries.lock().expect("meta registry poisoned");
+        let Some(entry) = entries
+            .get_mut(&id)
+            .filter(|entry| entry.owner == owner && entry.endpoint == endpoint && live(entry))
+        else {
+            return false;
+        };
+        entry.activity = Instant::now();
+        true
+    }
+
     pub(super) async fn forward(
         &self,
         proxy: &Arc<Proxy>,
