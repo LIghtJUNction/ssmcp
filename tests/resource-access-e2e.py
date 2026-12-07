@@ -705,6 +705,14 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     stack.callback(scoped.close)
     require(scoped.read("/docs/shared/report.txt") == REPORT, "direct host-root MCP added a duplicate prefix")
     require(scoped.read("/device-name") == "light\n", "direct device-root session selected another publisher")
+    append_path = "/_hosts/light/docs/shared/report.txt"
+    marker = "B: owner append\n"
+    receipt = owner.structured("append " + json.dumps({"path": append_path, "text": marker}))
+    require(receipt["status"] == "appended" and receipt["bytes_written"] == len(marker.encode()),
+            "authorized append did not reach the publisher")
+    page = owner.structured("read " + json.dumps({"path": append_path, "offset": len(REPORT.encode()), "limit": 64}))
+    require(page["text"] == marker and page["eof"], "receiver lost the ranged-read parameters")
+    owner.structured("write " + json.dumps({"path": append_path, "text": REPORT}))
     # /_host belongs to the account root. A direct device endpoint deliberately
     # confines absolute paths to that device's resource tree, like chroot.
     owner.structured("cd /_hosts/light")
@@ -748,6 +756,9 @@ def check_deep_share_and_locks(site, owner, guest, alternate, checks):
             "creating a share made a hidden user public")
     approve(site, pending, OWNER)
     require(guest.read(shared_file) == REPORT, "approved exact-file share is unreadable")
+    denied(guest.command("append " + json.dumps({"path": shared_file, "text": "must not append"})),
+           "read-only exact-file share cannot append")
+    require(guest.read(shared_file) == REPORT, "denied append changed a shared file")
     names = {entry["name"] for entry in guest.structured("ls " + shared_root)["entries"]}
     require(names == {"report.txt"}, "deep grant exposed unshared sibling names")
     denied(guest.command("read " + shared_root + "/secret.txt"), "unshared sibling file")
@@ -930,6 +941,7 @@ def check_raw_and_read_only(site, owner, guest, stack, checks):
     directory = "/_hosts/light/native-ro"
     for verb, payload in (
         ("write", {"path": directory + "/safe.txt", "text": "changed"}),
+        ("append", {"path": directory + "/safe.txt", "text": "changed"}),
         ("edit", {"path": directory + "/safe.txt", "old_text": "source", "new_text": "changed"}),
         ("create", {"path": directory + "/new.txt", "text": "changed"}),
     ):
@@ -941,7 +953,7 @@ def check_raw_and_read_only(site, owner, guest, stack, checks):
     readonly_entry = next(entry for entry in metadata if entry["name"] == "native-ro")
     require(readonly_entry.get("read_only") is True, "source read-only status was lost in browser metadata")
     checks.append("real stateless raw MCP initialization/list/call and immediate raw/selected-context revoke")
-    checks.append("receiver and publisher read-only limits stop MCP execution and native write/edit/create")
+    checks.append("receiver and publisher read-only limits stop MCP execution and native write/edit/create/append")
 
 
 def check_forged_root_native_lock(site, owner, stack, checks):

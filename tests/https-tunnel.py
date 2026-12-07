@@ -571,8 +571,12 @@ def verify_usage_guide(shell, path="/SKILLS.md"):
     assert result["structuredContent"] == {"path": path, "text": expected}, result
     encoded = shell.structured("read " + json.dumps({"path": path, "encoding": "base64"}))
     assert base64.b64decode(encoded["base64"]) == expected_bytes
+    page = shell.structured("read " + json.dumps({"path": path, "offset": 1, "limit": 16, "encoding": "base64"}))
+    assert base64.b64decode(page["base64"]) == expected_bytes[1:17]
+    assert page["next_offset"] == 17 and not page["eof"]
     for verb, fields in (
         ("write", {"text": "changed"}),
+        ("append", {"text": "changed"}),
         ("create", {"text": "changed"}),
         ("edit", {"old_text": "SSMCP usage", "new_text": "changed"}),
     ):
@@ -606,7 +610,16 @@ def verify_device_files(connect, token, device):
         assert shell.structured("read " + json.dumps({"path": binary, "encoding": "base64"})) == {
             "path": binary, "base64": "AP8=",
         }
+        stream = f"{device}/native-files/incremental.txt"
+        shell.structured("create " + json.dumps({"path": stream, "text": "A你"}))
+        receipt = shell.structured("append " + json.dumps({"path": stream, "text": "B🙂"}))
+        assert receipt["status"] == "appended" and receipt["bytes_written"] == 5
+        page = shell.structured("read " + json.dumps({"path": stream, "offset": 0, "limit": 3}))
+        assert page["text"] == "A" and page["next_offset"] == 1 and not page["eof"]
+        page = shell.structured("read " + json.dumps({"path": stream, "offset": 1, "limit": 16}))
+        assert page["text"] == "你B🙂" and page["next_offset"] == 9 and page["eof"]
         readonly = f"{device}/read-only/text notes.txt"
+        assert shell.shell("append " + json.dumps({"path": readonly, "text": "denied"}))["isError"]
         assert shell.shell("write " + json.dumps({"path": readonly, "text": "denied"}))["isError"]
 
     for verb in ("exec", "enter", "cd", "chroot"):
@@ -665,6 +678,10 @@ def verify_native_files(connect, token, folder, outside):
         'edit {"path":"/read-only/text notes.txt","old_text":"original","new_text":"overwrite"}',
         'edit {"path":"/native-files/outside-link","old_text":"original","new_text":"overwrite"}',
         'edit {"path":"/native-files/binary","old_text":"x","new_text":"y"}',
+        'append {"path":"/native-files/outside-link","text":"bad"}',
+        'append {"path":"/read-only/text notes.txt","text":"bad"}',
+        'append {"path":"/native-files/missing","text":"bad"}',
+        'read {"path":"/native-files/outside-link","offset":0,"limit":16}',
         'read /native-files/outside-link',
         'read /native-files/../outside.txt',
     ):

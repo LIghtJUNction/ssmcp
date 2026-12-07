@@ -287,6 +287,12 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
             ):
                 assert resumed.structured(verb + " " + json.dumps(parameters))["status"] == status
             assert (folder / "新 文件.txt").read_text(encoding="utf-8") == "final"
+            receipt = resumed.structured("append " + json.dumps({"path": "/files/新 文件.txt", "text": "你好🙂"}))
+            assert receipt["status"] == "appended" and receipt["bytes_written"] == 10
+            page = resumed.structured("read " + json.dumps({"path": "/files/新 文件.txt", "offset": 5, "limit": 4}))
+            assert page["text"] == "你" and page["next_offset"] == 8 and not page["eof"]
+            page = resumed.structured("read " + json.dumps({"path": "/files/新 文件.txt", "offset": 8, "limit": 16}))
+            assert page["text"] == "好🙂" and page["next_offset"] == 15 and page["eof"]
             assert resumed.shell("read /files/../cert.pem")["isError"]
             resumed.structured("exec /$demo")
             assert resumed.shell("call read")["content"][0]["text"] == "# Native skill\n"

@@ -56,14 +56,7 @@ fn site_guide() -> std::io::Result<String> {
 
 fn read_guide(path: &str, args: Option<&Value>) -> Result<Value, Value> {
     let text = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
-    let (field, content) = if args.is_some_and(|value| value["encoding"] == "base64") {
-        ("base64", data_encoding::BASE64.encode(text.as_bytes()))
-    } else {
-        ("text", text)
-    };
-    let mut data = json!({"path":path});
-    data[field] = json!(content);
-    Ok(json!({"content":[{"type":"text","text":content}],"structuredContent":data}))
+    crate::proxy::read_text_file(path, args, &text).map_err(|error| tool_error(&error.to_string()))
 }
 
 fn guide_entry(path: &str, size: usize) -> Value {
@@ -76,7 +69,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON path and base64 supported)\nwrite/edit/create JSON       Change a writable mounted file\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
+const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -1094,7 +1087,15 @@ impl Relay {
         }
         if !matches!(
             verb,
-            "ls" | "read" | "write" | "edit" | "create" | "cd" | "chroot" | "exec" | "enter"
+            "ls" | "read"
+                | "write"
+                | "edit"
+                | "create"
+                | "append"
+                | "cd"
+                | "chroot"
+                | "exec"
+                | "enter"
         ) {
             return Err(tool_error("unknown command; run help"));
         }
@@ -1113,7 +1114,9 @@ impl Relay {
                         json!({"path":path,"entries":[guide_entry(&path, guide.len())]}),
                     ));
                 }
-                "write" | "edit" | "create" => return Err(tool_error("SKILLS.md is read-only")),
+                "write" | "edit" | "create" | "append" => {
+                    return Err(tool_error("SKILLS.md is read-only"));
+                }
                 _ => {}
             }
         }
@@ -1179,7 +1182,7 @@ impl Relay {
         }
         let permission = match verb {
             "read" => "read",
-            "write" | "edit" => "write",
+            "write" | "edit" | "append" => "write",
             "create" => "create",
             _ => "traverse",
         };

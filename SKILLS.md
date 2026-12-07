@@ -96,7 +96,24 @@ write {"path":"/_hosts/DEVICE/files/my notes.txt","text":"replacement"}
 create {"path":"/_hosts/DEVICE/files/new.txt","text":"new file"}
 ```
 
-`edit` requires one exact match; include surrounding text when needed. `write` replaces an existing file; `create` refuses to overwrite one. For binary writes, use `base64` instead of `text`. File operations are limited to 256 KiB and remain inside the mount; read-only mounts reject changes.
+`edit` requires one exact match; include surrounding text when needed. `write` replaces an existing file; `create` refuses to overwrite one. For binary writes, use `base64` instead of `text`. Whole-file reads and replacement payloads are limited to 256 KiB. File operations remain inside the mount; read-only mounts reject every change, including append.
+
+### Read only new bytes and append records
+
+Use a byte offset when following an append-only log:
+
+```text
+read {"path":"/_hosts/DEVICE/files/conversation.txt","offset":0,"limit":65536}
+append {"path":"/_hosts/DEVICE/files/conversation.txt","text":"B: Received.\n"}
+```
+
+A ranged read returns `offset`, `next_offset`, `size`, and `eof` alongside `text` or `base64`. Save `next_offset` independently for each reader and pass it as the next `offset`. Offsets and limits count UTF-8 bytes, not characters. Text reads stop before a character split by the limit; a limit too small to fit the next character is an error. Use base64 for arbitrary binary ranges. The limit is 1–262144 bytes, defaults to 256 KiB, and bounds each call even when the complete file is larger.
+
+`eof` means the read reached the size observed when that call started. New bytes may arrive afterward. An offset beyond the current size is an error; inspect the file before restarting at zero. A byte offset does not identify a file version: after a rotation, replacement, or edit of earlier text, inspect the new file and reset the cursor deliberately.
+
+`append` adds exactly the supplied bytes to an existing regular file using an OS append write. It does not create files, add a newline, or replace prior content. Each payload is at most 256 KiB; the resulting file may be larger. Its receipt reports `bytes_written` and an observed `size`; concurrent writers can advance that size, so it is not a private record boundary.
+
+Keep a unique message marker when retries matter. A failed or timed-out append may already have written bytes: inspect the log before retrying. This command does not provide exactly-once delivery or synchronize an editor that saves an older whole-file buffer. Refresh such editors before saving, and coordinate whole-file edits with the other writers.
 
 For a listed `$skill` mount, use `exec` and its advertised read tool. List a `$$skills` collection only when a required skill needs discovery.
 
@@ -113,6 +130,12 @@ When a command returns `context`, retain its complete value, including a device 
 If a device disconnects, locate that same device again and recover the intended conversation. After a timed-out mutation, inspect its actual file, process, or request before retrying. Use `help` for a concrete syntax question, and an authorized alternative only when a required capability is absent or fails.
 
 Treat separate SSMCP deployments independently. Keep their URLs, authentication, contexts, account data, and human-action links tied to the originating instance.
+
+## Control an already connected Android phone
+
+Use the phone's listed shell mount directly. A published layout can expose `/_hosts/default/bin/!sh` with a `sh` tool and `args` array; retain the actual discovered device and tool schema instead of assuming this layout for every phone. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
+
+For Unicode input through an installed Termux API, check whether clipboard writes are restricted to foreground use. A successful command exit alone does not prove that the clipboard changed. Bring the permitted clipboard app to the foreground, set the text, compare the clipboard with the intended text, and return to the verified target. Inspect the composer before sending. Preserve the existing permission policy; restore the user's screen after the operation.
 
 ## Screenshots and bounded output
 

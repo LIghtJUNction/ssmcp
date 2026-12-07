@@ -146,7 +146,15 @@ impl Relay {
             })
         } else if matches!(
             verb,
-            "ls" | "read" | "edit" | "write" | "create" | "cd" | "chroot" | "exec" | "enter"
+            "ls" | "read"
+                | "edit"
+                | "write"
+                | "create"
+                | "append"
+                | "cd"
+                | "chroot"
+                | "exec"
+                | "enter"
         ) {
             path.strip_prefix("/_hosts/").and_then(|path| {
                 let (host, mount) = path.split_once('/').unwrap_or((path, ""));
@@ -659,7 +667,7 @@ pub(super) fn output(value: Value) -> Value {
     json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value})
 }
 
-pub(super) fn tool_error(message: &'static str) -> Value {
+pub(super) fn tool_error(message: &str) -> Value {
     json!({"content": [{"type": "text", "text": message}], "isError": true})
 }
 

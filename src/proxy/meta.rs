@@ -43,13 +43,15 @@ pub(crate) const SKILLS: &str = include_str!("../../SKILLS.md");
 const HELP: &str = "help                         Show this help
 read /SKILLS.md              Read the built-in usage guide at the resource-tree root
 ls [path]                    List immediate children or show file metadata
-read [path]                  Read a mounted UTF-8 text file
+read [path]                  Read a mounted UTF-8 file; JSON offset/limit reads a byte range
 edit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"}  Change one exact match in a UTF-8 file
 write {\"path\":\"…\",\"text\":\"…\"}     Overwrite an existing mounted file
 create {\"path\":\"…\",\"text\":\"…\"}    Create a file inside a mounted directory
+append {\"path\":\"…\",\"text\":\"…\"}    Append to an existing mounted file
 Use {\"path\":\"…\"} with ls, cd, chroot, exec, enter or read to preserve whitespace in filenames.
 For edit, include surrounding text if there are multiple matches. Set new_text to an empty string to delete the match.
-Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" with write or create.
+Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" with write, create or append.
+For ranged reads, use next_offset for the next call; each limit is 1..262144 bytes.
 cd [path]                    Change directory; omit path to return to the root
 chroot <path>                Set the session root to a directory and enter it
 exec [path]                  Replace the current MCP and list its tools; omit path to deselect it
@@ -418,33 +420,23 @@ impl Shell {
                 let query = if input.starts_with('{') {
                     serde_json::from_str::<ReadFile>(input)?
                 } else {
-                    ReadFile {
-                        path: input.to_owned(),
-                        encoding: ReadEncoding::Text,
-                    }
+                    ReadFile::plain(input)
                 };
                 let path = self.resolve(&query.path)?;
-                let bytes = if path == SKILLS_PATH {
-                    SKILLS.as_bytes().to_vec()
+                let range = query.range();
+                let chunk = if path == SKILLS_PATH {
+                    query.slice(SKILLS.as_bytes())?
                 } else {
                     let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
                     let mount = mount.clone();
                     let relative = relative.to_owned();
-                    tokio::task::spawn_blocking(move || mount.read(&relative)).await??
+                    tokio::task::spawn_blocking(move || match range {
+                        Some((offset, limit)) => mount.read_range(&relative, offset, limit),
+                        None => mount.read(&relative).map(whole_chunk),
+                    })
+                    .await??
                 };
-                let (field, content) = match query.encoding {
-                    ReadEncoding::Text => (
-                        "text",
-                        String::from_utf8(bytes).map_err(|_| "not UTF-8; use base64 encoding")?,
-                    ),
-                    ReadEncoding::Base64 => ("base64", data_encoding::BASE64.encode(&bytes)),
-                };
-                let mut structured = json!({ "path": self.relative(&path) });
-                structured[field] = json!(content);
-                Ok(json!({
-                    "content": [{"type": "text", "text": content}],
-                    "structuredContent": structured
-                }))
+                render_read(&self.relative(&path), query, chunk)
             }
             ("edit", input) => {
                 let arguments: EditFile = serde_json::from_str(input)?;
@@ -472,7 +464,7 @@ impl Shell {
                     json!({"path": self.relative(&path), "status": "edited"}),
                 ))
             }
-            (verb @ ("write" | "create"), input) => {
+            (verb @ ("write" | "create" | "append"), input) => {
                 let arguments: WriteFile = serde_json::from_str(input)?;
                 let bytes = match (arguments.text, arguments.base64) {
                     (Some(text), None) => text.into_bytes(),
@@ -490,19 +482,33 @@ impl Shell {
                 let mount = mount.clone();
                 let relative = relative.to_owned();
                 let create = verb == "create";
-                let status = if create { "created" } else { "written" };
-                tokio::task::spawn_blocking(move || {
+                let append = verb == "append";
+                let status = if create {
+                    "created"
+                } else if append {
+                    "appended"
+                } else {
+                    "written"
+                };
+                let appended = tokio::task::spawn_blocking(move || -> Result<_> {
+                    if append {
+                        return mount.append(&relative, &bytes).map(Some);
+                    }
                     let action = if create {
                         WriteAction::Create(&bytes)
                     } else {
                         WriteAction::Replace(&bytes)
                     };
-                    mount.write(&relative, action)
+                    mount.write(&relative, action)?;
+                    Ok(None)
                 })
                 .await??;
-                Ok(output(
-                    json!({"path": self.relative(&path), "status": status}),
-                ))
+                let mut result = json!({"path": self.relative(&path), "status": status});
+                if let Some((written, size)) = appended {
+                    result["bytes_written"] = json!(written);
+                    result["size"] = json!(size);
+                }
+                Ok(output(result))
             }
             ("cd", path) => {
                 let directory = if path.is_empty() {
@@ -693,6 +699,97 @@ struct ReadFile {
     path: String,
     #[serde(default)]
     encoding: ReadEncoding,
+    offset: Option<u64>,
+    limit: Option<usize>,
+}
+
+impl ReadFile {
+    fn plain(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            encoding: ReadEncoding::Text,
+            offset: None,
+            limit: None,
+        }
+    }
+
+    fn range(&self) -> Option<(u64, usize)> {
+        (self.offset.is_some() || self.limit.is_some()).then(|| {
+            (
+                self.offset.unwrap_or(0),
+                self.limit.unwrap_or(native::FILE_LIMIT),
+            )
+        })
+    }
+
+    fn slice(&self, bytes: &[u8]) -> Result<native::ReadChunk> {
+        Ok(match self.range() {
+            Some((offset, limit)) => native::read_range(
+                std::io::Cursor::new(bytes),
+                bytes.len() as u64,
+                offset,
+                limit,
+            )?,
+            None => whole_chunk(bytes.to_vec()),
+        })
+    }
+}
+
+fn whole_chunk(bytes: Vec<u8>) -> native::ReadChunk {
+    native::ReadChunk {
+        size: bytes.len() as u64,
+        bytes,
+        offset: 0,
+    }
+}
+
+pub(crate) fn read_text_file(path: &str, args: Option<&Value>, text: &str) -> Result<Value> {
+    let query = match args {
+        Some(args) => ReadFile::deserialize(args)?,
+        None => ReadFile::plain(path),
+    };
+    let chunk = query.slice(text.as_bytes())?;
+    render_read(path, query, chunk)
+}
+
+fn render_read(path: &str, query: ReadFile, mut chunk: native::ReadChunk) -> Result<Value> {
+    let ranged = query.range().is_some();
+    if matches!(query.encoding, ReadEncoding::Text)
+        && let Err(error) = std::str::from_utf8(&chunk.bytes)
+    {
+        if ranged
+            && error.error_len().is_none()
+            && chunk.offset + (chunk.bytes.len() as u64) < chunk.size
+        {
+            // Leave an incomplete final code point for the next byte offset.
+            chunk.bytes.truncate(error.valid_up_to());
+            if chunk.bytes.is_empty() {
+                return Err("limit is too small for the next UTF-8 character; increase it".into());
+            }
+        } else {
+            return Err(
+                "not UTF-8 or offset is inside a character; use next_offset or base64 encoding"
+                    .into(),
+            );
+        }
+    }
+    let next_offset = chunk.offset + chunk.bytes.len() as u64;
+    let (field, content) = match query.encoding {
+        ReadEncoding::Text => ("text", String::from_utf8(chunk.bytes)?),
+        ReadEncoding::Base64 => ("base64", data_encoding::BASE64.encode(&chunk.bytes)),
+    };
+    let mut structured = json!({"path": path});
+    structured[field] = json!(content);
+    if ranged {
+        structured["offset"] = json!(chunk.offset);
+        structured["next_offset"] = json!(next_offset);
+        structured["size"] = json!(chunk.size);
+        structured["eof"] = json!(next_offset == chunk.size);
+    }
+    Ok(json!({
+        "content": [{"type": "text", "text": content}],
+        "structuredContent": structured
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -919,6 +1016,7 @@ mod read_only_tests {
         assert_eq!(read["structuredContent"]["text"], "original");
         for command in [
             r#"write {"path":"/docs/note.txt","text":"changed"}"#,
+            r#"append {"path":"/docs/note.txt","text":"changed"}"#,
             r#"edit {"path":"/docs/note.txt","old_text":"original","new_text":"changed"}"#,
             r#"create {"path":"/docs/new.txt","text":"changed"}"#,
         ] {
@@ -967,5 +1065,81 @@ mod read_only_tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("read-only"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    fn text_range(text: &str, offset: u64, limit: usize) -> Result<Value> {
+        read_text_file(
+            "/note",
+            Some(&json!({"path": "/note", "offset": offset, "limit": limit})),
+            text,
+        )
+    }
+
+    #[test]
+    fn unicode_ranges_advance_only_over_complete_characters() {
+        let text = "A你🙂Z";
+        let mut offset = 0;
+        let mut rebuilt = String::new();
+        for (limit, expected, next) in [(3, "A", 1), (4, "你", 4), (4, "🙂", 8), (4, "Z", 9)] {
+            let result = text_range(text, offset, limit).unwrap();
+            let data = &result["structuredContent"];
+            assert_eq!(data["text"], expected);
+            assert_eq!(data["offset"], offset);
+            assert_eq!(data["next_offset"], next);
+            assert_eq!(data["size"], 9);
+            assert_eq!(data["eof"], next == 9);
+            rebuilt.push_str(data["text"].as_str().unwrap());
+            offset = next;
+        }
+        assert_eq!(rebuilt, text);
+        assert!(text_range(text, 1, 1).is_err());
+        assert!(text_range(text, 2, 4).is_err());
+        let eof = text_range(text, 9, 1).unwrap();
+        assert_eq!(eof["structuredContent"]["text"], "");
+        assert_eq!(eof["structuredContent"]["eof"], true);
+    }
+
+    #[test]
+    fn ranges_reject_invalid_utf8_without_losing_bytes() {
+        for bytes in [vec![0xff, 0x61], vec![0x61, 0xe4, 0xbd]] {
+            let query: ReadFile = serde_json::from_value(json!({
+                "path": "/binary", "offset": 0, "limit": 16
+            }))
+            .unwrap();
+            assert!(render_read("/binary", query, whole_chunk(bytes)).is_err());
+        }
+        let query: ReadFile = serde_json::from_value(json!({
+            "path": "/binary", "encoding": "base64", "offset": 1, "limit": 2
+        }))
+        .unwrap();
+        let chunk = query.slice(&[0, 0xff, 0x80, 42]).unwrap();
+        let result = render_read("/binary", query, chunk).unwrap();
+        assert_eq!(result["structuredContent"]["base64"], "/4A=");
+        assert_eq!(result["structuredContent"]["next_offset"], 3);
+        assert_eq!(result["structuredContent"]["eof"], false);
+    }
+
+    #[test]
+    fn guide_and_native_reads_share_parameter_validation() {
+        for args in [
+            json!({"path": "/note", "limit": 0}),
+            json!({"path": "/note", "limit": native::FILE_LIMIT + 1}),
+            json!({"path": "/note", "offset": -1}),
+            json!({"path": "/note", "offset": 4}),
+            json!({"path": "/note", "limit": 1.5}),
+            json!({"path": "/note", "unknown": true}),
+        ] {
+            assert!(read_text_file("/note", Some(&args), "abc").is_err());
+        }
+        let plain = read_text_file("/note", None, "abc").unwrap();
+        assert_eq!(
+            plain["structuredContent"],
+            json!({"path": "/note", "text": "abc"})
+        );
     }
 }
