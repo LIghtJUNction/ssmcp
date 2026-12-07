@@ -14,7 +14,7 @@ const html = fs.readFileSync("src/client/android-menu.html", "utf8");
 const source = fs.readFileSync("src/client/android-menu.js", "utf8").replace("SSMCP_LOCALES", JSON.stringify(locales));
 const peer = { challenge: "observed-nonce", authority: "relay.example:443", fingerprint: "SHA256:exact-observed-key", purpose: "publisher tunnel" };
 
-async function fixture() {
+async function fixture(initiallyConnected = true) {
   const elements = new Map();
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
     elements.set("#" + id, {
@@ -33,7 +33,10 @@ async function fixture() {
   const confirms = [];
   let consent = true;
   let failure = false;
-  let connected = true;
+  let connected = initiallyConnected;
+  let statusCode = 200;
+  let timerId = 0;
+  const timers = new Map();
   const context = vm.createContext({
     document: { documentElement: {}, querySelector: selector => {
       assert.ok(elements.has(selector), selector); return elements.get(selector);
@@ -42,11 +45,13 @@ async function fixture() {
     history: { replaceState(_state, _title, path) { assert.equal(path, "/"); } },
     navigator: { languages: ["en-US"] },
     window: { confirm(question) { confirms.push(question); return consent; } },
-    setInterval: () => 1, clearInterval() {},
+    AbortController,
+    setTimeout(handler, delay) { timers.set(++timerId, { handler, delay }); return timerId; },
+    clearTimeout(id) { timers.delete(id); },
     fetch: async (path, options) => {
       if (!connected) throw new Error("menu expired");
       assert.equal(options.headers.Authorization, "Bearer private-menu-token");
-      if (path === "/status") return { ok: true, json: async () => structuredClone(view) };
+      if (path === "/status") return { ok: statusCode === 200, status: statusCode, json: async () => structuredClone(view) };
       calls.push([path, options]);
       if (path === "/trust/approve" || path === "/trust/reject") {
         if (failure) return { ok: false, status: 409, json: async () => ({ key: "trust_stale" }) };
@@ -61,9 +66,12 @@ async function fixture() {
   });
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
-  return { elements, calls, confirms,
+  return { elements, calls, confirms, timers,
     consent(value) { consent = value; }, failure() { failure = true; },
     async disconnect() { connected = false; await vm.runInContext("refresh()", context); },
+    async reconnect() { connected = true; await vm.runInContext("refresh()", context); },
+    async expire() { statusCode = 401; await vm.runInContext("refresh()", context); },
+    async pending() { view.start = { key: "start_pending" }; await vm.runInContext("refresh()", context); },
   };
 }
 
@@ -109,7 +117,38 @@ async function main() {
     await app.disconnect();
     assert.equal(app.elements.get("#trust-approve").disabled, true);
   }
-  console.log("PASS Android menu fingerprint display, exact confirmation, cancel, stale decision, unsaved config, and expiry");
+  {
+    const app = await fixture();
+    app.elements.get("#config-text").value = "preserve my unsaved draft";
+    await app.disconnect();
+    assert.equal(app.elements.get("#trust-approve").disabled, true);
+    assert.equal(app.elements.get("#refresh").disabled, false);
+    assert.equal(app.elements.get("#status").textContent, locales.en.menu_reconnecting);
+    assert.equal(app.timers.size, 1);
+    assert.equal([...app.timers.values()][0].delay, 3000);
+    await app.reconnect();
+    assert.equal(app.elements.get("#trust-approve").disabled, false);
+    assert.equal(app.elements.get("#status").textContent, locales.en.status_stopped);
+    assert.equal(app.elements.get("#config-text").value, "preserve my unsaved draft");
+    assert.equal(app.timers.size, 1);
+    assert.equal([...app.timers.values()][0].delay, 1500);
+    await app.pending();
+    assert.equal(app.elements.get("#start").disabled, true);
+    assert.equal(app.elements.get("#refresh").disabled, false);
+  }
+  {
+    const app = await fixture(false);
+    assert.equal(app.elements.get("#refresh").disabled, false);
+    for (let attempt = 0; attempt < 8; attempt++) await app.disconnect();
+    assert.equal([...app.timers.values()][0].delay, 15000);
+    await app.reconnect();
+    assert.equal(app.elements.get("#trust-approve").disabled, false);
+    await app.expire();
+    assert.equal(app.elements.get("#refresh").disabled, true);
+    assert.equal(app.elements.get("#status").textContent, locales.en.menu_disconnected);
+    assert.equal(app.timers.size, 0);
+  }
+  console.log("PASS Android menu trust controls, transient recovery, bounded retry, startup refresh, draft preservation, and expiry");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

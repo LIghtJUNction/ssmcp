@@ -222,8 +222,8 @@ def automatic_endpoint(connect, process, token):
     raise AssertionError("additional publisher did not receive an internal endpoint")
 
 
-def wait_for_publisher(connect, process, token, prefix="/mcp"):
-    deadline = time.monotonic() + 5
+def wait_for_publisher(connect, process, token, prefix="/mcp", wait_seconds=5):
+    deadline = time.monotonic() + wait_seconds
     while process.poll() is None and time.monotonic() < deadline:
         with contextlib.closing(connect()) as connection:
             connection.request("GET", f"{prefix}/unknown", headers={"Authorization": f"Bearer {token}"})
@@ -233,6 +233,86 @@ def wait_for_publisher(connect, process, token, prefix="/mcp"):
                 assert response.status == 503, response.status
         time.sleep(0.03)
     raise AssertionError("publisher unavailable")
+
+
+def verify_reconnect(client, daemon, server, server_env, env, connect, tls_port):
+    received = threading.Event()
+    release = threading.Event()
+    counts = {}
+    count_lock = threading.Lock()
+
+    class ReconnectUpstream(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            assert self.headers["Authorization"] == "Bearer upstream-token"
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            request_id = request["id"]
+            with count_lock:
+                counts[request_id] = counts.get(request_id, 0) + 1
+            if request_id == "interrupted":
+                received.set()
+                assert release.wait(20), "reconnect fixture did not release the response"
+            body = json.dumps({"id": request_id}).encode()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                assert request_id == "interrupted"
+
+    def request(request_id):
+        with contextlib.closing(connect()) as connection:
+            connection.request("POST", "/mcp/notes", json.dumps({"method": "initialize", "id": request_id}),
+                               {"Authorization": "Bearer fixture-oauth:1"})
+            with connection.getresponse() as response:
+                return response.status, response.read()
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), ReconnectUpstream) as upstream:
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        config = server.parent / "reconnect.toml"
+        config.write_text(f'''[resources."/local/reconnect"]
+url = "http://127.0.0.1:{upstream.server_port}/"
+headers = {{ Authorization = "Bearer upstream-token" }}
+[mounts]
+"/notes" = "resource:/local/reconnect"
+[hosts."github-1@localhost"]
+alias = "dev"
+server_port = {tls_port}
+ca_file = "cert.pem"
+''')
+        try:
+            with running([daemon, "-F", server], server_env) as (receiver, _):
+                wait_for_listener(receiver, tls_port)
+                with running([client, "-F", config, "dev"], env) as (publisher, _):
+                    wait_for_publisher(connect, publisher, "fixture-oauth:1")
+                    assert request("before")[0] == 200
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pending = pool.submit(request, "interrupted")
+                        assert received.wait(5), "request never reached the publisher"
+                        receiver.terminate()
+                        receiver.wait(timeout=3)
+                        try:
+                            assert pending.result(timeout=8)[0] >= 500
+                        except (OSError, http.client.HTTPException):
+                            pass
+                        assert publisher.poll() is None, "publisher exited during relay outage"
+                        with running([daemon, "-F", server], server_env) as (replacement, _):
+                            wait_for_listener(replacement, tls_port)
+                            wait_for_publisher(connect, publisher, "fixture-oauth:1", wait_seconds=20)
+                            release.set()
+                            status, body = request("after")
+                            assert status == 200 and json.loads(body) == {"id": "after"}, (status, body)
+                            assert publisher.poll() is None
+                            with count_lock:
+                                assert counts == {"before": 1, "interrupted": 1, "after": 1}, counts
+        finally:
+            release.set()
+            upstream.shutdown()
+            thread.join()
 
 
 def verify_mount(connect, token, mount, payload_size=0, upstream_path="/upstream"):
@@ -2303,6 +2383,8 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         with contextlib.closing(Meta(connect, bob)) as isolated:
                             assert isolated.shell(f"resume {root_context} call echo {{}}")["isError"]
                         session.close()
+        verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
+        print("PASS relay restart recovery with the same publisher and no replay of interrupted requests")
         if args.meter:
             verify_meter(args.meter.resolve(), client, daemon, scratch, server, config, env, connect, tls_port, cert)
         if args.oauth:

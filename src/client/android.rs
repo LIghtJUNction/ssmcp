@@ -345,6 +345,17 @@ mod runtime {
         "https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md";
     const CONFIG_LIMIT: u64 = 128 * 1024;
 
+    #[derive(Debug)]
+    struct MissingPublisher;
+
+    impl std::fmt::Display for MissingPublisher {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("Configure [background].target as name@host in config.toml before starting the service")
+        }
+    }
+
+    impl std::error::Error for MissingPublisher {}
+
     fn read_config(path: &Path) -> Result<String> {
         let mut config = String::new();
         OpenOptions::new()
@@ -683,6 +694,9 @@ mod runtime {
                     {
                         json!({"key": "trust_required"})
                     }
+                    Err(error) if error.is::<MissingPublisher>() => {
+                        json!({"key": "publisher_missing_target"})
+                    }
                     Err(error) => json!({"key": "start_failure", "detail": error.to_string()}),
                 };
                 *self.start.lock().expect("Android start status") = feedback;
@@ -693,12 +707,11 @@ mod runtime {
 
     async fn prepare_publisher(state: &Path, contents: &str, browser: Browser) -> Result<()> {
         let path = state.join("config.toml");
-        if let Some((destination, host)) = configured_publisher(&path, contents)? {
-            Session::for_android(&destination, &host, state, browser)
-                .await?
-                .ensure_authorized(browser)
-                .await?;
-        }
+        let (destination, host) = configured_publisher(&path, contents)?.ok_or(MissingPublisher)?;
+        Session::for_android(&destination, &host, state, browser)
+            .await?
+            .ensure_authorized(browser)
+            .await?;
         Ok(())
     }
 

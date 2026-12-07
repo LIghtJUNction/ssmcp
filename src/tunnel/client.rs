@@ -39,6 +39,10 @@ struct Channel {
 const IDLE_CONNECTIONS: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 
+fn retry_delay(failures: u32) -> Duration {
+    (RETRY_DELAY * (1 << failures.min(4))).min(Duration::from_secs(30))
+}
+
 #[derive(Debug)]
 pub(crate) enum PublisherConflict {
     AccountLimit,
@@ -263,39 +267,32 @@ impl Client {
 
         let mut waiting = JoinSet::new();
         let mut active = JoinSet::new();
-        waiting.spawn(wait_for_start(first));
+        waiting.spawn(self.clone().connect_and_wait(Some(first)));
         for _ in 1..IDLE_CONNECTIONS {
-            waiting.spawn(self.clone().connect_and_wait(false));
+            waiting.spawn(self.clone().connect_and_wait(None));
         }
         loop {
             tokio::select! {
                 Some(result) = waiting.join_next() => {
-                    match result? {
-                        Ok(channel) => {
-                            if active.len() < MAX_CONNECTIONS {
-                                let proxy = self.proxy.clone();
-                                active.spawn(async move {
-                                    let Channel { socket, .. } = channel;
-                                    #[cfg(target_os = "android")]
-                                    let _status = channel._status;
-                                    let (local, tunnel) = duplex(CHUNK_SIZE);
-                                    tokio::select! {
-                                        result = bridge(socket, tunnel) => result,
-                                        result = async {
-                                            proxy.serve(local).await?;
-                                            // Let the bridge drain the HTTP response after the connection closes.
-                                            std::future::pending().await
-                                        } => result,
-                                    }
-                                });
+                    let channel = result?;
+                    if active.len() < MAX_CONNECTIONS {
+                        let proxy = self.proxy.clone();
+                        active.spawn(async move {
+                            let Channel { socket, .. } = channel;
+                            #[cfg(target_os = "android")]
+                            let _status = channel._status;
+                            let (local, tunnel) = duplex(CHUNK_SIZE);
+                            tokio::select! {
+                                result = bridge(socket, tunnel) => result,
+                                result = async {
+                                    proxy.serve(local).await?;
+                                    // Let the bridge drain the HTTP response after the connection closes.
+                                    std::future::pending().await
+                                } => result,
                             }
-                            waiting.spawn(self.clone().connect_and_wait(false));
-                        }
-                        Err(error) => {
-                            eprintln!("ssmcp tunnel: {error}");
-                            waiting.spawn(self.clone().connect_and_wait(true));
-                        }
+                        });
                     }
+                    waiting.spawn(self.clone().connect_and_wait(None));
                 }
                 Some(result) = active.join_next() => {
                     if let Err(error) = result? {
@@ -306,11 +303,35 @@ impl Client {
         }
     }
 
-    async fn connect_and_wait(self, retry: bool) -> Result<Channel> {
-        if retry {
-            sleep(RETRY_DELAY).await;
+    async fn connect_and_wait(self, mut initial: Option<Channel>) -> Channel {
+        let mut failures = 0u32;
+        loop {
+            let connected = match initial.take() {
+                Some(channel) => Ok(channel),
+                None => self.dial(None).await,
+            };
+            let connected_at = Instant::now();
+            let was_connected = connected.is_ok();
+            let result = match connected {
+                Ok(channel) => wait_for_start(channel).await,
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(channel) => return channel,
+                Err(error) => {
+                    if was_connected && connected_at.elapsed() >= PEER_TIMEOUT {
+                        failures = 0;
+                    }
+                    let delay = retry_delay(failures);
+                    failures = failures.saturating_add(1);
+                    eprintln!(
+                        "ssmcp tunnel: {error}; reconnecting in {} seconds",
+                        delay.as_secs()
+                    );
+                    sleep(delay).await;
+                }
+            }
         }
-        wait_for_start(self.dial(None).await?).await
     }
 }
 
@@ -334,5 +355,19 @@ async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
             }
             _ = &mut peer_deadline => return Err("tunnel peer timed out".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_delay_grows_and_stays_bounded() {
+        let delays: Vec<_> = (0..8)
+            .map(|failures| retry_delay(failures).as_secs())
+            .collect();
+        assert_eq!(delays, [2, 4, 8, 16, 30, 30, 30, 30]);
+        assert_eq!(retry_delay(u32::MAX), Duration::from_secs(30));
     }
 }
