@@ -56,7 +56,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
           "$python" scripts/release-artifacts.py check-source --tag "$RELEASE_TAG" --source-sha "$SOURCE_SHA"
           [[ $(rustc -vV | sed -n 's/^host: //p' | tr -d '\r') == "$TARGET" ]]
-      - run: cargo test --locked
+      - run: cargo test --locked -- --nocapture
       - run: cargo build --locked --release --bins
       - name: Exercise freshly built native binaries
         shell: bash

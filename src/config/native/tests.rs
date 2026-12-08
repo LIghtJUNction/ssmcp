@@ -22,7 +22,13 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            if std::thread::panicking() {
+                eprintln!("test cleanup failed during unwinding: {error}");
+            } else {
+                panic!("test cleanup failed: {error}");
+            }
+        }
     }
 }
 
