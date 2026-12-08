@@ -1,0 +1,441 @@
+{
+  "schema_version": 1,
+  "title": "SSMCP — Follow the command",
+  "video": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "duration": 36,
+    "audio": "required",
+    "codec": "h264",
+    "pixel_format": "yuv420p"
+  },
+  "shots": [
+    {
+      "id": "signal",
+      "start": 0,
+      "end": 4,
+      "purpose": "A cursor opens a command-shaped identity.",
+      "focal_subject": "cursor",
+      "camera_reason": "The push reveals the thickness of the command slash.",
+      "primary_skill": "soft-type-reveals",
+      "evidence": "illustrative visualization of documented product behavior"
+    },
+    {
+      "id": "mounts",
+      "start": 4,
+      "end": 9,
+      "purpose": "Distinct configured resource types join one explicit tree.",
+      "focal_subject": "mount-ribbons",
+      "camera_reason": "A short orbit exposes four labeled lanes converging.",
+      "primary_skill": "representation-flow",
+      "evidence": "illustrative visualization of documented product behavior"
+    },
+    {
+      "id": "route",
+      "start": 9,
+      "end": 14,
+      "purpose": "Choose one known device and follow its tool path.",
+      "focal_subject": "request-cursor",
+      "camera_reason": "Move through address segments in depth, then settle on the verified full path.",
+      "primary_skill": "spatial-interface-motion",
+      "evidence": "illustrative visualization of documented product behavior"
+    },
+    {
+      "id": "execute",
+      "start": 14,
+      "end": 21,
+      "purpose": "Show an observed MCP invocation and its exact result.",
+      "focal_subject": "observed-stdout",
+      "camera_reason": "The view settles so command and result can be read.",
+      "primary_skill": "soft-type-reveals",
+      "evidence": "observed MCP response"
+    },
+    {
+      "id": "return",
+      "start": 21,
+      "end": 26,
+      "purpose": "Carry the result back along the selected route.",
+      "focal_subject": "result-cursor",
+      "camera_reason": "Move the observed output as a rigid readable word from the remote path to the caller.",
+      "primary_skill": "representation-flow",
+      "evidence": "illustrative visualization of documented product behavior"
+    },
+    {
+      "id": "scope",
+      "start": 26,
+      "end": 31,
+      "purpose": "An explicit mount determines what is published.",
+      "focal_subject": "selected-resource",
+      "camera_reason": "Hold the glyph body while the explicit mount punctuation and local polarity change.",
+      "primary_skill": "figure-ground-inversion",
+      "evidence": "illustrative visualization of documented product behavior"
+    },
+    {
+      "id": "resolve",
+      "start": 31,
+      "end": 36,
+      "purpose": "Resolve the resource paths into the product identity.",
+      "focal_subject": "cursor",
+      "camera_reason": "Hold the final wordmark while a cursor reveals its letter mask.",
+      "primary_skill": "representation-flow",
+      "evidence": "illustrative visualization of documented product behavior"
+    }
+  ],
+  "events": [
+    {
+      "id": "cursor-open",
+      "at": 0.4,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "brand-lock",
+      "at": 2.4,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "mount-entry",
+      "at": 4.0,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "mount-join",
+      "at": 7.4,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "device-select",
+      "at": 9.2,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "path-arrive",
+      "at": 12.4,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "command-enter",
+      "at": 14.4,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "call-sent",
+      "at": 16.6,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "stdout-arrive",
+      "at": 17.7,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "result-hold",
+      "at": 18.5,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "return-depart",
+      "at": 21.0,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "return-arrive",
+      "at": 24.7,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "scope-open",
+      "at": 26.0,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "scope-settle",
+      "at": 28.2,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "identity-build",
+      "at": 31.0,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "identity-lock",
+      "at": 33.2,
+      "kind": "visual-semantic"
+    },
+    {
+      "id": "tail",
+      "at": 35.4,
+      "kind": "visual-semantic"
+    }
+  ],
+  "sound_cues": [
+    {
+      "id": "cursor-open",
+      "event": "cursor-open",
+      "duration": 0
+    },
+    {
+      "id": "brand-lock",
+      "event": "brand-lock",
+      "duration": 0
+    },
+    {
+      "id": "mount-entry",
+      "event": "mount-entry",
+      "duration": 0
+    },
+    {
+      "id": "mount-join",
+      "event": "mount-join",
+      "duration": 0
+    },
+    {
+      "id": "device-select",
+      "event": "device-select",
+      "duration": 0
+    },
+    {
+      "id": "path-arrive",
+      "event": "path-arrive",
+      "duration": 0
+    },
+    {
+      "id": "command-enter",
+      "event": "command-enter",
+      "duration": 0
+    },
+    {
+      "id": "call-sent",
+      "event": "call-sent",
+      "duration": 0
+    },
+    {
+      "id": "stdout-arrive",
+      "event": "stdout-arrive",
+      "duration": 0
+    },
+    {
+      "id": "return-depart",
+      "event": "return-depart",
+      "duration": 0
+    },
+    {
+      "id": "return-arrive",
+      "event": "return-arrive",
+      "duration": 0
+    },
+    {
+      "id": "scope-open",
+      "event": "scope-open",
+      "duration": 0
+    },
+    {
+      "id": "scope-settle",
+      "event": "scope-settle",
+      "duration": 0
+    },
+    {
+      "id": "identity-build",
+      "event": "identity-build",
+      "duration": 0
+    },
+    {
+      "id": "identity-lock",
+      "event": "identity-lock",
+      "duration": 0
+    }
+  ],
+  "text": [
+    {
+      "id": "brand",
+      "text": "SSMCP",
+      "enter": 0,
+      "readable_from": 2.05,
+      "readable_until": 3.3,
+      "exit": 4,
+      "min_hold": 1.2,
+      "bounds": {
+        "x": 170,
+        "y": 300,
+        "width": 1580,
+        "height": 470
+      }
+    },
+    {
+      "id": "resource-types",
+      "text": "MCP CLI FILES SKILLS",
+      "enter": 4,
+      "readable_from": 5.5,
+      "readable_until": 7.1,
+      "exit": 9,
+      "min_hold": 1.5,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "id": "path",
+      "text": "/_hosts/light/bash",
+      "enter": 12.1,
+      "readable_from": 12.45,
+      "readable_until": 13.55,
+      "exit": 14,
+      "min_hold": 1,
+      "bounds": {
+        "x": 96,
+        "y": 875,
+        "width": 1720,
+        "height": 120
+      }
+    },
+    {
+      "id": "command",
+      "text": "call /_hosts/light/bash bash",
+      "enter": 14.4,
+      "readable_from": 15.4,
+      "readable_until": 20.3,
+      "exit": 21,
+      "min_hold": 3,
+      "bounds": {
+        "x": 96,
+        "y": 340,
+        "width": 1740,
+        "height": 190
+      }
+    },
+    {
+      "id": "arguments",
+      "text": "{\"args\":[\"-lc\",\"printf SSMCP\"]}",
+      "enter": 15.3,
+      "readable_from": 15.9,
+      "readable_until": 20.3,
+      "exit": 21,
+      "min_hold": 2,
+      "bounds": {
+        "x": 96,
+        "y": 440,
+        "width": 1740,
+        "height": 100
+      }
+    },
+    {
+      "id": "result",
+      "text": "SSMCP",
+      "enter": 17.7,
+      "readable_from": 18.5,
+      "readable_until": 20.3,
+      "exit": 21,
+      "min_hold": 1.6,
+      "bounds": {
+        "x": 96,
+        "y": 650,
+        "width": 1000,
+        "height": 280
+      }
+    },
+    {
+      "id": "exit",
+      "text": "exitCode 0",
+      "enter": 18.2,
+      "readable_from": 18.6,
+      "readable_until": 20.3,
+      "exit": 21,
+      "min_hold": 1.5,
+      "bounds": {
+        "x": 1324,
+        "y": 640,
+        "width": 420,
+        "height": 270
+      }
+    },
+    {
+      "id": "returned",
+      "text": "SSMCP",
+      "enter": 21,
+      "readable_from": 24.6,
+      "readable_until": 25.9,
+      "exit": 26,
+      "min_hold": 1.1,
+      "bounds": {
+        "x": 100,
+        "y": 260,
+        "width": 1720,
+        "height": 600
+      }
+    },
+    {
+      "id": "mapping",
+      "text": "\"/bash\" = \"!bash\"",
+      "enter": 28.4,
+      "readable_from": 28.9,
+      "readable_until": 30.5,
+      "exit": 31,
+      "min_hold": 1.4,
+      "bounds": {
+        "x": 96,
+        "y": 870,
+        "width": 1500,
+        "height": 130
+      }
+    },
+    {
+      "id": "final",
+      "text": "Your tools. One resource tree.",
+      "enter": 32.25,
+      "readable_from": 32.9,
+      "readable_until": 35.5,
+      "exit": 36,
+      "min_hold": 2.4,
+      "bounds": {
+        "x": 96,
+        "y": 800,
+        "width": 1728,
+        "height": 140
+      }
+    },
+    {
+      "id": "url",
+      "text": "github.com/LIghtJUNction/ssmcp",
+      "enter": 33,
+      "readable_from": 33.4,
+      "readable_until": 35.5,
+      "exit": 36,
+      "min_hold": 2,
+      "bounds": {
+        "x": 96,
+        "y": 940,
+        "width": 1740,
+        "height": 90
+      }
+    }
+  ],
+  "proof": {
+    "source_commit": "6c2a7b41ec1bdfb1035ed7df84c2cc71631675aa",
+    "tool": "SSMCP Standalone shell",
+    "command": "call /_hosts/light/bash bash {\"args\":[\"-lc\",\"printf SSMCP\"]}",
+    "observed": {
+      "exitCode": 0,
+      "stderr": "",
+      "stdout": "SSMCP"
+    },
+    "note": "The input and output are observed. The typography and 3D paths are an authored visualization; no speed metric is implied."
+  },
+  "visual_system": {
+    "background": "#080b0d",
+    "paper": "#ecebe2",
+    "accent": "#c8ff5f",
+    "object": "a single request cursor and its path",
+    "intent": "Expose the resource address and the round trip; use large typographic forms and beveled path geometry."
+  },
+  "preview": {
+    "duration": 9,
+    "fps": 18,
+    "width": 1024,
+    "purpose": "A compact product-specific loop links to the 36-second sound-enabled film.",
+    "seam": "Both ends resolve to the same settled wordmark state."
+  }
+}

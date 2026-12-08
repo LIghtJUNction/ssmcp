@@ -1,0 +1,29 @@
+{
+  "title": "Follow the command — original score",
+  "sample_rate": 48000,
+  "tempo": 120,
+  "key": "E minor with suspended ninths",
+  "seed": 48721,
+  "target_lufs": -18,
+  "true_peak_ceiling_dbtp": -2,
+  "motifs": {
+    "request": [64, 71, 66],
+    "return": [66, 71, 64],
+    "resource_entries": [52, 59, 62, 66],
+    "bass_a": [[0, 40, 0.31], [1.5, 40, 0.19], [2.75, 47, 0.25], [3.5, 38, 0.22]],
+    "bass_b": [[0, 36, 0.43], [1.75, 43, 0.22], [2.5, 47, 0.2], [3.5, 42, 0.26]],
+    "bass_c": [[0, 43, 0.35], [1.5, 50, 0.2], [2.5, 47, 0.3], [3.75, 42, 0.17]]
+  },
+  "roles": {
+    "music": "An authored bass-and-pluck passage grows as resource paths join, withdraws while the observed command is read, and returns with the same motif in reverse order.",
+    "effects": "Dry damped contacts mark cursor and selection events. Paired pitched pulses identify the request and its return. These are illustrative design sounds, not recorded product notifications.",
+    "ambience": "A quiet filtered-air and harmonic layer holds space between foreground events. It carries no measured data.",
+    "voice": "Omitted; the picture communicates the short product claims."
+  },
+  "automation": [
+    {"from_event": "command-enter", "to_event": "return-depart", "layer": "music", "policy": "Percussion and upper plucks withdraw; a lower-level harmonic pad remains.", "purpose": "Protect the observed command and result reading interval."},
+    {"from_event": "result-hold", "to_event": "return-depart", "layer": "effects", "policy": "No new cues; existing decays finish."},
+    {"from_event": "identity-lock", "to_event": "tail", "layer": "all", "policy": "Release into the final title; no new drum attacks."}
+  ],
+  "provenance": "Original procedural composition and synthesized material, authored for SSMCP. No sampled music, cloned voice or third-party recording."
+}
