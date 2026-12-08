@@ -1,10 +1,16 @@
 # SSMCP promotional films
 
-## Current film — Follow the command
+## Current placement — Config to infrastructure
 
-The README now features a 36-second film with dimensional typography, printed resource ribbons, address-scale camera travel and an observed CLI round trip. It includes an original synthesized score and a nine-second looping GIF preview.
+This 36-second film turns an explicit resource reference into a physical mount, then shows how a laptop, phone and server running `ssmcp` connect over HTTPS to the `ssmcpd` MCP gateway. A request selects `/_hosts/light/bash`; the terminal shows the observed `printf SSMCP` command and returned output. A separate ten-second GIF presents the configuration-to-interface transformation in both README locales.
 
-[Open or download the film](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-poster.png) · [Source, reproduction and evidence](follow-command/) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-follow-command-v2)
+[Open or download the film](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [Source and reproduction](config-to-infrastructure-v3/) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-config-to-infrastructure-v3)
+
+[Delivery review](config-to-infrastructure-v3/delivery-review.json) records encoded-frame inspection, file hashes and the native HTTPS transfer. [Publication receipt](config-to-infrastructure-v3/publication.json) records the fixed public assets. Normal-speed full-film playback, listening and user acceptance remain separate pending reviews.
+
+## Historical film — Follow the command
+
+The user rejected the entire `promo-follow-command-v2` film because it did not clearly show `ssmcpd`, `ssmcp`, multiple devices and the MCP gateway. It is no longer recommended or placed in the project READMEs. [Its source](follow-command/) remains as historical evidence; the rejection and original feedback are recorded in the new film's [curation](config-to-infrastructure-v3/curation.json).
 
 ## Earlier film (promo-v1)
 

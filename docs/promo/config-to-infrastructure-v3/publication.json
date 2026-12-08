@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "source_commit": "e64dfcbba3dc7e7561453490c45ba7ac626a5ef3",
+  "release_id": 474232569,
+  "tag": "promo-config-to-infrastructure-v3",
+  "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-config-to-infrastructure-v3",
+  "published_at": "2026-12-08T19:33:13Z",
+  "draft": false,
+  "make_latest_requested": false,
+  "latest_software_release": {
+    "id": 474200526,
+    "tag": "v0.14.1"
+  },
+  "assets": [
+    {
+      "id": 851970347,
+      "name": "ssmcp-config-to-infrastructure-v3-source.tar.gz",
+      "size": 37986,
+      "digest": "sha256:0bfc9324e719028034e0bd87bf043723552a9880cc08a50290418ccf35c4bb86",
+      "content_type": "application/gzip",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3-source.tar.gz"
+    },
+    {
+      "id": 851969441,
+      "name": "ssmcp-config-to-infrastructure-v3.gif",
+      "size": 4502030,
+      "digest": "sha256:3eaaeee8870e7d3585f64263bd929b1c26a4e7ea631ac44f30b94c1305807b1f",
+      "content_type": "image/gif",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif"
+    },
+    {
+      "id": 851970158,
+      "name": "ssmcp-config-to-infrastructure-v3.mp4",
+      "size": 11313993,
+      "digest": "sha256:a4c0eea4795ed24569df420d0873bcb49153097c5e3fd8425e86c8cb4b5caf7b",
+      "content_type": "video/mp4",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4"
+    },
+    {
+      "id": 851970262,
+      "name": "ssmcp-config-to-infrastructure-v3.png",
+      "size": 499558,
+      "digest": "sha256:2936e405a8e9cec7490f21763d6c94a99aeb84c7af6cd2f61d1afbf10cd94c45",
+      "content_type": "image/png",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png"
+    }
+  ],
+  "checks": {
+    "all_asset_sizes_and_api_sha256_digests": "passed",
+    "fixed_tag_urls_from_release_api": "passed",
+    "public_http": "passed",
+    "readme_markup": "pending",
+    "browser_animation": "pending",
+    "normal_speed_full_film_playback": "pending",
+    "audio_listening": "pending",
+    "owner_acceptance": "pending"
+  },
+  "public_http_report": "public-preflight.json"
+}

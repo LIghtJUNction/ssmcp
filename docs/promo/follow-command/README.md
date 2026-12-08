@@ -1,5 +1,7 @@
 # Follow the command
 
+> Historical source. The user rejected the entire `promo-follow-command-v2` film, and it is no longer used in either project README. The [replacement film and review records](../config-to-infrastructure-v3/) are maintained separately.
+
 A 36-second SSMCP product film made with [Motion Skills](https://github.com/LIghtJUNction/motion-skills). It follows one request through an explicitly mounted resource tree, into a real remote CLI call, and back to its caller. The README uses a separate nine-second loop; the complete film carries the original stereo score.
 
 ## Visual argument
