@@ -30,6 +30,9 @@ ANDROID_ZIP = "ssmcp-magisk-arm64.zip"
 ANDROID_RECORD = "ssmcp-magisk-build.json"
 FEED = "ssmcp-magisk-update.json"
 CHANGELOG = "ssmcp-magisk-changelog.md"
+MCPFS_NOTICES = (
+    "vendor/mcpfs/LICENSE", "vendor/mcpfs/NOTICE", "vendor/mcpfs/README.ssmcp.md",
+)
 MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_EXPANDED = 512 * 1024 * 1024
 
@@ -208,6 +211,7 @@ def native_required(repo, sha, target):
     suffix = ".exe" if "windows" in target else ""
     names = {"ssmcp" + suffix, "ssmcpd" + suffix, "LICENSE", "README.md", "README.zh-CN.md"}
     if "linux" in target:
+        names.update(MCPFS_NOTICES)
         names.update(path for path in source_paths(repo, sha) if path.startswith(("packaging/systemd/", "packaging/omarchy/")))
     return names
 
@@ -335,6 +339,30 @@ def replace_assignment(text, name, value):
     return text
 
 
+def mcpfs_aur_recipe(recipe, binary):
+    # Published recipes retain their old archive hashes. Adapt only the recipes
+    # generated for this release, whose source and Linux archives contain mcpfs.
+    recipe = replace_assignment(recipe, "license", "('MIT' 'Apache-2.0')")
+    optional = re.search(r"(?ms)^optdepends=\((.*?)\)$", recipe)
+    require(optional is not None, "recipe must contain optdepends")
+    dependencies = optional[1]
+    for package, description in (
+        ("fuse3", "native MCP filesystem mounting"),
+        ("bash", "MCP filesystem tool wrappers"),
+    ):
+        if not re.search(rf"['\"]{re.escape(package)}(?::|['\"])", dependencies):
+            dependencies += f"\n            '{package}: {description}'"
+    recipe = recipe[:optional.start(1)] + dependencies + recipe[optional.end(1):]
+    license_source = '"$srcdir/LICENSE"' if binary else "LICENSE"
+    anchor = f'  install -Dm644 {license_source} "$pkgdir/usr/share/licenses/$pkgname/LICENSE"'
+    sources = [f'"$srcdir/{path}"' if binary else path for path in MCPFS_NOTICES]
+    install = '  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/mcpfs" ' + " ".join(sources)
+    if install not in recipe:
+        require(recipe.count(anchor) == 1, "recipe must install its root license exactly once")
+        recipe = recipe.replace(anchor, anchor + "\n" + install)
+    return recipe
+
+
 def source_archive(repo, sha, version, output):
     original = git(repo, "archive", "--format=tar", sha)
     files = {}
@@ -395,6 +423,7 @@ def assemble(args, repo):
     recipes = {}
     for folder, name in (("aur", "ssmcp"), ("aur-bin", "ssmcp-bin")):
         recipe = source_file(repo, args.source_sha, f"packaging/{folder}/PKGBUILD").decode()
+        recipe = mcpfs_aur_recipe(recipe, binary=folder == "aur-bin")
         recipe = replace_assignment(recipe, "pkgver", version)
         recipe = replace_assignment(recipe, "pkgrel", "1")
         if folder == "aur":
@@ -453,6 +482,8 @@ def check_arch(repo, sha, version, directory):
         elif source.startswith("packaging/systemd/") and source.endswith(".service"):
             relative = source[len("packaging/systemd/"):]
             expected["usr/lib/systemd/" + ("system/" + relative if "/" not in relative else relative)] = source
+        elif source in MCPFS_NOTICES:
+            expected["usr/share/licenses/ssmcp-bin/mcpfs/" + PurePosixPath(source).name] = source
     for name, source in expected.items():
         require(name in names, f"Arch package is missing {name}")
         require(run(["bsdtar", "-xOf", package, name]) == linux[source], f"Arch payload differs from the official native archive: {name}")

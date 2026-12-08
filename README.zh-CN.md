@@ -17,6 +17,10 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
 **想让你的 AI 控制你电脑上的 Codex 或 Claude Code 吗？** 使用 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 吧！通过 `p2mcp wrap codex` 或 `p2mcp wrap claude` 启动本地 harness，再通过 SSMCP 接入你的 AI。
 
+## 本地 MCP 文件系统（Linux）
+
+添加 `[mcpfs]`，设置 `directory = "~/MCP"`，即可在继续 HTTPS 转发的同时，把 MCP 工具、资源和技能挂载到本地目录。多个后台目标通过 `target` 明确选择主机别名。文件系统与工具执行助手内置于 SSMCP，系统提供 FUSE 3 和 Bash。详见[配置与使用](docs/mcpfs.zh-CN.md)。
+
 ## 安装客户端
 
 Linux 和 macOS：

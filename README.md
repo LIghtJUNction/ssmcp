@@ -167,6 +167,10 @@ A mount whose final path segment begins with `$` serves a local skill directory.
 
 A path segment beginning with `$$` creates a Meta directory. At publisher startup, each visible immediate subdirectory containing a `SKILL.md` is mounted under its directory name. Discovered skills claim their paths at the point where the collection is declared.
 
+## Local MCP filesystem (Linux)
+
+Add `[mcpfs]` with `directory = "~/MCP"` to mount MCP tools, resources, and skills locally while HTTPS publishing continues. With multiple background destinations, set `target` to the intended host alias. The filesystem and tool helper are built into SSMCP; the host supplies FUSE 3 and Bash. See [configuration and examples](docs/mcpfs.md).
+
 ## Define resources and their environment
 
 | Transport | Configuration |

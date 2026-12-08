@@ -2,6 +2,8 @@ use std::{env, path::PathBuf, process::ExitCode};
 
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) mod android;
+#[cfg(target_os = "linux")]
+mod mcpfs;
 mod reload;
 #[cfg(target_os = "linux")]
 mod systemd;
@@ -21,6 +23,8 @@ Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Mounts reload automatically when the publisher's TOML file changes.
+On Linux, [mcpfs] directory mounts the same MCP routes as local files and executable tools.
+With multiple background destinations, set [mcpfs] target to select their route set.
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
 --background requires an already trusted server and saved authorization; it never asks for trust.
 It connects to target or every entry in targets from [background] in one process.
@@ -37,6 +41,21 @@ fn usage() -> ExitCode {
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if matches!(
+        args.first().and_then(|arg| arg.to_str()),
+        Some("invoke" | "search")
+    ) {
+        return ::mcpfs::run_helper(&args)
+            .map(|success| {
+                if success {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            })
+            .map_err(|error| format!("{error:#}").into());
+    }
     if let [command, rest @ ..] = args.as_slice()
         && command == "trust"
     {
@@ -316,6 +335,10 @@ async fn publish(
     #[cfg(target_os = "android")]
     let status = android::PublisherStatus::from_env(destination.to_owned());
     let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser).await?;
+    #[cfg(target_os = "linux")]
+    proxy.set_mcpfs_directory(config.mcpfs_directory(destination)?);
+    #[cfg(target_os = "linux")]
+    let filesystem = mcpfs::Service::start(proxy.clone());
     let authority = tunnel.relay_authority().to_owned();
     #[cfg(target_os = "android")]
     let tunnel = tunnel.with_android_status(status);
@@ -338,6 +361,8 @@ async fn publish(
         } => result,
         result = shutdown() => result,
     };
+    #[cfg(target_os = "linux")]
+    filesystem.shutdown().await;
     #[cfg(target_os = "linux")]
     if let Err(error) = &result
         && error.is::<tunnel::PublisherConflict>()
