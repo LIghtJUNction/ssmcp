@@ -1,0 +1,624 @@
+{
+  "schema_version": 1,
+  "title": "SSMCP — Configuration becomes infrastructure",
+  "video": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 24,
+    "duration": 36,
+    "audio": "required",
+    "codec": "h264",
+    "pixel_format": "yuv420p"
+  },
+  "concept": "A correct TOML configuration takes physical form as device-owned resources and receiver-owned routes. The viewer sees three publishers, one gateway, and a specific round trip.",
+  "evidence": {
+    "classification": "Authored 3D explanatory model; configuration syntax follows repository docs; example device mounts are illustrative. The exact light/bash printf SSMCP result was observed through SSMCP during this production; see evidence.json.",
+    "ssmcp_commit": "825b8ef7de8884a5afa80df135b364d093ac70e0",
+    "motion_skills_commit": "680edf2",
+    "sources": [
+      "https://github.com/LIghtJUNction/ssmcp/blob/main/README.md",
+      "https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md"
+    ],
+    "writing_skill": "https://github.com/Master-cai/Research-Paper-Writing-Skills/tree/main/research-paper-writing"
+  },
+  "shots": [
+    {
+      "id": "publishers-and-gateway",
+      "start": 0,
+      "end": 6.8,
+      "purpose": "A local mount leaves the laptop and joins phone and server publishers at ssmcpd.",
+      "focal_subject": "One configured bash mount followed into the three-device system",
+      "camera_reason": "The opening retreat reveals the destination and the other publishers without resetting their spatial identity."
+    },
+    {
+      "id": "configuration",
+      "start": 6.8,
+      "end": 15.8,
+      "purpose": "Show one explicitly named server declaring /local/notes and exposing it as /notes; preserve its interface while it becomes server/notes at ssmcpd.",
+      "focal_subject": "TOML resource and mount keys",
+      "camera_reason": "A frontal view lets the exact source-to-route correspondence be read."
+    },
+    {
+      "id": "many-devices",
+      "start": 15.8,
+      "end": 21,
+      "purpose": "Distinct device types publish separate local resources to the same receiver.",
+      "focal_subject": "Laptop, phone and server, each running ssmcp",
+      "camera_reason": "The overview exposes the three inputs and one MCP endpoint."
+    },
+    {
+      "id": "route-and-execute",
+      "start": 21,
+      "end": 28.5,
+      "purpose": "One selected /_hosts/light/bash address reaches its owning device and returns a real stdout value.",
+      "focal_subject": "Selected route, laptop terminal and returning SSMCP",
+      "camera_reason": "The camera follows the selected edge, not empty space."
+    },
+    {
+      "id": "return-and-resolve",
+      "start": 28.5,
+      "end": 36,
+      "purpose": "The result returns through ssmcpd to the MCP client; the complete multi-device system remains visible.",
+      "focal_subject": "The completed round trip and active gateway",
+      "camera_reason": "The return value expands into the full architecture. The pull-back ends at 33 seconds; the unchanged 33–36 second composition is a deliberate three-second reading hold."
+    }
+  ],
+  "events": [
+    {
+      "id": "mount-enter",
+      "at": 0.3,
+      "kind": "syntax"
+    },
+    {
+      "id": "gateway-visible",
+      "at": 2.4,
+      "kind": "reveal"
+    },
+    {
+      "id": "laptop-connect",
+      "at": 3.2,
+      "kind": "connect"
+    },
+    {
+      "id": "phone-connect",
+      "at": 4.1,
+      "kind": "connect"
+    },
+    {
+      "id": "server-connect",
+      "at": 5,
+      "kind": "connect"
+    },
+    {
+      "id": "endpoint-ready",
+      "at": 5.7,
+      "kind": "connect"
+    },
+    {
+      "id": "config-cut",
+      "at": 6.8,
+      "kind": "cut"
+    },
+    {
+      "id": "resource-focus",
+      "at": 8.2,
+      "kind": "selection"
+    },
+    {
+      "id": "mounts-focus",
+      "at": 10.3,
+      "kind": "selection"
+    },
+    {
+      "id": "mapping-resolve",
+      "at": 15.8,
+      "kind": "mapping"
+    },
+    {
+      "id": "three-publishers",
+      "at": 16.6,
+      "kind": "connection"
+    },
+    {
+      "id": "gateway-select",
+      "at": 21.6,
+      "kind": "selection"
+    },
+    {
+      "id": "request-depart",
+      "at": 22.9,
+      "kind": "request"
+    },
+    {
+      "id": "command",
+      "at": 25.3,
+      "kind": "execution"
+    },
+    {
+      "id": "stdout",
+      "at": 26.4,
+      "kind": "result"
+    },
+    {
+      "id": "response-depart",
+      "at": 28.5,
+      "kind": "response"
+    },
+    {
+      "id": "response-arrive",
+      "at": 31.4,
+      "kind": "response"
+    },
+    {
+      "id": "system-resolve",
+      "at": 33,
+      "kind": "resolution"
+    },
+    {
+      "id": "tail",
+      "at": 35.2,
+      "kind": "release"
+    }
+  ],
+  "sound_cues": [
+    {
+      "id": "score-bed",
+      "event": "mount-enter",
+      "offset": -0.3,
+      "duration": 36
+    },
+    {
+      "id": "event-cue-00",
+      "event": "mount-enter",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-01",
+      "event": "gateway-visible",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-02",
+      "event": "laptop-connect",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-03",
+      "event": "phone-connect",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-04",
+      "event": "server-connect",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-05",
+      "event": "endpoint-ready",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-06",
+      "event": "mounts-focus",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-07",
+      "event": "mapping-resolve",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-08",
+      "event": "gateway-select",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-09",
+      "event": "command",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-10",
+      "event": "system-resolve",
+      "offset": 0.0,
+      "duration": 0.23,
+      "asset_anchor": 0.0,
+      "kind": "material contact / semantic registration"
+    },
+    {
+      "id": "event-cue-11",
+      "event": "resource-focus",
+      "offset": 0.0,
+      "duration": 1.05,
+      "asset_anchor": 0.0,
+      "kind": "named resource identity"
+    },
+    {
+      "id": "event-cue-12",
+      "event": "mounts-focus",
+      "offset": 0.0,
+      "duration": 1.05,
+      "asset_anchor": 0.0,
+      "kind": "named resource identity"
+    },
+    {
+      "id": "event-cue-13",
+      "event": "mapping-resolve",
+      "offset": 0.0,
+      "duration": 1.05,
+      "asset_anchor": 0.0,
+      "kind": "named resource identity"
+    },
+    {
+      "id": "event-cue-14",
+      "event": "request-depart",
+      "offset": 0.0,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-15",
+      "event": "request-depart",
+      "offset": 0.105,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-16",
+      "event": "request-depart",
+      "offset": 0.21,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-17",
+      "event": "stdout",
+      "offset": 0.0,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-18",
+      "event": "stdout",
+      "offset": 0.105,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-19",
+      "event": "stdout",
+      "offset": 0.21,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-20",
+      "event": "response-arrive",
+      "offset": 0.0,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-21",
+      "event": "response-arrive",
+      "offset": 0.105,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-22",
+      "event": "response-arrive",
+      "offset": 0.21,
+      "duration": 0.8,
+      "asset_anchor": 0.0,
+      "kind": "request/result identity"
+    },
+    {
+      "id": "event-cue-23",
+      "event": "config-cut",
+      "offset": 0.0,
+      "duration": 0.38,
+      "asset_anchor": 0.18,
+      "kind": "short material preparation"
+    },
+    {
+      "id": "event-cue-24",
+      "event": "response-depart",
+      "offset": 0.0,
+      "duration": 0.56,
+      "asset_anchor": 0.28,
+      "kind": "short material preparation"
+    },
+    {
+      "id": "event-cue-25",
+      "event": "command",
+      "offset": 0.0,
+      "duration": 0.12,
+      "asset_anchor": 0.0,
+      "kind": "authored input ticks"
+    },
+    {
+      "id": "event-cue-26",
+      "event": "command",
+      "offset": 0.062,
+      "duration": 0.12,
+      "asset_anchor": 0.0,
+      "kind": "authored input ticks"
+    },
+    {
+      "id": "event-cue-27",
+      "event": "command",
+      "offset": 0.124,
+      "duration": 0.12,
+      "asset_anchor": 0.0,
+      "kind": "authored input ticks"
+    },
+    {
+      "id": "event-cue-28",
+      "event": "command",
+      "offset": 0.186,
+      "duration": 0.12,
+      "asset_anchor": 0.0,
+      "kind": "authored input ticks"
+    },
+    {
+      "id": "event-cue-29",
+      "event": "system-resolve",
+      "offset": 0.0,
+      "duration": 2.6,
+      "asset_anchor": 0.0,
+      "kind": "resolved route chord"
+    },
+    {
+      "id": "event-cue-30",
+      "event": "system-resolve",
+      "offset": 0.055,
+      "duration": 2.6,
+      "asset_anchor": 0.0,
+      "kind": "resolved route chord"
+    },
+    {
+      "id": "event-cue-31",
+      "event": "system-resolve",
+      "offset": 0.11,
+      "duration": 2.6,
+      "asset_anchor": 0.0,
+      "kind": "resolved route chord"
+    },
+    {
+      "id": "event-cue-32",
+      "event": "system-resolve",
+      "offset": 0.165,
+      "duration": 2.6,
+      "asset_anchor": 0.0,
+      "kind": "resolved route chord"
+    },
+    {
+      "id": "event-cue-33",
+      "event": "system-resolve",
+      "offset": 0.22,
+      "duration": 2.6,
+      "asset_anchor": 0.0,
+      "kind": "resolved route chord"
+    }
+  ],
+  "text": [
+    {
+      "id": "publisher-local-config",
+      "text": "ssmcp · publisher_name = \"light\" · [mounts] · \"/bash\" = \"!bash\"",
+      "enter": 0,
+      "readable_from": 0,
+      "readable_until": 1.3,
+      "exit": 3.8,
+      "min_hold": 1.3,
+      "bounds": {
+        "x": 65,
+        "y": 75,
+        "width": 1600,
+        "height": 820
+      }
+    },
+    {
+      "id": "roles",
+      "text": "ssmcp · ssmcpd · MCP GATEWAY · MCP",
+      "enter": 0.9,
+      "readable_from": 3.8,
+      "readable_until": 6.8,
+      "exit": 6.8,
+      "min_hold": 3,
+      "bounds": {
+        "x": 220,
+        "y": 100,
+        "width": 1510,
+        "height": 700
+      }
+    },
+    {
+      "id": "server-config",
+      "text": "publisher_name = \"server\"\n[resources.\"/local/notes\"]\nurl = \"http://127.0.0.1:4100/mcp\"\n[mounts]\n\"/notes\" = \"resource:/local/notes\"",
+      "enter": 6.8,
+      "readable_from": 7.2,
+      "readable_until": 10.6,
+      "exit": 13.8,
+      "min_hold": 3.4,
+      "bounds": {
+        "x": 130,
+        "y": 80,
+        "width": 1600,
+        "height": 800
+      }
+    },
+    {
+      "id": "mount-interface",
+      "text": "\"/notes\" · \"resource:/local/notes\"",
+      "enter": 10.6,
+      "readable_from": 11.8,
+      "readable_until": 13.1,
+      "exit": 15.8,
+      "min_hold": 1.3,
+      "bounds": {
+        "x": 180,
+        "y": 650,
+        "width": 1350,
+        "height": 180
+      }
+    },
+    {
+      "id": "selected-path",
+      "text": "/_hosts/light/bash",
+      "enter": 21.65,
+      "readable_from": 22.1,
+      "readable_until": 24.8,
+      "exit": 25.5,
+      "min_hold": 2.7,
+      "bounds": {
+        "x": 470,
+        "y": 690,
+        "width": 900,
+        "height": 180
+      }
+    },
+    {
+      "id": "command-result",
+      "text": "$ printf SSMCP\nSSMCP",
+      "enter": 25.3,
+      "readable_from": 26.4,
+      "readable_until": 28.5,
+      "exit": 31,
+      "min_hold": 2.1,
+      "bounds": {
+        "x": 160,
+        "y": 550,
+        "width": 1300,
+        "height": 310
+      }
+    },
+    {
+      "id": "client-return",
+      "text": "SSMCP",
+      "enter": 31.4,
+      "readable_from": 33,
+      "readable_until": 36,
+      "exit": 36,
+      "min_hold": 3,
+      "bounds": {
+        "x": 1250,
+        "y": 600,
+        "width": 600,
+        "height": 420
+      }
+    }
+  ],
+  "style": {
+    "palette": [
+      "ivory",
+      "graphite",
+      "electric blue"
+    ],
+    "type": "DejaVu Sans Mono and DejaVu Sans Bold, native Blender text geometry",
+    "material": "Machined matte device housings, dark displays, blue route carriers; illustrative software architecture, not a physical hardware product",
+    "restrictions": [
+      "No recurring corner labels",
+      "No shot counters",
+      "No explanatory subtitle layer",
+      "No narration",
+      "No generic slogan ending",
+      "Device names and software roles attach to their owning geometry"
+    ]
+  },
+  "production": {
+    "renderer": "Blender 4.3.2 native authored geometry and font meshes; glTF; Three.js 0.180.0 physically based final rendering at 1920×1080 via SwiftShader.",
+    "device": "Software graphics renderer; no GPU claim",
+    "frame_clock": "Seconds from frame/fps; all transforms sampled from the same absolute clock"
+  },
+  "publication": {
+    "tag": "promo-config-to-infrastructure-v3",
+    "media_basename": "ssmcp-config-to-infrastructure-v3",
+    "owner_acceptance": "not reviewed",
+    "replaces": "promo-follow-command-v2",
+    "prior_release_status": "historical only; not recommended"
+  },
+  "calibration": {
+    "rejected_artifact": "promo-follow-command-v2",
+    "scope": "entire film",
+    "owner_quote": "你都没有体现ssmcpd，ssmcp，多设备，mcp网关。不够形象，我觉得最好是能够把枯燥的配置文件用一种酷炫的方式做出来。",
+    "response": "Show publishers on distinct devices, a receiver-owned gateway, and a correct resource-to-mount transformation. The old film is excluded from positive references.",
+    "new_candidate_owner_acceptance": "No owner acceptance has been received."
+  },
+  "readme_preview": {
+    "width": 1024,
+    "height": 576,
+    "fps": 16,
+    "duration": 10,
+    "budget_bytes": 8388608,
+    "timeline": [
+      {
+        "start": 0,
+        "end": 1.6,
+        "source": "hold main 6.6s; complete configuration state"
+      },
+      {
+        "start": 1.6,
+        "end": 4.8,
+        "source": "main 7.6–10.8s; read server configuration"
+      },
+      {
+        "start": 4.8,
+        "end": 8.3,
+        "source": "main 10.8–15.8s; interface moves into gateway"
+      },
+      {
+        "start": 8.3,
+        "end": 10,
+        "source": "hold main 15.8s; same camera and complete configuration state as first frame"
+      }
+    ],
+    "loop_review": "Decode and compare first and last GIF frames; no seamless-playback claim without playback review."
+  },
+  "closing_revision": {
+    "previous_duration": 40,
+    "duration": 36,
+    "last_result_event": 31.4,
+    "camera_settle": 33,
+    "final_hold_seconds": 3,
+    "reason": "Removed an additional slow camera drift and prolonged hold with no new product event. Final music resolves at camera settle and fades before the last frame."
+  }
+}

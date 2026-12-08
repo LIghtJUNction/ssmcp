@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei",
+  "base_source_commit": "1e0f1836d935fdcb5e4367f1da78509709de8e3c",
+  "release_tag": "promo-config-to-infrastructure-v3",
+  "source_archive": "ssmcp-config-to-infrastructure-v3-source.tar.gz",
+  "source_archive_sha256": "0bfc9324e719028034e0bd87bf043723552a9880cc08a50290418ccf35c4bb86",
+  "original_source_integrity": "All 18 original UTF-8 source files were safely extracted and preserved byte-for-byte. The 17 source entries match source-manifest.json. The original curation.json and source archive are unchanged. This file records subsequent review.",
+  "transfer": {
+    "method": "SSMCP native HTTPS file transfer",
+    "destination": "light:/home/lightjunction/.local/share/ssmcp/transfers/",
+    "checks": "The coordinator transferred all four final assets. The publication agent independently verified exact completed byte sizes and SHA-256 hashes on the receiving development machine.",
+    "result": "passed"
+  },
+  "media": [
+    {
+      "name": "ssmcp-config-to-infrastructure-v3.mp4",
+      "bytes": 11313993,
+      "sha256": "a4c0eea4795ed24569df420d0873bcb49153097c5e3fd8425e86c8cb4b5caf7b",
+      "duration_seconds": 36,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "frames": 864,
+      "video": "H.264 yuv420p",
+      "audio": "AAC stereo 48 kHz"
+    },
+    {
+      "name": "ssmcp-config-to-infrastructure-v3.gif",
+      "bytes": 4502030,
+      "sha256": "3eaaeee8870e7d3585f64263bd929b1c26a4e7ea631ac44f30b94c1305807b1f",
+      "duration_seconds": 10,
+      "width": 1024,
+      "height": 576,
+      "fps": 16,
+      "frames": 160,
+      "loop": "infinite"
+    },
+    {
+      "name": "ssmcp-config-to-infrastructure-v3.png",
+      "bytes": 499558,
+      "sha256": "2936e405a8e9cec7490f21763d6c94a99aeb84c7af6cd2f61d1afbf10cd94c45",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "name": "ssmcp-config-to-infrastructure-v3-source.tar.gz",
+      "bytes": 37986,
+      "sha256": "0bfc9324e719028034e0bd87bf043723552a9880cc08a50290418ccf35c4bb86",
+      "text_files": 18
+    }
+  ],
+  "producer_visual_review": {
+    "method": "Decoded final MP4 frame inspection",
+    "sampled_frames": 30,
+    "full_size_frames_seconds": [
+      12.8,
+      26.8,
+      33,
+      35.95
+    ],
+    "result": "The sampled final encoded frames show readable configuration references, physical mount insertion, correct device connections, terminal command/result and the final architecture."
+  },
+  "independent_coordinator_review": {
+    "method": "Independent decoded final MP4 frame inspection",
+    "final_tail_frames_seconds": [
+      33,
+      35.95
+    ],
+    "result": "The three publishers, ssmcpd gateway and returned SSMCP result remain visible in the final reading hold."
+  },
+  "closing_state": "At 31.4 seconds the result returns while the camera is still pulling back and the client is entering at the right edge. The complete result-reading hold begins at 33 seconds and lasts 3 seconds. No new semantic event is claimed during this hold.",
+  "gif_review": {
+    "content": "The overview includes all publishers and the gateway; the configuration reference becomes a physical /notes mount and enters the gateway; the closing overview matches the opening state.",
+    "endpoint_check": "First and last decoded RGB frames were compared. Camera and visible scene state match, but quantization means they are not pixel-identical.",
+    "mean_absolute_rgb_channel_difference_0_to_255": [
+      0.25323486328125,
+      0.2381676567925347,
+      0.2982347276475694
+    ]
+  },
+  "audio_measurement": {
+    "source": "AAC stream in the final MP4",
+    "method": "FFmpeg loudnorm",
+    "integrated_lufs": -18.07,
+    "true_peak_dbtp": -2.39,
+    "loudness_range_lu": 4.9
+  },
+  "pending": {
+    "normal_speed_complete_playback": true,
+    "audio_listening": true,
+    "normal_speed_gif_loop_review": true,
+    "owner_acceptance": true,
+    "public_readme_browser_review": true
+  },
+  "rejection": {
+    "release": "promo-follow-command-v2",
+    "scope": "entire film",
+    "status": "historical, rejected; not recommended",
+    "feedback": "你都没有体现ssmcpd，ssmcp，多设备，mcp网关。不够形象，我觉得最好是能够把枯燥的配置文件用一种酷炫的方式做出来。"
+  },
+  "separate_software_verification": {
+    "path": "../../releases/0.14.1-verification.json",
+    "note": "The release coordinator records software verification separately at this path. Software checks do not establish normal-speed media playback, listening or owner acceptance."
+  },
+  "publication_followup": "publication.json will record the actual Release ID, source commit and API-returned asset URLs after publication. Public container and README markup verification remains distinct from browser animation review."
+}

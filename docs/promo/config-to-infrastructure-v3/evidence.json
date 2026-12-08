@@ -1,0 +1,11 @@
+{
+  "kind": "live SSMCP tool result",
+  "tool": "ssmcp_standalone_shell",
+  "command": "call /_hosts/light/bash bash {\"args\":[\"-lc\",\"printf SSMCP\"]}",
+  "result": {
+    "exitCode": 0,
+    "stderr": "",
+    "stdout": "SSMCP"
+  },
+  "scope": "The film recreates this stdout value; animation durations are authored and are not a performance measurement."
+}

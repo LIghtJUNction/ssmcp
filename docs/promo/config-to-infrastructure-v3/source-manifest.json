@@ -1,0 +1,92 @@
+{
+  "release_tag": "promo-config-to-infrastructure-v3",
+  "media_basename": "ssmcp-config-to-infrastructure-v3",
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 38,
+      "sha256": "212e50b708ae2490ebfadf36ed73f7f4bf16f78ab81e19dcfeae02c15142c5cb"
+    },
+    {
+      "path": "NOTICE.md",
+      "bytes": 1093,
+      "sha256": "3852bdbbb384e49b813f71034244a77284ef9e0cddf8b6ff7e3e9e5464927095"
+    },
+    {
+      "path": "README.md",
+      "bytes": 6371,
+      "sha256": "440a04c06910754ebe2e543a0a1a602ea8d92f0aaf4970774289a5d5bad801f0"
+    },
+    {
+      "path": "curation.json",
+      "bytes": 10898,
+      "sha256": "752d2b4b3c0d4394746f2f274aac49d961ca2964b2c243ddcf20a65602a7bd33"
+    },
+    {
+      "path": "evidence.json",
+      "bytes": 360,
+      "sha256": "1cc2f86c943f330896f71a49328b06dedac7db4e140eba33b9e41c13b17a7638"
+    },
+    {
+      "path": "index.html",
+      "bytes": 559,
+      "sha256": "d464bcf9b831e431691e6d441bd257f86596cc098c0f1b4db020147c709d7102"
+    },
+    {
+      "path": "motion.mjs",
+      "bytes": 12980,
+      "sha256": "8a901c9407a3ca198a3b60d4444b4ececc660112f8b8cf0592b86cab061c99ae"
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 1955,
+      "sha256": "c0f6a83bb7d32ed617a0125f657ff875576ba9067e8542ae36d0b4f0b40b0cb7"
+    },
+    {
+      "path": "package.json",
+      "bytes": 460,
+      "sha256": "5ad3e36092ced462ad68819d4e1251b51eb3f1617ac06c919835ac24be680e73"
+    },
+    {
+      "path": "plan.json",
+      "bytes": 16519,
+      "sha256": "48bbb41a979fb374445f37a33cf2d18c90b0f83b8af38f3733b4b3a13fc08632"
+    },
+    {
+      "path": "produce.py",
+      "bytes": 3265,
+      "sha256": "e4d69a7ec454bb9a5c59dd05fb259d77d513f101ca510d5d308856d454773829"
+    },
+    {
+      "path": "render.mjs",
+      "bytes": 3965,
+      "sha256": "6851c6f62c69e10ca7137056682e2ff08728c3b407f528be58ae235baf0522bc"
+    },
+    {
+      "path": "requirements.txt",
+      "bytes": 42,
+      "sha256": "c671d53773b037fa8598a15110d6082bdc2c397350648837560954eb307d9dd7"
+    },
+    {
+      "path": "scene.py",
+      "bytes": 23599,
+      "sha256": "9ce2e28a0f5c61974ceccd92ac771a24a9bc391ced0cb2ec80e4239b42422634"
+    },
+    {
+      "path": "score.json",
+      "bytes": 552,
+      "sha256": "6e3ba0552eaf633586088528e9edfd36da536f47a9cfda68fd4b8d0554fed172"
+    },
+    {
+      "path": "score.py",
+      "bytes": 18167,
+      "sha256": "2d7f5ecbdbda860a50227c25bc7ffbc370ee982f63378f0ff13373c84b493add"
+    },
+    {
+      "path": "verify_delivery.py",
+      "bytes": 4656,
+      "sha256": "9b0c194398334259573d5a51eaf7729a46258da36175d791fdfda50d5222b4ad"
+    }
+  ],
+  "excluded": "Generated models, media, node_modules and other binaries are excluded from the source archive."
+}
