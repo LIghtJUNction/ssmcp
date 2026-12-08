@@ -1,0 +1,55 @@
+{
+  "release_id": 474232569,
+  "tag": "promo-config-to-infrastructure-v3",
+  "anonymous_public_access": "passed",
+  "asset_checks": [
+    {
+      "name": "ssmcp-config-to-infrastructure-v3-source.tar.gz",
+      "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3-source.tar.gz",
+      "method": "HEAD",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "content_length": "37986"
+    },
+    {
+      "name": "ssmcp-config-to-infrastructure-v3.gif",
+      "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif",
+      "method": "GET",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "content_length": "4502030",
+      "bytes": 4502030,
+      "sha256": "3eaaeee8870e7d3585f64263bd929b1c26a4e7ea631ac44f30b94c1305807b1f",
+      "gif": {
+        "width": 1024,
+        "height": 576,
+        "frames": 160,
+        "duration_seconds": 10,
+        "loop_count": 0,
+        "infinite_loop": true,
+        "container_valid": true,
+        "pixels_decoded": false
+      }
+    },
+    {
+      "name": "ssmcp-config-to-infrastructure-v3.mp4",
+      "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4",
+      "method": "HEAD",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "content_length": "11313993"
+    },
+    {
+      "name": "ssmcp-config-to-infrastructure-v3.png",
+      "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png",
+      "method": "HEAD",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "content_length": "499558"
+    }
+  ],
+  "browser_animation_tested": false,
+  "normal_speed_video_playback": false,
+  "audio_listening": false,
+  "note": "Network checks ran in the sandbox. The GIF was fetched in full; other assets used HEAD. No extra media was downloaded on the development machine."
+}

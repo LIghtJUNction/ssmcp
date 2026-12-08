@@ -1,10 +1,12 @@
 # SSMCP
 
 <!-- github-gif-gallery:start -->
-<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.gif" alt="SSMCP — Follow the command: 3D resource paths and an observed CLI round trip. Open the 36-second film with sound." width="100%" /></a>
+
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif" alt="SSMCP configuration becomes device-owned mount interfaces: a laptop, phone and server running ssmcp connect over HTTPS to the ssmcpd MCP gateway. Open the 36-second film with sound." width="100%" /></a>
+
 <!-- github-gif-gallery:end -->
 
-[Open or download the 36-second film with sound](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-poster.png) · [Film source](docs/promo/follow-command/)
+[Open or download the 36-second film with sound](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [Film source](docs/promo/config-to-infrastructure-v3/)
 
 SSMCP mounts and forwards MCP services. It ships two independent commands.
 

@@ -1,10 +1,12 @@
 # SSMCP
 
 <!-- github-gif-gallery:start -->
-<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.gif" alt="SSMCP《Follow the command》：三维资源路径与真实 CLI 调用演示；点击打开 36 秒有声完整版。" width="100%" /></a>
+
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif" alt="SSMCP 配置变成立体挂载接口：电脑、手机和服务器上的 ssmcp 通过 HTTPS 接入 ssmcpd MCP 网关。点击打开 36 秒有声完整版。" width="100%" /></a>
+
 <!-- github-gif-gallery:end -->
 
-[打开或下载 36 秒有声完整版](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-poster.png) · [制作源码](docs/promo/follow-command/)
+[打开或下载 36 秒有声完整版](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [制作源码](docs/promo/config-to-infrastructure-v3/)
 
 SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
