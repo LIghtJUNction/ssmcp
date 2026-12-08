@@ -325,7 +325,11 @@ impl Relay {
             .into_response()
     }
 
-    async fn route(&self, mut request: Request, permit: Arc<OwnedSemaphorePermit>) -> Response {
+    async fn route(
+        self: &Arc<Self>,
+        mut request: Request,
+        permit: Arc<OwnedSemaphorePermit>,
+    ) -> Response {
         let path = request.uri().path();
         if transfer::is_public_path(path) {
             return self.serve_transfer(request).await;
@@ -551,7 +555,7 @@ impl Relay {
     }
 
     async fn forward(
-        &self,
+        self: &Arc<Self>,
         key: &str,
         mut request: Request,
         billing: Option<(&Meter, HeaderValue)>,
@@ -868,7 +872,7 @@ mod tests {
 
     #[tokio::test]
     async fn public_routes_hide_internal_mounts_without_meter() {
-        let relay = Relay {
+        let relay = Arc::new(Relay {
             credentials: Credentials::OAuth(ring::hmac::Key::new(
                 ring::hmac::HMAC_SHA256,
                 b"public-route-test-key",
@@ -881,7 +885,7 @@ mod tests {
             empty_meta: Proxy::empty_meta(),
             access_sessions: access::AccessSessions::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
-        };
+        });
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let permit = Arc::new(permit);
         for path in [

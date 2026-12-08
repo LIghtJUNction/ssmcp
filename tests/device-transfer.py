@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Copy files between real isolated publishers through receiver-owned jobs.
+
+Uses the existing TLS and OAuth fixtures, loopback listeners, and synthetic
+credentials. No running installation or external account is modified.
+    python3 tests/device-transfer.py --bin-dir /path/to/debug [--meter /path/to/meter]
+"""
+import argparse
+import contextlib
+import http.client
+import json
+import os
+from pathlib import Path
+import runpy
+import signal
+import ssl
+import subprocess
+import tempfile
+import time
+
+BASE = runpy.run_path(str(Path(__file__).with_name("file-transfer.py")))
+FIXTURE = BASE["FIXTURE"]
+LARGE_BYTES = BASE["LARGE_BYTES"]
+STATES = {"preparing", "running", "paused", "cancelling", "complete", "failed", "cancelled"}
+TERMINAL = {"complete", "failed", "cancelled"}
+
+
+def result(meta, command):
+    call = getattr(meta, "shell", None) or meta.command
+    reply = call(command)
+    encoded = json.dumps(reply)
+    # The receiver must stream binary data itself, not put it into MCP results.
+    assert len(encoded) < (65536 if command == "transfer list" else 8192), len(encoded)
+    assert "gh-oauth1." not in encoded and "access_token" not in encoded, reply
+    return reply
+
+
+def structured(meta, command):
+    reply = result(meta, command)
+    assert not reply.get("isError"), reply
+    assert isinstance(reply.get("structuredContent"), dict), reply
+    return reply["structuredContent"]
+
+
+def job(meta, command):
+    info = structured(meta, command)
+    assert isinstance(info.get("id"), str) and info["id"], info
+    assert info.get("status") in STATES, info
+    assert isinstance(info.get("source"), str), info
+    assert isinstance(info.get("destination"), str), info
+    assert isinstance(info.get("overwrite"), bool), info
+    assert isinstance(info.get("offset"), int) and info["offset"] >= 0, info
+    assert isinstance(info.get("transferred_bytes"), int) and info["transferred_bytes"] >= 0, info
+    if info.get("size") is not None:
+        assert 0 <= info["offset"] <= info["size"], info
+    return info
+
+
+def start(meta, source, destination, **fields):
+    return job(meta, "transfer " + json.dumps(dict(source=source, destination=destination, **fields)))
+
+
+def wait_job(meta, identity, expected="complete", seconds=30):
+    deadline = time.monotonic() + seconds
+    previous = 0
+    while time.monotonic() < deadline:
+        info = job(meta, "transfer status " + identity)
+        assert info["id"] == identity and info["offset"] >= previous, info
+        previous = info["offset"]
+        if info["status"] in TERMINAL or info["status"] == "paused":
+            assert info["status"] == expected, info
+            return info
+        time.sleep(0.03)
+    raise AssertionError(("job did not settle", info))
+
+
+def completed(meta, info, destination, payload):
+    done = wait_job(meta, info["id"])
+    assert done["size"] == done["offset"] == len(payload), done
+    assert done["sha256"] == BASE["digest"](payload), done
+    assert done["transferred_bytes"] == len(payload), done
+    assert destination.stat().st_size == len(payload), destination
+    assert BASE["digest"](destination.read_bytes()) == done["sha256"], destination
+    return done
+
+
+def denied(meta, source, destination, **fields):
+    reply = result(meta, "transfer " + json.dumps(dict(source=source, destination=destination, **fields)))
+    if not reply.get("isError"):
+        failed = wait_job(meta, reply["structuredContent"]["id"], "failed")
+        assert failed.get("error"), failed
+
+
+def isolated(meta, identity):
+    for operation in ("status", "resume", "cancel"):
+        reply = result(meta, "transfer " + operation + " " + identity)
+        assert reply.get("isError"), (operation, reply)
+    listing = structured(meta, "transfer list")["transfers"]
+    assert not any(entry["id"] == identity for entry in listing), listing
+
+
+def verify(client, daemon, root):
+    cert, key = root / "cert.pem", root / "key.pem"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "ec",
+        "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+        "-addext", "basicConstraints=critical,CA:FALSE",
+        "-keyout", key, "-out", cert,
+    ], check=True, capture_output=True)
+    port, = FIXTURE["reserve_ports"](1)
+    origin = f"https://localhost:{port}"
+    tls = ssl.create_default_context(cafile=cert)
+    secret = "device-transfer-loopback-key-" + os.urandom(16).hex()
+    environment = BASE["isolated_environment"](root)
+    server = root / "server.toml"
+    server.write_text(f'''[server]
+listen = "127.0.0.1:{port}"
+cert = {json.dumps(str(cert))}
+key = {json.dumps(str(key))}
+token_key_env = "SSMCP_TOKEN_KEY"
+public_url = {json.dumps(origin)}
+''')
+
+    def control():
+        connection = http.client.HTTPSConnection("localhost", port, timeout=15, context=tls)
+        return FIXTURE["oauth_fixture_connection"](connection, secret, origin)
+
+    checks = []
+    with contextlib.ExitStack() as stack:
+        receiver, _ = stack.enter_context(FIXTURE["running"](
+            [daemon, "-F", server], dict(environment, SSMCP_TOKEN_KEY=secret)))
+        FIXTURE["wait_for_listener"](receiver, port)
+        publishers, files = {}, {}
+        for device in ("source", "destination"):
+            directory = root / device
+            directory.mkdir(mode=0o700)
+            env = BASE["isolated_environment"](directory)
+            FIXTURE["seed_publisher"](Path(env["XDG_STATE_HOME"]), secret, "1", origin, "github-1", cert)
+            files[device] = directory / "files"
+            files[device].mkdir()
+            readonly = directory / "readonly"
+            readonly.mkdir()
+            (readonly / "note.txt").write_bytes(b"readonly source\x00\xff\n")
+            (directory / "outside.txt").write_bytes(b"outside mount must remain private\n")
+            if os.name != "nt":
+                (files[device] / "escape").symlink_to(directory / "outside.txt")
+                (files[device] / "escape-dir").symlink_to(directory, target_is_directory=True)
+            config = directory / "publisher.toml"
+            config.write_text(f'''publisher_name = {json.dumps(device)}
+[mounts]
+"/files" = {json.dumps('dir:' + str(files[device]))}
+"/readonly" = {{ resource = {json.dumps('dir:' + str(readonly))}, read_only = true }}
+[hosts."github-1@localhost"]
+alias = "fixture"
+server_port = {port}
+ca_file = {json.dumps(str(cert))}
+''')
+            publishers[device], _ = stack.enter_context(FIXTURE["running"](
+                [client, "-F", config, "--background", "fixture"], env))
+            FIXTURE["wait_for_publisher"](control, publishers[device], "fixture-oauth:1",
+                                          prefix="/mcp/_hosts/" + device)
+        meta = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")))
+        names = {entry["name"] for entry in meta.structured("ls /_hosts")["entries"]}
+        assert {"source", "destination"}.issubset(names), names
+        source, destination = "/_hosts/source/files/", "/_hosts/destination/files/"
+        payload = bytes(range(256)) * (LARGE_BYTES // 256)
+        (files["source"] / "large.bin").write_bytes(payload)
+        large = completed(meta, job(meta, "transfer " + source + "large.bin " + destination + "large.bin"),
+                          files["destination"] / "large.bin", payload)
+        completed(meta, start(meta, destination + "large.bin", source + "returned.bin"),
+                  files["source"] / "returned.bin", payload)
+        checks.append("17 MiB binary including NUL copied both ways through two real isolated publishers; size and SHA-256 match")
+
+        if os.name != "nt":
+            # Leave time to interrupt after one committed segment even on fast
+            # loopback hosts. SIGSTOP retains this publisher's ticket registry
+            # and control session; only its in-flight data connection times out.
+            resume_payload = bytes(range(256)) * (64 * 1024 * 1024 // 256)
+            (files["source"] / "resume.bin").write_bytes(resume_payload)
+            item = start(meta, source + "resume.bin", destination + "resumed.bin")
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                progress = job(meta, "transfer status " + item["id"])
+                assert progress["status"] not in TERMINAL, ("copy finished before interruption", progress)
+                if progress["status"] == "running" and 0 < progress["offset"] < len(resume_payload):
+                    break
+                time.sleep(0.001)
+            else:
+                raise AssertionError(("copy did not expose committed progress", progress))
+            publishers["source"].send_signal(signal.SIGSTOP)
+            try:
+                paused = wait_job(meta, item["id"], "paused", seconds=45)
+                assert progress["offset"] <= paused["offset"] < len(resume_payload), paused
+                assert not (files["destination"] / "resumed.bin").exists()
+            finally:
+                publishers["source"].send_signal(signal.SIGCONT)
+            job(meta, "transfer resume " + item["id"])
+            duplicate = result(meta, "transfer resume " + item["id"])
+            if not duplicate.get("isError"):
+                assert duplicate["structuredContent"]["status"] in ("preparing", "running", "complete"), duplicate
+            resumed = wait_job(meta, item["id"])
+            assert resumed["size"] == resumed["offset"] == len(resume_payload), resumed
+            assert resumed["sha256"] == BASE["digest"](resume_payload), resumed
+            assert resumed["transferred_bytes"] >= len(resume_payload), resumed
+            assert (files["destination"] / "resumed.bin").read_bytes() == resume_payload
+            checks.append("real publisher interruption pauses after committed bytes; repeated resume finishes with exact content and no duplicated committed bytes")
+
+        (files["source"] / "empty.bin").write_bytes(b"")
+        completed(meta, start(meta, source + "empty.bin", destination + "empty.bin"),
+                  files["destination"] / "empty.bin", b"")
+        small = b"small binary\x00\xff\n"
+        unicode_name = "猫猫 视频 one.bin"
+        (files["source"] / unicode_name).write_bytes(small)
+        completed(meta, start(meta, source + unicode_name, destination + unicode_name),
+                  files["destination"] / unicode_name, small)
+        checks.append("zero-byte commit and JSON paths containing Unicode and spaces")
+
+        target = files["destination"] / "existing.bin"
+        target.write_bytes(b"original destination\n")
+        denied(meta, source + "empty.bin", destination + "existing.bin")
+        assert target.read_bytes() == b"original destination\n"
+        completed(meta, start(meta, source + unicode_name, destination + "existing.bin", overwrite=True), target, small)
+        same = result(meta, "transfer " + json.dumps(dict(source=source + "large.bin",
+                                                         destination=source + "large.bin", overwrite=True)))
+        assert same.get("isError"), same
+        assert (files["source"] / "large.bin").read_bytes() == payload
+        checks.append("existing target protected by default; explicit overwrite succeeds; identical source and destination rejected")
+
+        for operation in ("resume", "cancel"):
+            reply = result(meta, "transfer " + operation + " " + large["id"])
+            if not reply.get("isError"):
+                assert reply["structuredContent"]["status"] == "complete", reply
+            again = job(meta, "transfer status " + large["id"])
+            assert again["status"] == "complete" and again["offset"] == LARGE_BYTES, again
+            assert again["transferred_bytes"] == LARGE_BYTES, again
+            assert (files["destination"] / "large.bin").read_bytes() == payload
+        checks.append("resume/cancel of completed job neither retransmits nor deletes the published destination")
+
+        for token in ("fixture-oauth:2", BASE["oauth"](secret, "1", origin + "/mcp", int(time.time()) + 500)):
+            foreign = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, token)))
+            isolated(foreign, large["id"])
+        other = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:2")))
+        denied(other, source + "large.bin", destination + "foreign.bin")
+        assert not (files["destination"] / "foreign.bin").exists()
+        checks.append("job status, resume, cancel and list are isolated by owner and exact issuing bearer")
+
+        readonly_data = (root / "source" / "readonly" / "note.txt").read_bytes()
+        completed(meta, start(meta, "/_hosts/source/readonly/note.txt", destination + "from-readonly.bin"),
+                  files["destination"] / "from-readonly.bin", readonly_data)
+        denied(meta, source + "empty.bin", "/_hosts/destination/readonly/blocked.bin")
+        assert not (root / "destination" / "readonly" / "blocked.bin").exists()
+        for invalid in ("relative.bin", source + "../outside.txt", "/_users/github-1/~source/files/large.bin"):
+            denied(meta, invalid, destination + "blocked.bin")
+        for invalid in ("relative.bin", destination + "../outside.txt", "/_users/github-2/~destination/files/blocked.bin"):
+            denied(meta, source + "empty.bin", invalid)
+        if os.name != "nt":
+            denied(meta, source + "escape", destination + "blocked.bin")
+            denied(meta, source + "empty.bin", destination + "escape", overwrite=True)
+            denied(meta, source + "empty.bin", destination + "escape-dir/new.bin")
+        assert not (files["destination"] / "blocked.bin").exists()
+        assert (root / "destination" / "outside.txt").read_bytes() == b"outside mount must remain private\n"
+        assert not (root / "destination" / "new.bin").exists()
+        checks.append("readonly source can be read; readonly destination, relative/traversal/user routes and symlinks cannot be written")
+
+        # Deliberately discard the start receipt and delete its MCP session.
+        # The new session must recover the receiver-owned job from its paths.
+        lost = FIXTURE["Meta"](control, "fixture-oauth:1")
+        result(lost, "transfer " + source + "large.bin " + destination + "lost-receipt.bin")
+        lost.close()
+        recovered = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")))
+        matches = [entry for entry in structured(recovered, "transfer list")["transfers"]
+                   if entry["source"] == source + "large.bin" and entry["destination"] == destination + "lost-receipt.bin"]
+        assert len(matches) == 1, matches
+        completed(recovered, matches[0], files["destination"] / "lost-receipt.bin", payload)
+        checks.append("discarded start receipt and closed MCP session recovered by transfer list in a new session")
+
+        if os.name != "nt":
+            # Pause only this fixture's process. This makes cancellation before
+            # publication repeatable without racing a fast loopback copy.
+            target = files["destination"] / "cancel-existing.bin"
+            target.write_bytes(b"preserve existing target\n")
+            publishers["destination"].send_signal(signal.SIGSTOP)
+            try:
+                item = start(meta, source + "large.bin", destination + target.name, overwrite=True)
+                before = job(meta, "transfer status " + item["id"])
+                assert before["status"] not in TERMINAL, before
+                cancelling = job(meta, "transfer cancel " + item["id"])
+                assert cancelling["status"] in ("cancelling", "cancelled"), cancelling
+            finally:
+                publishers["destination"].send_signal(signal.SIGCONT)
+            wait_job(meta, item["id"], "cancelled")
+            assert target.read_bytes() == b"preserve existing target\n"
+            checks.append("cancelling a stalled publisher job preserves an existing overwrite target")
+
+    print(json.dumps({"status": "passed", "checks": checks,
+                      "scope": "Real loopback TLS, receiver and two isolated publishers; metadata-only MCP results"}, indent=2))
+
+
+def verify_access(client, daemon, meter, root):
+    wag = runpy.run_path(str(Path(__file__).with_name("wag-e2e.py")))
+    access = wag["fx"]
+    binaries = {"ssmcp": client, "ssmcpd": daemon, "meter": meter}
+    root.mkdir(mode=0o700)
+    processes = access.Processes(root)
+    checks = []
+    try:
+        site = access.Site("device-transfer-access", root / "site", processes, binaries)
+        provider = wag["Provider"](site)
+        config = site.root / "meter.toml"
+        access.private_text(config, "wag_file = " + json.dumps(str(provider.config)) + "\n" + config.read_text())
+        wag["restart_meter"](site, binaries)
+        with contextlib.ExitStack() as stack:
+            owner = stack.enter_context(contextlib.closing(access.Mcp(site, access.OWNER)))
+            site.start_publishers(owner)
+            source = "/_hosts/light/docs/shared/report.txt"
+            destination = "/_hosts/light/docs/transfers/agent-copy.txt"
+            (site.root / "docs" / "transfers").mkdir()
+            target = site.root / "docs" / "transfers" / "agent-copy.txt"
+            token, _ = provider.token("agent/source-only")
+            source_only = stack.enter_context(contextlib.closing(access.Mcp(site, access.OWNER, token=token)))
+            assert source_only.read(source) == access.REPORT
+            denied(source_only, source, destination)
+            assert not target.exists()
+            checks.append("WAG source read permission does not authorize destination create")
+
+            # Creation is authorized against the parent directory. Grant only
+            # this fixture's dedicated destination, not the source directory.
+            permission = '''[[providers.permissions]]
+device = "light"
+path = "/docs/transfers"
+operations = ["create", "write", "inspect", "traverse"]
+'''
+            policy = provider.config.read_text()
+            marker = 'operations = ["read", "list", "inspect", "traverse"]\n'
+            assert policy.count(marker) == 2
+            access.private_text(provider.config, policy.replace(marker, marker + permission))
+            first_token, _ = provider.token("agent/first")
+            second_token, _ = provider.token("agent/second")
+            first = stack.enter_context(contextlib.closing(access.Mcp(site, access.OWNER, token=first_token)))
+            second = stack.enter_context(contextlib.closing(access.Mcp(site, access.OWNER, token=second_token)))
+            done = completed(first, start(first, source, destination), target, access.REPORT.encode())
+            isolated(second, done["id"])
+            isolated(owner, done["id"])
+            checks.append("explicit source and destination WAG grants permit copy; another workload and owner bearer cannot control that job")
+
+            access.configure(owner, "/_hosts/light/docs", read_only=True)
+            denied(owner, source, "/_hosts/light/docs/shared/parent-blocked.txt")
+            assert not (site.root / "docs" / "shared" / "parent-blocked.txt").exists()
+            denied(first, source, destination, overwrite=True)
+            assert target.read_text() == access.REPORT
+            checks.append("receiver parent readonly policy prevents create and overwrite even with WAG path permissions")
+    except Exception:
+        processes.diagnostics()
+        raise
+    finally:
+        processes.close()
+    print(json.dumps({"status": "passed", "checks": checks,
+                      "scope": "Real isolated Meter, receiver and publishers with synthetic WAG credentials"}, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-dir", required=True, type=Path)
+    parser.add_argument("--meter", type=Path, help="also check real isolated WAG and parent-directory permissions")
+    args = parser.parse_args()
+    directory = args.bin_dir.resolve()
+    scratch = Path(".ssmcp/tmp")
+    scratch.mkdir(parents=True, exist_ok=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    with tempfile.TemporaryDirectory(prefix="device-transfer-", dir=scratch) as name:
+        root = Path(name).resolve()
+        verify(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix), root)
+        if args.meter:
+            verify_access(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix),
+                          args.meter.resolve(), root / "meter-access")
+
+
+if __name__ == "__main__":
+    main()

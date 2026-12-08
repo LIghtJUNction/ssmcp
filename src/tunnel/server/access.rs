@@ -69,7 +69,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\nupload/download JSON         Transfer a native file over HTTPS (absolute /_hosts/DEVICE/path, root shell only)\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
+const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\nupload/download JSON         Transfer a native file over HTTPS (absolute /_hosts/DEVICE/path, root shell only)\ntransfer SOURCE DESTINATION   Copy a file between devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -580,7 +580,7 @@ impl Relay {
     }
 
     pub(super) async fn access_forward(
-        &self,
+        self: &Arc<Self>,
         key: &str,
         mut request: Request,
         billing: Option<(&Meter, HeaderValue)>,
@@ -732,7 +732,7 @@ impl Relay {
                     {
                         if verb == "resume" || endpoint != "/" || shell.root != "/" {
                             Err(tool_error(
-                                "upload/download require a direct command in the root shell; resumed or chroot sessions are unsupported",
+                                "upload/download/transfer require a direct command in the root shell; resumed or chroot sessions are unsupported",
                             ))
                         } else if let Some(audience) = request
                             .extensions()
@@ -740,7 +740,7 @@ impl Relay {
                             .map(|value| value.0.clone())
                         {
                             Ok(self
-                                .issue_transfer(key, bearer, &audience, transfer_verb, input)
+                                .transfer_command(key, bearer, &audience, transfer_verb, input)
                                 .await)
                         } else {
                             Err(tool_error("Transfer authentication context unavailable"))

@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "status": "local_verification_passed",
+  "recorded_at_utc": "2026-12-08T23:35:40.752541+00:00",
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei",
+  "version": "0.16.0",
+  "base_commit": "6f3b9f02be22d8ce5a4acc7bfc1702695a5d79d5",
+  "scope": "Pre-release Linux implementation verification; public device deployment and native release verification are recorded separately.",
+  "source_files_sha256": {
+    "src/tunnel/server.rs": "beb577cd643209c63e7cfd293aee8266dbb67b020b89f3519c2e47b5172f9cc6",
+    "src/tunnel/server/access.rs": "8673f19427fbfa911294c9fd9ce191802bfffbd958f5be4766e7da2e9454af81",
+    "src/tunnel/server/hosts.rs": "afc51d4575ee077076aa1cd1d6c8b6adb73e6da6fc917c766f22df394cfd6702",
+    "src/tunnel/server/hosts/ttl_tests.rs": "10b2e850d12895032c25bbc99acac577b69ba679a7a1c02739690ddba283c679",
+    "src/tunnel/server/transfer.rs": "3fe576e9dd343f41a1ed186b1fa29d12ca733182745bbb9c76a1c2f2d54db875",
+    "src/tunnel/server/transfer/jobs.rs": "aa44fe6dd040ee82a22c7618695b5cd3f45833f82be3b5ea91e1d6bdf4f98448",
+    "src/proxy/transfer.rs": "bc2fbd448e9c4ad517f8f5a02cb3bf757c9c9c1b6e95774a23655d39e112f9f6",
+    "src/config/native/transfer.rs": "8bc61a9c17da18cb1c18548b21b58aabddf08c75162694f13dcb3e400e552f95",
+    "Cargo.toml": "e04f76bcb6d34ef0b85a3c83701b6d8ee775ebed18d11ad239252e90df81cef6",
+    "Cargo.lock": "ac8da57b07aa201f4d27cf97de4359bb68e758ec7e892c406723ca0c7ad3d4e2"
+  },
+  "full_gate": {
+    "commands": [
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 38.85
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "seconds": 3.32
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--bins",
+          "--locked"
+        ],
+        "exit": 0,
+        "seconds": 5.26
+      }
+    ],
+    "changed_during_gate": [],
+    "unit_tests": {
+      "passed": 130,
+      "failed": 0,
+      "ignored": 1
+    },
+    "ssmcp_version": "0.16.0",
+    "ssmcpd_version": "0.16.0"
+  },
+  "integration_groups": [
+    {
+      "id": "device_transfer",
+      "status": "passed",
+      "exit_code": 0,
+      "command": {
+        "argv": [
+          "python3",
+          "tests/device-transfer.py",
+          "--bin-dir",
+          "/var/tmp/project-z-cargo-target/debug"
+        ],
+        "display": "python3 tests/device-transfer.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+        "cwd": "/home/lightjunction/Documents/GITHUB/ssmcp"
+      },
+      "checks": [
+        {
+          "name": "17 MiB binary including NUL copied both ways through two real isolated publishers; size and SHA-256 match",
+          "status": "passed"
+        },
+        {
+          "name": "real publisher interruption pauses after committed bytes; repeated resume finishes with exact content and no duplicated committed bytes",
+          "status": "passed"
+        },
+        {
+          "name": "zero-byte commit and JSON paths containing Unicode and spaces",
+          "status": "passed"
+        },
+        {
+          "name": "existing target protected by default; explicit overwrite succeeds; identical source and destination rejected",
+          "status": "passed"
+        },
+        {
+          "name": "resume/cancel of completed job neither retransmits nor deletes the published destination",
+          "status": "passed"
+        },
+        {
+          "name": "job status, resume, cancel and list are isolated by owner and exact issuing bearer",
+          "status": "passed"
+        },
+        {
+          "name": "readonly source can be read; readonly destination, relative/traversal/user routes and symlinks cannot be written",
+          "status": "passed"
+        },
+        {
+          "name": "discarded start receipt and closed MCP session recovered by transfer list in a new session",
+          "status": "passed"
+        },
+        {
+          "name": "cancelling a stalled publisher job preserves an existing overwrite target",
+          "status": "passed"
+        }
+      ],
+      "log": {
+        "name": "device-transfer-e2e-2.log",
+        "sha256": "8a1a2e7ec4eb6d012c381a4738912710c7221638a7f5cad9ab0c9fcd3ef6d3d2",
+        "started_at_utc": "2026-12-08T23:29:33.854168Z",
+        "finished_at_utc": "2026-12-08T23:30:09.687813Z"
+      },
+      "binary_build": "final_0.16.0_with_request_idle_timeouts",
+      "binary_version_at_execution": {
+        "ssmcp": "0.16.0",
+        "ssmcpd": "0.16.0",
+        "provenance": "build owner declaration plus post-run --version; binary mtimes predate these run logs"
+      }
+    },
+    {
+      "id": "wag_permissions",
+      "status": "passed",
+      "exit_code": 0,
+      "command": {
+        "argv": [
+          "python3",
+          "-"
+        ],
+        "stdin": "from pathlib import Path\nimport runpy, tempfile\nfixture = runpy.run_path('tests/device-transfer.py')\nbins = Path('/var/tmp/project-z-cargo-target/debug')\nwith tempfile.TemporaryDirectory(prefix='device-transfer-access-', dir='.ssmcp/tmp') as temp:\n    fixture['verify_access'](bins / 'ssmcp', bins / 'ssmcpd', bins / 'meter', Path(temp).resolve() / 'access')\n",
+        "display": "python3 -  # stdin invokes tests/device-transfer.py verify_access() with the real Meter, receiver and publisher binaries",
+        "cwd": "/home/lightjunction/Documents/GITHUB/ssmcp"
+      },
+      "checks": [
+        {
+          "name": "WAG source read permission does not authorize destination create",
+          "status": "passed"
+        },
+        {
+          "name": "explicit source and destination WAG grants permit copy; another workload and owner bearer cannot control that job",
+          "status": "passed"
+        },
+        {
+          "name": "receiver parent readonly policy prevents create and overwrite even with WAG path permissions",
+          "status": "passed"
+        }
+      ],
+      "log": {
+        "name": "device-transfer-access-2.log",
+        "sha256": "e9ba2f7a7dff98539ca772e4a4d34099289d06ab300a56b1b868b63cde30ee9f",
+        "started_at_utc": "2026-12-08T23:27:54.629383Z",
+        "finished_at_utc": "2026-12-08T23:27:57.107428Z"
+      },
+      "binary_build": "initial_transfer_build_before_request_timeout_fix",
+      "binary_version_at_execution": {
+        "ssmcp": "0.15.0",
+        "ssmcpd": "0.15.0",
+        "provenance": "build owner transfer_core reported version before this run; it was not queried before replacement",
+        "original_ssmcp_and_ssmcpd_hashes": null,
+        "note": "this group ran before the final timeout-only build; do not attribute the final binary SHA-256 values to it"
+      }
+    },
+    {
+      "id": "existing_file_transfer",
+      "status": "passed",
+      "exit_code": 0,
+      "command": {
+        "argv": [
+          "python3",
+          "tests/file-transfer.py",
+          "--bin-dir",
+          "/var/tmp/project-z-cargo-target/debug",
+          "--meter",
+          "/var/tmp/project-z-cargo-target/debug/meter"
+        ],
+        "display": "python3 tests/file-transfer.py --bin-dir /var/tmp/project-z-cargo-target/debug --meter /var/tmp/project-z-cargo-target/debug/meter",
+        "cwd": "/home/lightjunction/Documents/GITHUB/ssmcp"
+      },
+      "checks": [
+        {
+          "name": "17 MiB single raw HTTPS upload; completed replay rejected",
+          "status": "passed"
+        },
+        {
+          "name": "full and ranged download; invalid ranges rejected",
+          "status": "passed"
+        },
+        {
+          "name": "deleting a completed upload receipt preserves the published file",
+          "status": "passed"
+        },
+        {
+          "name": "source changes invalidate full and ranged downloads",
+          "status": "passed"
+        },
+        {
+          "name": "resumable PUT and HEAD; offset conflicts preserve prefix",
+          "status": "passed"
+        },
+        {
+          "name": "zero-byte upload and download",
+          "status": "passed"
+        },
+        {
+          "name": "length and digest failure preserve destination; declared limit enforced",
+          "status": "passed"
+        },
+        {
+          "name": "concurrent create and overwrite races preserve other writer",
+          "status": "passed"
+        },
+        {
+          "name": "interrupted HTTP body remains unpublished and can resume",
+          "status": "passed"
+        },
+        {
+          "name": "cancellation invalidates capability and removes partial upload",
+          "status": "passed"
+        },
+        {
+          "name": "cancellation during an active HTTP body cannot publish a file",
+          "status": "passed"
+        },
+        {
+          "name": "read-only, own-device scope, symlinks and traversal denied",
+          "status": "passed"
+        },
+        {
+          "name": "expired issuing authorization invalidates a live transfer URL",
+          "status": "passed"
+        },
+        {
+          "name": "mount reload revokes pending write capability",
+          "status": "passed"
+        },
+        {
+          "name": "issued download capability rechecks lock and its original client identity",
+          "status": "passed"
+        },
+        {
+          "name": "issued upload capability rechecks parent-directory permissions",
+          "status": "passed"
+        }
+      ],
+      "log": {
+        "name": "file-transfer-regression-1.log",
+        "sha256": "2a632292b8785525076d4ab4c9f86c6661ceebb43c6d0b4f0605f2cfa8fef550",
+        "started_at_utc": "2026-12-08T23:29:33.854168Z",
+        "finished_at_utc": "2026-12-08T23:29:51.381484Z"
+      },
+      "binary_build": "final_0.16.0_with_request_idle_timeouts",
+      "binary_version_at_execution": {
+        "ssmcp": "0.16.0",
+        "ssmcpd": "0.16.0",
+        "provenance": "build owner declaration plus post-run --version; binary mtimes predate these run logs"
+      }
+    }
+  ],
+  "review": {
+    "status": "passed",
+    "findings_resolved": [
+      "Bounded request wait and idle-stream timeout",
+      "Bounded cleanup and released task ownership",
+      "Destination terminal facts override retryable transport errors",
+      "Confirmed publication or cancellation is recorded before source cleanup"
+    ],
+    "latest_cleanup_order_change": "Reviewed and included in the final full Rust gate after the integration runs; the release workflow repeats both transfer fixtures on the frozen binaries."
+  },
+  "limits": {
+    "file_max_bytes": 8589934592,
+    "job_ttl_seconds": 900,
+    "global_job_limit": 1024,
+    "owner_job_limit": 64,
+    "restart_persistence": false
+  },
+  "measurement_note": "17 MiB and 64 MiB identify loopback functional cases, not public throughput measurements.",
+  "integration_build_note": "The WAG group used the first implementation build before timeout-only revisions. The device-copy and URL regression groups used 0.16.0 before the final cleanup-order adjustment and the separate native handle-identity commit. The final full Rust gate includes all these changes; native release fixtures run again on frozen binaries."
+}

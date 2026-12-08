@@ -1,4 +1,5 @@
 //! Short-lived, single-file HTTP capabilities issued by an authenticated root shell.
+mod jobs;
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use axum::{
@@ -160,6 +161,7 @@ struct Ticket {
 #[derive(Default)]
 pub(super) struct Transfers {
     entries: Mutex<HashMap<String, Ticket>>,
+    jobs: jobs::Jobs,
 }
 
 impl Transfers {
@@ -238,7 +240,7 @@ pub(super) fn command(command: &str) -> Option<(&str, &str)> {
     let (verb, rest) = command
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
-    matches!(verb, "upload" | "download").then_some((verb, rest.trim()))
+    matches!(verb, "upload" | "download" | "transfer").then_some((verb, rest.trim()))
 }
 
 pub(super) fn is_public_path(path: &str) -> bool {

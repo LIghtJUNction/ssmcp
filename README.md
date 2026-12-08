@@ -29,7 +29,9 @@ WAG is optional and requires both an updated Meter and receiver. Configure expli
 
 ## Transfer large files
 
-Use `upload` or `download` in the root MCP shell to obtain a short-lived HTTPS URL for an explicitly mounted file. File bytes stream directly over HTTPS, with resumable uploads, ranged downloads, SHA-256 verification, and an 8 GiB per-file limit. The URL remains bound to the original authorization and file access rules.
+Copy a mounted file between your connected devices with `transfer SOURCE DESTINATION` in the root MCP shell. The receiver streams the file through the existing device connections and returns a background job ID. Use `transfer status ID` to check completion, or `transfer resume ID` after an interrupted request. Files are verified by size and SHA-256 before the destination is published; existing files are protected by default.
+
+For files on an HTTP client's machine, use `upload` or `download` to obtain a short-lived HTTPS URL. Both workflows support files up to 8 GiB and preserve the original authorization and file access rules.
 
 [Transfer setup and examples](docs/file-transfer.md)
 

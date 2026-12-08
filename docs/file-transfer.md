@@ -1,6 +1,6 @@
-# Transfer files over HTTPS
+# Transfer files between devices and HTTP clients
 
-Use the root MCP shell to request a transfer URL, then send the file bytes with an HTTP client. This keeps binary data out of MCP JSON arguments and allows files up to 8 GiB. The receiver and the selected publisher must both support the transfer commands.
+Use `transfer` in the root MCP shell to copy a file between your connected devices. The receiver reads the source and writes the destination through their existing publisher connections, while MCP carries only the job's metadata. Use `upload` or `download` when an HTTP client supplies or receives the file bytes. Both workflows support files up to 8 GiB and require explicitly configured native mounts.
 
 For ordinary OAuth sessions, a transfer URL is a temporary capability: possession of it permits the specific upload or download. It lasts for at most 15 minutes and stops working sooner if its original authorization expires or access is revoked. Keep it private and use the exact returned URL. The original MCP bearer token is never returned with it.
 
@@ -17,9 +17,66 @@ Create the directory on the publisher and add it to that publisher's configurati
 "/files" = "dir:~/Transfers"
 ```
 
-The directory must already exist. Use `ls /_hosts/DEVICE` to find the device and its actual mount name. The current transfer commands require an absolute path under your own `/_hosts/DEVICE/...` namespace and must be called from the root shell. Relative paths, `resume` commands, shared `/_users` paths, and sub-root MCP endpoints are not supported.
+The directory must already exist. Use `ls /_hosts/DEVICE` to find the device and its actual mount name. The current transfer commands require an absolute path under your own `/_hosts/DEVICE/...` namespace and must be called from the root shell. Relative paths, root-context `resume CONTEXT ...` wrappers, shared `/_users` paths, and sub-root MCP endpoints are not supported.
 
 Read-only mounts permit downloads and reject uploads. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
+
+## Copy between connected devices
+
+Both paths identify your own devices and native mounts. The source must be a regular file; the destination is a file path inside a writable mount. For example, copy a phone recording to a computer, or reverse the two device names to copy a computer file to the phone:
+
+```text
+transfer /_hosts/PHONE/files/video.mp4 /_hosts/COMPUTER/files/video.mp4
+```
+
+Use JSON for paths containing spaces or when replacing an existing file is intended:
+
+```text
+transfer {"source":"/_hosts/COMPUTER/files/演示 视频.mp4","destination":"/_hosts/PHONE/files/演示 视频.mp4","overwrite":false}
+```
+
+The receiver obtains the source length and SHA-256, prepares a staged destination upload, and streams the source GET body into the destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
+
+The initial result contains an `id` and a job `status`. It acknowledges a background task, not a completed file copy. Query that ID to obtain the result:
+
+```text
+transfer status ID
+transfer list
+```
+
+`list` returns the jobs available to the exact credential used for the current request, which also lets a client recover a job ID after losing the initial response. Knowing another job's ID does not authorize access. A renewed token must start a new job, including when it represents the same WAG workload.
+
+| Status | Meaning |
+| --- | --- |
+| `preparing` | The receiver is checking the source and preparing the destination. |
+| `running` | File bytes are being forwarded. |
+| `paused` | The attempt was interrupted; inspect the error and resume while its transfer state remains valid. |
+| `cancelling` | Cancellation has been requested and its result is being resolved. |
+| `complete` | The destination confirmed the full length, SHA-256, and publication. |
+| `failed` | The job cannot continue; correct the reported cause before starting a new job. |
+| `cancelled` | The unfinished destination upload was cancelled. |
+
+The result includes `source`, `destination`, `overwrite`, `size`, `sha256`, `offset`, `transferred_bytes`, `error`, and `expires_in`. Size and hash are null until the source has been prepared; they can already be present while the destination is still preparing. `offset` is a destination-confirmed byte count from a receipt or HEAD response; it can lag behind an active stream. `transferred_bytes` accumulates bytes read by the forwarding stream, including any bytes retransmitted during recovery. It is not a disk-write or completion receipt. Treat only `complete` as successful publication.
+
+### Resume or cancel a device copy
+
+For a paused job, use the same issuing credential and job ID:
+
+```text
+transfer resume ID
+```
+
+The receiver reads the destination's actual offset with HEAD and requests the corresponding source range. It checks the total length and hash before continuing. Keep the source unchanged until completion. The receiver does not restart the upload from zero after an uncertain response; an already completed upload is reported as complete.
+
+To stop a job:
+
+```text
+transfer cancel ID
+```
+
+Cancellation removes the unfinished staged upload through the existing transfer endpoint. If the destination has already committed, the job reports completion and retains the published file. Default `overwrite: false` protects an existing destination; explicit `overwrite: true` also checks for concurrent changes before replacing the prepared destination.
+
+Jobs and their transfer capabilities expire within 15 minutes. The receiver retains at most 1,024 job records overall and 64 per owner, evicting older terminal records when needed. These records are in memory. A receiver restart loses the job, and a publisher restart invalidates its prepared transfer; start a new job after either restart. The `resume` operation recovers interrupted HTTP attempts while the original services and tickets remain available.
 
 ## Upload
 
@@ -149,13 +206,16 @@ The endpoint supports a single HTTP byte range. A valid range returns HTTP 206 w
 
 ## Reproduce the integration checks
 
-Build the client and receiver, then run:
+On Linux, build the client and receiver, then run:
 
 ```sh
 python3 tests/file-transfer.py --bin-dir /path/to/debug
+python3 tests/device-transfer.py --bin-dir /path/to/debug
 ```
 
-The fixture starts isolated loopback TLS services with synthetic credentials. It checks a 17 MiB single-request upload, full and ranged downloads, resumption, interrupted bodies, size and digest failures, concurrent file changes, cancellation, read-only mounts, path restrictions, expired issuing credentials, and mount reloads. It reports which checks actually passed; it does not contact production services. Transfer-token lifetime and Meter-specific permission behavior have separate unit or access-service checks.
+The device-copy fixture starts two real publishers and an isolated TLS receiver. It exercises bidirectional 17 MiB copies, empty files, Unicode paths, destination protection, credential isolation, lost initial responses, and cancellation. Supply `--meter /path/to/meter` to exercise WAG policy and workload isolation with the real authorization service.
+
+The URL-transfer fixture starts isolated loopback TLS services with synthetic credentials. It checks a 17 MiB single-request upload, full and ranged downloads, resumption, interrupted bodies, size and digest failures, concurrent file changes, cancellation, read-only mounts, path restrictions, expired issuing credentials, and mount reloads. It reports which checks actually passed; it does not contact production services. Transfer-token lifetime and Meter-specific permission behavior have separate unit or access-service checks.
 
 To include live lock and parent-directory permission changes with the real Meter access service, supply its built binary. This creates synthetic local accounts and confirms their synthetic actions inside the isolated fixture:
 
