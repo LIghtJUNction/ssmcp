@@ -1,11 +1,20 @@
 #import "vendor/daskol/neurips2026.typ": neurips2026
 
+#let paper-date = sys.inputs.at("paper-date").split("-").map(int)
+#let paper-title = sys.inputs.at("paper-title")
+#let title-parts = paper-title.split("——")
+#let display-title = if title-parts.len() == 2 {
+  [#(title-parts.at(0))\ #text(size: 16pt)[——#(title-parts.at(1))]]
+} else {
+  [#paper-title]
+}
+
 #show regex("^Abstract$"): [摘要]
 #show: neurips2026.with(
-  title: [SSMCP：安全私有的 MCP\ 服务器聚合网关设计与实现],
+  title: display-title,
   authors: (((name: "lightjunction", affl: ()),), (:)),
-  date: datetime(year: 2026, month: 12, day: 7),
-  keywords: ("SSMCP", "MCP", "private gateway", "session isolation"),
+  date: datetime(year: paper-date.at(0), month: paper-date.at(1), day: paper-date.at(2)),
+  keywords: ("SSMCP", "agent safety", "system safety", "STPA", "execution control"),
   abstract: include sys.inputs.at("paper-abstract"),
   accepted: none,
   font-config: (
@@ -13,7 +22,7 @@
     size: (normal: 10.5pt, small: 9pt, title: 18pt, section: 12pt),
   ),
   aux: (
-    get-notice: _ => [开源论文基础版 v0.2 · 2026-12-07 · CC BY 4.0],
+    get-notice: _ => [#(sys.inputs.at("paper-label")) · #(sys.inputs.at("paper-date")) · #(sys.inputs.at("paper-license"))],
   ),
 )
 
@@ -30,4 +39,5 @@
 #set table(inset: 4pt)
 #set figure(numbering: none, supplement: none)
 #set figure.caption(separator: [])
+#show figure.where(kind: image): set figure(placement: top)
 #include sys.inputs.at("paper-body")

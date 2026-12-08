@@ -444,33 +444,23 @@ url = "http://127.0.0.1:7330/mcp"
 
 ## 开源论文
 
-**SSMCP：安全私有的 MCP 服务器聚合网关设计与实现**
+**面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例**
 
-作者：**lightjunction**
+作者：**lightjunction** · 开源论文修订稿 **v0.3 · 2026-12-08**
 
-开源论文基础版 **v0.2 · 2026-12-07**：[PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf) · [Markdown 正文](paper/ssmcp-paper.md) · [Typst 排版](paper/ssmcp-paper.typ) · [构建与复现方法](paper/README.md)。
+[Markdown 正文](paper/ssmcp-paper.md) · [Typst 排版](paper/ssmcp-paper.typ) · [构建与复现方法](paper/README.md) · [修订审查](paper/review.md)
 
-论文说明聚合架构、信任边界、资源访问和会话生命周期。实现基线固定为 **0.12.19 / a741509**；[历史验证记录](paper/validation.json)为 **30 项 Rust 单元测试通过、1 项忽略、4 组本地集成夹具通过**。本次论文修订保留这些结果，未重新运行应用测试。网关会终止 TLS，命令挂载仍继承发布进程的系统权限。
+论文从安全工程视角研究智能体工具调用，采用 STPA 贯通损失、危险状态、不安全控制行为、致因场景与安全约束。SSMCP 作为控制分配与实现案例，说明远程 MCP 转发和本地 mcpfs 如何共享执行检查，以及多目标变更时如何协调挂载所有权。
 
-论文正文、原创图表与 PDF 采用 [CC BY 4.0](paper/LICENSE) 许可。仓库保存可编辑源文件，PDF 通过 Release 附件分发；软件保留 MIT 许可。
+历史实现基线为 **0.12.19 / a741509**，[原始验证记录](paper/validation.json)包含 **30 项 Rust 测试通过、1 项忽略、4 组集成夹具通过**。原生 mcpfs 增量实现固定在 **5e67c3b**，完成 **111 项库级测试通过、1 项忽略**及真实 FUSE/TLS 双目标切换验证；[增量记录](docs/validation/mcpfs-2026-12-08.json)列出命令、环境和二进制摘要。运行实验使用受控客户端与工具，智能体决策和任务语义作为系统设计责任进行分析。
+
+此前以聚合网关为主题的文稿保留为[已发布 v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf)。当前修订稿可按上述构建说明从 Markdown 正文生成 PDF。
+
+论文正文、原创图表与生成 PDF 采用 [CC BY 4.0](paper/LICENSE)。Git 保存可编辑源文件；软件和第三方组件分别遵循对应许可证。
 
 ### Citation
 
-> lightjunction. SSMCP：安全私有的 MCP 服务器聚合网关设计与实现. 开源论文基础版 v0.2，2026-12-07. https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2.
-
-```bibtex
-@misc{lightjunction2026ssmcp,
-  author = {{lightjunction}},
-  title = {{SSMCP}：安全私有的 {MCP} 服务器聚合网关设计与实现},
-  year = {2026},
-  month = dec,
-  date = {2026-12-07},
-  version = {0.2},
-  howpublished = {开源论文基础版},
-  note = {开源论文基础版 v0.2；CC BY 4.0},
-  url = {https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2}
-}
-```
+> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. 开源论文修订稿 v0.3，2026-12-08.
 
 机器可读引用信息：[CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib)。
 

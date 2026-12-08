@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import importlib.metadata
 import json
 from pathlib import Path
 import re
@@ -57,6 +58,8 @@ def source_document(source: Path) -> tuple[dict, list, list]:
             item["c"][0] = max(1, item["c"][0] - 1)
             if text_of(item["c"][2]) == "Abstract":
                 item["c"][2] = [{"t": "Str", "c": "English Abstract"}]
+    if body and body[0].get("t") == "Header" and text_of(body[0]["c"][2]) == "English Abstract":
+        body.insert(0, {"t": "RawBlock", "c": ["typst", "#pagebreak(weak: true)"]})
 
     def images(value):
         if isinstance(value, list):
@@ -84,14 +87,51 @@ def source_document(source: Path) -> tuple[dict, list, list]:
     return document, abstract, body
 
 
+def paper_metadata(document: dict) -> dict:
+    metadata = document["meta"]
+    title = text_of(metadata.get("title")).strip()
+    if not title:
+        raise ValueError("Paper title metadata is required.")
+    label = text_of(metadata.get("version")).strip()
+    match = re.search(r"(?:^|\s)v?([0-9]+(?:\.[0-9]+)*(?:[-+][A-Za-z0-9.-]+)?)$", label)
+    if not match:
+        raise ValueError("Paper version metadata must end with a version such as v0.3.")
+    date = dt.date.fromisoformat(text_of(metadata.get("date")).strip())
+    license_name = text_of(metadata.get("license")).strip()
+    if not license_name:
+        raise ValueError("Paper license metadata is required.")
+    return {"title": title, "version": match.group(1), "label": label, "date": date,
+            "license": license_name}
+
+
+def compile_pdf(args, output: Path, inputs: dict[str, str], timestamp: int) -> str:
+    entrypoint = PAPER / "ssmcp-paper.typ"
+    if args.typst_backend == "python":
+        try:
+            import typst
+        except ImportError as error:
+            raise RuntimeError("The Python Typst backend requires the typst package.") from error
+        typst.compile(entrypoint, output, root=ROOT, sys_inputs=inputs, timestamp=timestamp)
+        return "typst-py " + importlib.metadata.version("typst")
+    command = [args.typst, "compile", "--root", str(ROOT),
+               "--creation-timestamp", str(timestamp)]
+    for name, value in inputs.items():
+        command.extend(["--input", f"{name}={value}"])
+    run([*command, str(entrypoint), str(output)], cwd=ROOT)
+    return run([args.typst, "--version"]).strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, nargs="?", default=PAPER / "ssmcp-paper.md")
     parser.add_argument("--output", type=Path, default=PAPER / "ssmcp-paper.pdf")
     parser.add_argument("--typst", default="typst", help="Typst executable, version 0.14 or newer")
+    parser.add_argument("--typst-backend", choices=("cli", "python"), default="cli",
+                        help="Compiler backend; Python uses the optional typst package")
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
     document, abstract, body = source_document(source)
+    metadata = paper_metadata(document)
     temporary_root = ROOT / ".ssmcp/tmp"
     temporary_root.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -102,21 +142,30 @@ def main():
                             input=json.dumps({**document, "meta": {}, "blocks": blocks}))
             (directory / f"{name}.typ").write_text(converted, encoding="utf-8")
         relative = directory.relative_to(ROOT).as_posix()
-        timestamp = int(dt.datetime(2026, 12, 7, tzinfo=dt.timezone.utc).timestamp())
-        run([args.typst, "compile", "--root", str(ROOT),
-             "--creation-timestamp", str(timestamp),
-             "--input", f"paper-abstract=/{relative}/abstract.typ",
-             "--input", f"paper-body=/{relative}/body.typ",
-             str(PAPER / "ssmcp-paper.typ"), str(output)], cwd=ROOT)
+        timestamp = int(dt.datetime.combine(metadata["date"], dt.time(),
+                                           tzinfo=dt.timezone.utc).timestamp())
+        inputs = {
+            "paper-abstract": f"/{relative}/abstract.typ",
+            "paper-body": f"/{relative}/body.typ",
+            "paper-title": metadata["title"],
+            "paper-date": metadata["date"].isoformat(),
+            "paper-label": metadata["label"],
+            "paper-license": metadata["license"],
+        }
+        renderer = compile_pdf(args, output, inputs, timestamp)
     sources = [source, PAPER / "ssmcp-paper.typ", PAPER / "build_pdf.py"]
     sources.extend(sorted((PAPER / "figures").glob("*.svg")))
     sources.extend(sorted((PAPER / "vendor/daskol").glob("*.typ")))
     report = {
-        "schema_version": 2,
+        "schema_version": 3,
         "author": AUTHOR,
-        "paper_version": "0.2",
-        "release_date": "2026-12-07",
-        "renderer": run([args.typst, "--version"]).strip(),
+        "paper_title": metadata["title"],
+        "paper_version": metadata["version"],
+        "paper_label": metadata["label"],
+        "paper_date": metadata["date"].isoformat(),
+        "license": metadata["license"],
+        "renderer": renderer,
+        "renderer_backend": args.typst_backend,
         "pandoc": run(["pandoc", "--version"]).splitlines()[0],
         "template": {"repository": "https://github.com/daskol/typst-templates",
                      "commit": TEMPLATE_COMMIT, "package": "bloated-neurips 0.8.0",

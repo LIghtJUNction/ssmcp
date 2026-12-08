@@ -445,33 +445,23 @@ Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Ad
 
 ## Open-source paper
 
-**SSMCP: Design and Implementation of a Secure and Private MCP Server Aggregation Gateway**
+**System Safety Design and Implementation for Tool-Using AI Agents: A Case Study of SSMCP**
 
-Author: **lightjunction**
+Author: **lightjunction** · Open-source revision **v0.3 · 2026-12-08**
 
-Open-source foundation **v0.2 · 2026-12-07**: [PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf) · [Markdown source](paper/ssmcp-paper.md) · [Typst layout](paper/ssmcp-paper.typ) · [Build and reproduction notes](paper/README.md).
+[Chinese manuscript](paper/ssmcp-paper.md) · [Typst layout](paper/ssmcp-paper.typ) · [Build and reproduction notes](paper/README.md) · [Revision review](paper/review.md)
 
-The paper explains the aggregation architecture, trust boundaries, resource access, and session lifecycle. Its implementation baseline is **0.12.19 at a741509**. The [recorded validation](paper/validation.json) contains **30 Rust tests passed, 1 ignored, and four local integration suites passed**. This paper revision preserves those results; it does not report a new application test run. The gateway terminates TLS, and mounted commands retain the publisher's operating-system privileges.
+The paper takes a safety-engineering perspective on tool-using agents. STPA connects losses, hazardous system states, unsafe control actions, causal scenarios and safety constraints. SSMCP provides the engineering case for allocating and enforcing execution controls, including shared checks for remote MCP forwarding and local mcpfs access, and coordinated mount ownership during target changes.
 
-Paper text, original figures, and the PDF use [CC BY 4.0](paper/LICENSE). The repository contains editable sources; the PDF is distributed as a Release asset. Software remains MIT-licensed.
+The historical software baseline is **0.12.19 at a741509**, with **30 Rust tests passed, 1 ignored, and four integration suites passed** in the [original record](paper/validation.json). The native mcpfs extension at **5e67c3b** has **111 library tests passed, 1 ignored**, and a passing real FUSE/TLS suite covering two-way target handoff. Its [separate validation record](docs/validation/mcpfs-2026-12-08.json) includes commands, environment and binary hashes. The experiments exercise controlled clients and tools; agent decision-making and task semantics are analyzed as system design responsibilities.
+
+The earlier gateway-focused paper is available as the [published v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf). Build the current revision from its Markdown source using the instructions above.
+
+Paper text, original figures and generated PDFs use [CC BY 4.0](paper/LICENSE). Git stores editable sources; software and third-party components retain their corresponding licenses.
 
 ### Citation
 
-> lightjunction. SSMCP：安全私有的 MCP 服务器聚合网关设计与实现. Open-source paper v0.2, 2026-12-07. https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2.
-
-```bibtex
-@misc{lightjunction2026ssmcp,
-  author = {{lightjunction}},
-  title = {{SSMCP}：安全私有的 {MCP} 服务器聚合网关设计与实现},
-  year = {2026},
-  month = dec,
-  date = {2026-12-07},
-  version = {0.2},
-  howpublished = {开源论文基础版},
-  note = {开源论文基础版 v0.2；CC BY 4.0},
-  url = {https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2}
-}
-```
+> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. Open-source revision v0.3, 2026-12-08.
 
 Machine-readable metadata: [CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib).
 
