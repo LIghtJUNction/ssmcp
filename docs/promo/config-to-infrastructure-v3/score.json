@@ -1,0 +1,23 @@
+{
+  "title": "Bound Routes \u2014 original 36-second SSMCP score",
+  "sample_rate": 48000,
+  "tempo": 144,
+  "seed": 261209,
+  "target_lufs": -18,
+  "true_peak_ceiling_dbtp": -2,
+  "provenance": "Deterministic original synthesis in score.py; no downloaded audio, stock loops, external recordings or generated voice. Prior synthesis primitives were recomposed into a new event-aligned D-minor arrangement.",
+  "motifs": {
+    "identity": [
+      74,
+      69,
+      77,
+      76
+    ],
+    "return": [
+      76,
+      77,
+      74,
+      62
+    ]
+  }
+}

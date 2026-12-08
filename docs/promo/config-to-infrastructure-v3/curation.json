@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "artifact": {
+    "path": "output/ssmcp-config-to-infrastructure-v3.mp4",
+    "sha256": "a4c0eea4795ed24569df420d0873bcb49153097c5e3fd8425e86c8cb4b5caf7b"
+  },
+  "reviewer": "Production agent reviewing final encoded frames; root independently reviewed source frames and the prior 40-second encoding. User acceptance of the new candidate has not been received.",
+  "intent": "Make the correct configuration-to-resource-to-gateway relationship visible, then follow one device-specific command and return.",
+  "calibration": "The entire promo-follow-command-v2 film was rejected by the owner: 你都没有体现ssmcpd，ssmcp，多设备，mcp网关。不够形象，我觉得最好是能够把枯燥的配置文件用一种酷炫的方式做出来。 Old assets are historical only and excluded from positive references.",
+  "comparison": "New source frames replace floating labels with device-owned ssmcp publishers, receiver-owned ssmcpd slots and a continuously traceable /notes interface. Root independently requested and verified visible cable endpoints and a distinct shell state.",
+  "subtraction": "Removed persistent editorial labels, numbered shots, explanatory captions and the generic brand-only ending. Reduced the configuration example to one server-owned resource and mount so its device ownership stays truthful.",
+  "owner_acceptance": {
+    "status": "pending",
+    "reason": "No owner review or acceptance of this candidate has been received."
+  },
+  "reviews": {
+    "visual": {
+      "status": "complete",
+      "method": "encoded-frames",
+      "evidence": "Reviewed the 30-frame final MP4 timeline contact sheet plus full-size encoded samples at 12.8, 26.8, 33 and 35.95 seconds. The resource-to-mount relation, visible route sockets, distinct shell state and completed return are readable at their declared holds. The 33–36 second ending is a deliberate unchanged reading hold."
+    },
+    "playback": {
+      "status": "pending",
+      "reason": "No complete normal-speed viewing has been performed by this production agent."
+    },
+    "audio": {
+      "status": "pending",
+      "reason": "No listening review has been performed. Loudness, peaks and mono checks are measurements only."
+    }
+  },
+  "shots": [
+    {
+      "id": "publishers-and-gateway",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The local Bash mount is anchored to the laptop. The retreat reveals three independent ssmcp publishers, their own connected sockets and the ssmcpd MCP GATEWAY. Software names are attached to those objects, with no editorial corner labels.",
+      "samples": [
+        {
+          "at": 0.5,
+          "file": "output/inspection/frame-00.50.png",
+          "observation": "The laptop screen contains the exact local Bash mount and ssmcp identity; the retained text is the configured resource itself, with no editorial caption."
+        },
+        {
+          "at": 6,
+          "file": "output/inspection/frame-06.00.png",
+          "observation": "Laptop, phone and server each display ssmcp. Three blue paths visibly meet their labeled front-facing gateway sockets; ssmcpd and MCP GATEWAY are attached to the receiver."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "configuration",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The exact server resource reference is readable before the /notes key becomes a physical interface. That interface retains its identity while entering the server/notes slot. A single publisher owns this configuration; the other device resources are not attributed to it.",
+      "samples": [
+        {
+          "at": 8.6,
+          "file": "output/inspection/frame-08.60.png",
+          "observation": "The named server, resource declaration, local URL and mount assignment remain readable. The line begins resolving the registered resource reference."
+        },
+        {
+          "at": 12.8,
+          "file": "output/inspection/frame-12.80.png",
+          "observation": "The /notes key is now an opaque physical interface while resource:/local/notes remains readable. The blue connection preserves the correct resource reference."
+        },
+        {
+          "at": 14.5,
+          "file": "output/inspection/frame-14.50.png",
+          "observation": "The /notes interface remains opaque during its move toward the server/notes slot; the configuration sheet and reference line have disappeared. Other devices reappear around the destination."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "many-devices",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "Each physical cable terminates at its corresponding front-facing gateway socket. The server cable does not disappear behind the lintel. Phone, server and laptop retain distinguishable silhouettes and visible ssmcp identities.",
+      "samples": [
+        {
+          "at": 15.8,
+          "file": "output/inspection/frame-15.80.png",
+          "observation": "The moving interface has become the server/notes slot. The three independently owned inputs and single MCP output are visible."
+        },
+        {
+          "at": 17,
+          "file": "output/inspection/frame-17.00.png",
+          "observation": "The server cable visibly terminates at the server/notes front socket. The other two cables terminate at their own slots rather than hanging above or behind the receiver."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "route-and-execute",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The gateway selects the complete /_hosts/light/bash route. The laptop then hides publisher_name and [mounts], displays a bash shell with $ printf SSMCP, and returns SSMCP. The code therefore cannot be mistaken for TOML.",
+      "samples": [
+        {
+          "at": 23,
+          "file": "output/inspection/frame-23.00.png",
+          "observation": "The selected /_hosts/light/bash path fits inside the blue route plate. The software receiver name and MCP GATEWAY role remain visible above it."
+        },
+        {
+          "at": 26.8,
+          "file": "output/inspection/frame-26.80.png",
+          "observation": "The laptop displays bash, $ printf SSMCP and the returned SSMCP. publisher_name and [mounts] are absent, so the command is not presented as TOML."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "return-and-resolve",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The result appears at the MCP client after traversing the gateway. The closing composition retains the three publishers and the gateway instead of replacing them with a slogan or detached logo. The return arrives at 31.4s, the camera finishes revealing the complete architecture at 33s, and the resolved state is held for 3s. The former 34.4–38.7s drift and extended wait have been removed.",
+      "samples": [
+        {
+          "at": 31.4,
+          "file": "output/inspection/frame-31.40.png",
+          "observation": "The returned state begins while the camera is still pulling back; the MCP client is entering at the right edge. This is not the declared full-reading hold for the client result."
+        },
+        {
+          "at": 33,
+          "file": "output/inspection/frame-33.00.png",
+          "observation": "The camera has settled and the complete MCP client result is visible alongside the three publishers and their gateway. This starts the final three-second reading hold."
+        },
+        {
+          "at": 35,
+          "file": "output/inspection/frame-35.00.png",
+          "observation": "The resolved architecture and returned result remain unchanged during the declared reading hold; no new product event is claimed."
+        },
+        {
+          "at": 35.95,
+          "file": "output/inspection/frame-35.95.png",
+          "observation": "The final frame retains the same resolved architecture and result. There is no additional camera drift or detached slogan ending."
+        }
+      ],
+      "issues": []
+    }
+  ],
+  "discarded": [
+    {
+      "id": "promo-follow-command-v2",
+      "scope": "entire film",
+      "reason": "你都没有体现ssmcpd，ssmcp，多设备，mcp网关。不够形象，我觉得最好是能够把枯燥的配置文件用一种酷炫的方式做出来。",
+      "evidence": "Direct owner feedback in this conversation. Prior positive recommendation is withdrawn.",
+      "placement": "Historical assets may remain; root replaces the old main README placement.",
+      "decision": "discard-from-positive-selection"
+    }
+  ],
+  "changes_applied": [
+    {
+      "at": 6,
+      "issue": "Server cable appeared detached above the gateway.",
+      "change": "All cables now terminate at visible, front-facing sockets belonging to their labeled routes.",
+      "review": "Root reviewed updated source frames 6,17,35 and closed the static issue."
+    },
+    {
+      "at": 26.8,
+      "issue": "A command beneath publisher_name and [mounts] looked like configuration syntax.",
+      "change": "Hide those configuration lines; show bash, $ printf SSMCP and the returned value.",
+      "review": "Root reviewed updated source frame 26.8 and closed the static issue."
+    },
+    {
+      "at": 6,
+      "issue": "Phone directory scope was too broad.",
+      "change": "Display the limited dir:/sdcard/Download/SSMCP value with screen wrapping.",
+      "review": "Included in the revised source frames."
+    }
+  ],
+  "readme_loop": {
+    "intent": "Both endpoints use the same camera, complete connections and configuration state, without a returned result.",
+    "review": "Decoded and visually compared first and last GIF frames. Camera, configuration screens and connections match; per-channel mean absolute differences are [0.25323486328125, 0.2381676567925347, 0.2982347276475694] on a 0–255 scale. This is not a claim of completed normal-speed loop review."
+  },
+  "closing_revision": {
+    "previous_duration": 40,
+    "current_duration": 36,
+    "actual_changes": "Result arrives at 31.4s; camera continues pulling back to 33s; 33–36s is an intentional 3-second reading hold with the final chord decaying.",
+    "reason": "The prior 32.5–40s ending contained no new product event and lasted too long.",
+    "review": "Compared final encoded 33.00 and 35.95 second frames: both retain the same complete architecture and returned value. The final three seconds are explicitly a reading hold, not a new action. Normal-speed viewing and listening remain pending."
+  },
+  "audio_measurements": {
+    "file": "ssmcp-config-to-infrastructure-v3.mp4",
+    "sha256": "a4c0eea4795ed24569df420d0873bcb49153097c5e3fd8425e86c8cb4b5caf7b",
+    "integrated_lufs": -18.07,
+    "true_peak_dbtp": -2.39,
+    "loudness_range_lu": 4.9,
+    "method": "FFmpeg loudnorm measurement of the AAC stream in the final MP4",
+    "listening": "not reviewed"
+  }
+}

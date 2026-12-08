@@ -1,0 +1,16 @@
+{
+  "name": "ssmcp-configuration-film",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.56.1",
+    "three": "0.180.0"
+  },
+  "scripts": {
+    "model": "blender --background --python scene.py -- --export",
+    "render": "node render.mjs",
+    "preview": "node render.mjs --preview --duration 10 --width 1024 --fps 16 --output output/readme-preview.mp4",
+    "score": "python3 score.py",
+    "produce": "python3 produce.py"
+  }
+}
