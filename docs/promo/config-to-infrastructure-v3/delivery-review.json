@@ -9,7 +9,7 @@
   "original_source_integrity": "All 18 original UTF-8 source files were safely extracted and preserved byte-for-byte. The 17 source entries match source-manifest.json. The original curation.json and source archive are unchanged. This file records subsequent review.",
   "transfer": {
     "method": "SSMCP native HTTPS file transfer",
-    "destination": "light:/home/lightjunction/.local/share/ssmcp/transfers/",
+    "destination": "Native mount /_hosts/light/transfers",
     "checks": "The coordinator transferred all four final assets. The publication agent independently verified exact completed byte sizes and SHA-256 hashes on the receiving development machine.",
     "result": "passed"
   },
@@ -92,7 +92,7 @@
     "audio_listening": true,
     "normal_speed_gif_loop_review": true,
     "owner_acceptance": true,
-    "public_readme_browser_review": true
+    "public_readme_browser_review": false
   },
   "rejection": {
     "release": "promo-follow-command-v2",
@@ -104,5 +104,6 @@
     "path": "../../releases/0.14.1-verification.json",
     "note": "The release coordinator records software verification separately at this path. Software checks do not establish normal-speed media playback, listening or owner acceptance."
   },
-  "publication_followup": "publication.json will record the actual Release ID, source commit and API-returned asset URLs after publication. Public container and README markup verification remains distinct from browser animation review."
+  "publication_followup": "publication.json will record the actual Release ID, source commit and API-returned asset URLs after publication. Public container and README markup verification remains distinct from browser animation review.",
+  "independent_browser_review": "browser-review.json"
 }

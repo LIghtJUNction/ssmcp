@@ -1,0 +1,418 @@
+{
+  "schema_version": 1,
+  "status": "software_release_verified_and_devices_upgraded",
+  "recorded_at_utc": "2026-12-08T19:35:37.630472+00:00",
+  "release": {
+    "version": "0.14.1",
+    "tag": "v0.14.1",
+    "source_sha": "24b00d303dd84d0e8652163e8fcda67f5f716a66",
+    "url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.14.1",
+    "release_id": 474200526,
+    "published_at": "2026-12-08T19:05:35Z",
+    "publication_status": "published_and_verified"
+  },
+  "local_v0.14.1": {
+    "status": "passed",
+    "performed_before_source_freeze": true,
+    "version_outputs": {
+      "ssmcp": "ssmcp 0.14.1",
+      "ssmcpd": "ssmcpd 0.14.1"
+    },
+    "format": "passed",
+    "unit_tests": {
+      "passed": 126,
+      "failed": 0,
+      "ignored": 1
+    },
+    "binary_build": "passed",
+    "clippy_warnings_denied": "passed",
+    "file_transfer": {
+      "status": "passed",
+      "passed_groups": 16,
+      "https_relay_publisher_groups": 14,
+      "real_meter_groups": 2,
+      "scope": "Loopback TLS with real receiver/publisher and Meter, using synthetic identities.",
+      "coverage": [
+        "Raw upload/download, single-range download and resume offsets",
+        "Interrupted-body recovery and cancellation while active",
+        "Length/digest rejection, no-clobber and concurrent replacement protection",
+        "Read-only paths, traversal/symlink denial and source-change invalidation",
+        "Expired issuing authorization, reload revocation, and Meter lock/permission revocation"
+      ],
+      "synthetic_loopback_payload": {
+        "bytes": 17825792,
+        "mib": 17,
+        "sha256": "ec50baf7fce21cbdb746f461b49328154ecce497b9fb1f5675ee13704c605bc4",
+        "single_raw_https_put": true
+      }
+    },
+    "evidence": [
+      "patch141-gate-result.json",
+      "e2e-final-0.14.1.json"
+    ]
+  },
+  "official_build": {
+    "run_id": "48134469765",
+    "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48134469765",
+    "source_sha": "24b00d303dd84d0e8652163e8fcda67f5f716a66",
+    "status": "success",
+    "successful_platforms": 6,
+    "platforms": [
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "status": "success"
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "status": "success"
+      },
+      {
+        "target": "aarch64-apple-darwin",
+        "status": "success"
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "status": "success"
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "status": "success"
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "status": "success"
+      }
+    ],
+    "checks": [
+      "Pinned compiler and frozen source/version identity",
+      "cargo test --locked -- --nocapture",
+      "cargo build --locked --release --bins",
+      "portable-smoke.py on all six platforms",
+      "https-tunnel.py, file-transfer.py and background-multi.py on both Linux platforms",
+      "Archive creation and build provenance upload"
+    ],
+    "windows_unit_tests": [
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "passed": 94,
+        "failed": 0,
+        "cancellation_tests": "both passed",
+        "portable_smoke": "passed",
+        "job_url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48134469765/job/147719118654"
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "passed": 94,
+        "failed": 0,
+        "cancellation_tests": "both passed",
+        "portable_smoke": "passed",
+        "job_url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48134469765/job/147719119156"
+      }
+    ],
+    "evidence": [
+      "workflow-48134469765-verified.json",
+      "windows141-verification.json"
+    ]
+  },
+  "official_installers": {
+    "run_id": "48138224161",
+    "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48138224161",
+    "source_sha": "24b00d303dd84d0e8652163e8fcda67f5f716a66",
+    "status": "passed",
+    "successful_platforms": 6,
+    "platforms": [
+      {
+        "target": "x86_64-apple-darwin",
+        "status": "success"
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "status": "success"
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "status": "success"
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "status": "success"
+      },
+      {
+        "target": "aarch64-apple-darwin",
+        "status": "success"
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "status": "success"
+      }
+    ],
+    "checks": [
+      "Published manifest belongs to the frozen tag/source",
+      "Install exact v0.14.1 using the platform installer",
+      "Installed executable reports the requested version"
+    ],
+    "evidence": "installer141-verification.json"
+  },
+  "release_assets": {
+    "count": 18,
+    "assembly_status": "passed",
+    "manifest_complete": true,
+    "finalize": "passed",
+    "verify": "passed",
+    "published_asset_api_digests": "all 18 matched staged assets",
+    "manifest": {
+      "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.14.1/RELEASE-MANIFEST.json",
+      "sha256": "9fa480bf3f123f214a9ab9a5145792aae98d65c9e33bb525fd70ba234273da50"
+    },
+    "checksums": {
+      "url": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.14.1/SHA256SUMS",
+      "sha256": "33b47cd4586afa6036a151b96d81ab8edb1948fb36b2027b89d09734ebeff545"
+    },
+    "arch_package": "Built from the official verified local Linux archive and generated recipe; payload checked by finalize.",
+    "evidence": [
+      "release141-assembly-result.json",
+      "publish141-result.json"
+    ]
+  },
+  "aur": {
+    "status": "published_git_and_package_pages_verified",
+    "packages": [
+      {
+        "name": "ssmcp",
+        "version": "0.14.1-1",
+        "commit": "11d4b9c47cc4a9e13ea58bf68b59a29c4848521d",
+        "page_url": "https://aur.archlinux.org/packages/ssmcp",
+        "public_https_head": "11d4b9c47cc4a9e13ea58bf68b59a29c4848521d",
+        "srcinfo_url": "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=ssmcp&id=11d4b9c47cc4a9e13ea58bf68b59a29c4848521d",
+        "srcinfo_sha256": "1f1105ee0fd94b45fb4a7ae60c1ec99a5532c3259cf0cd9f36b3ed042a87d4b4",
+        "srcinfo_matches_release_recipe": true,
+        "rpc_last_observed_version": "0.13.4-1"
+      },
+      {
+        "name": "ssmcp-bin",
+        "version": "0.14.1-1",
+        "commit": "eb41e5265f8a04e6083de01ffadf661f44fc8481",
+        "page_url": "https://aur.archlinux.org/packages/ssmcp-bin",
+        "public_https_head": "eb41e5265f8a04e6083de01ffadf661f44fc8481",
+        "srcinfo_url": "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=ssmcp-bin&id=eb41e5265f8a04e6083de01ffadf661f44fc8481",
+        "srcinfo_sha256": "fdb96396aafdc7a239e2894782776892f7c90f4281ce1100a39ab1f25f8ae905",
+        "srcinfo_matches_release_recipe": true,
+        "rpc_last_observed_version": "0.13.4-1"
+      }
+    ],
+    "verification_note": "Public package pages, Git heads, and commit-addressed .SRCINFO confirmed 0.14.1-1. At the last recorded check, RPC and moving cgit URLs still served the previous version; no later refresh is claimed here.",
+    "evidence": "aur141-publication.json"
+  },
+  "measurement_note": "File sizes identify functional test scope. No throughput or performance marketing claims are made.",
+  "deployment_verification": {
+    "status": "verified",
+    "version": "0.14.1",
+    "source_sha": "24b00d303dd84d0e8652163e8fcda67f5f716a66",
+    "counts": {
+      "publisher_devices": 6,
+      "server_devices": 4,
+      "development_computers": 1,
+      "android_phones": 1,
+      "receiver_services": 2
+    },
+    "publishers": [
+      {
+        "name": "dmit-ubuntu",
+        "category": "server",
+        "version": "0.14.1"
+      },
+      {
+        "name": "r-server91073-g1u",
+        "category": "server",
+        "version": "0.14.1"
+      },
+      {
+        "name": "archczy",
+        "category": "server",
+        "version": "0.14.1"
+      },
+      {
+        "name": "arch-dmit",
+        "category": "server",
+        "version": "0.14.1"
+      },
+      {
+        "name": "light",
+        "category": "development_computer",
+        "version": "0.14.1"
+      },
+      {
+        "name": "phk110",
+        "category": "android_phone",
+        "version": "0.14.1"
+      }
+    ],
+    "receivers": [
+      {
+        "device_name": "archczy",
+        "version": "ssmcpd 0.14.1"
+      },
+      {
+        "device_name": "arch-dmit",
+        "version": "ssmcpd 0.14.1"
+      }
+    ],
+    "servers": [
+      {
+        "device_name": "dmit-ubuntu",
+        "running_process_versions": [
+          "ssmcp 0.14.1"
+        ],
+        "public_mcp_call": "passed",
+        "individual_bulk_transfer_tested": false,
+        "installed_archive_sha256": "cae606ff82095015f24981fe4bfce257fc6c1c2aee18e928a967ab04298fa419"
+      },
+      {
+        "device_name": "r-server91073-g1u",
+        "running_process_versions": [
+          "ssmcp 0.14.1"
+        ],
+        "public_mcp_call": "passed",
+        "individual_bulk_transfer_tested": false,
+        "installed_archive_sha256": "cae606ff82095015f24981fe4bfce257fc6c1c2aee18e928a967ab04298fa419"
+      },
+      {
+        "device_name": "archczy",
+        "running_process_versions": [
+          "ssmcp 0.14.1",
+          "ssmcpd 0.14.1"
+        ],
+        "public_mcp_call": "passed",
+        "individual_bulk_transfer_tested": false,
+        "installed_archive_sha256": "cae606ff82095015f24981fe4bfce257fc6c1c2aee18e928a967ab04298fa419"
+      },
+      {
+        "device_name": "arch-dmit",
+        "running_process_versions": [
+          "ssmcp 0.14.1",
+          "ssmcpd 0.14.1"
+        ],
+        "public_mcp_call": "passed",
+        "individual_bulk_transfer_tested": false,
+        "installed_archive_sha256": "cae606ff82095015f24981fe4bfce257fc6c1c2aee18e928a967ab04298fa419"
+      }
+    ],
+    "development_computer": {
+      "name": "light",
+      "status": "local_activation_verified",
+      "running_process_version": "ssmcp 0.14.1",
+      "package_version": "ssmcp-bin 0.14.1-1",
+      "plugin_version": "0.14.1"
+    },
+    "android_phone": {
+      "name": "phk110",
+      "model": "PHK110",
+      "status": "active_and_connected",
+      "previous_version": "0.12.20",
+      "version": "0.14.1",
+      "observed_ssmcp_process_count": 2,
+      "observed_running_process_versions": [
+        "ssmcp 0.14.1",
+        "ssmcp 0.14.1"
+      ],
+      "process_evidence_scope": "Version checked through the executable of each of two running ssmcp processes.",
+      "installed_module_sha256": "327d9b909c46580cab59c6b06c0a2ce715c6b7627faff5c732797d390e8716ed",
+      "rebooted": false,
+      "pending_module_update": false,
+      "temporary_upgrade_files_removed": true,
+      "user_video_preserved": true
+    },
+    "cleanup": {
+      "server_temporary_upgrade_files_removed": true,
+      "retired_server_binary_files_removed": 8,
+      "existing_server_configuration_preserved": true
+    },
+    "evidence": [
+      "fleet-final-receipt.json",
+      "light-activation.json",
+      "phone-final-receipt.json"
+    ]
+  },
+  "public_transfer_verification": {
+    "status": "verified",
+    "transport": "Native raw HTTPS transfer through deployed 0.14.1 receivers and publishers",
+    "main_gateway": {
+      "mp4_upload": {
+        "method": "PUT",
+        "bytes": 11313993,
+        "sha256": "a4c0eea4795ed24569df420d0873bcb49153097c5e3fd8425e86c8cb4b5caf7b",
+        "http_status": 200,
+        "completion": "verified"
+      },
+      "mp4_upload_head": {
+        "method": "HEAD",
+        "http_status": 200,
+        "upload_offset": 11313993,
+        "upload_length": 11313993,
+        "upload_complete": true
+      },
+      "gif_upload": {
+        "method": "PUT",
+        "bytes": 4502030,
+        "sha256": "3eaaeee8870e7d3585f64263bd929b1c26a4e7ea631ac44f30b94c1305807b1f",
+        "http_status": 200,
+        "completion": "verified"
+      },
+      "source_asset_full_round_trip": {
+        "bytes": 37986,
+        "sha256": "0bfc9324e719028034e0bd87bf043723552a9880cc08a50290418ccf35c4bb86",
+        "upload_http_status": 200,
+        "download_http_status": 200,
+        "full_download_exact_bytes_match": true
+      }
+    },
+    "lmm_gateway": {
+      "poster_full_round_trip": {
+        "bytes": 499558,
+        "sha256": "2936e405a8e9cec7490f21763d6c94a99aeb84c7af6cd2f61d1afbf10cd94c45",
+        "upload_http_status": 200,
+        "download_http_status": 200,
+        "full_download_exact_bytes_match": true
+      }
+    },
+    "android_phone": {
+      "device_name": "phk110",
+      "mp4_upload": {
+        "method": "PUT",
+        "bytes": 11313993,
+        "sha256": "a4c0eea4795ed24569df420d0873bcb49153097c5e3fd8425e86c8cb4b5caf7b",
+        "http_status": 200,
+        "completion": "verified"
+      },
+      "full_file_sha256_verified": true,
+      "range_download": {
+        "method": "GET",
+        "range": "bytes=0-65535",
+        "http_status": 206,
+        "received_bytes": 65536,
+        "received_sha256": "2083e6bb191caf8c09d251615cbee5c6ba88d8127f96b40b24df20cd86d79744",
+        "exact_local_bytes_match": true
+      },
+      "full_file_download_tested": false
+    },
+    "scope": {
+      "largest_public_upload_bytes": 11313993,
+      "lmm_full_round_trip_bytes": 499558,
+      "main_full_round_trip_bytes": 37986,
+      "phone_upload_bytes": 11313993,
+      "phone_range_download_bytes": 65536,
+      "separate_17_mib_public_test_performed": false,
+      "every_server_individually_bulk_tested": false,
+      "public_throughput_claim": false,
+      "note": "The 17 MiB synthetic test belongs to loopback verification. Public verification used the actual MP4, GIF, poster, and source assets listed here; phone GET covered the first 65,536 bytes."
+    },
+    "evidence": [
+      "public-transfer-final-receipt.json",
+      "phone-final-receipt.json",
+      "light-activation.json",
+      "fleet-final-receipt.json"
+    ]
+  },
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei"
+}
