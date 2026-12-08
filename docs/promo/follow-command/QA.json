@@ -185,7 +185,55 @@
         "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4"
       }
     ],
-    "software_latest_preserved": "v0.13.4"
+    "software_latest_preserved": "v0.13.4",
+    "readme_verification": {
+      "status": "passed",
+      "commit": "65b19d1333184f7605573b908cdd97b99f7025a6",
+      "public_http_verification": {
+        "pages": [
+          {
+            "page": "https://github.com/LIghtJUNction/ssmcp/blob/main/README.md",
+            "full_width_image": true,
+            "link_checked": true
+          },
+          {
+            "page": "https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md",
+            "full_width_image": true,
+            "link_checked": true
+          }
+        ],
+        "asset": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.gif",
+        "status": 200,
+        "mime": "application/octet-stream",
+        "size": 6376576,
+        "sha256": "9363de306c11152a6462897fd5b490ddefbf190c5a96b95c5d22e8fd77a74a05",
+        "width": 1024,
+        "height": 576,
+        "frames": 162,
+        "duration_seconds": 9,
+        "loop_count": 0,
+        "infinite_loop": true,
+        "container_valid": true,
+        "pixels_decoded": false,
+        "browser_animation_tested": false
+      },
+      "browser": {
+        "method": "DOM inspection and screenshots of both rendered GitHub READMEs",
+        "both_images_loaded": true,
+        "natural_dimensions": [
+          1024,
+          576
+        ],
+        "observed_display_width_css_px": 929,
+        "correct_mp4_link": true,
+        "observed_states": [
+          "settled SSMCP wordmark",
+          "printed MCP/CLI/FILES/SKILLS ribbons"
+        ],
+        "full_speed_film_playback": false,
+        "audio_listening": false
+      }
+    }
   },
   "proof": {
     "source_commit": "6c2a7b41ec1bdfb1035ed7df84c2cc71631675aa",
