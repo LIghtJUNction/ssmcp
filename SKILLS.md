@@ -119,7 +119,20 @@ For a listed `$skill` mount, use `exec` and its advertised read tool. List a `$$
 
 ## Transfer large files
 
-Use a transfer URL for screenshots, recordings, archives, or other binary files. One short MCP command prepares a transfer; the file bytes travel directly over HTTPS instead of through base64 tool arguments. Both receiver and publisher must support this feature, and the file must be inside an explicitly configured native mount.
+For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
+
+```text
+transfer /_hosts/PHONE/transfers/video.mp4 /_hosts/COMPUTER/transfers/video.mp4
+transfer {"source":"/_hosts/COMPUTER/transfers/演示 视频.mp4","destination":"/_hosts/PHONE/transfers/演示 视频.mp4","overwrite":false}
+transfer status ID
+transfer list
+transfer resume ID
+transfer cancel ID
+```
+
+The command returns a background job immediately. The receiver streams bytes through the existing publisher connections. `status: "complete"` confirms the destination's length and SHA-256 check and atomic publication. `offset` is the last byte count confirmed by the destination; `transferred_bytes` counts bytes read by the forwarding stream, including any bytes retransmitted during recovery, and does not prove publication. Use `list` if the initial response was lost, and resume only a `paused` job. The job is bound to the exact credential that created it, expires within 15 minutes, and is held in memory. Restarting a receiver or publisher requires a new transfer. Cancellation removes an unfinished upload; if publication has already completed, the result remains `complete` and the destination stays intact.
+
+For a file on the HTTP client's machine, use a transfer URL for screenshots, recordings, archives, or other binary files. One short MCP command prepares a transfer; the file bytes travel directly over HTTPS instead of through base64 tool arguments. Both receiver and publisher must support this feature, and the file must be inside an explicitly configured native mount.
 
 Call these commands at the root shell with your own device's absolute mounted path:
 
@@ -128,11 +141,11 @@ upload {"path":"/_hosts/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 
 download {"path":"/_hosts/DEVICE/files/archive.bin"}
 ```
 
-Use the exact `url` returned in `structuredContent`. Upload raw bytes with HTTP PUT and a known Content-Length; download with GET. These temporary URLs authorize one file and direction, expire within 15 minutes, and must be kept private. They do not disclose the original bearer token. Transfers support files up to 8 GiB; original credentials, access permissions, and mount restrictions remain enforced.
+Use the exact `url` returned in `structuredContent`. Upload raw bytes with HTTP PUT and a known Content-Length; download with GET. These temporary URLs authorize one file and direction, expire within 15 minutes, and must be kept private. They do not disclose the original bearer token. If the result contains `requires_authorization: true`, every GET, PUT, HEAD, or DELETE must include `Authorization: Bearer <the token that created the URL>`; this applies to WAG workload transfers, and a renewed token requires a new URL. Transfers support files up to 8 GiB; original credentials, access permissions, and mount restrictions remain enforced.
 
 For an interrupted upload, HEAD the URL and read `Upload-Offset`, `Upload-Length`, and `Upload-Complete`. If incomplete, PUT the remaining file bytes with the exact `Upload-Offset` and that segment's Content-Length. A mismatched offset or a PUT after completion returns 409 without a second write. Verify the final receipt and SHA-256; do not repeat a whole upload blindly after a lost response. GET supports a single byte range for download resumption. DELETE cancels an unfinished upload.
 
-The destination becomes visible only after length and SHA-256 verification. By default an existing file is never overwritten; `overwrite: true` requires an existing regular file and rejects concurrent destination changes. Relative paths, shared `/_users` paths, and `resume` wrappers are unsupported for these commands. A restart invalidates in-memory transfer state, so obtain a fresh URL afterward. See [file transfer](docs/file-transfer.md) for complete requests and recovery examples.
+The destination becomes visible only after length and SHA-256 verification. By default an existing file is never overwritten; `overwrite: true` requires an existing regular file and rejects concurrent destination changes. Relative paths, shared `/_users` paths, and root-context `resume CONTEXT ...` wrappers are unsupported for these commands. A restart invalidates in-memory transfer state, so obtain a fresh URL afterward. See [file transfer](docs/file-transfer.md) for complete requests and recovery examples.
 
 ## Keep state and recover
 

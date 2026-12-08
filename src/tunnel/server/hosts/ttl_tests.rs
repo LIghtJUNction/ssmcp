@@ -12,8 +12,8 @@ use tokio::{
     time::{Instant, advance},
 };
 
-fn relay() -> Relay {
-    Relay {
+fn relay() -> Arc<Relay> {
+    Arc::new(Relay {
         credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
             ring::hmac::HMAC_SHA256,
             b"legacy-session-activity-test",
@@ -26,7 +26,7 @@ fn relay() -> Relay {
         empty_meta: crate::proxy::Proxy::empty_meta(),
         access_sessions: Default::default(),
         transfers: crate::tunnel::server::transfer::Transfers::default(),
-    }
+    })
 }
 
 struct Device {
@@ -82,7 +82,7 @@ fn register(relay: &Relay, owner: &str, name: &str, publisher: &Arc<Publisher>) 
     relay.publishers_changed.notify_waiters();
 }
 
-async fn initialize(relay: &Relay, owner: &str, endpoint: &str) -> HeaderValue {
+async fn initialize(relay: &Arc<Relay>, owner: &str, endpoint: &str) -> HeaderValue {
     let response = relay
         .forward(
             owner,
@@ -106,7 +106,7 @@ async fn initialize(relay: &Relay, owner: &str, endpoint: &str) -> HeaderValue {
 }
 
 async fn shell_at(
-    relay: &Relay,
+    relay: &Arc<Relay>,
     owner: &str,
     endpoint: &str,
     id: &HeaderValue,
@@ -127,7 +127,12 @@ async fn shell_at(
     (status, value)
 }
 
-async fn shell(relay: &Relay, owner: &str, id: &HeaderValue, command: &str) -> (StatusCode, Value) {
+async fn shell(
+    relay: &Arc<Relay>,
+    owner: &str,
+    id: &HeaderValue,
+    command: &str,
+) -> (StatusCode, Value) {
     shell_at(relay, owner, "/", id, command).await
 }
 

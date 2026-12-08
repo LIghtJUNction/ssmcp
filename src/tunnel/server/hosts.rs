@@ -62,7 +62,7 @@ impl Decoration {
                 Self::Help => {
                     if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
                         rpc["result"]["content"][0]["text"] = json!(format!(
-                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly"
+                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies"
                         ));
                     }
                 }
@@ -84,7 +84,7 @@ impl Decoration {
 
 impl Relay {
     pub(super) async fn host_shell(
-        &self,
+        self: &Arc<Self>,
         key: &str,
         request: &mut Request,
         bound: bool,
@@ -121,7 +121,7 @@ impl Relay {
         if transfer_command.is_some() || resumed_transfer {
             let result = if resumed_transfer {
                 tool_error(
-                    "upload/download require a direct command in the root shell; resumed sessions are unsupported",
+                    "upload/download/transfer require a direct command in the root shell; resumed sessions are unsupported",
                 )
             } else if let (Some(audience), Some(bearer)) = (
                 request
@@ -131,7 +131,7 @@ impl Relay {
                 request.headers().get(header::AUTHORIZATION).cloned(),
             ) {
                 let (verb, input) = transfer_command.expect("direct transfer command");
-                self.issue_transfer(key, &bearer, &audience, verb, input)
+                self.transfer_command(key, &bearer, &audience, verb, input)
                     .await
             } else {
                 tool_error("Transfer authentication context unavailable")
@@ -756,8 +756,8 @@ mod tests {
         task::Poll,
     };
 
-    fn test_relay() -> Relay {
-        Relay {
+    fn test_relay() -> Arc<Relay> {
+        Arc::new(Relay {
             credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
                 ring::hmac::HMAC_SHA256,
                 b"host-shell-test",
@@ -770,7 +770,7 @@ mod tests {
             empty_meta: crate::proxy::Proxy::empty_meta(),
             access_sessions: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
-        }
+        })
     }
 
     fn register_publisher(relay: &Relay, account: &str, name: &str, publisher: &Arc<Publisher>) {

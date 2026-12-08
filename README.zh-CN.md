@@ -33,7 +33,9 @@ Meter 与 SSMCP 支持 Workload Authorization Grant（WAG）互联网草案 -02�
 
 ## 传输大文件
 
-在根 MCP shell 中调用 `upload` 或 `download`，为已明确挂载的文件申请短期 HTTPS 链接。文件内容直接通过 HTTPS 流式传输，支持上传断点续传、下载字节范围、SHA-256 校验，单文件上限为 8 GiB。链接始终受原始授权和文件访问权限约束。
+在根 MCP shell 中调用 `transfer 源路径 目标路径`，即可在自己已连接的设备之间复制已挂载的文件。接收端复用现有设备连接流式传输，并立即返回后台任务编号；用 `transfer status ID` 查看结果，中断后用 `transfer resume ID` 继续。目标文件通过长度和 SHA-256 校验后才会正式出现，默认保护已有文件。
+
+文件位于 HTTP 客户端所在机器时，仍可用 `upload` 或 `download` 申请短期 HTTPS 链接。两种方式均支持最大 8 GiB 的单文件，并继续检查原始授权和文件访问权限。
 
 [配置、传输与恢复示例](docs/file-transfer.md)
 
