@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "checked_date": "2026-12-08",
+  "timezone": "Asia/Taipei",
+  "repository": "https://github.com/LIghtJUNction/ssmcp",
+  "source_commit": "5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef",
+  "software_version": "0.13.4",
+  "build_profile": "debug",
+  "upstream_mcpfs_commit": "48b359f59fb58b7d679594d42dadaa205fd2e62c",
+  "environment": {
+    "platform": "Linux-7.3.6-arch1-1-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "python": "3.14.10",
+    "fusermount3": "fusermount3 version: 3.18.3"
+  },
+  "artifacts": {
+    "ssmcp": {
+      "bytes": 91366248,
+      "sha256": "ea51e7ba6ec27f2ef3bbbc53461a3c2548d056887cb31b74866d902d50a035b6"
+    },
+    "ssmcpd": {
+      "bytes": 53960560,
+      "sha256": "efbf7fb041cd38e098b917f6aacae0213413f570fca4f7af342f72c38033fb77"
+    }
+  },
+  "inputs": {
+    "cargo_lock_sha256": "9d91893cbd800f724928fcbbc0f82a7ddb8a7f0df7699d32b77f0d87c4401f6d",
+    "e2e_script_sha256": "2106f3540a618295abba65e9a8b1c222217ec535f8e2ec30948bedfcfab287c9"
+  },
+  "checks": [
+    {
+      "command": "cargo fmt --check",
+      "exit_code": 0
+    },
+    {
+      "command": "cargo build --locked --bins",
+      "exit_code": 0,
+      "cargo_reported_seconds": 6.04
+    },
+    {
+      "command": "cargo clippy --locked --all-targets -- -D warnings",
+      "exit_code": 0,
+      "cargo_reported_seconds": 1.51
+    },
+    {
+      "command": "cargo test --locked --lib",
+      "exit_code": 0,
+      "passed": 111,
+      "failed": 0,
+      "ignored": 1,
+      "test_harness_seconds": 31.01,
+      "compile_seconds": 19.81,
+      "ignored_reason": "Android TLS preflight requires controlled peers from tests/magisk-trust.py"
+    },
+    {
+      "command": "python3 tests/mcpfs.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "wall_seconds": 12.82,
+      "timing_source": "Bash time real; includes fixture setup, a six-second controlled tool wait, calls, reloads and cleanup"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "e2e_scenarios": [
+    "Read a real FUSE MCP resource",
+    "Invoke a tool with command-line arguments",
+    "Read mounted tool help",
+    "Complete a six-second tool call",
+    "Preserve tool error exit status and output",
+    "Reject a tool through a read_only mount",
+    "Call the same configured MCP resource over real TLS",
+    "Recover a closed stdio session through its expired HTTP session",
+    "Move the mount by reloading directory",
+    "Disable and re-enable mcpfs",
+    "Keep TLS forwarding available while mcpfs is disabled",
+    "Reject a nonempty directory and preserve its sentinel file",
+    "Transfer a mount between two background targets in both directions",
+    "Call the local tool and TLS endpoint after each target change",
+    "Remove FUSE mounts on normal single-target and multi-target publisher exit"
+  ],
+  "unit_coverage": [
+    "Relative mcpfs directory resolution and disabled default",
+    "Explicit destination selection with multiple background targets",
+    "Invalid and unknown configuration fields",
+    "Private bridge token and hidden path checks",
+    "Publisher read_only MCP rejection"
+  ],
+  "interpretation": "Functional integration and configured control-path checks on Linux x86_64. Times describe this verification run; the suite is not a throughput or tail-latency benchmark."
+}

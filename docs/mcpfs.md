@@ -75,3 +75,5 @@ python3 tests/mcpfs.py --bin-dir /path/to/cargo/debug
 ```
 
 It covers resources, executable tools and their help, calls longer than five seconds, error propagation, read-only mounts, simultaneous TLS forwarding, expired sessions, directory changes, disable/re-enable, nonempty-directory preservation, two-way background target handoff, and shutdown cleanup.
+
+The dated [validation record](validation/mcpfs-2026-12-08.json) includes the source commit, commands, environment and binary hashes.
