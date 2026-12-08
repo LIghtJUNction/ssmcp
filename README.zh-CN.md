@@ -1,5 +1,9 @@
 # SSMCP
 
+https://github.com/user-attachments/assets/71daec5f-7a97-4b64-8b97-30fc9ec1e5a7
+
+[下载 1080p 宣传片](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-v1/ssmcp-promo.mp4) · [制作源码](docs/promo/)
+
 SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
 - `ssmcp` 读取本机资源，并直接通过 HTTPS 发布到目标机器。
