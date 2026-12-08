@@ -118,6 +118,10 @@ codex mcp add hosted --url https://mcp.example.com/mcp
 
 在 `admin_github_ids` 配置的管理员登录后，可进入 `/account/admin` 查看用户、封禁或解封、调整当月剩余额度以及发布服务器公告。个人欢迎词仅对账号本人展示。
 
+## 工作负载授权
+
+动态 Agent 可通过 WAG -02 的 JWT-Bearer 授予访问已挂载资源。Meter 验证管理员预先登记的发行者、密钥来源和租户条件，再按本地设备、路径与操作权限签发专用 MCP 令牌；`ssmcpd` 在实际访问时检查当前授权。配置、样例与隔离验收命令见[工作负载授权](workload-authorization.md)。
+
 ## 开通收费与迁移旧账本
 
 先在 Waffo 测试环境配置商户、店铺、商品、结账域名和签名密钥。将测试与生产环境的订单状态目录及签名密钥分开。Waffo 回调指向 Meter 的 `/payments/waffo/webhook`。验证签名、币种和金额核对、回调重放、月末订单与额度耗尽，再启用生产支付配置。 [Waffo 开发文档](https://docs.waffo.ai/)

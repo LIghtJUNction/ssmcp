@@ -588,8 +588,14 @@ impl Relay {
         let Some((_, bearer)) = &billing else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
-        let client = data_encoding::HEXLOWER
-            .encode(digest::digest(&digest::SHA256, bearer.as_bytes()).as_ref());
+        let client = request
+            .extensions()
+            .get::<super::WorkloadClient>()
+            .map(|identity| identity.0.clone())
+            .unwrap_or_else(|| {
+                data_encoding::HEXLOWER
+                    .encode(digest::digest(&digest::SHA256, bearer.as_bytes()).as_ref())
+            });
         let endpoint = request.uri().path().to_owned();
         let mut ids = request.headers().get_all(MCP_SESSION_HEADER).iter();
         let first = ids.next();
@@ -1188,9 +1194,21 @@ impl Relay {
             return Ok(output(json!({"path":path,"entries":entries})));
         }
         if verb == "ls" && path == "/_hosts" {
-            return Ok(output(
-                json!({"path":path,"entries":self.connected_devices(key).map(|(name,_)|directory_entry(&name,&child("/_hosts",&name))).collect::<Vec<_>>()}),
-            ));
+            let mut entries = Vec::new();
+            for (name, _) in self.connected_devices(key) {
+                let decision = self
+                    .access_query(
+                        bearer,
+                        json!({"op":"check","device":name,"path":"/","permission":"inspect"}),
+                        client,
+                    )
+                    .await
+                    .map_err(|_| tool_error("Access service unavailable"))?;
+                if decision["allowed"] == true {
+                    entries.push(directory_entry(&name, &child("/_hosts", &name)));
+                }
+            }
+            return Ok(output(json!({"path":path,"entries":entries})));
         }
         if verb == "ls" && path == "/_users" {
             return self

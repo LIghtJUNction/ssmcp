@@ -2,7 +2,9 @@
 
 Use the root MCP shell to request a transfer URL, then send the file bytes with an HTTP client. This keeps binary data out of MCP JSON arguments and allows files up to 8 GiB. The receiver and the selected publisher must both support the transfer commands.
 
-A transfer URL is a temporary capability: possession of it permits the specific upload or download. It lasts for at most 15 minutes and stops working sooner if its original authorization expires or access is revoked. Keep it private and use the exact returned URL. The original MCP bearer token is never returned with it.
+For ordinary OAuth sessions, a transfer URL is a temporary capability: possession of it permits the specific upload or download. It lasts for at most 15 minutes and stops working sooner if its original authorization expires or access is revoked. Keep it private and use the exact returned URL. The original MCP bearer token is never returned with it.
+
+WAG workload sessions return `requires_authorization: true`. Every request to that transfer URL, including `HEAD` and `DELETE`, must include `Authorization: Bearer <the access token that created the URL>`. Another workload token and a newly exchanged token cannot use it. After token renewal, create a new transfer URL. Current workload policy is checked again when the URL is used. See [workload authorization](workload-authorization.md).
 
 ## Mount a directory explicitly
 
@@ -36,7 +38,7 @@ curl --fail-with-body --request PUT \
   "$TRANSFER_URL"
 ```
 
-`TRANSFER_URL` is the exact URL returned by the MCP command. No additional bearer token is needed. Do not send base64, multipart form data, or the local filename as the request body. Supply a known `Content-Length`; `curl --upload-file` sets it for an ordinary file.
+`TRANSFER_URL` is the exact URL returned by the MCP command. Ordinary OAuth transfer URLs need no additional bearer token. For a WAG result with `requires_authorization: true`, add the issuing access token to every HTTP request shown below, for example `--header "Authorization: Bearer $WAG_ACCESS_TOKEN"` with curl. Do not send base64, multipart form data, or the local filename as the request body. Supply a known `Content-Length`; `curl --upload-file` sets it for an ordinary file.
 
 The response reports `status: "partial"` or `status: "complete"`, the stored `offset`, the total `size`, and the expected SHA-256. The destination is published only after the declared size and hash match. An incomplete or failed transfer leaves the previous destination unchanged. A zero-byte upload still requires a zero-length PUT so that the receiver can confirm completion.
 
