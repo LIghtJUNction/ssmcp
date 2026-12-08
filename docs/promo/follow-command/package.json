@@ -1,0 +1,15 @@
+{
+  "dependencies": {
+    "playwright": "1.56.1",
+    "three": "0.180.0"
+  },
+  "name": "ssmcp-follow-command",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "node render.mjs",
+    "preview": "node render.mjs --preview --width 1280 --fps 18 --output output/preview-picture.mp4",
+    "score": "python3 score.py",
+    "produce": "python3 produce.py"
+  }
+}

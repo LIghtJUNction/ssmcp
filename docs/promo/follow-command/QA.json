@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "artifact": {
+    "path": "output/ssmcp-follow-command-v2.mp4",
+    "sha256": "a1d87267a785f596134d10dc50005864ba778b9d32aebc49d09909df4a0c0a0d"
+  },
+  "reviewer": "Production author and independent visual-review agent",
+  "intent": "Make an explicit resource path and one observed CLI round trip visible through original product-specific motion.",
+  "calibration": "The user requested a restrained but technically expressive product film, and has rejected repeated small-diagram and card-based promotional layouts in Motion Skills work.",
+  "comparison": "Compared the final printed ribbons, address-scale travel and punctuation inversion against the existing promo-v1 point-cloud and panel vocabulary.",
+  "subtraction": "Removed repeated fixed headings, generic vertical bars, repeated interface cards and a path crossing the returned word.",
+  "reviews": {
+    "visual": {
+      "status": "complete",
+      "method": "encoded-frames",
+      "evidence": "Reviewed the encoded 25-frame contact sheet, full-size selected states and independent inspection of all seven shots; the inspector extracted 95 planned samples. The 1024-pixel GIF was compared at 360-pixel display width."
+    },
+    "playback": {
+      "status": "pending",
+      "reason": "No complete normal-speed playback review was performed."
+    },
+    "audio": {
+      "status": "pending",
+      "reason": "Actual AAC loudness and true peak were measured; no listening review was performed."
+    }
+  },
+  "shots": [
+    {
+      "id": "signal",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The dimensional wordmark remains readable after its arrival, with a single selected cursor.",
+      "samples": [
+        {
+          "at": 3.2,
+          "file": "output/encoded-review/3.2.png",
+          "observation": "The dimensional wordmark remains readable after its arrival, with a single selected cursor."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "mounts",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The four named ribbons occupy the frame, preserve resource order, and converge without the earlier crossing.",
+      "samples": [
+        {
+          "at": 5.8,
+          "file": "output/encoded-review/5.8.png",
+          "observation": "The four named ribbons occupy the frame, preserve resource order, and converge without the earlier crossing."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "route",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The large address segments lead to a readable full mounted path.",
+      "samples": [
+        {
+          "at": 12.6,
+          "file": "output/encoded-review/12.6.png",
+          "observation": "The large address segments lead to a readable full mounted path."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "execute",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The observed command, arguments, stdout and exit code have separate reading areas.",
+      "samples": [
+        {
+          "at": 18.7,
+          "file": "output/encoded-review/18.7.png",
+          "observation": "The observed command, arguments, stdout and exit code have separate reading areas."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "return",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The output travels as one readable word with stable letter spacing and no intersecting trail.",
+      "samples": [
+        {
+          "at": 22.6,
+          "file": "output/encoded-review/22.6.png",
+          "observation": "The output travels as one readable word with stable letter spacing and no intersecting trail."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "scope",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The bash glyph body stays registered while the punctuation and polarity field change.",
+      "samples": [
+        {
+          "at": 27.5,
+          "file": "output/encoded-review/27.5.png",
+          "observation": "The bash glyph body stays registered while the punctuation and polarity field change."
+        }
+      ],
+      "issues": []
+    },
+    {
+      "id": "resolve",
+      "decision": "keep",
+      "reviewed": true,
+      "reason": "The scanned wordmark, short statement and cursor settle inside the frame.",
+      "samples": [
+        {
+          "at": 33.4,
+          "file": "output/encoded-review/33.4.png",
+          "observation": "The scanned wordmark, short statement and cursor settle inside the frame."
+        }
+      ],
+      "issues": []
+    }
+  ],
+  "discarded": [],
+  "technical": {
+    "video": "1920x1080, 30 fps, 1080 frames, 36.000 seconds, H.264 yuv420p, AAC stereo",
+    "inspector": "passed; 95/95 samples extracted",
+    "gif": "1024x576, 18 fps, 162 frames, 9.000 seconds, infinite loop; FFmpeg decoded without errors",
+    "loop_seam": {
+      "geometry": "Same settled wordmark state on both sides of the boundary.",
+      "pixel_identical": false,
+      "mean_absolute_channel_difference_0_255": 0.166107177734375,
+      "fraction_pixels_with_any_channel_difference_above_8": 0.004681057400173611,
+      "explanation": "Small encoding and palette differences remain; selected seam frames were visually inspected."
+    },
+    "encoded_audio": {
+      "integrated_lufs": -18.2,
+      "true_peak_dbtp": -1.95,
+      "loudness_range_lu": 7.5
+    }
+  },
+  "publication": {
+    "repository": "LIghtJUNction/ssmcp",
+    "release_tag": "promo-follow-command-v2",
+    "source": "docs/promo/follow-command/",
+    "media_location": "GitHub Release assets; generated binaries excluded from Git"
+  },
+  "proof": {
+    "source_commit": "6c2a7b41ec1bdfb1035ed7df84c2cc71631675aa",
+    "tool": "SSMCP Standalone shell",
+    "command": "call /_hosts/light/bash bash {\"args\":[\"-lc\",\"printf SSMCP\"]}",
+    "observed": {
+      "exitCode": 0,
+      "stderr": "",
+      "stdout": "SSMCP"
+    },
+    "note": "The input and output are observed. The typography and 3D paths are an authored visualization; no speed metric is implied."
+  }
+}
