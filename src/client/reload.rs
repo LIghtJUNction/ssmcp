@@ -34,7 +34,7 @@ struct ReloadTarget {
 }
 
 impl ReloadTarget {
-    fn load_mounts(&self, path: &Path, contents: &str) -> Result<MountPlan> {
+    fn load_mounts(&self, path: &Path, contents: &str) -> Result<(MountPlan, Option<PathBuf>)> {
         let config = Config::load_file_contents(path, contents)?;
         let target = self
             .explicit_target
@@ -51,7 +51,10 @@ impl ReloadTarget {
         {
             return Err("publisher connection settings changed; restart to apply them".into());
         }
-        config.mounts_for(destination, host)
+        Ok((
+            config.mounts_for(destination, host)?,
+            config.mcpfs_directory(destination)?,
+        ))
     }
 }
 
@@ -111,9 +114,11 @@ impl ConfigFile {
             })
             .await?;
             match plan {
-                Ok(plan) => {
+                Ok((plan, _directory)) => {
                     report_mount_diagnostics(&plan);
                     proxy.replace_mounts(plan.routes);
+                    #[cfg(target_os = "linux")]
+                    proxy.set_mcpfs_directory(_directory);
                     applied = contents;
                     rejected = None;
                     eprintln!("ssmcp: reloaded mounts from {}", path.display());

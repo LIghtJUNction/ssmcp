@@ -47,7 +47,7 @@ pub(super) fn session_id(headers: &HeaderMap) -> std::result::Result<Option<Stri
     Ok(Some(id.to_owned()))
 }
 
-pub(super) fn new_id() -> Result<String> {
+pub(crate) fn new_id() -> Result<String> {
     let mut bytes = [0; 16];
     SystemRandom::new()
         .fill(&mut bytes)

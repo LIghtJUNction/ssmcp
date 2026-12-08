@@ -436,7 +436,7 @@ impl Shell {
                     })
                     .await??
                 };
-                render_read(&self.relative(&path), query, chunk)
+                render_read(self.relative(&path), query, chunk)
             }
             ("edit", input) => {
                 let arguments: EditFile = serde_json::from_str(input)?;

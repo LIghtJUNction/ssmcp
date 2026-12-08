@@ -22,6 +22,7 @@ use environment::Environment;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     background: Option<Background>,
+    mcpfs: Option<Mcpfs>,
     publisher_name: Option<String>,
     #[serde(skip, default = "default_host")]
     default_host: Host,
@@ -50,6 +51,13 @@ pub(crate) struct Config {
 struct Background {
     target: Option<String>,
     targets: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mcpfs {
+    directory: PathBuf,
+    target: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -473,6 +481,15 @@ impl Config {
         } else {
             env::current_dir()?.join(parent)
         };
+        if let Some(mcpfs) = &mut config.mcpfs {
+            mcpfs.directory = local_path(
+                &config.base,
+                mcpfs
+                    .directory
+                    .to_str()
+                    .ok_or("mcpfs directory must be UTF-8")?,
+            )?;
+        }
         for host in config.hosts.values_mut() {
             for file in [&mut host.ca_file, &mut host.lan_token_file]
                 .into_iter()
@@ -525,6 +542,31 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Some(mcpfs) = &self.mcpfs {
+            if !cfg!(target_os = "linux") {
+                return Err("local mcpfs mounts require Linux and FUSE 3".into());
+            }
+            if mcpfs.directory.as_os_str().is_empty()
+                || mcpfs.directory.to_string_lossy().contains('\0')
+            {
+                return Err("[mcpfs].directory must be a nonempty local path".into());
+            }
+            if let Some(target) = &mcpfs.target {
+                let (destination, _) = self.host(target)?;
+                let targets = self.background_targets();
+                if !targets.is_empty()
+                    && !targets
+                        .iter()
+                        .any(|target| self.host(target).is_ok_and(|(name, _)| name == destination))
+                {
+                    return Err("[mcpfs].target must be one of the background destinations".into());
+                }
+            } else if self.background_targets().len() > 1 {
+                return Err(
+                    "set [mcpfs].target when publishing to multiple background destinations".into(),
+                );
+            }
+        }
         if self
             .publisher_name
             .as_deref()
@@ -596,6 +638,18 @@ impl Config {
     pub(crate) fn background_target(&self) -> Option<&str> {
         let targets = self.background_targets();
         (targets.len() == 1).then(|| targets[0])
+    }
+
+    pub(crate) fn mcpfs_directory(&self, destination: &str) -> Result<Option<PathBuf>> {
+        let Some(mcpfs) = &self.mcpfs else {
+            return Ok(None);
+        };
+        if let Some(target) = &mcpfs.target
+            && self.host(target)?.0 != destination
+        {
+            return Ok(None);
+        }
+        Ok(Some(mcpfs.directory.clone()))
     }
 
     pub(crate) fn background_targets(&self) -> Vec<&str> {
@@ -1239,3 +1293,6 @@ publisher_name = "custom-phone"
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod mcpfs_tests;

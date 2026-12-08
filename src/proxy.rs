@@ -126,6 +126,8 @@ impl Proxy {
 pub(crate) struct PublisherProxy {
     current: RwLock<Arc<Proxy>>,
     published_prefix: Arc<RwLock<Option<String>>>,
+    #[cfg(target_os = "linux")]
+    mcpfs_changes: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
 }
 
 impl PublisherProxy {
@@ -134,6 +136,8 @@ impl PublisherProxy {
         Arc::new(Self {
             current: RwLock::new(Proxy::new(mounts, Arc::clone(&published_prefix))),
             published_prefix,
+            #[cfg(target_os = "linux")]
+            mcpfs_changes: tokio::sync::watch::channel(None).0,
         })
     }
 
@@ -149,6 +153,43 @@ impl PublisherProxy {
         let previous = std::mem::replace(&mut *current, proxy);
         drop(current);
         drop(previous);
+        #[cfg(target_os = "linux")]
+        self.mcpfs_changes.send_modify(|_| {});
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mounts(&self) -> Mounts {
+        self.current
+            .read()
+            .expect("publisher proxy lock")
+            .mounts
+            .clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_mcpfs_directory(&self, directory: Option<std::path::PathBuf>) {
+        self.mcpfs_changes.send_replace(directory);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mcpfs_changes(&self) -> tokio::sync::watch::Receiver<Option<std::path::PathBuf>> {
+        self.mcpfs_changes.subscribe()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn local_request(&self, mut request: Request) -> Response {
+        request
+            .headers_mut()
+            .insert(header::HOST, HeaderValue::from_static(RELAY_HOST));
+        let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+        let (parts, body) = forward(&proxy, request).await.into_parts();
+        Response::from_parts(
+            parts,
+            Body::new(PublishedBody {
+                body,
+                _proxy: proxy,
+            }),
+        )
     }
 
     pub(crate) fn set_publisher(&self, name: Option<&str>) {
