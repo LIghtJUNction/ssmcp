@@ -5,6 +5,7 @@ mod meta;
 pub(crate) use meta::SKILLS as DEFAULT_SKILLS;
 mod skill;
 mod stdio;
+mod transfer;
 
 pub(crate) use meta::{is_guide_path, read_text_file, split_direct_call};
 
@@ -49,6 +50,7 @@ pub(crate) struct Proxy {
 }
 
 struct Transports {
+    transfers: Arc<transfer::Transfers>,
     stdio: stdio::Sessions,
     cli_permits: Semaphore,
     client: Client<HttpConnector, Body>,
@@ -63,6 +65,7 @@ impl Proxy {
             published_prefix,
             meta: Arc::new(meta::Sessions::new()),
             transports: Arc::new(Transports {
+                transfers: transfer::Transfers::new(),
                 stdio: stdio::Sessions::new(),
                 cli_permits: Semaphore::new(cli::CONCURRENT_COMMANDS),
                 client: Client::builder(TokioExecutor::new()).build(connector),
@@ -150,6 +153,7 @@ impl PublisherProxy {
             transports: Arc::clone(&current.transports),
         });
         proxy.transports.stdio.retain_mounts(&proxy.mounts);
+        proxy.transports.transfers.invalidate();
         let previous = std::mem::replace(&mut *current, proxy);
         drop(current);
         drop(previous);
@@ -323,6 +327,11 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         || origins.next().is_some()
     {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if request.uri().path() == transfer::ENDPOINT
+        || request.uri().path().starts_with("/_/transfer/")
+    {
+        return transfer::forward(proxy, request).await;
     }
     if request.uri() == INTERNAL_META_ENDPOINT {
         return proxy.meta.forward_internal(proxy, request).await;

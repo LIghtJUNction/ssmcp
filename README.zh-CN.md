@@ -23,6 +23,12 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
 添加 `[mcpfs]`，设置 `directory = "~/MCP"`，即可在继续 HTTPS 转发的同时，把 MCP 工具、资源和技能挂载到本地目录。多个后台目标通过 `target` 明确选择主机别名。文件系统与工具执行助手内置于 SSMCP，系统提供 FUSE 3 和 Bash。详见[配置与使用](docs/mcpfs.zh-CN.md)。
 
+## 传输大文件
+
+在根 MCP shell 中调用 `upload` 或 `download`，为已明确挂载的文件申请短期 HTTPS 链接。文件内容直接通过 HTTPS 流式传输，支持上传断点续传、下载字节范围、SHA-256 校验，单文件上限为 8 GiB。链接始终受原始授权和文件访问权限约束。
+
+[配置、传输与恢复示例](docs/file-transfer.md)
+
 ## 安装客户端
 
 Linux 和 macOS：

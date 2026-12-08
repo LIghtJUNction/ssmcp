@@ -2,12 +2,16 @@
   "schemaVersion": 1,
   "id": "io.github.lightjunction.ssmcp",
   "name": "SSMCP",
-  "version": "0.13.4",
+  "version": "0.14.0",
   "author": "LIghtJUNction",
   "license": "MIT",
   "description": "Manage the SSMCP publisher and mount local resources from a two-pane tree.",
-  "kinds": ["bar-widget"],
-  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
   "barWidget": {
     "displayName": "SSMCP",
     "category": "Development",

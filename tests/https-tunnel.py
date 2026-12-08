@@ -2036,6 +2036,8 @@ ca_file = {ca_file}
         )
         env = dict(os.environ, XDG_STATE_HOME=str(state),
                    MCP_UPSTREAM_TOKEN="upstream-token", PATH="", XDG_RUNTIME_DIR=str(scratch / "missing-runtime"))
+        # A test launched through SSMCP must still load its own companion file.
+        env.pop("SSMCP_ENV_LOADED", None)
         env.pop("SSMCP_TOKEN_KEY", None)
         env.pop("UPSTREAM_HTTP", None)
         def denied(args, settings, message):

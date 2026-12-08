@@ -1,6 +1,7 @@
 mod access;
 mod hosts;
 mod keepalive;
+mod transfer;
 
 use axum::{
     body::Body,
@@ -192,6 +193,7 @@ pub(super) struct Relay {
     root_sessions: Mutex<HashMap<(String, HeaderValue), RootSession>>,
     empty_meta: Arc<Proxy>,
     access_sessions: access::AccessSessions,
+    transfers: transfer::Transfers,
 }
 
 pub(crate) struct Server {
@@ -250,6 +252,7 @@ impl Server {
                 root_sessions: Mutex::new(HashMap::new()),
                 empty_meta: Proxy::empty_meta(),
                 access_sessions: access::AccessSessions::default(),
+                transfers: crate::tunnel::server::transfer::Transfers::default(),
             }),
         })
     }
@@ -321,6 +324,9 @@ impl Relay {
 
     async fn route(&self, mut request: Request, permit: Arc<OwnedSemaphorePermit>) -> Response {
         let path = request.uri().path();
+        if transfer::is_public_path(path) {
+            return self.serve_transfer(request).await;
+        }
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
             return self.upgrade(&mut request, &username, permit).await;
         }
@@ -364,6 +370,9 @@ impl Relay {
             .query()
             .map_or_else(|| mount.to_owned(), |query| format!("{mount}?{query}"));
         let key = identity.key();
+        request
+            .extensions_mut()
+            .insert(transfer::Audience(resource));
         let Ok(uri) = target.parse::<Uri>() else {
             return StatusCode::BAD_REQUEST.into_response();
         };
@@ -858,6 +867,7 @@ mod tests {
             root_sessions: Mutex::new(HashMap::new()),
             empty_meta: Proxy::empty_meta(),
             access_sessions: access::AccessSessions::default(),
+            transfers: crate::tunnel::server::transfer::Transfers::default(),
         };
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let permit = Arc::new(permit);

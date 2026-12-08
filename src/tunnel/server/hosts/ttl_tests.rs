@@ -25,6 +25,7 @@ fn relay() -> Relay {
         root_sessions: Default::default(),
         empty_meta: crate::proxy::Proxy::empty_meta(),
         access_sessions: Default::default(),
+        transfers: crate::tunnel::server::transfer::Transfers::default(),
     }
 }
 

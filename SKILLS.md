@@ -117,6 +117,23 @@ Keep a unique message marker when retries matter. A failed or timed-out append m
 
 For a listed `$skill` mount, use `exec` and its advertised read tool. List a `$$skills` collection only when a required skill needs discovery.
 
+## Transfer large files
+
+Use a transfer URL for screenshots, recordings, archives, or other binary files. One short MCP command prepares a transfer; the file bytes travel directly over HTTPS instead of through base64 tool arguments. Both receiver and publisher must support this feature, and the file must be inside an explicitly configured native mount.
+
+Call these commands at the root shell with your own device's absolute mounted path:
+
+```text
+upload {"path":"/_hosts/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
+download {"path":"/_hosts/DEVICE/files/archive.bin"}
+```
+
+Use the exact `url` returned in `structuredContent`. Upload raw bytes with HTTP PUT and a known Content-Length; download with GET. These temporary URLs authorize one file and direction, expire within 15 minutes, and must be kept private. They do not disclose the original bearer token. Transfers support files up to 8 GiB; original credentials, access permissions, and mount restrictions remain enforced.
+
+For an interrupted upload, HEAD the URL and read `Upload-Offset`, `Upload-Length`, and `Upload-Complete`. If incomplete, PUT the remaining file bytes with the exact `Upload-Offset` and that segment's Content-Length. A mismatched offset or a PUT after completion returns 409 without a second write. Verify the final receipt and SHA-256; do not repeat a whole upload blindly after a lost response. GET supports a single byte range for download resumption. DELETE cancels an unfinished upload.
+
+The destination becomes visible only after length and SHA-256 verification. By default an existing file is never overwritten; `overwrite: true` requires an existing regular file and rejects concurrent destination changes. Relative paths, shared `/_users` paths, and `resume` wrappers are unsupported for these commands. A restart invalidates in-memory transfer state, so obtain a fresh URL afterward. See [file transfer](docs/file-transfer.md) for complete requests and recovery examples.
+
 ## Keep state and recover
 
 - `cd PATH` changes directory; bare `cd` returns to the current root.
@@ -141,7 +158,7 @@ For Unicode input through an installed Termux API, check whether clipboard write
 
 Capture the actual harness terminal when a screenshot is requested. Use the available desktop backend and the installed tools' current interface; window-manager syntax varies by version. Capture a readable window or region, check for overlays, and restore temporary focus or display changes. Do not draw a replacement terminal image.
 
-CLI output is limited to 256 KiB per stream. Base64 adds about one third to the file size. Save a screenshot once, then transfer that existing file in chunks of at most 156,000 raw bytes if needed. Decode chunks before combining bytes, or make every non-final base64 chunk cover a multiple of three raw bytes. Keep image data out of printed text and return the actual image artifact.
+CLI output is limited to 256 KiB per stream. Save a screenshot once in an explicitly mounted directory, request a download URL, and fetch the binary directly over HTTPS. Keep image data out of printed text and return the actual image artifact. On an older deployment without transfer URLs, use bounded native ranged reads; base64 adds about one third to the size, and connector argument limits may be smaller than SSMCP limits. Do not assume that a large CLI base64 string will fit in one tool call.
 
 
 ## Users, access permissions, and human actions

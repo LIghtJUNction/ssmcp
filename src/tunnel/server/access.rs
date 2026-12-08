@@ -69,7 +69,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
+const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\nupload/download JSON         Transfer a native file over HTTPS (absolute /_hosts/DEVICE/path, root shell only)\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -446,6 +446,43 @@ impl Relay {
         }
     }
 
+    pub(super) async fn transfer_access_check(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        client: &str,
+        device: &str,
+        path: &str,
+        permission: &str,
+    ) -> Result<(), Value> {
+        if !matches!(permission, "read" | "write" | "create") {
+            return Err(tool_error("Invalid transfer permission"));
+        }
+        let display = format!("/_hosts/{device}{path}");
+        let target = self
+            .access_target(key, bearer, client, &display, None)
+            .await?;
+        if target.key != key
+            || target.owner.is_some()
+            || target.device != device
+            || target.path != path
+        {
+            return Err(tool_error(
+                "Transfer target changed; request a new transfer",
+            ));
+        }
+        if permission != "read" {
+            let mut parent = target.clone();
+            parent.path = path
+                .rsplit_once('/')
+                .map(|(parent, _)| if parent.is_empty() { "/" } else { parent })
+                .unwrap_or("/")
+                .to_owned();
+            self.access_check(bearer, client, &parent, "create").await?;
+        }
+        self.access_check(bearer, client, &target, permission).await
+    }
+
     async fn access_peer(&self, target: &Target) -> Result<Arc<Publisher>, Value> {
         self.wait_for_named_publisher(&target.key, &target.device)
             .await
@@ -684,9 +721,28 @@ impl Relay {
                         command
                     };
                     let mut shell = active.shell.lock().await;
-                    let result = self
-                        .access_command(key, bearer, &client, &mut shell, command)
-                        .await;
+                    let result = if let Some((transfer_verb, input)) =
+                        super::transfer::command(command)
+                    {
+                        if verb == "resume" || endpoint != "/" || shell.root != "/" {
+                            Err(tool_error(
+                                "upload/download require a direct command in the root shell; resumed or chroot sessions are unsupported",
+                            ))
+                        } else if let Some(audience) = request
+                            .extensions()
+                            .get::<super::transfer::Audience>()
+                            .map(|value| value.0.clone())
+                        {
+                            Ok(self
+                                .issue_transfer(key, bearer, &audience, transfer_verb, input)
+                                .await)
+                        } else {
+                            Err(tool_error("Transfer authentication context unavailable"))
+                        }
+                    } else {
+                        self.access_command(key, bearer, &client, &mut shell, command)
+                            .await
+                    };
                     drop(shell);
                     let mut result = match result {
                         Ok(value) => value,

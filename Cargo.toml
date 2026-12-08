@@ -1,6 +1,6 @@
 [package]
 name = "ssmcp"
-version = "0.13.4"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Mount local MCP endpoints and forward them over HTTPS"
@@ -11,6 +11,8 @@ include = [
     "/src/**",
     "/vendor/mcpfs/**",
     "/tests/https-tunnel.py",
+    "/tests/file-transfer.py",
+    "/tests/resource-access-e2e.py",
     "/tests/mcpfs.py",
     "/tests/background-multi.py",
     "/tests/server-trust.py",
@@ -26,6 +28,7 @@ include = [
     "/Makefile",
     "/docs/commercial.md",
     "/docs/access.md",
+    "/docs/file-transfer.md",
     "/docs/getting-started.md",
     "/docs/getting-started.zh-CN.md",
     "/docs/platforms.md",

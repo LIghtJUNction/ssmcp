@@ -115,6 +115,35 @@ impl Relay {
             return ShellDispatch::Forward(None);
         };
         let (verb, argument) = split(command.trim());
+        let transfer_command = super::transfer::command(command);
+        let resumed_transfer =
+            verb == "resume" && super::transfer::command(split(argument).1).is_some();
+        if transfer_command.is_some() || resumed_transfer {
+            let result = if resumed_transfer {
+                tool_error(
+                    "upload/download require a direct command in the root shell; resumed sessions are unsupported",
+                )
+            } else if let (Some(audience), Some(bearer)) = (
+                request
+                    .extensions()
+                    .get::<super::transfer::Audience>()
+                    .map(|value| value.0.clone()),
+                request.headers().get(header::AUTHORIZATION).cloned(),
+            ) {
+                let (verb, input) = transfer_command.expect("direct transfer command");
+                self.issue_transfer(key, &bearer, &audience, verb, input)
+                    .await
+            } else {
+                tool_error("Transfer authentication context unavailable")
+            };
+            let response = reply(
+                Ok(Some(json!({
+                    "jsonrpc":"2.0","id":rpc["id"],"result":result
+                }))),
+                None,
+            );
+            return ShellDispatch::Respond(public_response(response, billing.clone()).await);
+        }
         let resumed = verb == "resume";
         let path_argument = argument
             .starts_with('{')
@@ -740,6 +769,7 @@ mod tests {
             root_sessions: Default::default(),
             empty_meta: crate::proxy::Proxy::empty_meta(),
             access_sessions: Default::default(),
+            transfers: crate::tunnel::server::transfer::Transfers::default(),
         }
     }
 
