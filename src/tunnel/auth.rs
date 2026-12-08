@@ -7,6 +7,7 @@ use crate::Result;
 
 pub(super) enum Account<'a> {
     OAuth(&'a str),
+    Workload(&'a str),
     Lan {
         username: &'a str,
         fingerprint: String,
@@ -14,8 +15,13 @@ pub(super) enum Account<'a> {
 }
 
 impl Account<'_> {
+    pub(super) fn is_workload(&self) -> bool {
+        matches!(self, Self::Workload(_))
+    }
+
     pub(super) fn matches_name(&self, username: &str) -> bool {
         match self {
+            Self::Workload(_) => false,
             Self::OAuth(subject) => {
                 !subject.starts_with("oidc-") && username.strip_prefix("github-") == Some(subject)
             }
@@ -27,8 +33,10 @@ impl Account<'_> {
 
     pub(super) fn key(&self) -> String {
         match self {
-            Self::OAuth(subject) if subject.starts_with("oidc-") => (*subject).to_owned(),
-            Self::OAuth(subject) => format!("github:github-{subject}"),
+            Self::OAuth(subject) | Self::Workload(subject) if subject.starts_with("oidc-") => {
+                (*subject).to_owned()
+            }
+            Self::OAuth(subject) | Self::Workload(subject) => format!("github:github-{subject}"),
             Self::Lan {
                 username,
                 fingerprint,
@@ -87,7 +95,15 @@ impl Credentials {
             Self::OAuth(key) => key,
         };
         let (payload, signature) = token.rsplit_once('.')?;
-        let (claims, expiry) = payload.strip_prefix("gh-oauth1.")?.rsplit_once('.')?;
+        let (value, workload) = if let Some(value) = payload.strip_prefix("wag-oauth1.") {
+            if !matches!(scope, Scope::Mcp) {
+                return None;
+            }
+            (value, true)
+        } else {
+            (payload.strip_prefix("gh-oauth1.")?, false)
+        };
+        let (claims, expiry) = value.rsplit_once('.')?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         if expiry.parse::<u64>().ok()? <= now {
             return None;
@@ -106,6 +122,9 @@ impl Credentials {
             }
             hash
         } else {
+            if workload {
+                return None;
+            }
             resource_hash
         };
         let hash = digest::digest(&digest::SHA256, resource.as_bytes());
@@ -123,7 +142,11 @@ impl Credentials {
         {
             return None;
         }
-        Some(Account::OAuth(subject))
+        Some(if workload {
+            Account::Workload(subject)
+        } else {
+            Account::OAuth(subject)
+        })
     }
 }
 
@@ -191,6 +214,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn workload_token(subject: &str, resource: &str, nonce: Option<&str>) -> String {
+        let token = signed(subject, Scope::Mcp, resource, nonce);
+        let (payload, _) = token.rsplit_once('.').unwrap();
+        let payload = payload.replacen("gh-oauth1.", "wag-oauth1.", 1);
+        let signature = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, SECRET),
+            payload.as_bytes(),
+        );
+        format!("{payload}.{}", BASE64URL_NOPAD.encode(signature.as_ref()))
+    }
+
+    #[test]
+    fn workload_tokens_preserve_routing_but_cannot_publish_or_change_audience() {
+        let credentials = credentials();
+        let token = workload_token("42", RESOURCE, Some(NONCE));
+        let headers = headers(&token);
+        let identity = credentials.bearer(&headers, Scope::Mcp, RESOURCE).unwrap();
+        assert!(identity.is_workload());
+        assert_eq!(identity.key(), "github:github-42");
+        assert!(!identity.matches_name("github-42"));
+        assert!(
+            credentials
+                .bearer(&headers, Scope::Publish, RESOURCE)
+                .is_none()
+        );
+        assert!(
+            credentials
+                .bearer(&headers, Scope::Mcp, "https://receiver.example/mcp/other")
+                .is_none()
+        );
+        let missing_grant = workload_token("42", RESOURCE, None);
+        assert!(
+            credentials
+                .bearer(&super::tests::headers(&missing_grant), Scope::Mcp, RESOURCE)
+                .is_none()
+        );
     }
 
     #[test]

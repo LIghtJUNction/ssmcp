@@ -62,6 +62,9 @@ const PUBLISHER_RECONNECT_GRACE: Duration = Duration::from_secs(30);
 const MAX_ROOT_SESSIONS: usize = 16_384;
 
 #[derive(Clone)]
+struct WorkloadClient(String);
+
+#[derive(Clone)]
 struct RootSession {
     publisher: HeaderValue,
     upstream_id: HeaderValue,
@@ -355,6 +358,10 @@ impl Relay {
         else {
             return self.challenge(&mcp_path, Scope::Mcp);
         };
+        // Workload tokens require Meter's live policy and revocation checks.
+        if identity.is_workload() && self.meter.is_none() {
+            return self.challenge(&mcp_path, Scope::Mcp);
+        }
         if !matches!(
             *request.method(),
             Method::GET | Method::POST | Method::DELETE
@@ -369,6 +376,7 @@ impl Relay {
             .uri()
             .query()
             .map_or_else(|| mount.to_owned(), |query| format!("{mount}?{query}"));
+        let workload = identity.is_workload();
         let key = identity.key();
         request
             .extensions_mut()
@@ -382,10 +390,15 @@ impl Relay {
             .as_ref()
             .zip(request.headers().get(header::AUTHORIZATION))
             .map(|(meter, bearer)| (meter, bearer.clone()));
-        if let Some((meter, bearer)) = &billing
-            && let Err(status) = meter.reserve(bearer, true, 0).await
-        {
-            return status.into_response();
+        if let Some((meter, bearer)) = &billing {
+            match meter.authenticate(bearer).await {
+                Ok(Some(client)) if workload => {
+                    request.extensions_mut().insert(WorkloadClient(client));
+                }
+                Ok(None) if workload => return StatusCode::UNAUTHORIZED.into_response(),
+                Ok(_) => {}
+                Err(status) => return status.into_response(),
+            }
         }
         if self.meter.is_some() {
             self.access_forward(&key, request, billing).await
@@ -916,5 +929,33 @@ mod tests {
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
             assert!(response.headers().contains_key(header::WWW_AUTHENTICATE));
         }
+
+        let audience = data_encoding::BASE64URL_NOPAD.encode(
+            ring::digest::digest(&ring::digest::SHA256, b"https://receiver.example/mcp").as_ref(),
+        );
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 300;
+        let payload =
+            format!("wag-oauth1.42~mcp~{audience}~0123456789abcdef0123456789abcdef.{expires}");
+        let tag = ring::hmac::sign(
+            &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"public-route-test-key"),
+            payload.as_bytes(),
+        );
+        let token = format!(
+            "{payload}.{}",
+            data_encoding::BASE64URL_NOPAD.encode(tag.as_ref())
+        );
+        let request = Request::post("/mcp")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            relay.route(request, permit).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "workload credentials must never bypass the live Meter policy"
+        );
     }
 }

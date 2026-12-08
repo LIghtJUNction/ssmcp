@@ -25,6 +25,12 @@ SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 
 添加 `[mcpfs]`，设置 `directory = "~/MCP"`，即可在继续 HTTPS 转发的同时，把 MCP 工具、资源和技能挂载到本地目录。多个后台目标通过 `target` 明确选择主机别名。文件系统与工具执行助手内置于 SSMCP，系统提供 FUSE 3 和 Bash。详见[配置与使用](docs/mcpfs.zh-CN.md)。
 
+## 为 Agent 工作负载授权
+
+Meter 与 SSMCP 支持 Workload Authorization Grant（WAG）互联网草案 -02。管理员登记可信工作负载身份提供方后，动态创建的 Agent 可用签名断言换取短期 MCP 访问令牌，无需逐个注册 OAuth 客户端。每个工作负载保留独立身份和会话；设备、路径、操作权限与既有资源规则共同执行，后续请求重新检查当前策略。
+
+此功能默认关闭，需要同时更新 Meter 和接收端，并明确配置发行者与租户信任。参见[工作负载授权接入指南](docs/workload-authorization.md)。
+
 ## 传输大文件
 
 在根 MCP shell 中调用 `upload` 或 `download`，为已明确挂载的文件申请短期 HTTPS 链接。文件内容直接通过 HTTPS 流式传输，支持上传断点续传、下载字节范围、SHA-256 校验，单文件上限为 8 GiB。链接始终受原始授权和文件访问权限约束。

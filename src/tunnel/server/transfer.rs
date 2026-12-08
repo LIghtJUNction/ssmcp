@@ -76,6 +76,11 @@ struct PreparedInput {
     body: Value,
 }
 
+fn bearer_value(value: &HeaderValue) -> Option<&str> {
+    let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("Bearer").then_some(token)
+}
+
 fn safe_id(value: &str, length: usize) -> bool {
     value.len() == length
         && value
@@ -345,6 +350,9 @@ impl Relay {
                 "status_method":"HEAD",
                 "cancel_method":"DELETE",
             });
+            if bearer_value(bearer).is_some_and(|value| value.starts_with("wag-oauth1.")) {
+                result["requires_authorization"] = json!(true);
+            }
             if direction == Direction::Upload {
                 result["headers"] = json!({"Content-Type":"application/octet-stream","Upload-Offset":"0"});
                 result["resume"] = json!({
@@ -382,6 +390,20 @@ impl Relay {
         let Some(ticket) = self.transfers.get(&token) else {
             return failure(StatusCode::NOT_FOUND, "Transfer unavailable or expired");
         };
+        // A workload transfer stays bound to the agent credential that created it.
+        if let Some(expected) =
+            bearer_value(&ticket.bearer).filter(|value| value.starts_with("wag-oauth1."))
+        {
+            let mut presented = request.headers().get_all(header::AUTHORIZATION).iter();
+            if presented.next().and_then(bearer_value) != Some(expected)
+                || presented.next().is_some()
+            {
+                return failure(
+                    StatusCode::UNAUTHORIZED,
+                    "This workload transfer requires its issuing credential",
+                );
+            }
+        }
         if !ticket.direction.allows(request.method()) {
             return failure(
                 StatusCode::METHOD_NOT_ALLOWED,

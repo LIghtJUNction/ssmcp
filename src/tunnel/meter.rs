@@ -104,6 +104,7 @@ impl Meter {
             },
         )
         .await
+        .map(|_| ())
     }
 
     pub(super) async fn authorize_name(
@@ -120,13 +121,29 @@ impl Meter {
             },
         )
         .await
+        .map(|_| ())
+    }
+
+    pub(super) async fn authenticate(
+        &self,
+        bearer: &HeaderValue,
+    ) -> std::result::Result<Option<String>, StatusCode> {
+        self.submit(
+            bearer,
+            Usage {
+                uploaded: true,
+                bytes: 0,
+                username: None,
+            },
+        )
+        .await
     }
 
     async fn submit(
         &self,
         bearer: &HeaderValue,
         usage: Usage<'_>,
-    ) -> std::result::Result<(), StatusCode> {
+    ) -> std::result::Result<Option<String>, StatusCode> {
         let json = serde_json::to_vec(&usage).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let request = Request::post(self.endpoint.clone())
             .header(header::AUTHORIZATION, bearer)
@@ -139,7 +156,29 @@ impl Meter {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         };
         match reply.status() {
-            StatusCode::NO_CONTENT => Ok(()),
+            StatusCode::NO_CONTENT => {
+                let mut values = reply.headers().get_all("x-ssmcp-workload-client").iter();
+                let client = values
+                    .next()
+                    .map(|value| {
+                        value
+                            .to_str()
+                            .ok()
+                            .filter(|value| {
+                                value.len() == 64
+                                    && value
+                                        .bytes()
+                                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                            })
+                            .map(str::to_owned)
+                            .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+                    })
+                    .transpose()?;
+                if values.next().is_some() {
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                Ok(client)
+            }
             StatusCode::PAYMENT_REQUIRED => Err(StatusCode::PAYMENT_REQUIRED),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
             _ => Err(StatusCode::SERVICE_UNAVAILABLE),

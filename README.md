@@ -21,6 +21,12 @@ Mounts accept per-mount read-only options. Hosted accounts can share individual 
 
 **Want your AI to control Codex or Claude Code on your own computer?** Use [p2mcp](https://github.com/LIghtJUNction/p2mcp) with SSMCP. Launch your local harness with `p2mcp wrap codex` or `p2mcp wrap claude`, then connect your AI through SSMCP.
 
+## Authorize agent workloads
+
+Meter and SSMCP support the Workload Authorization Grant (WAG) Internet-Draft -02. Register a trusted workload identity provider once, then let dynamically created agents exchange signed assertions for short-lived MCP access tokens. Each workload has its own identity and sessions; local device, path, and operation permissions intersect the existing resource rules. The receiver checks current policy on subsequent requests.
+
+WAG is optional and requires both an updated Meter and receiver. Configure explicit issuer and tenant trust using the [workload authorization guide](docs/workload-authorization.md).
+
 ## Transfer large files
 
 Use `upload` or `download` in the root MCP shell to obtain a short-lived HTTPS URL for an explicitly mounted file. File bytes stream directly over HTTPS, with resumable uploads, ranged downloads, SHA-256 verification, and an 8 GiB per-file limit. The URL remains bound to the original authorization and file access rules.
