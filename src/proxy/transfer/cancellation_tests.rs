@@ -92,8 +92,10 @@ async fn wait_for_partial_disk_write(directory: &Path, expected: usize) {
                 .unwrap()
                 .filter_map(Result::ok)
                 .any(|entry| {
-                    entry
-                        .metadata()
+                    // Windows directory entries can retain the old size while
+                    // a writer is open; inspect the file through a fresh handle.
+                    fs::File::open(entry.path())
+                        .and_then(|file| file.metadata())
                         .is_ok_and(|meta| meta.is_file() && meta.len() == expected as u64)
                 });
             if written {
