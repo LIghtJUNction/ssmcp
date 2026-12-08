@@ -146,7 +146,46 @@
     "repository": "LIghtJUNction/ssmcp",
     "release_tag": "promo-follow-command-v2",
     "source": "docs/promo/follow-command/",
-    "media_location": "GitHub Release assets; generated binaries excluded from Git"
+    "media_location": "GitHub Release assets; generated binaries excluded from Git",
+    "status": "published",
+    "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-follow-command-v2",
+    "source_commit": "f0321edcb411231662694ec551d679568ceaad99",
+    "published_at": "2026-12-08T17:57:07Z",
+    "assets": [
+      {
+        "id": 851617339,
+        "name": "ssmcp-follow-command-v2-manifest.json",
+        "size": 1232,
+        "digest": "sha256:ffe29b36806a9c7347396cfedc48eae11894cfd56f0e98467aeb4757a6918bcc",
+        "content_type": "application/json",
+        "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-manifest.json"
+      },
+      {
+        "id": 851617346,
+        "name": "ssmcp-follow-command-v2-poster.png",
+        "size": 226967,
+        "digest": "sha256:278997de80e7965716574f8d286d7967a5e4546fbf17b91786a85a0e0ce4ae5a",
+        "content_type": "image/png",
+        "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-poster.png"
+      },
+      {
+        "id": 851617343,
+        "name": "ssmcp-follow-command-v2.gif",
+        "size": 6376576,
+        "digest": "sha256:9363de306c11152a6462897fd5b490ddefbf190c5a96b95c5d22e8fd77a74a05",
+        "content_type": "image/gif",
+        "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.gif"
+      },
+      {
+        "id": 851617345,
+        "name": "ssmcp-follow-command-v2.mp4",
+        "size": 5745686,
+        "digest": "sha256:a1d87267a785f596134d10dc50005864ba778b9d32aebc49d09909df4a0c0a0d",
+        "content_type": "video/mp4",
+        "browser_download_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4"
+      }
+    ],
+    "software_latest_preserved": "v0.13.4"
   },
   "proof": {
     "source_commit": "6c2a7b41ec1bdfb1035ed7df84c2cc71631675aa",
