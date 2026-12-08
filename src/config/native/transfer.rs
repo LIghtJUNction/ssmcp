@@ -2,9 +2,12 @@
 use super::*;
 use std::{fs, path::PathBuf, time::SystemTime};
 
+#[cfg(windows)]
+mod windows;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
-    size: u64,
+    pub(crate) size: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
     device: u64,
@@ -12,13 +15,16 @@ pub(crate) struct Stamp {
     inode: u64,
     #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(windows)]
+    identity: windows::Identity,
 }
 
 impl Stamp {
-    pub(crate) fn of(meta: &fs::Metadata) -> Self {
+    pub(crate) fn of(file: &fs::File) -> io::Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt as _;
-        Self {
+        let meta = file.metadata()?;
+        Ok(Self {
             size: meta.len(),
             modified: meta.modified().ok(),
             #[cfg(unix)]
@@ -27,7 +33,9 @@ impl Stamp {
             inode: meta.ino(),
             #[cfg(unix)]
             changed: (meta.ctime(), meta.ctime_nsec()),
-        }
+            #[cfg(windows)]
+            identity: windows::Identity::of(file)?,
+        })
     }
 }
 
@@ -55,7 +63,7 @@ impl NativeMount {
     pub(crate) fn prepare_download(&self, path: &str, maximum: u64) -> io::Result<Download> {
         let (dir, name) = self.file_location(path)?;
         let mut file = open_regular(&dir, name, Access::Read)?.into_std();
-        let stamp = Stamp::of(&file.metadata()?);
+        let stamp = Stamp::of(&file)?;
         if stamp.size > maximum {
             return Err(io::Error::other("transfer exceeds 8 GiB"));
         }
@@ -75,7 +83,7 @@ impl NativeMount {
             }
             hash.update(&buffer[..read]);
         }
-        if size != stamp.size || Stamp::of(&file.metadata()?) != stamp {
+        if size != stamp.size || Stamp::of(&file)? != stamp {
             return Err(io::Error::other("file changed while preparing download"));
         }
         Ok(Download {
@@ -88,7 +96,7 @@ impl NativeMount {
     pub(crate) fn download_reader(&self, path: &str, expected: &Stamp) -> io::Result<fs::File> {
         let (dir, name) = self.file_location(path)?;
         let file = open_regular(&dir, name, Access::Read)?.into_std();
-        if Stamp::of(&file.metadata()?) != *expected {
+        if Stamp::of(&file)? != *expected {
             return Err(io::Error::other("file changed; request a new download"));
         }
         Ok(file)
@@ -116,7 +124,7 @@ impl NativeMount {
         let (original, permissions) = if overwrite {
             let file = open_regular(&dir, name, Access::Write)?.into_std();
             let metadata = file.metadata()?;
-            (Some(Stamp::of(&metadata)), Some(metadata.permissions()))
+            (Some(Stamp::of(&file)?), Some(metadata.permissions()))
         } else {
             match dir.symlink_metadata(name) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -162,7 +170,7 @@ impl NativeMount {
             .lock()
             .map_err(|_| io::Error::other("file writer is unavailable"))?;
         let file = open_regular(&staged.dir, Path::new(&staged.temp), Access::Write)?.into_std();
-        if Stamp::of(&file.metadata()?) != *verified {
+        if Stamp::of(&file)? != *verified {
             return Err(io::Error::other(
                 "temporary file changed after verification",
             ));
@@ -179,7 +187,7 @@ impl NativeMount {
         drop(file);
         if let Some(original) = &staged.original {
             let current = open_regular(&staged.dir, &staged.target, Access::Write)?.into_std();
-            if Stamp::of(&current.metadata()?) != *original {
+            if Stamp::of(&current)? != *original {
                 return Err(io::Error::other(
                     "target changed during upload; refusing to replace it",
                 ));
@@ -243,7 +251,7 @@ mod tests {
         file.write_all(b"complete bytes").unwrap();
         assert!(!scratch.0.join("new").exists());
         assert!(mount.entries("").unwrap().is_empty());
-        let verified = Stamp::of(&file.metadata().unwrap());
+        let verified = Stamp::of(&file).unwrap();
         drop(file);
         fs::write(scratch.0.join("new"), b"other writer").unwrap();
         assert!(mount.commit_upload(staged, &verified).is_err());
@@ -258,7 +266,7 @@ mod tests {
         let mount = scratch.mount(false);
         let (staged, mut file) = mount.prepare_upload("old", true).unwrap();
         file.write_all(b"new contents").unwrap();
-        let verified = Stamp::of(&file.metadata().unwrap());
+        let verified = Stamp::of(&file).unwrap();
         drop(file);
         fs::write(scratch.0.join("old"), b"changed while uploading").unwrap();
         assert!(mount.commit_upload(staged, &verified).is_err());
@@ -275,14 +283,76 @@ mod tests {
         let mount = scratch.mount(false);
         let (staged, mut file) = mount.prepare_upload("new", false).unwrap();
         file.write_all(b"verified").unwrap();
-        let verified = Stamp::of(&file.metadata().unwrap());
+        let verified = Stamp::of(&file).unwrap();
         let temp = scratch.0.join(&staged.temp);
         fs::remove_file(&temp).unwrap();
-        fs::write(&temp, b"tampered").unwrap();
+        let mut replacement = fs::File::create(&temp).unwrap();
+        replacement.write_all(b"tampered").unwrap();
+        replacement.sync_all().unwrap();
+        replacement
+            .set_modified(verified.modified.unwrap())
+            .unwrap();
+        let metadata = replacement.metadata().unwrap();
+        assert_eq!(metadata.len(), verified.size);
+        assert_eq!(metadata.modified().ok(), verified.modified);
+        drop(replacement);
         drop(file);
         assert!(mount.commit_upload(staged, &verified).is_err());
         assert!(!scratch.0.join("new").exists());
         assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn replaced_target_with_matching_size_and_time_is_rejected() {
+        let scratch = Scratch::new();
+        let target = scratch.0.join("old");
+        fs::write(&target, b"old").unwrap();
+        // Keep the old object alive until the replacement has its own identity.
+        let original = fs::File::open(&target).unwrap();
+        let modified = original.metadata().unwrap().modified().unwrap();
+        let mount = scratch.mount(false);
+        let (staged, mut file) = mount.prepare_upload("old", true).unwrap();
+        file.write_all(b"new").unwrap();
+        let verified = Stamp::of(&file).unwrap();
+        fs::remove_file(&target).unwrap();
+        let mut replacement = fs::File::create(&target).unwrap();
+        replacement.write_all(b"bad").unwrap();
+        replacement.sync_all().unwrap();
+        replacement.set_modified(modified).unwrap();
+        assert_eq!(replacement.metadata().unwrap().len(), 3);
+        assert_eq!(
+            replacement.metadata().unwrap().modified().unwrap(),
+            modified
+        );
+        drop(replacement);
+        drop(original);
+        drop(file);
+        assert!(mount.commit_upload(staged, &verified).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"bad");
+        assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn replaced_download_with_matching_size_and_time_is_rejected() {
+        let scratch = Scratch::new();
+        let target = scratch.0.join("download");
+        fs::write(&target, b"verified").unwrap();
+        let original = fs::File::open(&target).unwrap();
+        let mount = scratch.mount(false);
+        let download = mount.prepare_download("download", 1024).unwrap();
+        fs::remove_file(&target).unwrap();
+        let mut replacement = fs::File::create(&target).unwrap();
+        replacement.write_all(b"tampered").unwrap();
+        replacement.sync_all().unwrap();
+        replacement
+            .set_modified(download.stamp.modified.unwrap())
+            .unwrap();
+        let metadata = replacement.metadata().unwrap();
+        assert_eq!(metadata.len(), download.size);
+        assert_eq!(metadata.modified().ok(), download.stamp.modified);
+        drop(replacement);
+        drop(original);
+        assert!(mount.download_reader("download", &download.stamp).is_err());
     }
 
     #[test]
@@ -291,7 +361,7 @@ mod tests {
         let mount = scratch.mount(false);
         let (staged, mut file) = mount.prepare_upload("new", false).unwrap();
         file.write_all(b"ready").unwrap();
-        let verified = Stamp::of(&file.metadata().unwrap());
+        let verified = Stamp::of(&file).unwrap();
         drop(file);
         mount.commit_upload(staged, &verified).unwrap();
         assert_eq!(fs::read(scratch.0.join("new")).unwrap(), b"ready");
