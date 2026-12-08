@@ -1,0 +1,17 @@
+{
+  "title": "SSMCP — Your tools. One connection.",
+  "duration_seconds": 36,
+  "fps": 60,
+  "canvas": [1920, 1080],
+  "implementation": "film.mjs",
+  "note": "Documentary shot inventory; actual scene state and text live in film.mjs.",
+  "shots": [
+    {"start": 0, "end": 5, "visual": "A wide coherent point surface contracts into a sphere.", "primary": "SSMCP · 让 AI 连接你的工具。", "supporting": "Your tools. One connection."},
+    {"start": 5, "end": 9.1, "visual": "The sphere reframes left, three resource rows enter, then the camera approaches the sphere.", "primary": "一个入口，连接你的工作环境。", "supporting": "MCP services · Commands & files · Reusable skills"},
+    {"start": 8.65, "end": 12.15, "visual": "A sparse curved field frames a quiet opening.", "primary": "按路径组织，按需调用。", "supporting": "Visible paths. Discoverable resources."},
+    {"start": 11.7, "end": 18.15, "visual": "Local resources, SSMCP and AI client planes assemble with shared depth and connector pulses.", "primary": "一个入口，连接 AI 与本地资源。 / 挂载 · 路由 · 授权", "supporting": "Local resources → SSMCP → AI clients / Mount. Route. Authorize."},
+    {"start": 17.7, "end": 25, "visual": "A stable point lattice morphs through sphere, torus and cube before returning to a sphere.", "primary": "部署在你自己的环境里。 / 只读、共享与人工确认。", "supporting": "Self-hosted. / Read-only resources · Sharing · Human approval"},
+    {"start": 25, "end": 29.5, "visual": "The sphere moves aside to reveal an explicit SSMCP + p2mcp command panel.", "primary": "远程协作，继续本地 Codex 会话。", "command": "p2mcp wrap codex", "supporting": "SSMCP + p2mcp · Work with your local Codex"},
+    {"start": 29.5, "end": 36, "visual": "The sphere resolves into an S-shaped tubular point monogram and holds the product identity.", "primary": "SSMCP · 安全私有的 MCP 服务器聚合网关", "supporting": "Self-hosted. Open source. Your control.", "url": "github.com/LIghtJUNction/ssmcp"}
+  ]
+}
