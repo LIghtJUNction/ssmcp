@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "status": "published_runtime_verified_and_live_round_trip_passed",
+  "recorded_at_utc": "2026-12-08T23:58:57.156082+00:00",
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei",
+  "release": {
+    "tag": "v0.16.0",
+    "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+    "release_id": 474482639,
+    "url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.16.0",
+    "published_at": "2026-12-08T23:48:47Z",
+    "assets_verified": 18
+  },
+  "official_build": {
+    "run_id": 48188485349,
+    "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48188485349",
+    "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "build (x86_64-pc-windows-msvc, windows-2025)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (aarch64-apple-darwin, macos-15)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (x86_64-unknown-linux-gnu, ubuntu-22.04)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (aarch64-unknown-linux-gnu, ubuntu-22.04-arm)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (x86_64-apple-darwin, macos-15-intel)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (aarch64-pc-windows-msvc, windows-11-arm)",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "official_installers": {
+    "run_id": 48190334528,
+    "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528",
+    "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+    "platforms_verified": 6,
+    "platforms": [
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528/job/147916181292",
+        "conclusion": "success",
+        "installed_version": "ssmcp 0.16.0"
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528/job/147916181480",
+        "conclusion": "success",
+        "installed_version": "ssmcp 0.16.0"
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528/job/147916181516",
+        "conclusion": "success",
+        "installed_version": "ssmcp 0.16.0"
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528/job/147916181614",
+        "conclusion": "success",
+        "installed_version": "ssmcp 0.16.0"
+      },
+      {
+        "target": "aarch64-apple-darwin",
+        "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528/job/147916181631",
+        "conclusion": "success",
+        "installed_version": "ssmcp 0.16.0"
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528/job/147916181677",
+        "conclusion": "success",
+        "installed_version": "ssmcp 0.16.0"
+      }
+    ]
+  },
+  "release_assets": {
+    "count": 18,
+    "manifest_complete": true,
+    "api_digests_matched": 18,
+    "manifest_sha256": "b5eccb418ddd1dae200e4ec8aa34be71aef9388783022490cb98bd09dd26cd27",
+    "checksums_sha256": "f2599f6a1af4fc9fb5473f5dc7f6665bb06b9e21e62754c40eef416b7d93e818"
+  },
+  "receiver_observations": [
+    {
+      "host": "archczy",
+      "pid": 2939352,
+      "version": "ssmcpd 0.16.0",
+      "exe": "/usr/local/lib/ssmcp/live/ssmcpd",
+      "binary_sha256": "1235267b79b8a813d54967bffe27c4191caf505e2ae9bdc62d144157b5417f8c",
+      "health": "verified",
+      "official_0_16_0": true
+    },
+    {
+      "host": "arch-dmit",
+      "pid": 2388693,
+      "version": "ssmcpd 0.16.0",
+      "exe": "/usr/local/lib/ssmcp/live/ssmcpd",
+      "binary_sha256": "1235267b79b8a813d54967bffe27c4191caf505e2ae9bdc62d144157b5417f8c",
+      "health": "verified",
+      "official_0_16_0": true
+    }
+  ],
+  "activation_note": "A concurrent rollout had already installed the official binary before this task staged activation. The stage command refused a duplicate same-version deployment. Both running process hashes and local TLS health checks were then verified; no duplicate restart was performed.",
+  "live_device_transfer": {
+    "source_device": "light",
+    "destination_device": "phk110",
+    "file_type": "self-contained HTML containing two MP4 previews",
+    "bytes": 6021883,
+    "sha256": "c91af6aa949538ba0ebdf85dfd2eda3a2754bb7fed9be935b1b9caa75e48ac1d",
+    "forward": {
+      "status": "complete",
+      "size": 6021883,
+      "offset": 6021883,
+      "sha256": "c91af6aa949538ba0ebdf85dfd2eda3a2754bb7fed9be935b1b9caa75e48ac1d",
+      "transferred_bytes": 6021883
+    },
+    "reverse": {
+      "status": "complete",
+      "size": 6021883,
+      "offset": 6021883,
+      "sha256": "c91af6aa949538ba0ebdf85dfd2eda3a2754bb7fed9be935b1b9caa75e48ac1d",
+      "transferred_bytes": 6021883
+    },
+    "byte_for_byte_equal": true,
+    "redundant_returned_test_copy_removed": true,
+    "original_source_and_phone_copy_preserved": true,
+    "scope": "Both directions ran through the currently connected public SSMCP MCP shell. This is a functional round-trip, not a throughput benchmark or separate bulk test of every gateway."
+  },
+  "phone_preview": {
+    "browser": "Chrome",
+    "intent_succeeded": true,
+    "page_text_observed": true,
+    "http_status": 200,
+    "served_bytes": 6021883,
+    "loopback_only": true,
+    "media_playback_tested": false
+  },
+  "local_verification": "../validation/device-transfer-2026-12-09.json"
+}
