@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei",
+  "readme": {
+    "url": "https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md",
+    "observed_readme_commit": "c1ac251f1101068a294c0fc5778cd9f51ad7b624",
+    "public_page_loaded": true,
+    "image_complete": true,
+    "natural_size": [
+      1024,
+      576
+    ],
+    "observed_css_width": 929,
+    "full_width_column": true,
+    "animation_observed": true,
+    "observed_states": [
+      "Server TOML resource and mount declarations",
+      "Resource reference becomes a physical /notes interface",
+      "Laptop, phone and server ssmcp publishers connected to ssmcpd MCP gateway"
+    ],
+    "links": {
+      "complete_film": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4",
+      "poster": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png",
+      "source": "https://github.com/LIghtJUNction/ssmcp/blob/main/docs/promo/config-to-infrastructure-v3"
+    },
+    "link_scope": "Verified rendered anchors and destinations; asset HTTP delivery is recorded in public-verification.json."
+  },
+  "mobile_frame_review": {
+    "width": 390,
+    "source": "Decoded final GIF frames",
+    "frames": [
+      0,
+      48,
+      88,
+      136
+    ],
+    "observations": "Device silhouettes, independent connections and the gateway remain distinguishable. The closer configuration shots retain readable resource and mount expressions.",
+    "browser_mobile_layout_tested": false
+  },
+  "full_normal_speed_film_review": false,
+  "complete_gif_cycle_review": false,
+  "audio_listening": false,
+  "owner_acceptance": "pending"
+}
