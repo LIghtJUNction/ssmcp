@@ -66,6 +66,7 @@ jobs:
           "$python" tests/portable-smoke.py --bin-dir target/release
           if [[ "$RUNNER_OS" == Linux ]]; then
             "$python" tests/https-tunnel.py --bin-dir target/release
+            "$python" tests/file-transfer.py --bin-dir target/release
             "$python" tests/background-multi.py --bin-dir target/release
           fi
       - name: Package binaries and record build identity

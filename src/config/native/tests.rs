@@ -1,10 +1,10 @@
 use super::*;
 use std::{collections::HashSet, fs, path::PathBuf, sync::Arc};
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let nonce = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).unwrap();
         let path = std::env::temp_dir().join(format!(
             "ssmcp-native-{}-{}",
@@ -15,7 +15,7 @@ impl Scratch {
         Self(path)
     }
 
-    fn mount(&self, read_only: bool) -> NativeMount {
+    pub(crate) fn mount(&self, read_only: bool) -> NativeMount {
         NativeMount::open(&self.0, true, read_only).unwrap()
     }
 }

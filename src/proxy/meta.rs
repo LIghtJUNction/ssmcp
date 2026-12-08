@@ -807,7 +807,7 @@ fn path_arg(input: &str) -> Result<String> {
     Ok(input.to_owned())
 }
 
-fn native_target<'a, 'p>(
+pub(super) fn native_target<'a, 'p>(
     proxy: &'a Proxy,
     path: &'p str,
 ) -> Option<(&'a Arc<NativeMount>, &'p str)> {

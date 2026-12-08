@@ -20,6 +20,7 @@ test:
 	python3 tests/server-trust.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/lan-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
+	python3 tests/file-transfer.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 
 # Linux host gate for the same Action router compiled into the Android module.
 test-magisk:

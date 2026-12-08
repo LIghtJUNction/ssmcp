@@ -1,7 +1,9 @@
 //! Capability-scoped access to one configured file or directory.
 
+pub(crate) mod transfer;
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
     ffi::OsString,
