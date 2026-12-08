@@ -462,7 +462,7 @@ url = "http://127.0.0.1:7330/mcp"
 
 **面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例**
 
-作者：**lightjunction** · 开源论文修订稿 **v0.3 · 2026-12-08**
+作者：**lightjunction** · 开源论文修订稿 **v0.4 · 2026-12-09**
 
 [Markdown 正文](paper/ssmcp-paper.md) · [Typst 排版](paper/ssmcp-paper.typ) · [构建与复现方法](paper/README.md) · [修订审查](paper/review.md)
 
@@ -470,13 +470,15 @@ url = "http://127.0.0.1:7330/mcp"
 
 历史实现基线为 **0.12.19 / a741509**，[原始验证记录](paper/validation.json)包含 **30 项 Rust 测试通过、1 项忽略、4 组集成夹具通过**。原生 mcpfs 增量实现固定在 **5e67c3b**，完成 **111 项库级测试通过、1 项忽略**及真实 FUSE/TLS 双目标切换验证；[增量记录](docs/validation/mcpfs-2026-12-08.json)列出命令、环境和二进制摘要。运行实验使用受控客户端与工具，智能体决策和任务语义作为系统设计责任进行分析。
 
-此前以聚合网关为主题的文稿保留为[已发布 v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf)。当前修订稿可按上述构建说明从 Markdown 正文生成 PDF。
+v0.4 新增 WAG -02 的工作负载身份、权限范围、会话续期和撤销分析。[E2 记录](docs/validation/wag-2026-12-09.json)固定 SSMCP 与 Meter 的源码提交：Meter 109 项、SSMCP 127 项测试通过（另有 1 项忽略），16 组 WAG 与 14 组既有资源访问检查通过。这些是隔离环境中的功能验证，真实 Anthropic beta 互操作尚未联调。
+
+可直接阅读[论文 v0.4 PDF，共 30 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.4/ssmcp-paper.pdf)，或从 Markdown 正文重建。此前以聚合网关为主题的文稿保留为[历史 v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf)。
 
 论文正文、原创图表与生成 PDF 采用 [CC BY 4.0](paper/LICENSE)。Git 保存可编辑源文件；软件和第三方组件分别遵循对应许可证。
 
 ### Citation
 
-> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. 开源论文修订稿 v0.3，2026-12-08.
+> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. 开源论文修订稿 v0.4，2026-12-09.
 
 机器可读引用信息：[CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib)。
 

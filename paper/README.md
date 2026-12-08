@@ -2,23 +2,25 @@
 
 **作者：lightjunction**
 
-**开源论文修订稿 v0.3 · 2026-12-08**
+**开源论文修订稿 v0.4 · 2026-12-09**
 
 本稿从安全工程视角分析人员、任务智能体、SSMCP 执行网关、工具和软件资源之间的控制关系。全文采用 STPA 的损失、危险、不安全控制行为、致因场景和安全约束主线，说明各控制主体应承担的职责，并以 SSMCP 的执行机制与真实运行记录建立验证追踪。
 
 ## 阅读与材料
 
+- [论文 v0.4 PDF · 30 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.4/ssmcp-paper.pdf)
 - [可编辑正文](ssmcp-paper.md)
 - [Typst 排版入口](ssmcp-paper.typ)
 - [修订与证据复核](review.md)
 - [BibTeX 引用](citation.bib)
 - [历史验证记录 E0](validation.json)
 - [mcpfs 增量验证记录 E1](../docs/validation/mcpfs-2026-12-08.json)
+- [WAG 隔离联动验证记录 E2](../docs/validation/wag-2026-12-09.json)
 - [已发布的历史 v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf)
 
-Markdown 是唯一正文源，Typst 负责排版。v0.3 全文按十章组织，包含五类损失、七类危险、十项不安全控制行为、七组致因场景和十四条安全约束。当前正文约 2.66 万汉字，配有三张图、十二张表和二十一条参考文献。
+Markdown 是唯一正文源，Typst 负责排版。v0.4 保留十章的系统安全分析，以及五类损失、七类危险、十项不安全控制行为、七组致因场景和十四条安全约束。工作负载授权增量接入原有身份、凭据与生命周期控制，并单独记录 E2 验证。
 
-v0.3 PDF 可通过本目录脚本从正文重建。上面的 v0.2 链接对应旧题名《SSMCP：安全私有的 MCP 服务器聚合网关设计与实现》的历史已发布文件；当前修订稿以 v0.3 源码及其对应构建产物为准。
+当前 PDF 由本目录脚本从 v0.4 正文重建，实际源文件、产物摘要及页数以对应 build-info.json 为准。上面的 v0.2 链接对应旧题名《SSMCP：安全私有的 MCP 服务器聚合网关设计与实现》的历史已发布文件。
 
 ## 研究范围与证据
 
@@ -28,12 +30,15 @@ v0.3 PDF 可通过本目录脚本从正文重建。上面的 v0.2 链接对应�
 | --- | --- | --- |
 | E0 历史基线 | 软件 0.12.19 | 30 项单元测试通过，1 项忽略；四组集成夹具通过 |
 | E1 mcpfs 增量 | 软件 0.13.4 | 111 项库级测试通过，0 项失败，1 项忽略；构建、Clippy 与真实 FUSE/TLS 夹具通过 |
+| E2 WAG 隔离联动 | WAG -02；Meter 与 SSMCP | Meter 109 项、SSMCP 127 项测试通过（SSMCP 另有 1 项忽略）；16 组 WAG 与 14 组既有资源访问检查通过 |
 
 E0 固定提交为 [a741509c5d371fca9d7c060c79448a9d773a8662](https://github.com/LIghtJUNction/ssmcp/tree/a741509c5d371fca9d7c060c79448a9d773a8662)。历史六项耗时保持原记录：5.901、0.075、3.518、14.338、1.063、59.994 秒。
 
 E1 固定提交为 [5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef](https://github.com/LIghtJUNction/ssmcp/tree/5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef)。端到端夹具观察资源与工具投影、工具帮助、6 秒调用、错误传播、只读拒绝、TLS 调用、失效会话恢复、目录变更、禁用与恢复、非空目录保留、双向目标移交和正常退出清理。其墙钟耗时 12.820 秒包含准备、受控等待及清理，表示该验证批次的运行成本。
 
 增量记录保存真实运行二进制 SHA-256、依赖锁文件和脚本摘要、执行命令及计时口径。多目标移交问题来自代码时序审查，本批记录的是所有权约束实施后的双向通过结果。OpenAI mcpfs 上游固定为 [48b359f59fb58b7d679594d42dadaa205fd2e62c](https://github.com/openai/mcpfs/tree/48b359f59fb58b7d679594d42dadaa205fd2e62c)，其 Apache-2.0 归属随源码保留。
+
+E2 使用 Meter 的 WAG 授权模块与 SSMCP 的 MCP 接收路径。显式登记提供方、租户和设备／路径／操作权限，权限结果与原有 ACL 共同执行；会话保留工作负载归属，文件传输票据绑定原始 Bearer。新的资源请求重查当前策略，已开始的工具不由该授权模块终止。本批未使用 Anthropic beta 凭据，评价范围为 WAG -02 实现与隔离联动验证。
 
 ## 复现运行验证
 
@@ -56,9 +61,11 @@ python3 tests/mcpfs.py --bin-dir target/debug
 
 FUSE 场景需要 Linux、可用的 /dev/fuse、fusermount3、Python 与夹具所用工具，具体已验证版本见 E1 记录。若设置了独立的 Cargo 构建目录，将 --bin-dir 指向该目录中的 debug 子目录。夹具创建临时证书、账户、配置及挂载目录，使用受控工具完成检查。
 
+E2 的复现命令直接保存在 [WAG 验证记录](../docs/validation/wag-2026-12-09.json) 的 checks 中。运行使用受控 OpenSSL 签名及隔离的回环服务，源码、产物与输入身份按该记录固定；真实平台发行者与 beta 凭据的互联另行记录。
+
 ## 构建 PDF
 
-构建脚本将 Markdown 经 Pandoc 转为临时 Typst 正文，再统一排版。题名、版本、日期和许可证读取正文 YAML 元数据，同步到文档标识与构建报告。build-info.json 保存工具链、源文件摘要和 PDF 摘要，schema 版本为 3，paper_date 表示文稿日期。
+构建脚本将 Markdown 经 Pandoc 转为临时 Typst 正文，再统一排版。题名、版本、日期和许可证读取正文 YAML 元数据，同步到文档标识与构建报告。build-info.json 保存工具链、源文件摘要和 PDF 摘要，schema 版本为 3，paper_date 表示文稿日期。安装了 Poppler 的 pdfinfo 时，构建同时记录实际页数；本次产物为 30 页。
 
 ~~~sh
 python3 paper/build_pdf.py
@@ -84,10 +91,10 @@ PDF 与临时构建产物位于忽略目录。源码仓库保存正文、排版�
   title = {面向工具调用的智能体系统安全设计与实现——以 {SSMCP} 为例},
   year = {2026},
   month = dec,
-  date = {2026-12-08},
-  version = {0.3},
+  date = {2026-12-09},
+  version = {0.4},
   howpublished = {开源论文修订稿},
-  note = {安全工程与 STPA 分析；E0 软件 0.12.19、E1 软件 0.13.4 分批验证；CC BY 4.0},
+  note = {安全工程与 STPA 分析；E0 软件 0.12.19、E1 软件 0.13.4 与 E2 WAG 隔离联动分批验证；CC BY 4.0},
   url = {https://github.com/LIghtJUNction/ssmcp/tree/main/paper}
 }
 ~~~

@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-09T07:03:39+08:00",
+  "status": "passed",
+  "software_version": "0.14.1",
+  "meter_software_version": "0.1.0",
+  "draft": "draft-carleton-workload-authz-grant-02",
+  "environment": {
+    "os": "Linux",
+    "architecture": "x86_64",
+    "python": "3.14.10",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "openssl": "OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)",
+    "profile": "debug",
+    "binary_path_placeholder": "<bin> means the shared Cargo target directory /var/tmp/project-z-cargo-target/debug"
+  },
+  "scope": "Linux isolated loopback fixtures with real Meter, SSMCPD and SSMCP processes and controlled OpenSSL ES256 assertions. No real Anthropic beta credentials, public-provider JWKS networking, production deployment or scale benchmark was exercised.",
+  "checks": [
+    {
+      "name": "meter-tests",
+      "repository": "meter",
+      "command": "cargo test --locked",
+      "exit_code": 0,
+      "elapsed_seconds": 12.249,
+      "log_sha256": "10ca4b4faf5e4bda69e2c56e5d681556e35907faba97051ac1390e0eef8efba1",
+      "summary": [
+        "test result: ok. 109 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.19s"
+      ]
+    },
+    {
+      "name": "ssmcp-tests",
+      "repository": "ssmcp",
+      "command": "cargo test --locked --lib",
+      "exit_code": 0,
+      "elapsed_seconds": 34.934,
+      "log_sha256": "757c25612a630c6c8218803cc35b3e765ac3fe8349e4336131dbbbf4e6f457b4",
+      "summary": [
+        "test result: ok. 127 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 31.01s"
+      ]
+    },
+    {
+      "name": "meter-clippy",
+      "repository": "meter",
+      "command": "cargo clippy --locked --all-targets -- -D warnings",
+      "exit_code": 0,
+      "elapsed_seconds": 3.568,
+      "log_sha256": "cf27ce796ec3540d99bbce7d6cad74920dfc0fc4474e8fdc2e4419333fa71938"
+    },
+    {
+      "name": "ssmcp-clippy",
+      "repository": "ssmcp",
+      "command": "cargo clippy --locked --all-targets -- -D warnings",
+      "exit_code": 0,
+      "elapsed_seconds": 2.128,
+      "log_sha256": "e915ee843b973c0ddde3086b955be98fb5758e7471d65c374beef0780d52f43c"
+    },
+    {
+      "name": "meter-build",
+      "repository": "meter",
+      "command": "cargo build --locked",
+      "exit_code": 0,
+      "elapsed_seconds": 6.346,
+      "log_sha256": "eae105d6894bd63e21a3fdd3bbcf179a80bf9cdee2854b3a4c98d105ef266fbb"
+    },
+    {
+      "name": "ssmcp-build",
+      "repository": "ssmcp",
+      "command": "cargo build --locked --bins",
+      "exit_code": 0,
+      "elapsed_seconds": 4.179,
+      "log_sha256": "6b78ac093a69edcb6ee6c128c3a03cfb5b7a7cb25909f2fc72d4ef34e9680a5f"
+    },
+    {
+      "name": "resource-access-e2e",
+      "repository": "ssmcp",
+      "command": "python3 tests/resource-access-e2e.py --ssmcp <bin>/ssmcp --ssmcpd <bin>/ssmcpd --meter <bin>/meter",
+      "exit_code": 0,
+      "elapsed_seconds": 15.549,
+      "result": {
+        "result": "PASS",
+        "checks_passed": 14,
+        "checks": [
+          "real HTML human choice, identity, CSRF, Origin and replay without a publisher",
+          "private/public usernames, owner root/host/user projections and reserved namespace rejection",
+          "invalid resource action paths cannot expand to the host root and global actions reject path arguments",
+          "human-confirmed deep share, hidden siblings, non-primary device and parent-directory create permission",
+          "ancestor password lock, wrong password, per-client unlock, reset and live-context revoke",
+          "native single-file listing and real management form lock the exact advertised file",
+          "group and other name-only access cannot read content or enter GET/POST management flows",
+          "upstream access-* sessions and legitimate third-party shell tools coexist with native per-path enforcement",
+          "raw sessions retain their resolved publisher when the primary-device alias changes",
+          "real stateless raw MCP initialization/list/call and immediate raw/selected-context revoke",
+          "receiver and publisher read-only limits stop MCP execution and native write/edit/create/append",
+          "external root MCP cannot forge mount type to bypass a Native child lock through raw shell",
+          "independent Meter/receiver instances reject each other's action tokens, cookies and bearer credentials",
+          "prefixed /ssmcp human URLs, form submission and client action status stay on their own instance"
+        ],
+        "network": "loopback only",
+        "services": "real ssmcp, ssmcpd, meter"
+      },
+      "log_sha256": "1215c58a5a8f7317fbdf42cef64d59472f85aeda09d96b23a981dfff0946b1ce"
+    },
+    {
+      "name": "wag-e2e",
+      "repository": "ssmcp",
+      "command": "python3 tests/wag-e2e.py --ssmcp <bin>/ssmcp --ssmcpd <bin>/ssmcpd --meter <bin>/meter",
+      "exit_code": 0,
+      "elapsed_seconds": 3.386,
+      "result": {
+        "result": "PASS",
+        "checks_passed": 16,
+        "checks": [
+          "WAG discovery advertises RFC 7523 grant and WAG profile",
+          "previously unseen agents exchange without OAuth client registration",
+          "real MCP enforces device/path/operation allowlists and blocks human administration",
+          "workloads cannot reuse another agent's MCP session/context or change token resource; exact scoped native access succeeds",
+          "same workload token renewal preserves session/context within unchanged resource and policy",
+          "17 invalid type/key/issuer/tenant/time/scope/resource/replay exchanges rejected",
+          "concurrent replay is atomically accepted once; singleton audience array interoperates",
+          "same sub/jti across trusted tenants have separate principals and replay records",
+          "replay rejection and active grants survive authorization-server restart",
+          "existing resource read-only policy intersects workload permission grants",
+          "an explicitly granted MCP tool executes under workload identity",
+          "raw upstream MCP sessions support exact resources and same-workload renewal, reject cross-workload reuse and stop after policy change",
+          "WAG transfer accepts its issuing workload and rejects another workload or anonymous use",
+          "single-agent revocation rejects old sessions/transfers and new exchange without stopping other agents",
+          "provider disable and ambiguous registration fail closed; ordinary OAuth remains usable",
+          "audit identifies workload issuer/subject and contains no JWT or access-token secrets"
+        ],
+        "network": "loopback only",
+        "services": "real ssmcp, ssmcpd, meter"
+      },
+      "log_sha256": "12e89e2f9c260117393d2b972a1c5e6611225f363f98a9697e75b125cf7ef74e"
+    }
+  ],
+  "cargo_lock_sha256": {
+    "ssmcp": "35b326f6661cacab044b3f3c096a087f6bfca2c6510eccfdc12bad7a37be082e",
+    "meter": "44b9fd05285c6fe4bb598b32791fa19d25c967545a030937962fb0c02d203d46"
+  },
+  "binary_sha256": {
+    "ssmcp": "de8ebe113d600f5e681ddff59226df8470efee6c36da628bf839950fbc93b332",
+    "ssmcpd": "76e906d0251a9148cf5893a9511778ef8a8837592c29e322007ca281500af7d1",
+    "meter": "26b7f2ea034253b7c42c8b5528a0b6d839d6a714a1716987c99eb17bb67a3675"
+  },
+  "fixture_sha256": {
+    "wag-e2e.py": "ebe7dabcb34d22fa8ff9fa0bdacdc535e6836fe1da95fbb459792b01ca454413",
+    "resource-access-e2e.py": "de5bcdb92fdba405a7b7878a7a7c3126468167a00d76baafa9e273a180901f06"
+  },
+  "limitations": [
+    "The draft is not an RFC; public-platform interoperability remains separate from these local tests.",
+    "Persistent single-use jti is a local strengthening; draft -02 leaves mandatory replay refusal open.",
+    "Revocation is checked on subsequent requests; already running tools are not forcibly terminated.",
+    "WAG token renewal preserves MCP sessions only for the same workload, resource and policy; transfer URLs require their original bearer.",
+    "Removing a deny entry or re-enabling an unchanged provider can restore an otherwise unexpired token.",
+    "The historical E0 and E1 evidence has not been changed."
+  ],
+  "source_commit": "b803f54e04dd9e8a75b5a538bca3042a5ccf48e9",
+  "source_tree": "58596fcb2b6d44a618e5ea486a64ad25d190a87a",
+  "meter_source_commit": "f1132f4fc063e3f76a7fb50007fa5055ac16bbb1",
+  "meter_source_tree": "a1e83c455e580226dd1395e6986932a9bb6937ff"
+}

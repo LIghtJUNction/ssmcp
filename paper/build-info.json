@@ -2,9 +2,9 @@
   "schema_version": 3,
   "author": "lightjunction",
   "paper_title": "面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例",
-  "paper_version": "0.3",
-  "paper_label": "开源论文修订稿 v0.3",
-  "paper_date": "2026-12-08",
+  "paper_version": "0.4",
+  "paper_label": "开源论文修订稿 v0.4",
+  "paper_date": "2026-12-09",
   "license": "CC-BY-4.0",
   "renderer": "typst-py 0.15.2",
   "renderer_backend": "python",
@@ -17,9 +17,9 @@
     "mode": "preprint"
   },
   "source_sha256": {
-    "paper/ssmcp-paper.md": "9ec48e981293b6656cb2aa99eaa25768210e2c034bfefb2a1eb754cc7ab9e18f",
+    "paper/ssmcp-paper.md": "b2d86b9687ef1d9de76f5c5761151d8573ffac4d0e794662ac84836071800120",
     "paper/ssmcp-paper.typ": "7a45c2ec81c5c9c976a190d1ccc3c89c2daa0f6bb29782b505b29d233b689cc7",
-    "paper/build_pdf.py": "2f4f148086f70ea5ee324a4c40e736f6b47c3d158f56904d20eb5e4ed629b425",
+    "paper/build_pdf.py": "ee2eaae04c750e345c8bf910b7a0f8d5917ff2585beb17a820f38bfb075b6528",
     "paper/figures/architecture.svg": "5bda588830d4ae88562921075dbf54998a9d7ac38e9058d9b028a57ed90d6701",
     "paper/figures/mount-handoff.svg": "2132156d667cc0cfae837d733a9c3285676ef1fae26bec8540f25cebc569aa78",
     "paper/figures/safety-control.svg": "3b3eeeb16ef31ce43be8931f91ba03e27db63a9d538b34d1a583d8058da0c6b3",
@@ -29,8 +29,9 @@
     "paper/vendor/daskol/neurips2026.typ": "300f87ab4d4a829ef6efdb402c8f8d9c128891550904f5611370ebb085bfafd3"
   },
   "pdf": {
-    "file": "ssmcp-paper-v0.3.pdf",
-    "bytes": 630350,
-    "sha256": "16ba6b51495e17f2af0cd087e87f26e13f6e5758cd4cee149d9cba6a740d11f8"
+    "file": "ssmcp-paper.pdf",
+    "bytes": 673988,
+    "sha256": "fe066e337be2fd20d5b059d139bcad34356b517e4ff64232cc7858139185e117",
+    "pages": 30
   }
 }

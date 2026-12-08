@@ -13,8 +13,8 @@ preferred-citation:
   authors:
     - family-names: "lightjunction"
   year: 2026
-  date-released: "2026-12-08"
-  version: "0.3"
-  notes: "开源论文修订稿 v0.3；安全工程与 STPA 分析；E0 软件 0.12.19、E1 软件 0.13.4 分批验证。"
+  date-released: "2026-12-09"
+  version: "0.4"
+  notes: "开源论文修订稿 v0.4；安全工程与 STPA 分析；E0 软件 0.12.19、E1 软件 0.13.4 与 E2 WAG 隔离联动分批验证。"
   url: "https://github.com/LIghtJUNction/ssmcp/tree/main/paper"
   license: CC-BY-4.0

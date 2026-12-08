@@ -10,6 +10,7 @@ import importlib.metadata
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -175,6 +176,12 @@ def main():
         "pdf": {"file": output.name, "bytes": output.stat().st_size,
                 "sha256": hashlib.sha256(output.read_bytes()).hexdigest()},
     }
+    if shutil.which("pdfinfo"):
+        information = run(["pdfinfo", str(output)])
+        pages = re.search(r"^Pages:\s+(\d+)\s*$", information, re.MULTILINE)
+        if pages is None:
+            raise ValueError("pdfinfo did not report the generated PDF page count.")
+        report["pdf"]["pages"] = int(pages.group(1))
     (PAPER / "build-info.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
