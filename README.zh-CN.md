@@ -1,8 +1,10 @@
 # SSMCP
 
-https://github.com/user-attachments/assets/71daec5f-7a97-4b64-8b97-30fc9ec1e5a7
+<!-- github-gif-gallery:start -->
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.gif" alt="SSMCP《Follow the command》：三维资源路径与真实 CLI 调用演示；点击打开 36 秒有声完整版。" width="100%" /></a>
+<!-- github-gif-gallery:end -->
 
-[下载 1080p 宣传片](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-v1/ssmcp-promo.mp4) · [制作源码](docs/promo/)
+[打开或下载 36 秒有声完整版](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-poster.png) · [制作源码](docs/promo/follow-command/)
 
 SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
 

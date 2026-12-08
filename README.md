@@ -1,8 +1,10 @@
 # SSMCP
 
-https://github.com/user-attachments/assets/71daec5f-7a97-4b64-8b97-30fc9ec1e5a7
+<!-- github-gif-gallery:start -->
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.gif" alt="SSMCP — Follow the command: 3D resource paths and an observed CLI round trip. Open the 36-second film with sound." width="100%" /></a>
+<!-- github-gif-gallery:end -->
 
-[Download the 1080p film](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-v1/ssmcp-promo.mp4) · [Film source](docs/promo/)
+[Open or download the 36-second film with sound](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-follow-command-v2/ssmcp-follow-command-v2-poster.png) · [Film source](docs/promo/follow-command/)
 
 SSMCP mounts and forwards MCP services. It ships two independent commands.
 
