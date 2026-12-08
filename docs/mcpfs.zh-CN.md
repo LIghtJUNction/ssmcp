@@ -59,3 +59,5 @@ ls ~/MCP/notes/tools
 工具调用和资源读取的期限为 300 秒。stdio 服务因空闲而被回收后，下次文件系统请求会重新初始化会话。本地桥仅监听回环地址，使用每次启动独立生成的内存令牌，并限定到所选 MCP 路由。
 
 实现固定使用 [OpenAI mcpfs](https://github.com/openai/mcpfs) 提交 `48b359f59fb58b7d679594d42dadaa205fd2e62c`，Apache-2.0 许可证、归属及适配记录位于 `vendor/mcpfs/`。`tests/mcpfs.py` 使用临时证书、本地 ssmcpd 与真实 FUSE 挂载，验证双通道调用、长调用、权限、会话恢复、配置重载、多目标双向切换和退出清理；运行方式见 [English guide](mcpfs.md)。
+
+本次[验证记录](validation/mcpfs-2026-12-08.json)列出对应源码提交、命令、环境和二进制摘要。
