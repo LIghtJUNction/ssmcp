@@ -490,6 +490,15 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
     )
 }
 
+// Capture identity from an open handle, including on Windows where std metadata
+// exposes file IDs only on nightly. Filesystem queries run off the async executor.
+async fn file_stamp(file: &File) -> io::Result<Stamp> {
+    let file = file.try_clone().await?.into_std().await;
+    tokio::task::spawn_blocking(move || Stamp::of(&file))
+        .await
+        .map_err(|_| io::Error::other("file identity unavailable"))?
+}
+
 async fn upload(entry: &Entry, phase: &mut Phase, request: Request) -> Response {
     let Phase::Upload(state) = phase else {
         return failure(
@@ -623,14 +632,8 @@ async fn upload(entry: &Entry, phase: &mut Phase, request: Request) -> Response 
             "SHA-256 mismatch; temporary upload discarded",
         );
     }
-    let verified = match state
-        .file
-        .as_ref()
-        .expect("active upload file")
-        .metadata()
-        .await
-    {
-        Ok(meta) if meta.len() == entry.size => Stamp::of(&meta),
+    let verified = match file_stamp(state.file.as_ref().expect("active upload file")).await {
+        Ok(stamp) if stamp.size == entry.size => stamp,
         Ok(_) => {
             *phase = Phase::Failed;
             return failure(
@@ -778,7 +781,7 @@ async fn download(entry: &Arc<Entry>, stamp: Stamp, request: Request) -> Respons
                 return Err(io::Error::other("download expired or cancelled"));
             }
             if remaining == 0 {
-                if Stamp::of(&file.metadata().await?) != stamp {
+                if file_stamp(&file).await? != stamp {
                     return Err(io::Error::other("file changed during download"));
                 }
                 return Ok(None);
