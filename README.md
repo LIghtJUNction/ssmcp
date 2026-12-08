@@ -1,5 +1,9 @@
 # SSMCP
 
+https://github.com/user-attachments/assets/71daec5f-7a97-4b64-8b97-30fc9ec1e5a7
+
+[Download the 1080p film](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-v1/ssmcp-promo.mp4) · [Film source](docs/promo/)
+
 SSMCP mounts and forwards MCP services. It ships two independent commands.
 
 - `ssmcp` reads local resources and publishes them directly to the selected host over HTTPS.
