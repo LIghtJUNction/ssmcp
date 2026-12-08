@@ -1,0 +1,13 @@
+{
+  "source_commit": "e64dfcbba3dc7e7561453490c45ba7ac626a5ef3",
+  "readme_commit": "c1ac251f1101068a294c0fc5778cd9f51ad7b624",
+  "release_tag_ref": "refs/tags/promo-config-to-infrastructure-v3",
+  "tag_points_to_source_commit": true,
+  "original_archive_files_still_byte_identical": 18,
+  "changed_files_are_utf8_text_without_lfs": 25,
+  "latest_software_release": {
+    "id": 474200526,
+    "tag": "v0.14.1"
+  },
+  "status": ""
+}

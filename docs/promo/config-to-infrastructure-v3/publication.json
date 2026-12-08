@@ -53,11 +53,15 @@
     "all_asset_sizes_and_api_sha256_digests": "passed",
     "fixed_tag_urls_from_release_api": "passed",
     "public_http": "passed",
-    "readme_markup": "pending",
+    "readme_markup": "passed",
     "browser_animation": "pending",
     "normal_speed_full_film_playback": "pending",
     "audio_listening": "pending",
-    "owner_acceptance": "pending"
+    "owner_acceptance": "pending",
+    "public_gif_container_and_sha256": "passed"
   },
-  "public_http_report": "public-preflight.json"
+  "public_http_report": "public-preflight.json",
+  "readme_commit": "c1ac251f1101068a294c0fc5778cd9f51ad7b624",
+  "public_verification_report": "public-verification.json",
+  "source_integrity_report": "source-readme-integrity.json"
 }

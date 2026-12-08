@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei",
+  "readme_commit": "c1ac251f1101068a294c0fc5778cd9f51ad7b624",
+  "release_id": 474232569,
+  "environment": "sandbox anonymous public HTTP",
+  "helper": "motion-skills/skills/github-video-embed/scripts/video-embed.py",
+  "command": {
+    "args": [
+      "python3",
+      "reference/skills/github-video-embed/scripts/video-embed.py",
+      "verify",
+      "--repo",
+      "LIghtJUNction/ssmcp",
+      "--branch",
+      "main",
+      "--asset",
+      "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif",
+      "--readme",
+      "README.md",
+      "--readme",
+      "README.zh-CN.md",
+      "--href",
+      "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4",
+      "--expected-size",
+      "4502030",
+      "--sha256",
+      "3eaaeee8870e7d3585f64263bd929b1c26a4e7ea631ac44f30b94c1305807b1f",
+      "--max-bytes",
+      "8388608"
+    ],
+    "exit_code": 0,
+    "stderr": ""
+  },
+  "result": {
+    "pages": [
+      {
+        "page": "https://github.com/LIghtJUNction/ssmcp/blob/main/README.md",
+        "full_width_image": true,
+        "link_checked": true
+      },
+      {
+        "page": "https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md",
+        "full_width_image": true,
+        "link_checked": true
+      }
+    ],
+    "asset": "https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif",
+    "status": 200,
+    "mime": "application/octet-stream",
+    "size": 4502030,
+    "sha256": "3eaaeee8870e7d3585f64263bd929b1c26a4e7ea631ac44f30b94c1305807b1f",
+    "width": 1024,
+    "height": 576,
+    "frames": 160,
+    "duration_seconds": 10,
+    "loop_count": 0,
+    "infinite_loop": true,
+    "container_valid": true,
+    "pixels_decoded": false,
+    "browser_animation_tested": false
+  },
+  "scope": "The helper inspected rendered GitHub markup in both README locales, full-width image markup, nonempty alt text, the enclosing link to the fixed MP4, the complete GIF container, actual byte size and SHA-256. Browser animation, normal-speed film playback and listening are distinct reviews and are not implied by this result."
+}
