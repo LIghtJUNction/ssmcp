@@ -167,6 +167,21 @@ def verify(client, daemon, root):
             expected_size=SOURCE_SIZE, expected_sha256=SOURCE_SHA), target, source_verified=True)
         checks.append("public HTTPS fetch reaches a real publisher; Unicode destination, exact size and expected digest verified")
 
+        before = command(meta, "transfer list")["structuredContent"]["transfers"]
+        for unexpanded in (
+            "file_00000000000000000000000000000001",
+            "/workspace/private-photo.jpg",
+            {"file_id": "file_fixture"},
+            {"download_url": SOURCE_URL + "?" + SECRET_MARKER},
+        ):
+            rejected = receive(meta, destination + "unexpanded.bin", file=unexpanded)
+            assert rejected.get("isError"), rejected
+            assert "File input was not expanded by the client" in json.dumps(rejected), rejected
+            assert not (files / "unexpanded.bin").exists()
+        after = command(meta, "transfer list")["structuredContent"]["transfers"]
+        assert {job["id"] for job in before} == {job["id"] for job in after}
+        checks.append("unexpanded IDs, local paths and incomplete file objects return client guidance without creating jobs")
+
         original = b"keep existing file"
         existing = files / "existing.bin"
         existing.write_bytes(original)
