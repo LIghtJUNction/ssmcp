@@ -86,3 +86,7 @@ Version 0.12.20 adds the update feed used by Magisk and KernelSU. Install this Z
 Use [Kam](https://github.com/MemDeco-WG/Kam), set `ANDROID_NDK_HOME` to the installed NDK, and install Rust's `aarch64-linux-android` target. Run `kam build packaging/magisk` from the SSMCP repository. The hook uses the NDK's Android API 26 compiler and produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`; `CARGO_TARGET_DIR` can point to an existing shared Cargo cache. The module version and version code must match `Cargo.toml`.
 
 On a Linux development host, `make test-magisk` checks installation and upgrade preservation, the shipped menu handlers, authenticated approval routes, and real TLS connections to controlled discovery and relay endpoints. It requires Python 3.11+, Node.js, OpenSSL, and Cargo. These host checks do not replace installing the Android archive and testing Action, authorization, boot, and reconnect behavior on a rooted device.
+
+## 设备码登录
+
+新版 Meter 支持设备码授权。Action 菜单会尝试打开确认页，终端也可使用 --device-code，在已登录的其他设备确认短码。已有授权保留，后台服务继续复用凭据。参见[设备码登录](../../docs/device-login.md)。

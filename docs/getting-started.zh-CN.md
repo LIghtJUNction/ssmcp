@@ -116,7 +116,7 @@ if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
 
 演示会保留安装步骤选定的 `$ssmcpExe`。新终端会从 `PATH` 查找；如果要使用某个特定安装版本，请先把 `$ssmcpExe` 设为该程序的完整路径，再运行这段命令。
 
-把 `your-name@mcp.example.com` 换成你的连接名和接收端。首次连接时先核实并确认显示的[服务器公钥指纹](../README.zh-CN.md#服务器身份)，再在浏览器完成授权，并保持发布进程运行。示例提供两个只读资源和一个空的 Meta 目录：
+把 `your-name@mcp.example.com` 换成你的连接名和接收端。首次连接时先核实并确认显示的[服务器公钥指纹](../README.zh-CN.md#服务器身份)，再用已登录的手机或电脑打开终端显示的验证网址，输入设备短码并确认，保持发布进程运行。新版服务端默认使用设备码，也可显式指定 `--device-code`。示例提供两个只读资源和一个空的 Meta 目录：
 
 | 挂载路径 | 本地来源 | 用途 |
 | --- | --- | --- |
