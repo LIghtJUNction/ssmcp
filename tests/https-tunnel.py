@@ -1923,7 +1923,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=temporary) as name, http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), Upstream
     ) as upstream:
-        scratch = Path(name)
+        scratch = Path(name).resolve()
         upstream.first_event = threading.Event()
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
