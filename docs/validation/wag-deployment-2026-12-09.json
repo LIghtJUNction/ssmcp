@@ -1,0 +1,279 @@
+{
+  "schema_version": 1,
+  "status": "deployed_and_verified",
+  "date": "2026-12-09",
+  "timezone": "Asia/Taipei",
+  "version": "0.16.0",
+  "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+  "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.16.0",
+  "components": {
+    "ssmcp_source": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+    "meter_source": "cc5942e31a23dbe5afed23089dd4520869e46330",
+    "wag_meter_implementation": "f1132f4fc063e3f76a7fb50007fa5055ac16bbb1",
+    "wag_ssmcp_implementation": "b803f54e04dd9e8a75b5a538bca3042a5ccf48e9",
+    "windows_transfer_fix": "6f3b9f02be22d8ce5a4acc7bfc1702695a5d79d5"
+  },
+  "release_checks": {
+    "native_build": {
+      "run_id": "48188485349",
+      "targets_passed": 6,
+      "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48188485349"
+    },
+    "installer_verification": {
+      "run_id": "48190334528",
+      "targets_passed": 6,
+      "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48190334528"
+    },
+    "published_assets": 18,
+    "all_published_asset_sizes_and_sha256_verified": true,
+    "android": {
+      "zip_sha256": "bd43056e7cf7490f0947b73c232b0e8caaee3dcf1a8a31b86da9c7df7fdc7dc4",
+      "binary_sha256": "af82dc332b98704f72e8e3de1a3d7b9bfd92ba765598a1c63b5247e64f4df3b6",
+      "post_release_rooted_device_tested": true
+    },
+    "unpublished_candidate": {
+      "tag": "v0.15.0",
+      "failed_run_id": "48185656443",
+      "reason": "Windows ARM exposed a same-length file replacement that metadata alone did not reject",
+      "tag_moved": false
+    }
+  },
+  "automatic_updates": {
+    "repository": "LIghtJUNction/meter",
+    "workflow": ".github/workflows/ssmcp-update.yml",
+    "schedule_utc": "17,47 * * * *",
+    "site_order": [
+      "ssmcp",
+      "lmm_api"
+    ],
+    "independent_environments": true,
+    "same_site_mutex_shared_with_meter_deployment": true,
+    "helper_sha256": "6e39db0d9a396943377ed9e6d110d5d62baa7aa2f890a4a8989e67078be04153",
+    "offline_checks_passed": 18,
+    "initial_no_change_run_id": "48187806856",
+    "production_upgrade": {
+      "run_id": "48190271468",
+      "event": "schedule",
+      "conclusion": "success",
+      "url": "https://github.com/LIghtJUNction/meter/actions/runs/48190271468"
+    },
+    "failed_candidate_retry": "blocked until new candidate or administrator clears failure marker",
+    "no_version_change": "verify hashes and health without archive download or restart"
+  },
+  "receivers": [
+    {
+      "instance": "https://ssmcp.lmm.best",
+      "resource": "https://ssmcp.lmm.best/mcp",
+      "service": "ssmcpd.service",
+      "running_version": "0.16.0",
+      "running_binary_sha256": "1235267b79b8a813d54967bffe27c4191caf505e2ae9bdc62d144157b5417f8c",
+      "updated_at_utc": "2026-12-08T23:49:39.159295+00:00",
+      "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+      "update_method": "scheduled verified updater"
+    },
+    {
+      "instance": "https://api.lmm.best",
+      "resource": "https://api.lmm.best/mcp",
+      "service": "lmm-ssmcpd.service",
+      "running_version": "0.16.0",
+      "running_binary_sha256": "1235267b79b8a813d54967bffe27c4191caf505e2ae9bdc62d144157b5417f8c",
+      "updated_at_utc": "2026-12-08T23:49:50.074995+00:00",
+      "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+      "update_method": "scheduled verified updater"
+    }
+  ],
+  "clients": [
+    {
+      "device": "archczy",
+      "kind": "Linux server",
+      "version": "0.16.0",
+      "running_binary_sha256": "a34e725c170bbc899165cf8454c09ebf6c2ac5913376867027bc3e0bfbf4d38b"
+    },
+    {
+      "device": "arch-dmit",
+      "kind": "Linux server",
+      "version": "0.16.0",
+      "running_binary_sha256": "a34e725c170bbc899165cf8454c09ebf6c2ac5913376867027bc3e0bfbf4d38b"
+    },
+    {
+      "device": "dmit-ubuntu",
+      "kind": "Linux server",
+      "version": "0.16.0",
+      "running_binary_sha256": "a34e725c170bbc899165cf8454c09ebf6c2ac5913376867027bc3e0bfbf4d38b"
+    },
+    {
+      "device": "r-server91073-g1u",
+      "kind": "Linux server",
+      "version": "0.16.0",
+      "running_binary_sha256": "a34e725c170bbc899165cf8454c09ebf6c2ac5913376867027bc3e0bfbf4d38b"
+    },
+    {
+      "device": "light",
+      "kind": "Linux desktop",
+      "version": "0.16.0",
+      "package": "ssmcp-bin 0.16.0-1",
+      "plugin_version": "0.16.0",
+      "running_binary_sha256": "a34e725c170bbc899165cf8454c09ebf6c2ac5913376867027bc3e0bfbf4d38b",
+      "authenticated_gateways": [
+        "https://ssmcp.lmm.best",
+        "https://api.lmm.best"
+      ]
+    },
+    {
+      "device": "PHK110",
+      "kind": "Android",
+      "version": "0.16.0",
+      "running_binary_sha256": "af82dc332b98704f72e8e3de1a3d7b9bfd92ba765598a1c63b5247e64f4df3b6",
+      "rebooted": false,
+      "configuration_and_mounts_preserved": true,
+      "credentials_and_trust_preserved_before_start": true,
+      "pending_module_update": false
+    }
+  ],
+  "live_resource_verification": {
+    "main_gateway_device_copy": {
+      "destination": "/_hosts/phk110/transfers/ssmcp-upgrade-016-20261209-check.txt",
+      "error": null,
+      "expires_in": 894,
+      "id": "d89b9b89d7efc18aff9bb7fa15dd1979",
+      "offset": 86,
+      "overwrite": false,
+      "sha256": "577e63433a3caf5718a7ba34f8c516b229c08b5a39e378df280d0bb5279dd183",
+      "size": 86,
+      "source": "/_hosts/light/transfers/ssmcp-upgrade-016-20261209-check.txt",
+      "status": "complete",
+      "transferred_bytes": 86
+    },
+    "phone_bytes": {
+      "device": "phk110",
+      "received_bytes": 86,
+      "sha256": "577e63433a3caf5718a7ba34f8c516b229c08b5a39e378df280d0bb5279dd183",
+      "temporary_file_removed": true
+    },
+    "independent_api_http_download": {
+      "gateway": "https://api.lmm.best",
+      "http_status": 200,
+      "bytes": 86,
+      "sha256": "577e63433a3caf5718a7ba34f8c516b229c08b5a39e378df280d0bb5279dd183"
+    },
+    "temporary_source_and_destination_files_removed": true,
+    "existing_connector_logins_reused": true
+  },
+  "migration": {
+    "old_publisher": "0.14.1",
+    "new_receiver": "0.16.0",
+    "mixed_version_checks_passed": 14,
+    "elapsed_seconds": 13.974,
+    "zero_downtime": false,
+    "configuration_migration_required": false,
+    "receiver_restart": "publisher connections, MCP sessions/contexts and transfer jobs/tickets must be recreated",
+    "publisher_restart": "connections are re-established; existing transfer tickets may expire",
+    "interrupted_side_effecting_tools": "verify outcome before retrying"
+  },
+  "wag_activation": {
+    "runtime_capability": "deployed",
+    "production_grant_types_observed": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "provider_activation_performed": false,
+    "real_anthropic_beta_interop_tested": false,
+    "configuration_requirement": "Each independent instance needs an explicitly trusted issuer, configured keys/JWKS, tenant and local permissions before enabling WAG",
+    "protocol_reference": "draft-carleton-workload-authz-grant-02",
+    "earlier_validation": "wag-2026-12-09.json"
+  },
+  "paper": {
+    "revision": "v0.4",
+    "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.4",
+    "pdf_url": "https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.4/ssmcp-paper.pdf",
+    "sha256": "fe066e337be2fd20d5b059d139bcad34356b517e4ff64232cc7858139185e117"
+  },
+  "recorded_at_utc": "2026-12-09T00:08:32.960423+00:00",
+  "mixed_version_checks": {
+    "result": "PASS",
+    "checks_passed": 14,
+    "checks": [
+      "real HTML human choice, identity, CSRF, Origin and replay without a publisher",
+      "private/public usernames, owner root/host/user projections and reserved namespace rejection",
+      "invalid resource action paths cannot expand to the host root and global actions reject path arguments",
+      "human-confirmed deep share, hidden siblings, non-primary device and parent-directory create permission",
+      "ancestor password lock, wrong password, per-client unlock, reset and live-context revoke",
+      "native single-file listing and real management form lock the exact advertised file",
+      "group and other name-only access cannot read content or enter GET/POST management flows",
+      "upstream access-* sessions and legitimate third-party shell tools coexist with native per-path enforcement",
+      "raw sessions retain their resolved publisher when the primary-device alias changes",
+      "real stateless raw MCP initialization/list/call and immediate raw/selected-context revoke",
+      "receiver and publisher read-only limits stop MCP execution and native write/edit/create/append",
+      "external root MCP cannot forge mount type to bypass a Native child lock through raw shell",
+      "independent Meter/receiver instances reject each other's action tokens, cookies and bearer credentials",
+      "prefixed /ssmcp human URLs, form submission and client action status stay on their own instance"
+    ],
+    "network": "loopback only",
+    "services": "real ssmcp, ssmcpd, meter"
+  },
+  "aur_publication": {
+    "status": "published_git_and_public_srcinfo_verified",
+    "tag": "v0.16.0",
+    "source_sha": "2dd36627ccc91332fd028f7db8b2c409523720d1",
+    "repositories": [
+      {
+        "package": "ssmcp",
+        "new_head": "236581d9e2c66d7b91f94cc36cd1719e234c5775",
+        "remote_verified_head": "236581d9e2c66d7b91f94cc36cd1719e234c5775",
+        "file_sha256": {
+          "PKGBUILD": "f258c8d0e94a32a3f04be08993f4c64264f55a36da944c9d661c10b4eeba037f",
+          ".SRCINFO": "e3b7fecaef6ae3dd90a7ac765d4e85bd6b6afa7e4d3105e755a4247d8b3b59bb"
+        },
+        "public_verification": {
+          "srcinfo_url": "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=ssmcp&id=236581d9e2c66d7b91f94cc36cd1719e234c5775",
+          "srcinfo_http_status": 200,
+          "srcinfo_content_type": "text/plain; charset=UTF-8",
+          "srcinfo_sha256": "e3b7fecaef6ae3dd90a7ac765d4e85bd6b6afa7e4d3105e755a4247d8b3b59bb",
+          "srcinfo_matches_published_commit": true,
+          "srcinfo_pkgver": "0.16.0",
+          "srcinfo_pkgrel": "1",
+          "git_https_exit_code": 0,
+          "git_https_head": "236581d9e2c66d7b91f94cc36cd1719e234c5775",
+          "git_https_matches_commit": true
+        },
+        "working_tree_clean": true
+      },
+      {
+        "package": "ssmcp-bin",
+        "new_head": "a6316d21c03629502fb9530e31b0b9f5c2dbfe59",
+        "remote_verified_head": "a6316d21c03629502fb9530e31b0b9f5c2dbfe59",
+        "file_sha256": {
+          "PKGBUILD": "0e774b990e62fabd2c3ff96cfdf967b87cd99c11b5e7927d98ac8cd1081bf9dd",
+          ".SRCINFO": "4740dcdeb586b97aad47e920c62c39fe1c8e2e5e72f9b1a7d52e1d98666d4d7b"
+        },
+        "public_verification": {
+          "srcinfo_url": "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=ssmcp-bin&id=a6316d21c03629502fb9530e31b0b9f5c2dbfe59",
+          "srcinfo_http_status": 200,
+          "srcinfo_content_type": "text/plain; charset=UTF-8",
+          "srcinfo_sha256": "4740dcdeb586b97aad47e920c62c39fe1c8e2e5e72f9b1a7d52e1d98666d4d7b",
+          "srcinfo_matches_published_commit": true,
+          "srcinfo_pkgver": "0.16.0",
+          "srcinfo_pkgrel": "1",
+          "git_https_exit_code": 0,
+          "git_https_head": "a6316d21c03629502fb9530e31b0b9f5c2dbfe59",
+          "git_https_matches_commit": true
+        },
+        "working_tree_clean": true
+      }
+    ]
+  },
+  "cleanup": {
+    "status": "complete",
+    "servers": 4,
+    "old_binaries_removed": 6,
+    "temporary_server_helpers_removed": 2,
+    "removed_file_bytes": 40774044,
+    "running_service_pids_inodes_and_hashes_unchanged": true,
+    "receivers_verified_with_existing_tls_ca_and_http_200": 2,
+    "configuration_certificates_and_business_state_preserved": true,
+    "persistent_backups_created": false,
+    "phone_temporary_zip_and_helper_removed": true,
+    "temporary_transfer_files_removed": true,
+    "detailed_receipt_sha256": "b7d404befa01080d07dfaa0058c6a134903b803bce3b5b4fce18f4ef0223a20e"
+  }
+}
