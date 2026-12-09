@@ -182,6 +182,15 @@ def verify(client, daemon, root):
         assert {job["id"] for job in before} == {job["id"] for job in after}
         checks.append("unexpanded IDs, local paths and incomplete file objects return client guidance without creating jobs")
 
+        opaque_id = "artifact://private/" + SECRET_MARKER + "/视频.mp4"
+        opaque_target = files / "opaque-id.bin"
+        opaque = complete(meta, receive(meta, destination + opaque_target.name,
+            file={"download_url": SOURCE_URL, "file_id": opaque_id},
+            expected_size=SOURCE_SIZE, expected_sha256=SOURCE_SHA),
+            opaque_target, source_verified=True)
+        assert opaque["source"] == "file:sha256:" + hashlib.sha256(opaque_id.encode()).hexdigest()
+        checks.append("opaque file identifiers are accepted and fingerprinted without leaking metadata")
+
         original = b"keep existing file"
         existing = files / "existing.bin"
         existing.write_bytes(original)

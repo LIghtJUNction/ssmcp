@@ -48,7 +48,7 @@ The following example shows the **raw MCP request received by SSMCP**, after cli
 
 A client that already holds an actual HTTPS file reference may use the equivalent root shell command `receive_file JSON`. It accepts the same expanded argument object and executes the same authorization and transfer code. The shell does not perform client-side file expansion.
 
-If `file` arrives as a bare string or lacks the required string fields, the receiver reports that the client did not expand the input. Use the dedicated tool with the client-advertised file input. An invalid platform identifier also points back to obtaining a fresh client reference; errors never echo the file input or signed source URL. Reuse the existing source file when correcting the call.
+If `file` arrives as a bare string or lacks the required string fields, the receiver reports that the client did not expand the input. Use the dedicated tool with the client-advertised file input. Platform identifiers are opaque provenance metadata, not authorization or paths. Since v0.18.4, identifiers of up to 4096 UTF-8 bytes (including empty strings) are accepted; ordinary file IDs remain recognizable in job receipts, while other values are replaced with a SHA-256 fingerprint. Missing or non-string required fields still require a fresh client reference. Errors never echo the file input or signed source URL. Reuse the existing source file when correcting the call.
 
 The initial result is a background job receipt. Use the existing root shell:
 
@@ -58,7 +58,7 @@ transfer list
 transfer cancel ID
 ```
 
-The `downloading` stage counts source bytes in `received_bytes`. After the receiver has a bounded private temporary file and its computed length and SHA-256, `running` delivers it to the publisher. `offset` continues to mean destination-confirmed bytes. Only `complete` proves that the destination published the file. The receipt identifies `kind: "receive_file"` and the source file ID, without exposing the signed download URL.
+The `downloading` stage counts source bytes in `received_bytes`. After the receiver has a bounded private temporary file and its computed length and SHA-256, `running` delivers it to the publisher. `offset` continues to mean destination-confirmed bytes. Only `complete` proves that the destination published the file. The receipt identifies `kind: "receive_file"` and the source file ID or its fingerprint, without exposing the signed download URL.
 
 `source_verified` means the downloaded digest matched the caller's supplied expected SHA-256. Without an expected digest, SSMCP still computes SHA-256 and verifies the receiver-to-device transfer, but does not claim an independent comparison against the original source.
 

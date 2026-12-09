@@ -17,7 +17,8 @@ use tokio_rustls::TlsConnector;
 use url::{Position, Url};
 
 const MAX_URL_BYTES: usize = 16 * 1024;
-const MAX_FILE_ID_BYTES: usize = 512;
+const MAX_FILE_ID_BYTES: usize = 4096;
+const MAX_VISIBLE_FILE_ID_BYTES: usize = 512;
 const BUFFER_BYTES: usize = 64 * 1024;
 // Each slot reserves the entire 8 GiB bound, including a paused delivery.
 // This caps receiver scratch storage at 16 GiB and at one import per account.
@@ -163,6 +164,28 @@ fn source_url(raw: &str) -> Result<Url, &'static str> {
 
 const FILE_INPUT_HELP: &str = "File input was not expanded by the client. Use the dedicated receive_file tool with the client-advertised file input; when it requests a local path, provide an existing absolute file path. Raw MCP/shell calls require a platform-provided file object with string download_url and file_id fields.";
 
+// Keep ordinary platform IDs recognizable; never echo paths, URLs, control
+// characters or unfamiliar opaque identifiers in job receipts.
+fn source_label(id: &str) -> String {
+    let canonical = id
+        .strip_prefix("file_")
+        .or_else(|| id.strip_prefix("file-"))
+        .is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        });
+    if canonical && id.len() <= MAX_VISIBLE_FILE_ID_BYTES {
+        format!("file:{id}")
+    } else {
+        format!(
+            "file:sha256:{}",
+            data_encoding::HEXLOWER.encode(digest::digest(&digest::SHA256, id.as_bytes()).as_ref())
+        )
+    }
+}
+
 fn parse_input(value: Value) -> Result<(Input, Import), &'static str> {
     let Some(file) = value.get("file") else {
         return Err(
@@ -182,17 +205,10 @@ fn parse_input(value: Value) -> Result<(Input, Import), &'static str> {
         Direction::Download,
         &json!({"path":input.destination}).to_string(),
     )?;
-    if input.file.file_id.is_empty()
-        || input.file.file_id.len() > MAX_FILE_ID_BYTES
-        || !input
-            .file
-            .file_id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_-. :".contains(&c))
-    {
-        return Err(
-            "Invalid platform file identifier. Obtain a fresh reference through the client file input; if it requests a local path, provide an existing absolute file path. Do not construct file IDs or download URLs manually.",
-        );
+    // This is opaque provenance metadata, not an authority, path or URL.
+    // Do not reject client-specific encodings; only bound its storage cost.
+    if input.file.file_id.len() > MAX_FILE_ID_BYTES {
+        return Err("Platform file identifier is too long");
     }
     if input.expected_size.is_some_and(|size| size > MAX_FILE_SIZE) {
         return Err("File exceeds the 8 GiB transfer limit");
@@ -513,7 +529,7 @@ impl Relay {
             client,
             bearer: bearer.clone(),
             audience: audience.to_owned(),
-            source: format!("file:{}", input.file.file_id),
+            source: source_label(&input.file.file_id),
             destination: input.destination,
             overwrite: input.overwrite,
             created: now,
@@ -933,18 +949,38 @@ mod tests {
     }
 
     #[test]
-    fn invalid_file_identifiers_offer_recovery_without_leaking_the_reference() {
-        for file_id in ["", "file_unsafe/private", "file_unsafe\nprivate"] {
-            let error = parse_input(json!({
+    fn opaque_file_identifiers_do_not_block_authorized_transfers_or_leak() {
+        for file_id in [
+            "",
+            "/workspace/private-photo.jpg",
+            "artifact://private/视频.mp4",
+            "file_unsafe\nprivate",
+            "https://example.com/file?signature=private",
+        ] {
+            let (input, _) = parse_input(json!({
                 "file":{"download_url":"https://example.com/file?signature=private","file_id":file_id},
                 "destination":"/_hosts/light/files/exact.bin"
             }))
-            .err()
             .unwrap();
-            assert!(error.starts_with("Invalid platform file identifier."));
-            assert!(error.contains("client file input"));
-            assert!(!error.contains("private"));
+            let label = source_label(&input.file.file_id);
+            assert!(label.starts_with("file:sha256:"));
+            assert_eq!(label.len(), "file:sha256:".len() + 64);
+            assert!(!label.contains("private"));
+            assert_eq!(label, source_label(file_id));
         }
+        assert_eq!(source_label("file_123"), "file:file_123");
+        assert_eq!(source_label("file-abc123"), "file:file-abc123");
+    }
+
+    #[test]
+    fn oversized_file_identifiers_are_rejected_without_echoing_input() {
+        let error = parse_input(json!({
+            "file":{"download_url":"https://example.com/file?signature=private","file_id":"private".repeat(MAX_FILE_ID_BYTES)},
+            "destination":"/_hosts/light/files/exact.bin"
+        }))
+        .err()
+        .unwrap();
+        assert_eq!(error, "Platform file identifier is too long");
     }
 
     #[test]
