@@ -34,6 +34,7 @@ struct Mount {
     editable: bool,
     order: usize,
     read_only: bool,
+    source_file: Option<String>,
 }
 
 fn revision(contents: Option<&str>) -> String {
@@ -102,6 +103,7 @@ fn mount_rows(
                     editable: false,
                     order,
                     read_only: entry.get_ref().read_only(),
+                    source_file: None,
                 }));
             }
         }
@@ -113,14 +115,60 @@ fn mount_rows(
             editable: true,
             order,
             read_only: entry.get_ref().read_only(),
+            source_file: None,
         });
+    }
+    rows
+}
+
+fn source_revision(path: &Path, contents: Option<&str>) -> Result<String> {
+    let snapshot = crate::config::sources::Snapshot::with_main(path, contents.unwrap_or_default())?;
+    snapshot_revision(contents, &snapshot)
+}
+
+fn snapshot_revision(
+    contents: Option<&str>,
+    snapshot: &crate::config::sources::Snapshot,
+) -> Result<String> {
+    if snapshot.fragments.is_empty() {
+        return Ok(revision(contents));
+    }
+    let bytes = serde_json::to_vec(snapshot)?;
+    Ok(BASE64URL_NOPAD.encode(digest::digest(&digest::SHA256, &bytes).as_ref()))
+}
+
+fn source_rows(
+    base: &Path,
+    mounts: &MountConfig,
+    resources: &BTreeMap<String, Source>,
+    config: &Config,
+    path: &Path,
+    host: Option<&str>,
+) -> Vec<Mount> {
+    let mut rows = mount_rows(base, mounts, resources);
+    for row in &mut rows {
+        let key = match host {
+            Some(host) => vec![
+                "hosts".into(),
+                host.into(),
+                "mounts".into(),
+                row.key.clone(),
+            ],
+            None => vec!["mounts".into(), row.key.clone()],
+        };
+        if let Some(source) = config.origins.get(&key) {
+            row.source_file = Some(source.display().to_string());
+            row.editable &= source == path;
+        }
     }
     rows
 }
 
 pub(super) fn inspect(path: &Path) -> Result<Value> {
     let contents = read(path)?;
-    let config = Config::parse(path, contents.as_deref().unwrap_or_default())?;
+    let sources =
+        crate::config::sources::Snapshot::with_main(path, contents.as_deref().unwrap_or_default())?;
+    let config = Config::parse_snapshot(path, &sources)?;
     let base = path.parent().unwrap_or_else(|| Path::new(""));
     let mut resources = BTreeMap::new();
     let mut automatic = Vec::new();
@@ -139,6 +187,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
                             editable: false,
                             order,
                             read_only: false,
+                            source_file: None,
                         });
                     }
                     resources.insert(name, description);
@@ -166,10 +215,10 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
             "target": target,
             "alias": host.alias,
             "address": format!("{hostname}:{}", host.server_port),
-            "mounts": mount_rows(base, &host.mounts, &resources),
+            "mounts": source_rows(base, &host.mounts, &resources, &config, path, Some(target)),
         }));
     }
-    let mut shared = mount_rows(base, &config.mounts, &resources);
+    let mut shared = source_rows(base, &config.mounts, &resources, &config, path, None);
     shared.extend(automatic);
     let mut local: Vec<_> = resources.into_values().collect();
     let reusable =
@@ -205,7 +254,8 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
         }
     }
     Ok(json!({
-        "revision": revision(contents.as_deref()),
+        "revision": snapshot_revision(contents.as_deref(), &sources)?,
+        "sources": sources.paths(path),
         "primary": primary,
         "hosts": hosts,
         "shared": shared,
@@ -251,7 +301,7 @@ fn table<'a>(parent: &'a mut dyn TableLike, name: &str) -> Result<&'a mut dyn Ta
 
 pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
     let original = read(path)?;
-    if change.revision != revision(original.as_deref()) {
+    if change.revision != source_revision(path, original.as_deref())? {
         return Err("configuration changed on disk; reload before saving".into());
     }
     let mut document = original
@@ -363,7 +413,7 @@ pub(super) fn add_resource(path: &Path, new: NewResource) -> Result<()> {
         return Err("invalid local resource path".into());
     }
     let original = read(path)?;
-    if new.revision != revision(original.as_deref()) {
+    if new.revision != source_revision(path, original.as_deref())? {
         return Err("configuration changed on disk; reload before saving".into());
     }
     let mut document = original
@@ -460,7 +510,7 @@ fn write_document(path: &Path, original: Option<String>, document: DocumentMut) 
     if contents.len() as u64 > MAX_CONFIG_BYTES {
         return Err("configuration exceeds 1 MiB".into());
     }
-    Config::parse(path, &contents)?;
+    Config::parse_with_dropins(path, &contents)?;
     save(path, Update { original, contents })
 }
 

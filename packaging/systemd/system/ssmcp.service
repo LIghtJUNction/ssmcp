@@ -10,7 +10,9 @@ DynamicUser=yes
 StateDirectory=ssmcp
 Environment=HOME=/var/lib/ssmcp
 EnvironmentFile=-/etc/ssmcp/ssmcp.env
-LoadCredential=config.toml:/etc/ssmcp/config.toml
+RuntimeDirectory=ssmcp-config-%n
+RuntimeDirectoryMode=0700
+ExecStartPre=+/usr/bin/ssmcp --system-config-snapshot
 ExecStart=/usr/bin/ssmcp --system-background
 Restart=on-failure
 RestartSec=5s

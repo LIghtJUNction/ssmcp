@@ -3,6 +3,9 @@ pub(crate) mod editor;
 pub(crate) mod environment;
 mod imports;
 pub(crate) mod native;
+pub(crate) mod sources;
+#[cfg(target_os = "linux")]
+pub(crate) mod system;
 
 use axum::http::{HeaderMap, Uri};
 use serde::Deserialize;
@@ -21,6 +24,8 @@ use environment::Environment;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
+    #[serde(skip)]
+    origins: BTreeMap<Vec<String>, PathBuf>,
     background: Option<Background>,
     mcpfs: Option<Mcpfs>,
     publisher_name: Option<String>,
@@ -444,15 +449,6 @@ fn valid_upstream(uri: &Uri) -> bool {
 }
 
 impl Config {
-    pub(crate) fn load_file_contents(path: &Path, contents: &str) -> Result<Self> {
-        let environment = if env::var_os("SSMCP_ENV_LOADED").is_some_and(|value| value == "1") {
-            Environment::default()
-        } else {
-            Environment::load(path.parent().unwrap_or_else(|| Path::new("")))?
-        };
-        Self::load_contents(path, contents, environment)
-    }
-
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) fn resolve_publisher(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
         let destination = self.host(target)?.0.to_owned();
@@ -468,12 +464,47 @@ impl Config {
         Ok((destination, host))
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn load_contents(
         path: &Path,
         contents: &str,
         environment: Environment,
     ) -> Result<Self> {
-        let mut config = Self::parse(path, contents)?;
+        Self::prepare(path, Self::parse(path, contents)?, environment)
+    }
+
+    pub(crate) fn load_file_snapshot(path: &Path, snapshot: &sources::Snapshot) -> Result<Self> {
+        let environment = if env::var_os("SSMCP_ENV_LOADED").is_some_and(|value| value == "1") {
+            Environment::default()
+        } else {
+            Environment::load(path.parent().unwrap_or_else(|| Path::new("")))?
+        };
+        Self::load_snapshot(path, snapshot, environment)
+    }
+
+    pub(crate) fn load_snapshot(
+        path: &Path,
+        snapshot: &sources::Snapshot,
+        environment: Environment,
+    ) -> Result<Self> {
+        Self::prepare(path, Self::parse_snapshot(path, snapshot)?, environment)
+    }
+
+    pub(crate) fn parse_snapshot(path: &Path, snapshot: &sources::Snapshot) -> Result<Self> {
+        snapshot.parse(path)
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "android"))]
+    pub(crate) fn parse_with_dropins(path: &Path, contents: &str) -> Result<Self> {
+        Self::parse_snapshot(path, &sources::Snapshot::with_main(path, contents)?)
+    }
+
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    pub(crate) fn publisher_name(&self) -> Option<&str> {
+        self.publisher_name.as_deref()
+    }
+
+    fn prepare(path: &Path, mut config: Self, environment: Environment) -> Result<Self> {
         config.environment = Arc::new(environment);
         let parent = path.parent().unwrap_or_else(|| Path::new(""));
         config.base = if parent.is_absolute() {
@@ -528,9 +559,15 @@ impl Config {
         Ok(config)
     }
 
+    #[cfg(test)]
     pub(crate) fn parse(path: &Path, contents: &str) -> Result<Self> {
-        let mut config: Self =
+        let config: Self =
             toml::from_str(contents).map_err(|error| format!("{}: {error}", path.display()))?;
+        config.finish()
+    }
+
+    fn finish(mut self) -> Result<Self> {
+        let config = &mut self;
         config.default_host.publisher_name = config.publisher_name.clone();
         for host in config.hosts.values_mut() {
             if host.publisher_name.is_none() {
@@ -538,7 +575,7 @@ impl Config {
             }
         }
         config.validate()?;
-        Ok(config)
+        Ok(self)
     }
 
     fn validate(&self) -> Result<()> {

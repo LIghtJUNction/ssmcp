@@ -1,0 +1,81 @@
+# Modular configuration with `.d` directories
+
+SSMCP loads the selected TOML file together with the `.d` directory beside it. Keep connection settings in the main file and put each module's resources, mounts, or imports in a separate fragment. Existing single-file configurations continue to work.
+
+## Paths and loading order
+
+The directory name replaces the main file's extension with `.d`; it is not appended to the full filename.
+
+| Main file | Fragment directory |
+| --- | --- |
+| `~/.config/ssmcp/config.toml` | `~/.config/ssmcp/config.d/` |
+| `./work.toml` selected with `-F` | `./work.d/` |
+| `/etc/ssmcp/config.toml` | `/etc/ssmcp/config.d/` |
+| `/data/adb/ssmcp/config.toml` | `/data/adb/ssmcp/config.d/` |
+
+On Windows, the same rule applies to the selected configuration path. `XDG_CONFIG_HOME` continues to select the default configuration root.
+
+The main file loads first. SSMCP then reads non-hidden, regular `*.toml` files directly inside the directory, sorted by filename. Subdirectories, symbolic-link entries, hidden files, and other suffixes are ignored. Numbered names such as `10-tools.toml` and `20-files.toml` make the order explicit. Rename `10-tools.toml` to `10-tools.toml.disabled` to disable it.
+
+Every relative path resolves from the main file's directory, including paths declared in fragments. For example, `cwd = "./tools"` in `config.d/10-tools.toml` refers to the `tools` directory beside `config.toml`.
+
+## Define a module
+
+Main file, `config.toml`:
+
+```toml
+publisher_name = "my-device"
+
+[background]
+target = "alice@receiver.example"
+```
+
+Fragment, `config.d/10-tools.toml`:
+
+```toml
+[resources."/local/tools"]
+type = "streamable-http"
+url = "http://127.0.0.1:4100/mcp"
+
+[mounts]
+"/tools" = "resource:/local/tools"
+```
+
+Set the receiving account and local MCP endpoint for your installation. Modules use the existing `resources`, `mounts`, and `imports` declarations. Loading a fragment adds configuration; it does not run an installation hook or a startup script.
+
+The repository includes this arrangement as [modular.toml](../examples/modular.toml) and [modular.d/10-tools.toml](../examples/modular.d/10-tools.toml).
+
+## Conflicts
+
+Each explicit setting has one source. Defining it again in another file produces an error naming both files; later filenames do not override earlier values.
+
+| Declaration | Across files |
+| --- | --- |
+| Top-level setting such as `publisher_name` | Define once. |
+| A mount path in `[mounts]` | Define once in that mount table. |
+| A named resource in `[resources]` | Define the complete resource in one file. |
+| A host in `[hosts."name@host"]` | Different fields may be split across files; repeating a field is an error. |
+| `[[imports]]` | Entries append in source order. |
+
+The existing configuration constraints still apply after combination. For example, `[background]` accepts `target` or `targets`, with one selected form.
+
+## Check before applying
+
+```sh
+ssmcp -F examples/modular.toml --check-config
+ssmcp --check-config
+```
+
+`--check-config` checks TOML and configuration structure and prints the selected source files. It does not execute resources, connect to receivers, or sign in. A configuration error returns a nonzero exit code and identifies the relevant source.
+
+Editors validate the candidate main file together with its current fragments. Saving the main file leaves fragments in their own files.
+
+## Apply changes
+
+Ordinary publishers and the Magisk module sample configuration every 500 ms and apply mount changes after two matching observations. Adding, removing, renaming, or editing a fragment participates in that check. Invalid fragments or conflicts leave the last valid mounts active and produce a reload diagnostic. Fix the file to retry.
+
+Restart the publisher after changing its receiving account, connection options, or device name. Each background receiver keeps its existing connection until restart.
+
+The packaged system-level systemd services use `DynamicUser` and a private runtime snapshot of the main file and fragments. They read a fresh snapshot when the service starts; restart the relevant service after editing either source. Configuration files can remain private. User-level systemd publishers use the ordinary reload behavior.
+
+The [Magisk guide](../packaging/magisk/README.md#configuration-fragments) covers the Android state directory and Action menu.

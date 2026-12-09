@@ -39,6 +39,9 @@ prepare_ssmcp_directory() {
 
 prepare_ssmcp_state() {
     prepare_ssmcp_directory || return 1
+    fragments=$SSMCP_STATE/config.d
+    [ ! -L "$fragments" ] && mkdir -p "$fragments" &&
+        [ "$(stat -c %u "$fragments")" = "$owner" ] && chmod 0700 "$fragments" || return 1
     for file in start.sh config.toml ssmcp.env FIRST-RUN.txt; do
         dest=$SSMCP_STATE/$file
         [ ! -L "$dest" ] || return 1

@@ -87,6 +87,8 @@ SSMCP 先检查命令行格式，再加载配置。用法错误和运行诊断�
 
 ## 配置参考
 
+可将模块配置放入 `config.toml` 旁的 `config.d/*.toml`；`-F` 指定的文件使用同名 `.d` 目录。运行 `ssmcp --check-config` 检查组合配置。加载顺序、冲突规则和重载方式见[模块化配置](docs/configuration.d.md)，完整示例见 [modular.toml](examples/modular.toml)。
+
 Linux/macOS 的默认配置是 `~/.config/ssmcp/config.toml`，Windows 是 `%USERPROFILE%\.config\ssmcp\config.toml`。`XDG_CONFIG_HOME` 可覆盖配置根目录，`ssmcp -F FILE` 可明确指定文件。下面的 HTTP 示例使用本机 4100 端口上的 MCP 服务。
 
 ```toml

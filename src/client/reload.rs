@@ -1,5 +1,4 @@
 use std::{
-    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -7,7 +6,7 @@ use std::{
 
 use crate::{
     Result,
-    config::{Config, Host, MountPlan, TunnelConnect},
+    config::{Config, Host, MountPlan, TunnelConnect, sources::Snapshot},
     proxy::PublisherProxy,
 };
 
@@ -19,7 +18,7 @@ const CONFIG_POLL_INTERVAL: Duration = Duration::from_millis(500);
 #[derive(Clone)]
 pub(super) struct ConfigFile {
     pub(super) path: PathBuf,
-    pub(super) contents: String,
+    pub(super) snapshot: Snapshot,
     pub(super) follow_background: bool,
 }
 
@@ -34,8 +33,12 @@ struct ReloadTarget {
 }
 
 impl ReloadTarget {
-    fn load_mounts(&self, path: &Path, contents: &str) -> Result<(MountPlan, Option<PathBuf>)> {
-        let config = Config::load_file_contents(path, contents)?;
+    fn load_mounts(
+        &self,
+        path: &Path,
+        snapshot: &Snapshot,
+    ) -> Result<(MountPlan, Option<PathBuf>)> {
+        let config = Config::load_file_snapshot(path, snapshot)?;
         let target = self
             .explicit_target
             .as_deref()
@@ -76,27 +79,32 @@ impl ConfigFile {
             tunnel_connect: host.tunnel_connect.clone(),
         });
         let path = Arc::new(self.path);
-        let mut applied = self.contents;
+        let mut applied = self.snapshot;
         let mut rejected = None;
         let mut pending = None;
         let mut read_error = None;
         loop {
             tokio::time::sleep(CONFIG_POLL_INTERVAL).await;
-            let contents = match tokio::fs::read_to_string(path.as_ref()).await {
-                Ok(contents) => {
-                    read_error = None;
-                    contents
-                }
-                Err(error) => {
-                    pending = None;
-                    // The default config can be absent at startup and created later.
-                    if read_error != Some(error.kind()) && error.kind() != io::ErrorKind::NotFound {
-                        eprintln!("ssmcp: cannot read {} for reload: {error}", path.display());
+            let source = path.clone();
+            let contents =
+                match tokio::task::spawn_blocking(move || Snapshot::read(&source)).await? {
+                    Ok(contents) => {
+                        read_error = None;
+                        contents
                     }
-                    read_error = Some(error.kind());
-                    continue;
-                }
-            };
+                    Err(error) => {
+                        pending = None;
+                        let message = error.to_string();
+                        if read_error.as_ref() != Some(&message) {
+                            eprintln!(
+                                "ssmcp: cannot read {} for reload: {message}",
+                                path.display()
+                            );
+                        }
+                        read_error = Some(message);
+                        continue;
+                    }
+                };
             if contents == applied || rejected.as_ref() == Some(&contents) {
                 pending = None;
                 continue;

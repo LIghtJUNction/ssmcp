@@ -62,7 +62,7 @@ pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<ExitCode> {
             return Err("configuration exceeds 1 MiB".into());
         }
         // Validate the document without evaluating imports or environment values.
-        Config::parse(&path, &update.contents)?;
+        Config::parse_with_dropins(&path, &update.contents)?;
         save(&path, update)?;
     }
     Ok(ExitCode::SUCCESS)

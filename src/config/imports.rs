@@ -25,6 +25,16 @@ pub(super) struct Import {
 }
 
 impl Import {
+    pub(super) fn shift_order(&mut self, offset: usize) {
+        if let Some(value) = self.mount.take() {
+            let span = value.span();
+            self.mount = Some(toml::Spanned::new(
+                (span.start + offset)..(span.end + offset),
+                value.into_inner(),
+            ));
+        }
+    }
+
     pub(super) fn mount_order(&self) -> Option<usize> {
         let enabled = self.mount.as_ref().filter(|value| *value.get_ref())?;
         Some(enabled.span().start)
