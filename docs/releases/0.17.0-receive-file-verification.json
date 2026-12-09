@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "version": "0.17.0",
+  "source_sha": "742bd574e823cc1d6f63357dabd9b656d8c66ee9",
+  "recorded_at": "2026-12-09T09:28:25.075898+08:00",
+  "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.17.0",
+  "asset_count": 18,
+  "rust_ci_run": "48200847623",
+  "native_build_run": "48201304295",
+  "installer_ci_run": "48203146865",
+  "receiver_upgrade_run": "48203457957",
+  "local_rust_tests": {
+    "passed": 141,
+    "failed": 0,
+    "ignored": 1
+  },
+  "clippy_warnings_denied": "passed",
+  "native_platforms_passed": 6,
+  "installer_platforms_passed": 6,
+  "android_build_same_source": true,
+  "deployed": {
+    "independent_receivers": 2,
+    "publisher_clients": 6,
+    "all_running_version": "0.17.0",
+    "process_hashes_match_release": true,
+    "all_mcp_reconnected": true,
+    "omarchy_plugin": "0.17.0",
+    "android_module": "v0.17.0",
+    "android_version_code": 1700
+  },
+  "live_receive": {
+    "source_url": "https://raw.githubusercontent.com/LIghtJUNction/ssmcp/92feaac1d6c53c714080495a12e5b738bc38d3d0/LICENSE",
+    "expected_bytes": 1070,
+    "expected_sha256": "97016fcf641f0ebb5c3fb6a0eda2e2bec82aecd443f3acd24a536499d5fa28a4",
+    "routes": [
+      "standalone_to_linux",
+      "lmm_api_to_linux",
+      "standalone_to_android"
+    ],
+    "all_status_complete": true,
+    "all_source_verified": true,
+    "destination_bytes_read_and_verified": true,
+    "test_files_removed": true,
+    "invocation": "root shell receive_file alias"
+  },
+  "platform_contract": {
+    "file_params_metadata_and_schema": "passed",
+    "isolated_direct_mcp_tool_invocation": "passed",
+    "chatgpt_automatic_file_reference_injection": "pending_connector_metadata_refresh",
+    "browser_refresh": "unavailable_originating_browser_context"
+  },
+  "aur": {
+    "ssmcp_commit": "18fee3eab4cb2d0458506747e7e719beb5fba536",
+    "ssmcp_bin_commit": "131bcd1cac90aaba034621e043cb758f2e4a9d1d",
+    "public_srcinfo_and_git_heads": "verified"
+  }
+}
