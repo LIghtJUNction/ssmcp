@@ -30,3 +30,6 @@ jobs:
       - name: Exercise multiple targets over real TLS
         timeout-minutes: 5
         run: python3 tests/background-multi.py --bin-dir target/debug
+      - name: Receive a file over public HTTPS and the device tunnel
+        timeout-minutes: 5
+        run: python3 tests/receive-file.py --bin-dir target/debug

@@ -37,6 +37,7 @@ pub(super) enum ShellDispatch {
 
 pub(super) enum Decoration {
     RootListing,
+    Tools,
     Help,
     Context,
 }
@@ -52,6 +53,13 @@ impl Decoration {
         };
         let body = if let Ok(mut rpc) = serde_json::from_slice::<Value>(&bytes) {
             match self {
+                Self::Tools => {
+                    if let Some(tools) = rpc["result"]["tools"].as_array_mut()
+                        && !tools.iter().any(|tool| tool["name"] == "receive_file")
+                    {
+                        tools.push(super::transfer::receive_descriptor());
+                    }
+                }
                 Self::RootListing if rpc["result"]["structuredContent"]["path"] == "/" => {
                     let data = &mut rpc["result"]["structuredContent"];
                     if let Some(entries) = data["entries"].as_array_mut() {
@@ -62,7 +70,7 @@ impl Decoration {
                 Self::Help => {
                     if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
                         rpc["result"]["content"][0]["text"] = json!(format!(
-                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies"
+                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount"
                         ));
                     }
                 }
@@ -106,9 +114,34 @@ impl Relay {
         };
         if !valid_protocol_header(request.headers())
             || !request_id(&rpc).is_ok_and(|id| id.is_some())
-            || rpc["method"] != "tools/call"
-            || rpc["params"]["name"] != "shell"
         {
+            return ShellDispatch::Forward(None);
+        }
+        if rpc["method"] == "tools/list" {
+            return ShellDispatch::Forward(Some(Decoration::Tools));
+        }
+        if rpc["method"] == "tools/call" && rpc["params"]["name"] == "receive_file" {
+            let result = if let (Some(audience), Some(bearer)) = (
+                request
+                    .extensions()
+                    .get::<super::transfer::Audience>()
+                    .map(|value| value.0.clone()),
+                request.headers().get(header::AUTHORIZATION).cloned(),
+            ) {
+                self.receive_file(key, &bearer, &audience, rpc["params"]["arguments"].clone())
+                    .await
+            } else {
+                tool_error("File receive authentication context unavailable")
+            };
+            let response = reply(
+                Ok(Some(
+                    json!({"jsonrpc":"2.0","id":rpc["id"],"result":result}),
+                )),
+                None,
+            );
+            return ShellDispatch::Respond(public_response(response, billing.clone()).await);
+        }
+        if rpc["method"] != "tools/call" || rpc["params"]["name"] != "shell" {
             return ShellDispatch::Forward(None);
         }
         let Some(command) = rpc["params"]["arguments"]["command"].as_str() else {
@@ -121,7 +154,7 @@ impl Relay {
         if transfer_command.is_some() || resumed_transfer {
             let result = if resumed_transfer {
                 tool_error(
-                    "upload/download/transfer require a direct command in the root shell; resumed sessions are unsupported",
+                    "upload/download/transfer/receive_file require a direct command in the root shell; resumed sessions are unsupported",
                 )
             } else if let (Some(audience), Some(bearer)) = (
                 request

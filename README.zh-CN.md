@@ -33,6 +33,8 @@ Meter 与 SSMCP 支持 Workload Authorization Grant（WAG）互联网草案 -02�
 
 ## 传输大文件
 
+ChatGPT 也可通过独立的根 MCP 工具 `receive_file` 发送会话或 Library 中已选择的文件。SSMCP 接收端主动下载平台提供的 HTTPS 文件引用，再投递到已授权的设备挂载目录，无需模型沙箱直连或设备端口映射。此工具需要两端均升级到 v0.17.0。
+
 在根 MCP shell 中调用 `transfer 源路径 目标路径`，即可在自己已连接的设备之间复制已挂载的文件。接收端复用现有设备连接流式传输，并立即返回后台任务编号；用 `transfer status ID` 查看结果，中断后用 `transfer resume ID` 继续。目标文件通过长度和 SHA-256 校验后才会正式出现，默认保护已有文件。
 
 文件位于 HTTP 客户端所在机器时，仍可用 `upload` 或 `download` 申请短期 HTTPS 链接。两种方式均支持最大 8 GiB 的单文件，并继续检查原始授权和文件访问权限。

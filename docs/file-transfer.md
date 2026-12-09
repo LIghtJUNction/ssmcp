@@ -21,6 +21,49 @@ The directory must already exist. Use `ls /_hosts/DEVICE` to find the device and
 
 Read-only mounts permit downloads and reject uploads. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
 
+## Receive a ChatGPT file
+
+The root MCP catalog also exposes `receive_file`. ChatGPT supplies a file reference and temporary HTTPS download URL through the tool's `openai/fileParams` declaration. The receiver fetches the bytes itself and delivers them through the existing publisher connection. The model sandbox does not need network access to SSMCP, and the destination device does not need an inbound port.
+
+Use a file that ChatGPT can select from the conversation or Library. A local `sandbox:/...` path, `sediment://...` URI, or file ID alone is not a download URL. Never invent or reconstruct the signed URL. If the connected tool catalog is stale, refresh the connector's tool discovery before calling the new tool.
+
+```json
+{
+  "file": {
+    "download_url": "<platform-provided temporary HTTPS URL>",
+    "file_id": "<platform-provided file ID>"
+  },
+  "destination": "/_hosts/PHONE/files/video.mp4",
+  "expected_size": 7875209,
+  "expected_sha256": "<known SHA-256 when available>",
+  "overwrite": false
+}
+```
+
+`file.mime_type` and `file.file_name` are optional metadata. The destination is always an explicit mounted file path; a supplied file name cannot select or escape it. `expected_size` and `expected_sha256` are optional independent checks, not values the caller should guess. Omit unknown fields. The example contains placeholders and is not an executable request.
+
+A client that already holds an actual HTTPS file reference may use the equivalent root shell command `receive_file JSON`. It accepts the same argument object and executes the same authorization and transfer code. This fallback does not turn a local file path or file ID into a download URL.
+
+The initial result is a background job receipt. Use the existing root shell:
+
+```text
+transfer status ID
+transfer list
+transfer cancel ID
+```
+
+The `downloading` stage counts source bytes in `received_bytes`. After the receiver has a bounded private temporary file and its computed length and SHA-256, `running` delivers it to the publisher. `offset` continues to mean destination-confirmed bytes. Only `complete` proves that the destination published the file. The receipt identifies `kind: "receive_file"` and the source file ID, without exposing the signed download URL.
+
+`source_verified` means the downloaded digest matched the caller's supplied expected SHA-256. Without an expected digest, SSMCP still computes SHA-256 and verifies the receiver-to-device transfer, but does not claim an independent comparison against the original source.
+
+The receiver checks destination permissions and the native mount before downloading, then checks them again during delivery. File size, hash, no-overwrite, symlink, read-only and WAG policies remain enforced. HTTPS on port 443 is required; URL credentials, fragments, private/reserved IPs and redirects are rejected. DNS results are checked and pinned to the connection, TLS certificates are validated, and caller credentials are never forwarded to the source.
+
+Expired source URLs require a fresh platform-provided reference and a new job. A failed source download is not resumed from an unverified partial file. If delivery pauses after a successful download, `transfer resume ID` can reuse the private temporary source within the same 15-minute job lifetime. Cancellation, terminal failures and normal expiry release temporary storage. Unix staging bodies are unlinked immediately; Windows staging bodies use delete-on-close. The receiver reserves at most two import slots globally and one per account, including paused deliveries; at the 8 GiB file limit, these slots bound receiver staging bodies to 16 GiB. Receiver restart loses in-memory jobs and publisher restart invalidates transfer tickets.
+
+This tool requires the receiver and destination publisher to support v0.17.0's upload preflight. An older destination is rejected before the external fetch; upgrade it instead of bypassing the check. Existing `upload`, `download` and device `transfer` remain available. This release implements OpenAI's file parameter adapter; it does not advertise the draft `io.modelcontextprotocol/files` capability.
+
+Official interface: [OpenAI file APIs](https://developers.openai.com/plugins/reference#file-apis). Protocol status: [MCP files extension draft](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/main/specification/draft/file-uploads.md).
+
 ## Copy between connected devices
 
 Both paths identify your own devices and native mounts. The source must be a regular file; the destination is a file path inside a writable mount. For example, copy a phone recording to a computer, or reverse the two device names to copy a computer file to the phone:

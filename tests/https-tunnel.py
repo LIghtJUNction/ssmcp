@@ -422,7 +422,7 @@ class Meta:
         self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
         self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
         assert self.request("notifications/initialized", notification=True)[0] == 202
-        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell"]
+        assert "shell" in [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]]
 
     def request(self, method, params=None, notification=False):
         self.next_id += 1
