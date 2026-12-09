@@ -1,5 +1,7 @@
 # SSMCP v0.15.0
 
+> 本候选版本未作为正式软件版本发布。Windows ARM 的文件身份回归测试发现问题后，修复与 WAG 功能一并纳入已发布的 [v0.16.0](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.16.0)。原 v0.15.0 标签保持不变。
+
 ## WAG 工作负载授权
 
 本版增加 Workload Authorization Grant（WAG）支持。更新后的 Meter 验证平台签发的工作负载身份断言，并根据管理员配置签发短期 MCP 访问令牌；`ssmcpd` 在资源请求到达时检查当前授权。管理员登记可信身份提供方之后，可以接收此前未见过的 Agent，而不必逐个注册 OAuth 客户端。
