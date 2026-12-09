@@ -1,5 +1,7 @@
 # SSMCP v0.18.0
 
+> 此版本用于发布候选验证，未发布 GitHub Release。正式版本见 [v0.18.2](release-notes-0.18.2.md)。
+
 ## 按模块拆分配置
 
 本版支持与主配置相邻的 `.d` 目录：`config.toml` 对应 `config.d/`，`-F work.toml` 对应 `work.d/`。主文件先加载，再按文件名读取目录内非隐藏的普通 `*.toml` 文件。子目录、符号链接和其他后缀不参与加载；将片段改名为 `.toml.disabled` 即可停用。
