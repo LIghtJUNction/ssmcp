@@ -19,7 +19,9 @@ use crate::{
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
 Use --check-config to validate config.toml and sorted config.d/*.toml without connecting.
 On first connection, verify and accept the displayed TLS public-key fingerprint.
-OAuth hosts authorize publishing in your browser. A .local host can use a private lan_token_file and ca_file instead.
+Device-code login uses a signed-in phone or computer; no callback port is required.
+Use --device-code to require it, or --browser for a local browser callback.
+Older OAuth servers use browser authorization. A .local host can use a private lan_token_file and ca_file instead.
 Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
@@ -179,6 +181,10 @@ pub async fn run() -> Result<ExitCode> {
     let (target, browser) = match args {
         [flag] if flag == "--background" => (None, None),
         [flag, target] if flag == "--background" => (Some(target), None),
+        [flag, target] if flag == "--device-code" => (Some(target), Some(Browser::DeviceCode)),
+        [flag, target] if flag == "--browser" => (Some(target), Some(Browser::LocalBrowser)),
+        [target, flag] if flag == "--device-code" => (Some(target), Some(Browser::DeviceCode)),
+        [target, flag] if flag == "--browser" => (Some(target), Some(Browser::LocalBrowser)),
         [target] => (Some(target), Some(Browser::Terminal)),
         _ => return Ok(usage()),
     };

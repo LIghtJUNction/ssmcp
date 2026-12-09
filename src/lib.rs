@@ -9,7 +9,7 @@ mod tunnel;
 pub mod client;
 pub mod daemon;
 
-const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] <user@host | alias>\n       ssmcp [-F FILE] --background [user@host | alias]\n       ssmcp trust <list | add | remove>\n       ssmcp [-F FILE] --check-config";
+const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] [--device-code | --browser] <user@host | alias>\n       ssmcp [-F FILE] --background [user@host | alias]\n       ssmcp trust <list | add | remove>\n       ssmcp [-F FILE] --check-config";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;

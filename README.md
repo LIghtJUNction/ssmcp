@@ -275,7 +275,9 @@ On a [Meter-enabled relay](docs/commercial.md), choose an available connection n
 ssmcp user@mcp.example.com
 ```
 
-You can also use a configured alias, such as `ssmcp work`. After server identity is trusted, the first connection opens browser authorization, registers the connection name with your account, and continues publishing. Later connections reuse and refresh the saved credentials.
+You can also use a configured alias, such as `ssmcp work`. After server identity is trusted, updated relays display a short device code. Open the printed verification address on a signed-in phone or computer, confirm the code and device, and publishing continues. Later connections reuse and refresh the saved credentials.
+
+Use `ssmcp --device-code user@mcp.example.com` to require device-code login, or `ssmcp --browser user@mcp.example.com` for a local browser callback. Ordinary connections fall back to browser authorization on older relays. Device login requires an updated Meter. [Device-code login](docs/device-login.md)
 
 In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
 

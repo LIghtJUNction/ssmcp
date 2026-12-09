@@ -1,6 +1,6 @@
 [package]
 name = "ssmcp"
-version = "0.18.4"
+version = "0.19.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Mount local MCP endpoints and forward them over HTTPS"
@@ -37,6 +37,7 @@ include = [
     "/docs/workload-authorization.md",
     "/docs/file-transfer.md",
     "/docs/configuration.d.md",
+    "/docs/device-login.md",
     "/docs/getting-started.md",
     "/docs/getting-started.zh-CN.md",
     "/docs/platforms.md",

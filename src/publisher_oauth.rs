@@ -1,4 +1,5 @@
 //! OAuth authorization for the publisher. Account sign-in is provided by Meter.
+mod device;
 use std::{
     env,
     fs::{self, File, OpenOptions, TryLockError},
@@ -38,6 +39,7 @@ struct Metadata {
     authorization_endpoint: Url,
     token_endpoint: Url,
     registration_endpoint: Option<Url>,
+    device_authorization_endpoint: Option<Url>,
 }
 
 #[derive(Deserialize)]
@@ -111,13 +113,38 @@ pub(crate) struct Session {
     name: Option<ConnectionName>,
     path: PathBuf,
     lan_token_file: Option<PathBuf>,
+    device_name: Option<String>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Browser {
     Terminal,
+    DeviceCode,
+    LocalBrowser,
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     AndroidMenu,
+}
+
+impl Browser {
+    fn is_terminal(self) -> bool {
+        matches!(self, Self::Terminal | Self::DeviceCode | Self::LocalBrowser)
+    }
+}
+
+fn saved(client_id: String, token: Token) -> Result<Saved> {
+    if !token.token_type.eq_ignore_ascii_case("bearer")
+        || !(1..=86_400).contains(&token.expires_in)
+        || !valid_value(&token.access_token)
+        || !valid_value(&token.refresh_token)
+    {
+        return Err("authorization server returned invalid credentials".into());
+    }
+    Ok(Saved {
+        client_id,
+        access_token: token.access_token,
+        refresh_token: token.refresh_token,
+        expires: now()? + token.expires_in,
+    })
 }
 
 fn now() -> Result<u64> {
@@ -391,7 +418,7 @@ impl Session {
                 .ok_or("missing SSMCP state root")?
                 .to_owned(),
         )?;
-        let interactive = matches!(browser, Some(Browser::Terminal));
+        let interactive = browser.is_some_and(Browser::is_terminal);
         let (resource, issuer, name) = if host.lan_token_file.is_some() {
             (requested.clone(), requested.join("/")?, None)
         } else {
@@ -422,6 +449,7 @@ impl Session {
             name,
             path: directory.join(format!("{}.json", BASE64URL_NOPAD.encode(key.as_ref()))),
             lan_token_file: host.lan_token_file.clone(),
+            device_name: host.publisher_name.clone(),
         })
     }
 
@@ -437,7 +465,7 @@ impl Session {
         self.trust.verify(
             &self.resource,
             certificates,
-            matches!(browser, Some(Browser::Terminal)),
+            browser.is_some_and(Browser::is_terminal),
             "publisher tunnel",
         )
     }
@@ -484,6 +512,7 @@ impl Session {
             || [&document.authorization_endpoint, &document.token_endpoint]
                 .into_iter()
                 .chain(document.registration_endpoint.iter())
+                .chain(document.device_authorization_endpoint.iter())
                 .any(|url| !same_origin_endpoint(issuer, url))
         {
             return Err("OAuth metadata must come from the selected host and advertise same-origin HTTPS endpoints".into());
@@ -509,7 +538,7 @@ impl Session {
                 self.issuer.origin().ascii_serialization(),
             ).into());
         }
-        if matches!(browser, Browser::Terminal)
+        if browser.is_terminal()
             && self
                 .name
                 .as_ref()
@@ -520,13 +549,21 @@ impl Session {
             );
         }
         let metadata = self.metadata().await?;
+        if !matches!(browser, Browser::LocalBrowser) {
+            if let Some(endpoint) = metadata.device_authorization_endpoint.clone() {
+                return device::authorize(self, metadata, endpoint, browser).await;
+            }
+            if matches!(browser, Browser::DeviceCode) {
+                return Err("this server does not support device-code login yet; update Meter or use --browser".into());
+            }
+        }
         let registration_endpoint = metadata.registration_endpoint.ok_or_else(|| {
             format!(
                 "{} does not advertise OAuth client registration for SSMCP publishing. Use your SSMCP relay address",
                 self.issuer.origin().ascii_serialization(),
             )
         })?;
-        let show_url = matches!(browser, Browser::Terminal);
+        let show_url = browser.is_terminal();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let redirect = format!("http://{}/callback", listener.local_addr()?);
         let registration: Registration = self.json(Method::POST, registration_endpoint,
@@ -641,19 +678,7 @@ impl Session {
                 )),
             )
             .await?;
-        if !token.token_type.eq_ignore_ascii_case("bearer")
-            || !(1..=86_400).contains(&token.expires_in)
-            || !valid_value(&token.access_token)
-            || !valid_value(&token.refresh_token)
-        {
-            return Err("authorization server returned invalid credentials".into());
-        }
-        Ok(Saved {
-            client_id,
-            access_token: token.access_token,
-            refresh_token: token.refresh_token,
-            expires: now()? + token.expires_in,
-        })
+        saved(client_id, token)
     }
 
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
@@ -668,7 +693,7 @@ impl Session {
         {
             return Ok(saved);
         }
-        let lock_budget = if browser.is_some() { 360 } else { 15 };
+        let lock_budget = if browser.is_some() { 660 } else { 15 };
         let _lock = self.lock(Duration::from_secs(lock_budget)).await?;
         if let Some(previous) = self.load()? {
             if previous.expires > now()? + 30 {

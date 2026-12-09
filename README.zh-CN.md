@@ -275,7 +275,9 @@ ssmcp trust add mcp.example.com:443 'SHA256:VERIFIED_BASE64_FINGERPRINT'
 ssmcp user@mcp.example.com
 ```
 
-也可以使用已配置的别名，例如 `ssmcp work`。服务器身份受信任后，首次连接会打开浏览器授权，将连接名绑定到账号，并自动继续发布。之后连接时会复用并刷新已保存的凭据。
+也可以使用已配置的别名，例如 `ssmcp work`。服务器身份受信任后，新版接收端会显示设备短码。在已登录的手机或电脑上打开终端给出的验证网址，核对短码和设备后确认，发布进程会自动继续。之后连接时会复用并刷新已保存的凭据。
+
+运行 `ssmcp --device-code 连接名@mcp.example.com` 可明确使用设备码登录；`--browser` 选择原有本机浏览器回调。普通连接在旧版服务端使用原有授权流程。设备码需要同时更新 Meter，详见[设备码登录](docs/device-login.md)。
 
 远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
 
