@@ -1808,7 +1808,7 @@ bearer_token_file = "{secret.relative_to(scratch)}"
 
 
 def verify_mount_editor(client, scratch, env):
-    root = scratch / "mount-editor"
+    root = (scratch / "mount-editor").resolve()
     root.mkdir()
     env = dict(env, XDG_CONFIG_HOME=str(root.resolve()))
     config = root / "ssmcp"
