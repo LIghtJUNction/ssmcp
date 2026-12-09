@@ -347,10 +347,16 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             "expected an absolute mounted file path",
         );
     }
+    let checking = spec.action == "check_upload";
     let upload = match spec.action.as_str() {
-        "upload" => true,
+        "upload" | "check_upload" => true,
         "download" => false,
-        _ => return failure(StatusCode::BAD_REQUEST, "action must be upload or download"),
+        _ => {
+            return failure(
+                StatusCode::BAD_REQUEST,
+                "action must be upload, check_upload or download",
+            );
+        }
     };
     if upload && proxy.read_only(&spec.path) {
         return failure(StatusCode::FORBIDDEN, "mount is read-only");
@@ -370,6 +376,47 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             );
         }
     };
+    if checking {
+        if spec.size.is_some() || spec.sha256.is_some() {
+            return failure(
+                StatusCode::BAD_REQUEST,
+                "check_upload accepts only path and overwrite",
+            );
+        }
+        let native = Arc::clone(&mount);
+        let local = tail.clone();
+        let checked = tokio::task::spawn_blocking(move || -> io::Result<()> {
+            let (staged, file) = native.prepare_upload(&local, spec.overwrite)?;
+            drop(file);
+            drop(staged);
+            Ok(())
+        })
+        .await;
+        return match checked {
+            Ok(Ok(())) => (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "application/json"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                json!({"status":"writable","path":spec.path}).to_string(),
+            )
+                .into_response(),
+            Ok(Err(error)) => failure(
+                match error.kind() {
+                    io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
+                    io::ErrorKind::AlreadyExists => StatusCode::CONFLICT,
+                    io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+                    _ => StatusCode::BAD_REQUEST,
+                },
+                error.to_string(),
+            ),
+            Err(_) => failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "destination permission check failed",
+            ),
+        };
+    }
     let size = spec.size.unwrap_or(0);
     let expected = spec.sha256.unwrap_or_default();
     if upload && (spec.size.is_none() || size > MAX_SIZE || !valid_hash(&expected)) {

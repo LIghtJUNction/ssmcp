@@ -69,7 +69,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\nupload/download JSON         Transfer a native file over HTTPS (absolute /_hosts/DEVICE/path, root shell only)\ntransfer SOURCE DESTINATION   Copy a file between devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
+const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\nupload/download JSON         Transfer a native file over HTTPS (absolute /_hosts/DEVICE/path, root shell only)\ntransfer SOURCE DESTINATION   Copy a file between devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -683,7 +683,34 @@ impl Relay {
             let result = match rpc["method"].as_str() {
                 Some("ping") => json!({}),
                 Some("tools/list") => {
-                    json!({"tools":[{"name":"shell","description":"Browse and operate authorized mounted resources. Human-only operations return a confirmation link.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}}]})
+                    let mut tools = vec![
+                        json!({"name":"shell","description":"Browse and operate authorized mounted resources. Human-only operations return a confirmation link.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}}),
+                    ];
+                    if endpoint == "/" {
+                        tools.push(super::transfer::receive_descriptor());
+                    }
+                    json!({"tools":tools})
+                }
+                Some("tools/call") if rpc["params"]["name"] == "receive_file" => {
+                    if endpoint != "/" || session.shell.lock().await.root != "/" {
+                        tool_error(
+                            "receive_file requires the authenticated account root MCP endpoint",
+                        )
+                    } else if let Some(audience) = request
+                        .extensions()
+                        .get::<super::transfer::Audience>()
+                        .map(|value| value.0.clone())
+                    {
+                        self.receive_file(
+                            key,
+                            bearer,
+                            &audience,
+                            rpc["params"]["arguments"].clone(),
+                        )
+                        .await
+                    } else {
+                        tool_error("File receive authentication context unavailable")
+                    }
                 }
                 Some("tools/call") if rpc["params"]["name"] == "shell" => {
                     let Some(command) = rpc["params"]["arguments"]["command"].as_str() else {
@@ -732,7 +759,7 @@ impl Relay {
                     {
                         if verb == "resume" || endpoint != "/" || shell.root != "/" {
                             Err(tool_error(
-                                "upload/download/transfer require a direct command in the root shell; resumed or chroot sessions are unsupported",
+                                "upload/download/transfer/receive_file require a direct command in the root shell; resumed or chroot sessions are unsupported",
                             ))
                         } else if let Some(audience) = request
                             .extensions()

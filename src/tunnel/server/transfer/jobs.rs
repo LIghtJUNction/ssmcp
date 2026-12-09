@@ -1,4 +1,9 @@
 //! Receiver-local copies. Only receipts cross MCP; file bodies stay in the tunnel.
+mod receive;
+
+pub(super) fn receive_descriptor() -> Value {
+    receive::descriptor()
+}
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -35,6 +40,8 @@ struct Job {
     expires: Instant,
     cancel: CancellationToken,
     sent: AtomicU64,
+    received: AtomicU64,
+    import: Option<receive::Import>,
     state: Mutex<State>,
 }
 
@@ -48,6 +55,8 @@ struct State {
     download: Option<String>,
     upload: Option<String>,
     error: Option<String>,
+    spool: Option<Arc<receive::Spool>>,
+    import_permit: Option<Arc<receive::Reservation>>,
 }
 
 impl Job {
@@ -56,6 +65,9 @@ impl Job {
         json!({
             "id": self.id,
             "source": self.source,
+            "kind": if self.import.is_some() {"receive_file"} else {"device_transfer"},
+            "received_bytes": self.received.load(Ordering::Relaxed),
+            "source_verified": self.import.as_ref().map(|source| source.expected_sha256.as_ref().is_some_and(|expected|state.sha256.as_ref()==Some(expected))),
             "destination": self.destination,
             "overwrite": self.overwrite,
             "status": state.status,
@@ -86,6 +98,12 @@ impl Job {
         state.status = status;
         state.error = error;
         state.active = false;
+        if matches!(status, "complete" | "cancelled" | "failed") {
+            // Publishing a terminal receipt also releases import capacity.
+            // In-flight block IO keeps its own Spool/Reservation Arc.
+            state.spool = None;
+            state.import_permit = None;
+        }
         if status == "complete" {
             state.offset = state.size.expect("completed source");
         }
@@ -215,6 +233,12 @@ impl Relay {
         verb: &str,
         input: &str,
     ) -> Value {
+        if verb == "receive_file" {
+            return match serde_json::from_str(input) {
+                Ok(input) => self.receive_file(key, bearer, audience, input).await,
+                Err(_) => tool_error("receive_file requires JSON file and destination arguments"),
+            };
+        }
         if verb != "transfer" {
             return self
                 .issue_transfer(key, bearer, audience, verb, input)
@@ -306,6 +330,8 @@ impl Relay {
             expires: now + TTL,
             cancel: CancellationToken::new(),
             sent: AtomicU64::new(0),
+            received: AtomicU64::new(0),
+            import: None,
             state: Mutex::new(State {
                 status: "preparing",
                 active: true,
@@ -315,6 +341,8 @@ impl Relay {
                 download: None,
                 upload: None,
                 error: None,
+                spool: None,
+                import_permit: None,
             }),
         });
         {
@@ -375,6 +403,11 @@ impl Relay {
                     state.error = Some("Transfer cleanup timed out; publication/cancellation could not be confirmed. Retry transfer cancel before expiry".to_owned());
                 }
                 state.active = false;
+            }
+            let mut state = job.state.lock().expect("transfer job poisoned");
+            if state.status != "paused" {
+                state.spool = None;
+                state.import_permit = None;
             }
         });
     }
@@ -528,6 +561,10 @@ impl Relay {
     async fn copy_file(&self, job: &Arc<Job>) -> Result<(), Failure> {
         if job.cancel.is_cancelled() {
             return Err(Failure::terminal("Cancellation requested"));
+        }
+        if job.import.is_some() {
+            self.receive_source(job).await?;
+            return self.send_spooled(job).await;
         }
         if job.tickets().0.is_none() {
             let (token, size, sha) = self
@@ -789,6 +826,8 @@ impl Relay {
                 state.status = if job.cancel.is_cancelled() {"cancelled"} else {"failed"};
                 state.error = if job.cancel.is_cancelled() {None} else {Some(failure.message)};
                 state.active = false;
+                state.spool = None;
+                state.import_permit = None;
             },
             Err(cleanup) => job.finish("failed",Some(format!("{}; {}. Cancellation/publication is not confirmed; retry transfer cancel before expiry",failure.message,cleanup.message))),
         }

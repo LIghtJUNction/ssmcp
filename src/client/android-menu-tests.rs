@@ -106,7 +106,7 @@ async fn android_start_requires_a_configured_target() {
         }
     }).await.unwrap();
     let (_, body) = fixture.request("GET", "/status", "", &[]).await;
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["start"]["key"], "publisher_missing_target");
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["start"]["key"], "publisher_missing_target", "{body}");
     assert!(!fixture.menu.status.state.join("supervisor.pid").exists());
     assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
 }
