@@ -1,0 +1,176 @@
+{
+  "version": "0.18.2",
+  "tag": "v0.18.2",
+  "source_sha": "6493b0ef2af1a074a5883ac71b2fdfffd7b81c46",
+  "recorded_at_utc": "2026-12-09T12:24:51.211873+00:00",
+  "release_url": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.18.2",
+  "latest_verified": true,
+  "asset_count": 18,
+  "workflows": {
+    "native_build": {
+      "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48296325416",
+      "status": "success",
+      "platforms": 6
+    },
+    "public_installers": {
+      "url": "https://github.com/LIghtJUNction/ssmcp/actions/runs/48297793567",
+      "status": "success",
+      "platforms": 6
+    },
+    "independent_receivers": {
+      "url": "https://github.com/LIghtJUNction/meter/actions/runs/48299170489",
+      "status": "success",
+      "environments": 2
+    }
+  },
+  "local_validation": {
+    "rust_passed": 156,
+    "rust_failed": 0,
+    "rust_ignored": 1,
+    "ignored_test": "android_menu_tls_preflight",
+    "clippy_warnings_denied": true,
+    "https_integration": true,
+    "relative_temporary_directory_compatibility": true,
+    "device_transfer_integration": true,
+    "magisk_startup": true,
+    "magisk_menu": true
+  },
+  "devices": [
+    {
+      "device": "light",
+      "publisher_version": "0.18.2",
+      "publisher_sha256": "9799a5f0549e966abcc0cd02f0b60278349f856331b445dd364ebe40549affcd",
+      "package": "ssmcp-bin 0.18.2-1",
+      "omarchy_plugin": "0.18.2",
+      "config_directory": "~/.config/ssmcp/config.d",
+      "config_directory_mode": "0700",
+      "configuration_preserved": true,
+      "mcp_reconnected": true
+    },
+    {
+      "device": "archczy",
+      "publisher_version": "0.18.2",
+      "publisher_sha256": "9799a5f0549e966abcc0cd02f0b60278349f856331b445dd364ebe40549affcd",
+      "config_directory": "/etc/ssmcp/config.d",
+      "config_directory_mode": "0700",
+      "private_systemd_snapshot": true,
+      "configuration_preserved": true,
+      "mcp_reconnected": true,
+      "deployment_staging_removed": true,
+      "receiver_version": "0.18.2",
+      "receiver_sha256": "f83a1fe255ae0dd7af51b7f59f8b943666e89e664540cc89762ca372f9ae0d5b"
+    },
+    {
+      "device": "arch-dmit",
+      "publisher_version": "0.18.2",
+      "publisher_sha256": "9799a5f0549e966abcc0cd02f0b60278349f856331b445dd364ebe40549affcd",
+      "config_directory": "/etc/ssmcp/config.d",
+      "config_directory_mode": "0700",
+      "private_systemd_snapshot": true,
+      "configuration_preserved": true,
+      "mcp_reconnected": true,
+      "deployment_staging_removed": true,
+      "receiver_version": "0.18.2",
+      "receiver_sha256": "f83a1fe255ae0dd7af51b7f59f8b943666e89e664540cc89762ca372f9ae0d5b"
+    },
+    {
+      "device": "dmit-ubuntu",
+      "publisher_version": "0.18.2",
+      "publisher_sha256": "9799a5f0549e966abcc0cd02f0b60278349f856331b445dd364ebe40549affcd",
+      "config_directory": "/etc/ssmcp/config.d",
+      "config_directory_mode": "0700",
+      "private_systemd_snapshot": true,
+      "configuration_preserved": true,
+      "mcp_reconnected": true,
+      "deployment_staging_removed": true
+    },
+    {
+      "device": "r-server91073-g1u",
+      "publisher_version": "0.18.2",
+      "publisher_sha256": "9799a5f0549e966abcc0cd02f0b60278349f856331b445dd364ebe40549affcd",
+      "config_directory": "/etc/ssmcp/config.d",
+      "config_directory_mode": "0700",
+      "private_systemd_snapshot": true,
+      "configuration_preserved": true,
+      "mcp_reconnected": true,
+      "deployment_staging_removed": true
+    },
+    {
+      "device": "PHK110",
+      "publisher_version": "0.18.2",
+      "publisher_sha256": "50884ce50f480e2a09bd1a515e9f2e6eb091e013ff39c7212ccda625f8768720",
+      "module": {
+        "id": "ssmcp",
+        "version": "v0.18.2",
+        "versionCode": "1802"
+      },
+      "config_directory": "/data/adb/ssmcp/config.d",
+      "config_directory_mode": "0700",
+      "configuration_and_identity_files_preserved": true,
+      "identity_file_count": 7,
+      "connection_state": "connected",
+      "phone_reboot": false,
+      "deployment_staging_removed": true
+    }
+  ],
+  "aur": [
+    {
+      "package": "ssmcp",
+      "version": "0.18.2-1",
+      "commit": "8748317d55dfeac6e377cb40540b01f66f4040db",
+      "public_srcinfo_verified": true,
+      "https_git_head_verified": true,
+      "working_tree_clean": true
+    },
+    {
+      "package": "ssmcp-bin",
+      "version": "0.18.2-1",
+      "commit": "04e91c757b8bdfd325a6b9d429bd6c145a77fc18",
+      "public_srcinfo_verified": true,
+      "https_git_head_verified": true,
+      "working_tree_clean": true
+    }
+  ],
+  "live_device_transfers": {
+    "sandbox_file_staging": false,
+    "data_path": [
+      "source publisher",
+      "SSMCP receiver",
+      "destination publisher"
+    ],
+    "light_to_phone": {
+      "transfer_id": "5416a2691d64966ed7f1b26f8e8c240f",
+      "asset": "ssmcp-magisk-arm64.zip",
+      "status": "complete",
+      "size": 2113313,
+      "sha256": "2a71879563be51ac06581ece91b53e8359ac83521c92fa7ed7cb40ba2d767521"
+    },
+    "phone_to_light": {
+      "size": 65536,
+      "sha256": "e22f8d261e2b8186c2bda06e91c40664b6e5c59ed4e2dcd6e7e3460d0a6688e3",
+      "source_destination_match": true,
+      "first_attempt": {
+        "id": "a93a9063d8d56238c7cef749f547508a",
+        "status": "failed",
+        "error": "download preparation: file changed while preparing download",
+        "transferred_bytes": 0
+      },
+      "second_attempt": {
+        "id": "5fd913a89fff3b7055aa29e331d3afad",
+        "status": "complete",
+        "error": null,
+        "transferred_bytes": 65536,
+        "sha256": "e22f8d261e2b8186c2bda06e91c40664b6e5c59ed4e2dcd6e7e3460d0a6688e3",
+        "size": 65536
+      },
+      "underlying_first_attempt_cause": "not determined; the unchanged source succeeded on one retry",
+      "integrity_checks_retained": true,
+      "test_files_removed": true
+    }
+  },
+  "privacy": "This public record omits private configuration, credential fingerprints, and trust-file contents.",
+  "unpublished_candidates": [
+    "v0.18.0",
+    "v0.18.1"
+  ]
+}
