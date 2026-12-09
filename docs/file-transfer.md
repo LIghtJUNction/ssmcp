@@ -25,7 +25,11 @@ Read-only mounts permit downloads and reject uploads. Existing file access rules
 
 The root MCP catalog also exposes `receive_file`. ChatGPT supplies a file reference and temporary HTTPS download URL through the tool's `openai/fileParams` declaration. The receiver fetches the bytes itself and delivers them through the existing publisher connection. The model sandbox does not need network access to SSMCP, and the destination device does not need an inbound port.
 
-Use a file that ChatGPT can select from the conversation or Library. A local `sandbox:/...` path, `sediment://...` URI, or file ID alone is not a download URL. Never invent or reconstruct the signed URL. If the connected tool catalog is stale, refresh the connector's tool discovery before calling the new tool.
+Use the file input type advertised by the connected client. When the tool asks for an absolute local path, first materialize the selected conversation or Library file if necessary, then pass the existing filesystem path. A client that exposes a file picker or file-reference input supplies that selected reference instead. ChatGPT expands the client input into the object below before sending it to SSMCP.
+
+A bare file ID, `sandbox:` link or `sediment:` URI cannot replace a local path in a client that asks for a filesystem file. The receiver requires the expanded object; it does not read paths from the caller's filesystem. Never invent or reconstruct a signed URL. If the connected tool catalog is stale, refresh the connector's tool discovery.
+
+The following example shows the **raw MCP request received by SSMCP**, after client expansion:
 
 ```json
 {
@@ -42,7 +46,9 @@ Use a file that ChatGPT can select from the conversation or Library. A local `sa
 
 `file.mime_type` and `file.file_name` are optional metadata. The destination is always an explicit mounted file path; a supplied file name cannot select or escape it. `expected_size` and `expected_sha256` are optional independent checks, not values the caller should guess. Omit unknown fields. The example contains placeholders and is not an executable request.
 
-A client that already holds an actual HTTPS file reference may use the equivalent root shell command `receive_file JSON`. It accepts the same argument object and executes the same authorization and transfer code. This fallback does not turn a local file path or file ID into a download URL.
+A client that already holds an actual HTTPS file reference may use the equivalent root shell command `receive_file JSON`. It accepts the same expanded argument object and executes the same authorization and transfer code. The shell does not perform client-side file expansion.
+
+If `file` arrives as a bare string or lacks the required string fields, the receiver reports that the client did not expand the input. Use the dedicated tool with the client-advertised file input. An invalid platform identifier also points back to obtaining a fresh client reference; errors never echo the file input or signed source URL. Reuse the existing source file when correcting the call.
 
 The initial result is a background job receipt. Use the existing root shell:
 

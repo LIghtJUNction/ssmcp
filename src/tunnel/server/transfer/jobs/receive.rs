@@ -26,13 +26,13 @@ static IMPORT_SLOTS: Semaphore = Semaphore::const_new(2);
 pub(in crate::tunnel::server) fn descriptor() -> Value {
     json!({
         "name":"receive_file",
-        "description":"Receive a ChatGPT file reference into an authorized native device mount. The server downloads the temporary HTTPS reference; no sandbox network access or public device port is needed. Returns a background job; use shell transfer status/list/resume/cancel. Do not invent a download URL or pass sandbox/sediment paths.",
+        "description":"Receive a file into an authorized native device mount without sandbox network access. Follow the client-visible file input: when it requests a local path, pass an existing absolute file path; otherwise select an accessible file through the client. The client supplies the HTTPS file reference. Raw MCP/shell calls require an expanded file object, not a bare path or ID. Never invent download URLs. Returns a background job; use shell transfer status/list/resume/cancel.",
         "_meta":{"openai/fileParams":["file"]},
         "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true},
         "inputSchema":{
             "type":"object","additionalProperties":false,
             "properties":{
-                "file":{"type":"object","additionalProperties":false,"properties":{
+                "file":{"type":"object","description":"Client-managed file input. Follow the host-visible parameter type; a local-path host uploads an existing absolute file path and expands it to this object. Raw MCP callers must supply the platform-provided object.","additionalProperties":false,"properties":{
                     "download_url":{"type":"string","description":"Temporary HTTPS download URL supplied by the file platform."},
                     "file_id":{"type":"string","description":"Platform file identifier; metadata, never a download URL."},
                     "mime_type":{"type":"string"},
@@ -161,7 +161,17 @@ fn source_url(raw: &str) -> Result<Url, &'static str> {
     Ok(url)
 }
 
+const FILE_INPUT_HELP: &str = "File input was not expanded by the client. Use the dedicated receive_file tool with the client-advertised file input; when it requests a local path, provide an existing absolute file path. Raw MCP/shell calls require a platform-provided file object with string download_url and file_id fields.";
+
 fn parse_input(value: Value) -> Result<(Input, Import), &'static str> {
+    let Some(file) = value.get("file") else {
+        return Err(
+            "Missing file input. Select a file through the client before calling receive_file.",
+        );
+    };
+    if !file.is_object() || !file["download_url"].is_string() || !file["file_id"].is_string() {
+        return Err(FILE_INPUT_HELP);
+    }
     let mut input: Input = serde_json::from_value(value).map_err(
         |_| "Provide file, destination, and optional expected_size, expected_sha256, overwrite",
     )?;
@@ -180,7 +190,9 @@ fn parse_input(value: Value) -> Result<(Input, Import), &'static str> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-. :".contains(&c))
     {
-        return Err("Invalid platform file identifier");
+        return Err(
+            "Invalid platform file identifier. Obtain a fresh reference through the client file input; if it requests a local path, provide an existing absolute file path. Do not construct file IDs or download URLs manually.",
+        );
     }
     if input.expected_size.is_some_and(|size| size > MAX_FILE_SIZE) {
         return Err("File exceeds the 8 GiB transfer limit");
@@ -888,6 +900,50 @@ mod tests {
             "2001:4860:4860::8888",
         ] {
             assert!(public_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn unexpanded_file_inputs_explain_the_client_adapter_without_echoing_inputs() {
+        for file in [
+            json!("file_00000000000000000000000000000001"),
+            json!("/workspace/private-photo.jpg"),
+            json!("sandbox:/mnt/data/private-photo.jpg"),
+            json!("sediment://private-file"),
+            Value::Null,
+            json!({"file_id":"file_123"}),
+            json!({"download_url":"https://example.com/file?signature=private"}),
+            json!({"download_url":17,"file_id":"file_123"}),
+            json!({"download_url":"https://example.com/file?signature=private","file_id":17}),
+        ] {
+            let error = parse_input(json!({
+                "file":file,"destination":"/_hosts/light/files/exact.bin"
+            }))
+            .err()
+            .unwrap();
+            assert_eq!(error, FILE_INPUT_HELP);
+            assert!(!error.contains("private"));
+        }
+        assert_eq!(
+            parse_input(json!({"destination":"/_hosts/light/files/exact.bin"}))
+                .err()
+                .unwrap(),
+            "Missing file input. Select a file through the client before calling receive_file."
+        );
+    }
+
+    #[test]
+    fn invalid_file_identifiers_offer_recovery_without_leaking_the_reference() {
+        for file_id in ["", "file_unsafe/private", "file_unsafe\nprivate"] {
+            let error = parse_input(json!({
+                "file":{"download_url":"https://example.com/file?signature=private","file_id":file_id},
+                "destination":"/_hosts/light/files/exact.bin"
+            }))
+            .err()
+            .unwrap();
+            assert!(error.starts_with("Invalid platform file identifier."));
+            assert!(error.contains("client file input"));
+            assert!(!error.contains("private"));
         }
     }
 

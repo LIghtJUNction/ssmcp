@@ -119,11 +119,11 @@ For a listed `$skill` mount, use `exec` and its advertised read tool. List a `$$
 
 ## Transfer large files
 
-For files selected from a ChatGPT conversation or Library, prefer the root MCP `receive_file` tool when it is advertised. Let ChatGPT supply the `file` object through `openai/fileParams`; pass an explicit destination such as `/_hosts/PHONE/transfers/video.mp4`. The server fetches the file and forwards it through the existing device connection, so the sandbox does not need to reach the upload URL.
+For files selected from a ChatGPT conversation or Library, prefer the root MCP `receive_file` tool when it is advertised. Follow the client-visible `file` parameter: if it asks for an absolute local path, materialize the selected file when necessary and pass its existing absolute filesystem path; do not pass its file ID or a `sandbox:` link in that field. If the client accepts a selected file reference, use that reference. Let the client expand the input through `openai/fileParams` into the `file` object received by SSMCP. Pass an explicit destination such as `/_hosts/PHONE/transfers/video.mp4`. The server fetches the file and forwards it through the existing device connection, so the sandbox does not need to reach the upload URL.
 
 Never fabricate a `download_url` from a file ID, `sandbox:` path or `sediment:` URI. Optional expected size and SHA-256 must come from actual file metadata. Keep `overwrite` false unless replacement is intended. Use `transfer status ID` until `complete`; `downloading` and `running` are progress states. Use `transfer list` after a lost receipt, and `transfer cancel ID` to stop it. Signed URLs never belong in user-facing output. A stale connector catalog may need tool discovery refreshed; an expired source URL needs a fresh platform reference. Both receiver and destination publisher need v0.17.0 or later for this tool. See [file transfer](docs/file-transfer.md#receive-a-chatgpt-file) for limits and recovery.
 
-If a client already has a real platform-provided HTTPS reference but cannot yet call the new tool, the root shell accepts `receive_file JSON` with the same argument object. This does not provide automatic file-reference injection.
+If a client already has a real platform-provided HTTPS reference, the root shell accepts `receive_file JSON` with the same expanded object containing `download_url` and `file_id`. The shell does not expand local paths or file IDs. For an unexpanded-input or invalid-identifier error, reselect the file using the dedicated tool and its advertised input type; preserve a valid source file instead of regenerating it or retrying sandbox HTTP uploads.
 
 For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
 
