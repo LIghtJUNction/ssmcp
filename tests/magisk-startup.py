@@ -76,7 +76,18 @@ def main():
             return subprocess.check_output(["sh", "-c", INSTALLER, "installer", module], env=env, text=True)
 
         assert "first connection" in install()
+        fragments = state / "config.d"
+        assert fragments.is_dir()
+        assert fragments.stat().st_mode & 0o777 == 0o700
+        fragment = fragments / "20-tools.toml"
+        fragment.write_text('[mounts]\n"/tools" = "meta"\n')
+        fragment.chmod(0o600)
+        fragment_bytes = fragment.read_bytes()
+        fragments.chmod(0o755)
         assert not install()
+        assert fragments.stat().st_mode & 0o777 == 0o700
+        assert fragment.read_bytes() == fragment_bytes
+        assert fragment.stat().st_mode & 0o777 == 0o600
         trust = state / ".local/state/ssmcp/known_servers.json"
         trust.parent.mkdir(parents=True, exist_ok=True)
         trust.write_text('{"version":1,"servers":{"example.test:443":"SHA256:' + "A" * 43 + '"}}\n')
@@ -102,7 +113,7 @@ def main():
         config.write_text('[background]\ntarget = "alice@test"\n')
         guide = state / "FIRST-RUN.txt"
         guide.write_text("local copy of guide\n")
-        contents = {path: path.read_bytes() for path in (start, config, old)}
+        contents = {path: path.read_bytes() for path in (start, config, old, fragment)}
         assert not install()
         assert all(path.read_bytes() == data for path, data in contents.items())
         subprocess.run(["sh", module / "service.sh"], env=env, check=True, timeout=8)
@@ -110,7 +121,19 @@ def main():
         assert (state / "connected").read_text().strip().endswith("--background")
         assert not (state / "run").exists()
 
-    print("PASS Magisk version parity, first-run guide, no unconfigured launch, preserved configuration/trust, and boot command")
+        linked_state = base / "linked-state"
+        linked_state.mkdir()
+        linked_state.joinpath("config.d").symlink_to(fragments, target_is_directory=True)
+        linked = subprocess.run(
+            ["sh", "-c", INSTALLER, "installer", module],
+            env=dict(env, SSMCP_STATE=str(linked_state)),
+            capture_output=True,
+            text=True,
+        )
+        assert linked.returncode != 0, "the installer must reject a linked config.d"
+        assert fragment.read_bytes() == fragment_bytes
+
+    print("PASS Magisk version parity, first-run guide, private config.d, preserved configuration/trust, and boot command")
 
 
 if __name__ == "__main__":

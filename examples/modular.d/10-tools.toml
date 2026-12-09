@@ -1,0 +1,8 @@
+# One module owns its resource and mount declarations.
+# All relative paths resolve from the directory containing modular.toml.
+[resources."/local/tools"]
+type = "streamable-http"
+url = "http://127.0.0.1:4100/mcp"
+
+[mounts]
+"/tools" = "resource:/local/tools"

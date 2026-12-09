@@ -83,6 +83,8 @@ Command-line syntax is checked before loading configuration. Usage errors and ru
 
 ## Configuration reference
 
+Split modules into `config.d/*.toml` beside `config.toml`, or use the matching `.d` directory for a file selected with `-F`. Check the combined configuration with `ssmcp --check-config`. See [modular configuration](docs/configuration.d.md) for ordering, conflicts, reloads, and the [two-file example](examples/modular.toml).
+
 The default configuration is `~/.config/ssmcp/config.toml` on Linux/macOS and `%USERPROFILE%\.config\ssmcp\config.toml` on Windows. `XDG_CONFIG_HOME` overrides the configuration root; `ssmcp -F FILE` selects a file explicitly. The HTTP resource below expects a local MCP server on port 4100.
 
 ```toml

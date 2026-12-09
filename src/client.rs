@@ -17,12 +17,13 @@ use crate::{
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
+Use --check-config to validate config.toml and sorted config.d/*.toml without connecting.
 On first connection, verify and accept the displayed TLS public-key fingerprint.
 OAuth hosts authorize publishing in your browser. A .local host can use a private lan_token_file and ca_file instead.
 Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
-Mounts reload automatically when the publisher's TOML file changes.
+Mounts reload automatically when the main TOML file or its .d fragments change.
 On Linux, [mcpfs] directory mounts the same MCP routes as local files and executable tools.
 With multiple background destinations, set [mcpfs] target to select their route set.
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
@@ -129,6 +130,12 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     #[cfg(target_os = "linux")]
+    if args == [std::ffi::OsString::from("--system-config-snapshot")] && path.is_none() {
+        config::system::prepare()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    #[cfg(target_os = "linux")]
     if let [flag, instance @ ..] = args
         && flag == "--system-background"
     {
@@ -146,18 +153,27 @@ pub async fn run() -> Result<ExitCode> {
             },
             _ => return Ok(usage()),
         };
-        let credentials =
-            env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials directory")?;
-        let contents = std::fs::read_to_string(PathBuf::from(credentials).join("config.toml"))?;
-        let config = config::Config::load_contents(
+        let snapshot = config::system::read()?;
+        let config = config::Config::load_snapshot(
             std::path::Path::new(config::SYSTEM_PATH),
-            &contents,
+            &snapshot,
             config::environment::Environment::default(),
         )?;
         return match target {
             Some(target) => publish(&config, target, None, None).await,
             None => background(config, None).await,
         };
+    }
+
+    if args == [std::ffi::OsString::from("--check-config")] {
+        let (path, contents) = config::read_config(path.as_deref())?;
+        let snapshot = config::sources::Snapshot::with_main(&path, &contents)?;
+        config::Config::parse_snapshot(&path, &snapshot)?;
+        println!("Configuration valid:");
+        for source in snapshot.paths(&path) {
+            println!("  {}", source.display());
+        }
+        return Ok(ExitCode::SUCCESS);
     }
 
     let (target, browser) = match args {
@@ -184,13 +200,14 @@ pub async fn run() -> Result<ExitCode> {
     } else {
         contents
     };
-    let config = config::Config::load_file_contents(&path, &contents)?;
+    let snapshot = config::sources::Snapshot::with_main(&path, &contents)?;
+    let config = config::Config::load_file_snapshot(&path, &snapshot)?;
     if target.is_none() {
         return background(
             config,
             Some(reload::ConfigFile {
                 path,
-                contents,
+                snapshot,
                 follow_background: false,
             }),
         )
@@ -214,7 +231,7 @@ pub async fn run() -> Result<ExitCode> {
         browser,
         Some(reload::ConfigFile {
             path,
-            contents,
+            snapshot,
             follow_background: false,
         }),
     )
@@ -252,12 +269,16 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
                 let result = async {
                     let (current, file) = match &file {
                         Some(file) => {
-                            let contents = tokio::fs::read_to_string(&file.path).await?;
+                            let path = file.path.clone();
+                            let snapshot = tokio::task::spawn_blocking(move || {
+                                config::sources::Snapshot::read(&path)
+                            })
+                            .await??;
                             let current =
-                                config::Config::load_file_contents(&file.path, &contents)?;
+                                config::Config::load_file_snapshot(&file.path, &snapshot)?;
                             let file = reload::ConfigFile {
                                 path: file.path.clone(),
-                                contents,
+                                snapshot,
                                 follow_background: false,
                             };
                             (std::sync::Arc::new(current), Some(file))

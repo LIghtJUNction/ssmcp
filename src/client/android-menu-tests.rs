@@ -50,7 +50,7 @@ impl Fixture {
                 fingerprint: format!("SHA256:{}", data_encoding::BASE64_NOPAD.encode(&[key; 32])),
                 purpose: "publisher discovery".to_owned(),
             },
-            config: fs::read_to_string(self.menu.status.state.join("config.toml")).unwrap(),
+            config: read_config_snapshot(&self.menu.status.state.join("config.toml")).unwrap(),
         };
         let value = pending.value();
         *self.menu.pending_trust.lock().unwrap() = Some(pending);
@@ -187,6 +187,64 @@ async fn android_trust_cancel_and_menu_edits_discard_observation() {
     assert_eq!(fixture.request("PUT", "/config", &config, &[]).await.0, 200);
     assert_eq!(fixture.decision("approve", &peer).await.0, 409);
     assert!(!fixture.store().exists());
+}
+
+#[tokio::test]
+async fn android_trust_rejects_added_changed_renamed_or_removed_dropins() {
+    for mutation in ["added", "changed", "renamed", "removed"] {
+        let fixture = Fixture::new(None).await;
+        let fragments = fixture.menu.status.state.join("config.d");
+        fs::create_dir(&fragments).unwrap();
+        let path = fragments.join("10-plugin.toml");
+        let original = "[mounts]\n'/plugin' = 'meta'\n";
+        if mutation != "added" {
+            fs::write(&path, original).unwrap();
+        }
+        let peer = fixture.record(5);
+        match mutation {
+            "added" => fs::write(&path, original).unwrap(),
+            "changed" => fs::write(&path, format!("{original}# changed\n")).unwrap(),
+            "renamed" => fs::rename(&path, fragments.join("20-plugin.toml")).unwrap(),
+            "removed" => fs::remove_file(&path).unwrap(),
+            _ => unreachable!(),
+        }
+        let (status, body) = fixture.decision("approve", &peer).await;
+        assert_eq!(status, 409, "{mutation}: {body}");
+        assert!(body.contains("trust_stale"), "{mutation}: {body}");
+        assert!(!fixture.store().exists());
+        assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn android_menu_validates_dropins_without_expanding_them_into_main() {
+    let fixture = Fixture::new(None).await;
+    let main = fixture.menu.status.state.join("config.toml");
+    let original = fs::read_to_string(&main).unwrap();
+    let fragments = fixture.menu.status.state.join("config.d");
+    fs::create_dir(&fragments).unwrap();
+    let path = fragments.join("10-plugin.toml");
+    let plugin = "[mounts]\n'/plugin' = 'meta'\n";
+    fs::write(&path, plugin).unwrap();
+
+    let (status, body) = fixture.request("PUT", "/config", plugin, &[]).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(fs::read_to_string(&main).unwrap(), original);
+    assert_eq!(fs::read_to_string(&path).unwrap(), plugin);
+
+    let edited = "# main only\n[mounts]\n'/main' = 'meta'\n";
+    let (status, saved) = fixture.request("PUT", "/config", edited, &[]).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(fs::read_to_string(&main).unwrap(), saved);
+    assert!(saved.contains("'/main'"));
+    assert!(!saved.contains("'/plugin'"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), plugin);
+
+    fs::write(&path, "[mounts\n").unwrap();
+    let (status, body) = fixture.request("PUT", "/config", "[mounts]\n", &[]).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(fs::read_to_string(&main).unwrap(), saved);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "[mounts\n");
 }
 
 #[tokio::test]

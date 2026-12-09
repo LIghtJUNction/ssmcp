@@ -1,3 +1,10 @@
+# Add modules as config.d/10-name.toml beside this file.
+# The main file loads first, then *.toml fragments in filename order.
+# Each setting is defined once; duplicate keys are reported instead of overridden.
+# Relative paths in every fragment resolve from /data/adb/ssmcp.
+# Rename a fragment to *.toml.disabled to disable it; mounts reload automatically.
+# Restart the service after changing receiver connections or publisher_name.
+
 # The phone model supplies publisher_name on first start; customize it here.
 # publisher_name = "my-phone"
 

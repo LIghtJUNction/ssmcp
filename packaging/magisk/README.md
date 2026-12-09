@@ -22,6 +22,28 @@ targets = ["alice@first.example", "alice@second.example"]
 
 Use either `target` or `targets`, then restart after changing the target list. Each receiver has separate trust, authorization, mounts and retries. The Action menu remains available when the configuration needs repair. The module status shows each receiver and a partial-connection state when only some are online.
 
+### Configuration fragments
+
+The module creates `/data/adb/ssmcp/config.d/` with mode `0700` and preserves its existing files during upgrades. Put each module in a regular `*.toml` file such as `10-tools.toml`. Files load after `config.toml` in filename order. Hidden files, subdirectories, symbolic links, and disabled suffixes are ignored. Relative paths resolve from `/data/adb/ssmcp`.
+
+```toml
+# /data/adb/ssmcp/config.d/20-files.toml
+[mounts]
+"/phone-files" = "dir:/sdcard/Documents"
+```
+
+Define each setting once. A duplicate key reports both source files. Rename a fragment to `.toml.disabled` to disable it. Mount changes reload after two matching 500 ms observations; invalid fragments leave the last valid mounts active. Restart after changing connection settings or `publisher_name`.
+
+**Edit configuration** continues to edit the main file. Saving validates it together with the fragments and leaves fragment contents untouched. Connection discovery and device naming also use the combined configuration. Changing a fragment invalidates a pending server identity confirmation, just as editing the main file does.
+
+Check the saved configuration from a root terminal:
+
+```sh
+/data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml --check-config
+```
+
+This checks structure and lists source files without starting resources or signing in. See [modular configuration](../../docs/configuration.d.md) for the complete rules.
+
 ## Server identity
 
 The Action menu uses normal TLS certificate and hostname verification before displaying a public-key fingerprint. An unknown identity stops that connection before any HTTP request or credential is sent. Confirmation applies only to the displayed identity and the saved configuration used to observe it. Saving the configuration, starting a new attempt, cancelling, or expiry of the menu invalidates that pending decision. Confirmation saves the exact identity and starts a new connection, which verifies TLS and the stored fingerprint again.
@@ -45,7 +67,7 @@ Action opens a local browser menu with the GitHub guide, service controls, and *
 
 The action menu supports English and Simplified Chinese. The browser follows its preferred language and has a language selector. The terminal menu and setup guide follow Android's language. Set `SSMCP_LANG=en` or `SSMCP_LANG=zh-CN` to override the language when running `action.sh` from a terminal.
 
-Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, trusted server identities, saved OAuth sign-in, and logs. It restores `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module. The service stays stopped until you configure it, select **Start service**, review server identities, and authorize the connection again.
+Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, trusted server identities, saved OAuth sign-in, and logs. It restores `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module and creates an empty `config.d` directory. The service stays stopped until you configure it, select **Start service**, review server identities, and authorize the connection again.
 
 The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The local Action menu shows recent logs and refreshes them while the menu is open.
 

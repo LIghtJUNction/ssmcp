@@ -1877,6 +1877,30 @@ def verify_mount_editor(client, scratch, env):
     assert not any(row["path"] == "/renamed" for row in json.loads(remove.stdout)["hosts"][0]["mounts"])
     assert '# keep this comment' in doc.read_text()
     assert '"/keep" = "meta" # keep this entry' in doc.read_text()
+    # A plugin remains a separate source and changes the editor revision.
+    previous_node = json.loads(remove.stdout)
+    fragments = config / "config.d"
+    fragments.mkdir()
+    plugin = fragments / "10-plugin.toml"
+    plugin.write_text('[hosts."github-1@localhost".mounts]\n"/plugin" = "meta"\n')
+    plugin_contents = plugin.read_text()
+    check = subprocess.run([client, "-F", doc, "--check-config"], env=env,
+                           text=True, capture_output=True, timeout=5)
+    assert check.returncode == 0 and str(plugin) in check.stdout, check.stderr
+    node = json.loads(subprocess.check_output([client, "config", "tree"], env=env))
+    row = next(item for item in node["hosts"][0]["mounts"] if item["path"] == "/plugin")
+    assert row["editable"] is False and row["source_file"] == str(plugin)
+    assert str(plugin) in node["sources"]
+    assert node["revision"] != previous_node["revision"]
+    assert edit(previous_node, "/stale-plugin", "folder").returncode != 0
+    before_save = doc.read_text()
+    assert edit(node, "/plugin", "folder").returncode != 0
+    assert doc.read_text() == before_save
+    valid = edit(node, "/main-extra", "folder")
+    assert valid.returncode == 0, valid.stderr
+    assert plugin.read_text() == plugin_contents
+    assert '"/plugin"' not in doc.read_text()
+
 
 
 
@@ -2144,6 +2168,17 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         with running([client, "--system-background", target], service_env) as (secondary, _):
                             endpoint = automatic_endpoint(connect, secondary, alice)
                             wait_for_publisher(connect, secondary, alice, endpoint)
+                    runtime = scratch / "systemd-runtime"
+                    runtime.mkdir(mode=0o700)
+                    (runtime / "config.json").write_text(json.dumps({
+                        "contents": "",
+                        "fragments": [["/etc/ssmcp/config.d/10-host.toml",
+                                       (credentials / "config.toml").read_text()]],
+                    }))
+                    snapshot_env = dict(env, RUNTIME_DIRECTORY=str(runtime))
+                    with running([client, "--system-background", "dev"], snapshot_env) as (secondary, _):
+                        endpoint = automatic_endpoint(connect, secondary, alice)
+                        wait_for_publisher(connect, secondary, alice, endpoint)
 
                 def request(method, path, *, headers=None, body=None):
                     with contextlib.closing(connect()) as connection:
@@ -2227,6 +2262,38 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 config.write_text(original)
                 wait_for_removed_mount("/mcp/live")
                 verify_mount(connect, alice, "/mcp/notes")
+                fragments = config.with_suffix(".d")
+                fragments.mkdir()
+                plugin = fragments / "10-live.toml"
+
+                def wait_for_plugin(path, upstream_path):
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            verify_mount(connect, alice, path, upstream_path=upstream_path)
+                            return
+                        except AssertionError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(0.05)
+
+                plugin.write_text('[mounts]\n"/plugin" = "resource:/local/notes"\n')
+                wait_for_plugin("/mcp/plugin", "/upstream")
+                plugin.write_text('[mounts]\n"/plugin" = "resource:/local/bob-notes"\n')
+                wait_for_plugin("/mcp/plugin", "/bob-notes")
+                plugin.write_text("[mounts\n")
+                time.sleep(1.3)
+                verify_mount(connect, alice, "/mcp/plugin", upstream_path="/bob-notes")
+                plugin.write_text('[mounts]\n"/plugin" = "resource:/local/bob-notes"\n')
+                # Rename to disable, then enable and delete without touching the main file.
+                disabled = plugin.with_suffix(".toml.disabled")
+                plugin.rename(disabled)
+                wait_for_removed_mount("/mcp/plugin")
+                disabled.rename(plugin)
+                wait_for_plugin("/mcp/plugin", "/bob-notes")
+                plugin.unlink()
+                wait_for_removed_mount("/mcp/plugin")
+                assert config.read_text() == original
                 assert publisher.poll() is None
                 publisher.kill()
                 publisher.wait(timeout=5)
@@ -2238,7 +2305,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 output = diagnostics.read().decode()
                 assert line in output.splitlines()
                 assert "reload rejected" in output, output
-                assert output.count("reloaded mounts from") == 2, output
+                assert output.count("reloaded mounts from") == 7, output
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
             meta_config = scratch / "meta-config.toml"
             programs = {

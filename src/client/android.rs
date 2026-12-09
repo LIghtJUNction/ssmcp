@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::Result;
+use crate::{Result, config::sources::Snapshot};
 
 const STATUS_FILE: &str = "status.json";
 
@@ -78,11 +78,11 @@ fn latest_log(path: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(complete).into_owned())
 }
 
-fn configured_publishers(
+fn configured_publishers_snapshot(
     path: &Path,
-    contents: &str,
+    snapshot: &Snapshot,
 ) -> Result<Vec<(String, crate::config::Host)>> {
-    let config = crate::config::Config::parse(path, contents)?;
+    let config = crate::config::Config::parse_snapshot(path, snapshot)?;
     let targets: Vec<_> = config
         .background_targets()
         .into_iter()
@@ -91,9 +91,17 @@ fn configured_publishers(
     targets
         .into_iter()
         .map(|target| {
-            crate::config::Config::parse(path, contents)?.resolve_publisher(path, &target)
+            crate::config::Config::parse_snapshot(path, snapshot)?.resolve_publisher(path, &target)
         })
         .collect()
+}
+
+#[cfg(test)]
+fn configured_publishers(
+    path: &Path,
+    contents: &str,
+) -> Result<Vec<(String, crate::config::Host)>> {
+    configured_publishers_snapshot(path, &Snapshot::with_main(path, contents)?)
 }
 
 #[cfg(test)]
@@ -144,6 +152,7 @@ fn ensure_named_config(path: &Path, detected: impl FnOnce() -> String) -> Result
     if let Some(value) = document.get("publisher_name") {
         if let Some(name) = value.as_str() {
             if crate::config::valid_publisher(name) {
+                crate::config::Config::parse_with_dropins(path, &contents)?;
                 return Ok(());
             }
             if !name.is_empty() && name != "default" {
@@ -152,11 +161,22 @@ fn ensure_named_config(path: &Path, detected: impl FnOnce() -> String) -> Result
         } else {
             return Err("publisher_name must be a string".into());
         }
+        document.remove("publisher_name");
     }
-    document["publisher_name"] = toml_edit::value(detected());
+    let mut snapshot = Snapshot::with_main(path, &document.to_string())?;
+    if crate::config::Config::parse_snapshot(path, &snapshot)?
+        .publisher_name()
+        .is_none()
+    {
+        document["publisher_name"] = toml_edit::value(detected());
+    }
     let updated = document.to_string();
-    crate::config::Config::parse(path, &updated)?;
-    atomic_write(path, updated.as_bytes(), 0o600)
+    if updated != contents {
+        snapshot.contents = updated.clone();
+        crate::config::Config::parse_snapshot(path, &snapshot)?;
+        atomic_write(path, updated.as_bytes(), 0o600)?;
+    }
+    Ok(())
 }
 
 pub(super) fn ensure_device_name(path: &Path) -> Result<()> {
@@ -589,7 +609,7 @@ mod runtime {
     struct PendingTrust {
         challenge: String,
         peer: UntrustedServer,
-        config: String,
+        config: Snapshot,
     }
 
     impl PendingTrust {
@@ -700,7 +720,7 @@ mod runtime {
                 let mut document = contents.parse::<toml_edit::DocumentMut>()?;
                 without_publisher(&mut document);
                 let updated = document.to_string();
-                crate::config::Config::parse(&path, &updated)?;
+                crate::config::Config::parse_with_dropins(&path, &updated)?;
                 atomic_write(&path, updated.as_bytes(), 0o600)?;
                 Ok(updated)
             })();
@@ -740,7 +760,7 @@ mod runtime {
             let Some(observed) = pending.as_ref().filter(|peer| peer.matches(&decision)) else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "trust_stale"}));
             };
-            let unchanged = read_config(&self.status.state.join("config.toml"))
+            let unchanged = read_config_snapshot(&self.status.state.join("config.toml"))
                 .is_ok_and(|current| current == observed.config);
             if !unchanged {
                 pending.take();
@@ -770,16 +790,16 @@ mod runtime {
             {
                 let _lock = control_lock(&self.status.state)
                     .map_err(|_| "another module operation is in progress")?;
-                let contents = start_config(&self.status.state)?;
+                let snapshot = start_config(&self.status.state)?;
                 if let Err(error) =
-                    prepare_publisher(&self.status.state, &contents, Browser::AndroidMenu).await
+                    prepare_publisher(&self.status.state, &snapshot, Browser::AndroidMenu).await
                 {
                     if let Some(peer) = error.downcast_ref::<UntrustedServer>() {
                         *self.pending_trust.lock().expect("Android server trust") =
                             Some(PendingTrust {
                                 challenge: nonce()?,
                                 peer: peer.clone(),
-                                config: contents,
+                                config: snapshot,
                             });
                     }
                     return Err(error);
@@ -842,14 +862,18 @@ mod runtime {
     }
 
     // Call while holding control.lock so naming and validation precede startup.
-    fn start_config(state: &Path) -> Result<String> {
+    fn read_config_snapshot(path: &Path) -> Result<Snapshot> {
+        Snapshot::with_main(path, &read_config(path)?)
+    }
+
+    fn start_config(state: &Path) -> Result<Snapshot> {
         let path = state.join("config.toml");
         ensure_device_name(&path)?;
-        let contents = read_config(&path)?;
-        if configured_publishers(&path, &contents)?.is_empty() {
+        let snapshot = read_config_snapshot(&path)?;
+        if configured_publishers_snapshot(&path, &snapshot)?.is_empty() {
             return Err(MissingPublisher.into());
         }
-        Ok(contents)
+        Ok(snapshot)
     }
 
     async fn authorize_each<F>(attempts: impl IntoIterator<Item = F>) -> Result<()>
@@ -874,9 +898,9 @@ mod runtime {
         }
     }
 
-    async fn prepare_publisher(state: &Path, contents: &str, browser: Browser) -> Result<()> {
+    async fn prepare_publisher(state: &Path, snapshot: &Snapshot, browser: Browser) -> Result<()> {
         let path = state.join("config.toml");
-        let publishers = configured_publishers(&path, contents)?;
+        let publishers = configured_publishers_snapshot(&path, snapshot)?;
         if publishers.is_empty() {
             return Err(MissingPublisher.into());
         }
@@ -1407,6 +1431,87 @@ ca_file = "receiver.pem"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_dropins_supply_name_connections_and_frozen_snapshot() {
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-dropin-name-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        let original = "# keep the main file\n[mounts]\n'/local' = 'meta'\n";
+        fs::write(&path, original).unwrap();
+        let fragments = directory.join("config.d");
+        fs::create_dir(&fragments).unwrap();
+        let device = fragments.join("10-device.toml");
+        let device_contents = "publisher_name = 'my-phone'\n[background]\ntarget = 'phone'\n";
+        fs::write(&device, device_contents).unwrap();
+        let connection = fragments.join("20-connection.toml");
+        fs::write(
+            &connection,
+            "[hosts.'alice@one.example']\nalias = 'phone'\nserver_port = 8443\nca_file = 'receiver.pem'\n",
+        )
+        .unwrap();
+        ensure_named_config(&path, || panic!("the fragment already names the device")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        let snapshot = Snapshot::with_main(&path, original).unwrap();
+        fs::write(
+            &connection,
+            "[hosts.'bob@two.example']\nalias = 'phone'\nserver_port = 9443\n",
+        )
+        .unwrap();
+        let observed = configured_publishers_snapshot(&path, &snapshot).unwrap();
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[0].0, "alice@one.example");
+        assert_eq!(observed[0].1.server_port, 8443);
+        assert_eq!(
+            observed[0].1.ca_file.as_ref(),
+            Some(&directory.join("receiver.pem"))
+        );
+        assert_eq!(observed[0].1.publisher_name.as_deref(), Some("my-phone"));
+        let current = configured_publishers(&path, original).unwrap();
+        assert_eq!(current[0].0, "bob@two.example");
+
+        fs::write(&path, "publisher_name = 'default'\n[mounts]\n").unwrap();
+        ensure_named_config(&path, || {
+            panic!("a fragment name replaces the legacy placeholder")
+        })
+        .unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(
+            !saved
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap()
+                .contains_key("publisher_name")
+        );
+        assert_eq!(fs::read_to_string(&device).unwrap(), device_contents);
+        assert_eq!(
+            configured_publishers(&path, &saved).unwrap()[0]
+                .1
+                .publisher_name
+                .as_deref(),
+            Some("my-phone")
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_invalid_dropins_do_not_trigger_name_generation_or_main_write() {
+        let directory =
+            std::env::temp_dir().join(format!("ssmcp-invalid-dropin-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        let original = "# keep this file\n[mounts]\n";
+        fs::write(&path, original).unwrap();
+        let fragments = directory.join("config.d");
+        fs::create_dir(&fragments).unwrap();
+        fs::write(fragments.join("10-device.toml"), "publisher_name = 7\n").unwrap();
+        assert!(
+            ensure_named_config(&path, || panic!("invalid fragments need repair first")).is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
         fs::remove_dir_all(directory).unwrap();
     }
 

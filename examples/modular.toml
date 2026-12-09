@@ -1,0 +1,7 @@
+# Load this file, then modular.d/*.toml in filename order.
+# Set your device name and receiving account before publishing.
+# Validate without connecting: ssmcp -F examples/modular.toml --check-config
+publisher_name = "my-device"
+
+[background]
+target = "alice@receiver.example"
