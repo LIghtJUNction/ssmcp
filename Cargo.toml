@@ -15,6 +15,7 @@ include = [
     "/tests/device-transfer.py",
     "/tests/receive-file.py",
     "/tests/resource-access-e2e.py",
+    "/tests/share-e2e.py",
     "/tests/wag-e2e.py",
     "/tests/network-fabric.py",
     "/tests/network-access.py",

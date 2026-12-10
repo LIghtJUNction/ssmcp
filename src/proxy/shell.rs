@@ -644,8 +644,8 @@ struct EditFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReadFile {
-    path: String,
+pub(super) struct ReadFile {
+    pub(super) path: String,
     #[serde(default)]
     encoding: ReadEncoding,
     offset: Option<u64>,
@@ -662,7 +662,7 @@ impl ReadFile {
         }
     }
 
-    fn range(&self) -> Option<(u64, usize)> {
+    pub(super) fn range(&self) -> Option<(u64, usize)> {
         (self.offset.is_some() || self.limit.is_some()).then(|| {
             (
                 self.offset.unwrap_or(0),
@@ -701,7 +701,11 @@ pub(crate) fn read_text_file(path: &str, args: Option<&Value>, text: &str) -> Re
     render_read(path, query, chunk)
 }
 
-fn render_read(path: &str, query: ReadFile, mut chunk: native::ReadChunk) -> Result<Value> {
+pub(super) fn render_read(
+    path: &str,
+    query: ReadFile,
+    mut chunk: native::ReadChunk,
+) -> Result<Value> {
     let ranged = query.range().is_some();
     if matches!(query.encoding, ReadEncoding::Text)
         && let Err(error) = std::str::from_utf8(&chunk.bytes)

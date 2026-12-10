@@ -1,4 +1,5 @@
 pub(crate) mod cli;
+mod export;
 mod filesystem;
 mod local;
 pub(crate) mod mcp;
@@ -47,6 +48,7 @@ pub(crate) const INTERNAL_FILESYSTEM_ENDPOINT: &str = "/_/fs";
 
 pub(crate) struct Proxy {
     mounts: Mounts,
+    export_slots: Arc<Semaphore>,
     shell_sessions: Arc<shell::Sessions>,
     filesystem: Arc<tokio::sync::Mutex<shell::Shell>>,
     transports: Arc<Transports>,
@@ -66,6 +68,7 @@ impl Proxy {
         connector.set_connect_timeout(Some(Duration::from_secs(5)));
         let proxy = Arc::new(Self {
             mounts,
+            export_slots: export::slots(),
             shell_sessions: Arc::new(shell::Sessions::new()),
             filesystem: Arc::new(tokio::sync::Mutex::new(shell::Shell::new("/".into()))),
             transports: Arc::new(Transports {
@@ -128,11 +131,13 @@ impl PublisherProxy {
         let mut current = self.current.write().expect("publisher proxy lock");
         let proxy = Arc::new(Proxy {
             mounts,
+            export_slots: export::slots(),
             shell_sessions: Arc::clone(&current.shell_sessions),
             filesystem: Arc::clone(&current.filesystem),
             transports: Arc::clone(&current.transports),
         });
         proxy.transports.stdio.retain_mounts(&proxy.mounts);
+        current.export_slots.close();
         proxy.transports.transfers.invalidate();
         proxy.transports.network.invalidate();
         let previous = std::mem::replace(&mut *current, proxy);
@@ -311,6 +316,9 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         || origins.next().is_some()
     {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if request.uri().path() == export::ENDPOINT {
+        return export::forward(proxy, request).await;
     }
     if request.uri().path().starts_with("/_/network/") {
         return network::forward(proxy, request).await;
@@ -682,6 +690,7 @@ mod tests {
         // public Meta root must still reject private internal sessions, and vice versa.
         let public_root = Arc::new(Proxy {
             mounts: Mounts::from([("/".into(), Mount::Directory)]),
+            export_slots: export::slots(),
             shell_sessions: Arc::clone(&proxy.shell_sessions),
             filesystem: Arc::clone(&proxy.filesystem),
             transports: Arc::clone(&proxy.transports),

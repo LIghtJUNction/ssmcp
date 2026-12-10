@@ -159,6 +159,82 @@ read /_users/lightjunction/~light/notes/readme.txt
 access {"kind":"revoke","path":"/_hosts/light/notes","user":"alice"}
 ```
 
+## 分享原生文件与目录
+
+发布端、接收端和 Meter 都要支持文件分享。网页端从“挂载资源”进入文件或目录的“权限”，选择“分享链接”。确认范围和有效期后，所有者在本站批准。打开“我的分享”可查看和撤销已发出的链接及跨站授权，撤销时设备可以离线。
+
+| 访问方式 | 适用对象 | 可见范围 |
+| --- | --- | --- |
+| `unlisted` | 临时交付文件 | 持有链接的人均能访问，公开目录不会列出 |
+| `public` | 发布资料 | 任何人都可在本站 `/mcp/_shares/` 找到并下载 |
+| `user@relay` | 分享给另一中继的指定账号 | 仅该站验证过的接收账号可访问 |
+
+在根 MCP shell 中，每次执行一条命令。例如把文件分享一天，或把一个目录公开一周。
+
+```text
+share {"path":"/_hosts/light/transfers/report.pdf","visibility":"unlisted","expires_in":86400}
+share {"path":"/_hosts/light/Public","visibility":"public","expires_in":604800}
+```
+
+返回的第一个 URL 供所有者确认。批准页面会显示下载地址。发起者也可运行 `action 动作ID` 取得 `url` 和 `share_id`。保管好完整链接，转发链接会一并转交访问权。下载支持 GET、HEAD 和单段 Range，单个文件上限 8 GiB。访客不能通过下载链接取消授权。
+
+```text
+access {"kind":"revoke_link","path":"/_hosts/light/transfers/report.pdf","share_id":"创建时返回的编号"}
+```
+
+上面的新分享默认有效 24 小时，有限授权最长一年。显式指定 `expires_in: 0` 表示持续到撤销。授权绑定设备和挂载路径。用同名文件替换原文件后，链接会提供新内容。目录包含以后新增的可读子项。建议使用专门的发布目录。设备必须在线，文件下载流量计入资源所有者的账户，跨站调用还受接收站的常规用量策略约束。
+
+只允许原生目录和普通非可执行文件。点号开头的路径、符号链接、嵌套挂载、被锁内容、网络资源和 MCP 工具均不提供。原生文件名相同不能证明内容不变。撤销或到期会拒绝新请求并在流式下载的后续权限检查时中止传输，已发送的字节不受影响。
+
+## 跨中继只读分享
+
+两站管理员需先配置相互信任。假设资源在 a.example，接收人在 b.example。接收人可在本站公开连接名供精确解析，也可以提供本站稳定的账号 ID。发起分享时，单文件用 `r--`，目录用 `r-x`。跨站只允许目录查找、列举、读文件和查询元数据。
+
+```text
+share {"path":"/_hosts/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","expires_in":86400}
+share {"path":"/_hosts/light/Public","user":"alice@b.example","permissions":"r-x","expires_in":604800}
+```
+
+所有者核对确认页上的站点和接收账号 ID 后批准。接收人在自己的中继执行下列命令。第一条列出本站配置的中继，第二条才会向对端查询当前账号收到的分享。可直接使用条目的 `path`，也可使用 `source` 中标明的具名路径。
+
+```text
+ls /_shared
+ls /_shared/a.example
+cd /_users/light@a.example/~light/Public
+ls
+read guide.txt
+```
+
+每次操作都回到来源站核对当前权限。跨站不支持执行、写入、二次转发授权和 WAG。大文件使用 `read` 的 `offset` 与 `limit` 分段读取，每次上限 256 KiB，二进制内容使用 `encoding: "base64"`。原站可以按分享 ID 撤销，也可以按接收人撤销对应的授权。
+
+```text
+access {"kind":"revoke","path":"/_hosts/light/Public","user":"alice@b.example"}
+```
+
+### 管理员配置
+
+两个中继都应把 `/mcp/_shares/` 及其子路径转发给本站 ssmcpd，包括使用 `/ssmcp` 登录前缀的网站。Meter 的 `/internal/shares` 与其他内部路由只在回环地址提供。普通分享链接无需配置对端。应在反向代理和分析服务中关闭分享路径记录或对标识脱敏，禁用响应缓存。
+
+跨站功能默认关闭。为每一对中继独立配置同一个高熵随机密钥，建议使用 32 个随机字节的十六进制表示。仅在双方 Meter 的私有服务环境中提供，勿写入仓库，也不要复用账号或发布令牌。a.example 的环境映射如下，值是环境变量名称。
+
+```text
+METER_SHARE_PEERS={"b.example":"SHARE_A_B"}
+```
+
+b.example 设置反向映射。两站均须另外设置 `SHARE_A_B` 并重启 Meter。非默认 HTTPS 端口需包含在站名中。
+
+```text
+METER_SHARE_PEERS={"a.example":"SHARE_A_B"}
+```
+
+服务之间使用 HTTPS 和逐请求 HMAC-SHA256 签名。每个对端只能证明自己站点上的账号身份。请只与信任其账号管理的站点配对。两站时钟差须在 15 秒内。私有 CA 可通过 `METER_SHARE_CA` 指向 PEM 文件。撤销已有授权后再解除站点配对，以免日后恢复信任时复用未过期的授权。首条有效签名请求会建立有上限的防重放记录。升级后权限存储含有效分享时，旧版 Meter 无法读取新增字段。
+
+用隔离的两站测试检查实际行为。测试使用本机回环 TLS、临时目录和合成账号。
+
+```sh
+python3 tests/share-e2e.py --bin-dir target/debug --meter ../meter/target/debug/meter
+```
+
 ## 口令锁
 
 口令锁作用于资源已经具有的权限之上。访问者需要先拥有资源权限，再完成人工解锁。锁住目录时，其子项也受到该目录口令锁的保护。

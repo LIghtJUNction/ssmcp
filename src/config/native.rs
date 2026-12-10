@@ -41,7 +41,10 @@ pub(crate) struct Info {
     pub(crate) kind: &'static str,
     modified_at: Option<u64>,
     pub(crate) mode: String,
-    size: Option<u64>,
+    pub(crate) size: Option<u64>,
+    // Preserve the source's restrictions even when a mount masks its execute bits.
+    #[serde(skip)]
+    pub(crate) exportable: bool,
 }
 
 impl Info {
@@ -69,6 +72,7 @@ impl Info {
         }
         Ok(Self {
             kind,
+            exportable: exportable(&meta, effective),
             modified_at: meta
                 .modified()
                 .ok()
@@ -94,6 +98,40 @@ impl Info {
         }
         self
     }
+}
+
+fn exportable(meta: &Metadata, effective: u16) -> bool {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::PermissionsExt as _;
+        if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
+            return false;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use cap_std::fs::MetadataExt as _;
+        // Hidden, system and reparse entries are never public resources.
+        if meta.file_attributes() & (0x2 | 0x4 | 0x400) != 0 {
+            return false;
+        }
+    }
+    meta.is_dir() || (meta.is_file() && effective & 1 == 0)
+}
+
+pub(crate) fn export_segment(name: &str) -> bool {
+    #[cfg(windows)]
+    if name.ends_with([' ', '.'])
+        || name.rsplit_once('.').is_some_and(|(_, ext)| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "exe" | "bat" | "com" | "cmd" | "ps1" | "vbs" | "msi" | "scr"
+            )
+        })
+    {
+        return false;
+    }
+    valid_segment(name) && !name.starts_with('.')
 }
 
 pub(crate) fn valid_segment(name: &str) -> bool {
@@ -226,7 +264,11 @@ impl NativeMount {
             }
             (meta, effective)
         };
-        Info::from_metadata(meta, effective).map(|info| info.restrict(self.read_only))
+        let mut info = Info::from_metadata(meta, effective)?.restrict(self.read_only);
+        if let Some(name) = &self.file {
+            info.exportable &= name.to_str().is_some_and(export_segment);
+        }
+        Ok(info)
     }
 
     pub(crate) fn entries(&self, path: &str) -> io::Result<Vec<(String, Info)>> {
@@ -262,6 +304,19 @@ impl NativeMount {
         }
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         Ok(entries)
+    }
+
+    /// Check the inode actually opened for the response, even if its name was
+    /// replaced after a directory listing or an earlier metadata check.
+    pub(crate) fn export_reader(&self, path: &str) -> io::Result<std::fs::File> {
+        let (dir, name) = self.file_location(path)?;
+        let file = open_regular(&dir, name, Access::Read)?;
+        if !name.to_str().is_some_and(export_segment)
+            || !exportable(&file.metadata()?, file_permissions(&file)?)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(file.into_std())
     }
 
     pub(crate) fn read(&self, path: &str) -> io::Result<Vec<u8>> {

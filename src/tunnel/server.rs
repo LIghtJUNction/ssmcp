@@ -2,6 +2,7 @@ mod access;
 mod hosts;
 mod keepalive;
 mod network;
+mod shares;
 mod transfer;
 
 use axum::{
@@ -339,6 +340,9 @@ impl Relay {
         let path = request.uri().path();
         if path.starts_with(crate::network::PUBLIC) {
             return self.network_stream(request).await;
+        }
+        if path.starts_with(shares::PREFIX) {
+            return self.share_response(request).await;
         }
         if transfer::is_public_path(path) {
             return self.serve_transfer(request).await;

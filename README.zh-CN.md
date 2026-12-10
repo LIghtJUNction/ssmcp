@@ -54,6 +54,10 @@ Meter 与 SSMCP 支持 Workload Authorization Grant（WAG）互联网草案 -02�
 
 此功能默认关闭，需要同时更新 Meter 和接收端，并明确配置发行者与租户信任。参见[工作负载授权接入指南](docs/workload-authorization.md)。
 
+## 分享挂载资源
+
+从挂载资源的“权限”创建免登录下载链接，或把原生文件和目录只读分享给已配对中继的用户。用 `ls /_shared` 查找跨站分享。在“我的分享”中可逐条撤销。[分享范围、命令和中继配置](docs/access.md#分享原生文件与目录)
+
 ## 传输大文件
 
 ChatGPT 可通过唯一 `shell` 的可选 `file` 参数配合 `receive_file` 命令发送选中的文件。SSMCP 接收端主动下载平台提供的 HTTPS 文件引用，再投递到已授权的设备挂载目录，无需模型沙箱直连或设备端口映射。两端均需使用新版文件系统协议。
