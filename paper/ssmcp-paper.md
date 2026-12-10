@@ -1,15 +1,15 @@
 ---
 title: "面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例"
 author: "lightjunction"
-date: "2026-12-09"
-version: "开源论文修订稿 v0.4"
+date: "2026-12-11"
+version: "开源论文修订稿 v0.5"
 license: "CC-BY-4.0"
 ---
 
 # 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例
 
 作者：**lightjunction**
-版本：开源论文修订稿 v0.4，2026 年 12 月 9 日
+版本：开源论文修订稿 v0.5，2026 年 12 月 11 日
 
 ## 摘要
 
@@ -17,7 +17,7 @@ license: "CC-BY-4.0"
 
 本文以软件资源操作为分析边界，提出五类不希望发生的损失、七类系统危险状态和十项不安全控制行为，并推导十四条安全约束。围绕这些约束，将任务语义核对、能力范围控制、身份与资源绑定、执行条件检查、反馈处理和生命周期管理分配到相应控制主体。语义核对作为拟议控制，能力范围、反馈充分性和总资源治理部分落实。SSMCP 通过显式挂载、账户与会话绑定、适配器检查及状态清理落实执行环节的控制；基于 OpenAI mcpfs 的本地文件系统投影与远程 MCP 转发复用配置和执行检查。针对多目标重载中的控制权竞争，设计进程内排他的挂载所有权，使可取消的准备阶段与持有锁守卫的阻塞挂载、卸载阶段相互衔接。
 
-验证分别保留历史基线、mcpfs 增量与工作负载授权联动的独立证据。软件 0.12.19 的既有记录包含三十项通过的单元测试、一项忽略及四组通过的集成夹具；增量实现固定提交为 5e67c3b，库级测试为一百一十一项通过、零项失败、一项忽略。真实 FUSE 与 TLS 夹具验证资源和工具投影、只读拒绝、会话恢复、目录重载、双向目标移交及退出清理。WAG -02 接入通过受控签名与授权服务、MCP 接收端的联动检查，将工作负载身份、资源范围和会话归属纳入验证。研究形成安全约束、实现位置和验证输入之间的对应表，并据此识别任务语义核对、未知结果处置及总资源治理的后续要求。分析表提供设计依据，运行结果支持被覆盖控制点的行为判断，共同构成智能体工具调用系统的安全设计与验证方法。
+验证分为历史基线、mcpfs 投影、工作负载授权和多中继故障隔离四组。软件 0.12.19 的既有记录包含三十项通过的单元测试、一项忽略及四组通过的集成夹具；增量实现固定提交为 5e67c3b，库级测试为一百一十一项通过、零项失败、一项忽略。真实 FUSE 与 TLS 夹具验证资源和工具投影、只读拒绝、会话恢复、目录重载、双向目标移交及退出清理。WAG -02 接入通过受控签名与授权服务、MCP 接收端的联动检查，将工作负载身份、资源范围和会话归属纳入验证。在三个已授权中继的回环实验中，首个中继启动时离线或运行中停机，另外两个中继均能完成新的工具调用。研究形成安全约束、实现位置和验证输入之间的对应表，并据此识别任务语义核对、未知结果处置及总资源治理的后续要求。分析表提供设计依据，运行结果支持被覆盖控制点的行为判断，共同构成智能体工具调用系统的安全设计与验证方法。
 
 **关键词：**安全工程；智能体系统安全；系统理论过程分析；工具调用；安全约束；MCP；SSMCP
 
@@ -27,7 +27,7 @@ Tool use allows AI agents to retrieve information, execute programs, and modify 
 
 Within the boundary of software resource operations, the analysis identifies five loss categories, seven hazardous system states, ten unsafe control actions, and fourteen safety constraints. Responsibilities for task interpretation, capability restriction, identity and resource binding, execution checks, feedback, and lifecycle management are allocated to the relevant controllers. Semantic task checks remain proposed; capability restriction, complete feedback, and aggregate resource control are partially implemented. SSMCP implements execution controls through explicit resource mounts, account and session binding, adapter checks, and cleanup. A Linux filesystem projection based on OpenAI mcpfs shares configuration and execution checks with remote MCP forwarding. Process-wide exclusive ownership coordinates target handoff, while cancellable preparation is separated from blocking mount and unmount operations that retain the ownership guard until completion.
 
-Validation distinguishes the historical baseline, the filesystem extension, and workload authorization integration. The recorded software 0.12.19 baseline contains thirty passing unit tests, one ignored test, and four passing integration suites. The extension at revision 5e67c3b contains 111 passing library tests, no failures, and one ignored test. A fixture using real FUSE mounts and TLS verifies resource and tool projection, read-only rejection, session recovery, directory reload, bidirectional target handoff, and exit cleanup. Controlled signatures and linked authorization and MCP services exercise WAG -02 identity, resource restrictions, and session isolation. A traceability matrix connects safety constraints to implementation locations and observed behavior, while identifying further work on semantic task checks, unknown outcomes, and aggregate resource control. The analysis supplies design requirements, and the experiments provide evidence for the specific execution controls exercised.
+Four sets of tests cover the baseline, filesystem projection, workload authorization, and relay failure isolation. The recorded software 0.12.19 baseline contains thirty passing unit tests, one ignored test, and four passing integration suites. The extension at revision 5e67c3b contains 111 passing library tests, no failures, and one ignored test. A fixture using real FUSE mounts and TLS verifies resource and tool projection, read-only rejection, session recovery, directory reload, bidirectional target handoff, and exit cleanup. Controlled signatures and linked authorization and MCP services exercise WAG -02 identity, resource restrictions, and session isolation. In a loopback experiment with three preauthorized relays, the second and third relays each served new tool calls when the first was offline at startup and when it stopped during operation. A traceability matrix connects safety constraints to implementation locations and observed behavior, while identifying further work on semantic task checks, unknown outcomes, and aggregate resource control. The analysis supplies design requirements, and the experiments provide evidence for the specific execution controls exercised.
 
 **Keywords:** safety engineering; agent system safety; STPA; tool use; safety constraints; MCP; SSMCP
 
@@ -61,7 +61,7 @@ Validation distinguishes the historical baseline, the filesystem extension, and 
 
 本文的第一项工作是建立面向软件资源操作的系统安全分析模型。该模型从任务后果出发，将危险状态与控制行为区分开，并通过具体场景解释外部内容、状态变化、反馈缺失和多主体协调如何影响执行。第二项工作是把分析结果转化为十四条可分配的安全约束，说明各控制主体需要维护的信息，以及 SSMCP 已承担和仍需协作承担的职责。
 
-第三项工作是围绕执行控制完善并分析 SSMCP 的实现。远程 MCP 转发和本地 mcpfs 投影复用挂载配置及执行检查；多目标本地投影采用排他的挂载所有权，协调准备、挂载、卸载与停止。第四项工作是形成约束、实现和验证的追踪关系，将历史基线与增量运行记录分别固定到代码和产物，使设计分析与实际测试各自具有明确依据。
+第三项工作是围绕执行控制完善并分析 SSMCP 的实现。远程 MCP 转发和本地 mcpfs 投影复用挂载配置及执行检查；多目标本地投影采用排他的挂载所有权，协调准备、挂载、卸载与停止。远程发布则通过并行连接多个中继，为必要任务保留可选择的访问路径。第四项工作是形成约束、实现和验证的追踪关系，将历史基线与增量运行记录分别固定到代码和产物，使设计分析与实际测试各自具有明确依据。
 
 全文按安全工程分析顺序组织。第 2 章介绍方法、相关研究和证据类型；第 3 至 5 章确定运行情境、危险、控制结构与致因场景；第 6 至 7 章说明控制分配及工程实现；第 8 章报告验证结果并建立追踪矩阵；第 9 章讨论控制覆盖与工程适用性；第 10 章总结研究结论。通信协议和软件模块在相应控制约束下展开，服务于系统安全论证。
 
@@ -119,7 +119,7 @@ SSMCP 使用的 TLS、Bearer 令牌和资源绑定服务于可识别的控制目
 | 单元与集成记录 | 输入、断言、返回状态及资源观察 | 被覆盖控制点在给定条件下的行为 |
 | 构建与产物记录 | 提交、依赖、二进制摘要与命令 | 实验对象及复现入口 |
 
-历史证据 E0 对应软件 0.12.19 与提交 a741509c5d371fca9d7c060c79448a9d773a8662；增量证据 E1 对应软件 0.13.4 与提交 5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef。[17][21] 文稿版本 v0.4 增加工作负载授权证据 E2；E0、E1 和 E2 各自保留源码、检查命令和产物信息。[26]分析编号跨章节保持一致，新增实现的结果不并入历史基线。
+历史证据 E0 对应软件 0.12.19 与提交 a741509c5d371fca9d7c060c79448a9d773a8662；增量证据 E1 对应软件 0.13.4 与提交 5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef。[17][21] 工作负载授权验证 E2 与三中继故障隔离验证 E3 单独记录。[26][27] 各批次分别保留源码、检查命令和产物信息，分析编号跨章节保持一致。
 
 分析边界限定为软件资源读取、变更和运行过程。运行验证由受控 MCP 客户端和工具夹具驱动，未包含语言模型自主决策实验；模型误判与外部内容诱导属于设计分析场景。人员确定任务与部署条件，网关和操作系统提供控制实施的基础环境。危险表描述可能的失控条件，实验表报告已经执行的场景，本文据此讨论工程可行性、控制覆盖和后续要求。
 
@@ -339,6 +339,8 @@ CS06 关注请求如何进入错误的接收方或资源路径。发布端在确
 
 CS07 同时涉及反馈解释与资源治理。若工具失败仍被上层描述为成功，后续任务会以错误状态继续；若连接保持被当作服务仍可执行，失效会话可能长期阻塞必要工作；若运行任务没有期限或清理过程，停止通道可能因资源占用而不可用。SC13 要求反馈区分受理、结果和未知状态，SC14 则要求对消息、状态和运行时间设界并在停止或闲置时回收。
 
+单一中继故障可能切断执行和反馈两条通道。以远程修改配置为例，发布设备仍在运行，但唯一的中继停机后，调用方无法读取修改结果。即使配置了备用地址，若系统必须等首个中继恢复才尝试其余地址，仍可能超出任务时限，形成 H7。若人员见到断线后立即通过另一入口再次提交变更，原请求可能已经执行，进而触发 CS04 中的重复操作。
+
 恢复策略应维持合法任务的完成能力。全部拒绝请求可以减少执行动作，却不能回答必要任务能否在约束下完成。对过期会话的重建、对配置变化的重新发现和对非空目录的明确拒绝，分别对应恢复、更新与保持原资源的不同选择。把这些选择与具体状态关联，能够使控制者知道何时可以继续，何时应修正条件，何时需要人员介入。
 
 动态工作负载使 CS06 增加身份粒度和租户选择两项控制条件。多个智能体共用凭据时，执行记录指向共同凭据，单个工作负载的权限与生命周期难以独立表达。接收方需要将主体标识与可信身份来源绑定，并在共享发行者的部署中检查预先登记的租户条件，否则一个租户的合法签名可能被用于另一租户的资源，形成 UCA05 所对应的 H2 或 H3。可信来源由管理员登记确定，断言自身携带的密钥或地址不能建立新的信任关系。[23]
@@ -501,6 +503,16 @@ SC14 通过具体上界和回收条件限制部分占用路径。stdio 限制会
 
 工程实现的控制效果需要以真实对象状态判断。拒绝工具时应观察工具没有进入执行路径；更换目录时应同时检查旧挂载解除与新目录可用；停止时应检查挂载残留。返回信息能够解释这些观察，才支持控制者更新过程模型。现有协议错误和工具退出码为 SC13 提供基础，跨层结果关联与安全审计作为该约束的后续工程要求，在第 8 章与现有证据分别记录。
 
+### 7.7 多中继发布与单节点故障隔离
+
+配置多个独立中继可以避免单一中继节点成为远程访问的单点故障。这里的中继指接收设备发布连接、转发 MCP 请求的网关。图 4 中，同一设备向 A、B、C 分别发布资源。A 停机期间，只要 B 或 C 仍可达，且发布端和调用方在该站点均已获得相应授权，调用方就可以选择该入口发起新请求。
+
+![图 4 三中继部署中的替代路径。虚线表示中继 A 停机后中断的路径，实线表示仍可选择的路径。三个入口共用同一设备发布端。](figures/multi-relay.svg)
+
+发布端从 `[background].targets` 读取目标列表，为每个目标启动单独的异步任务。各任务按本端配置建立隧道并独立退避重连，其余目标可以在首个目标等待重试时建立连接。每个站点分别校验对端、账户和授权，挂载范围可以不同。部署时应在各入口分别核对设备名、资源路径和所需权限，避免将仅能访问其他资源的入口计入备用路径。[27]
+
+切换入口时，调用方需在新入口建立或选择有效会话，原有会话和在途请求不会自动迁移。若变更请求的响应随 A 的连接丢失，可以先经 B 查询目标资源，核对先前变更是否已经生效。结果未知时应保留未确认状态，避免重复提交。该过程把 H7 的通道恢复与 SC05 的对象核对、SC13 的结果核对联系起来。多条远程路径仍遵守 SC06 对本地投影目标的单独选择要求。
+
 ## 8 验证设计、运行结果与约束追踪
 
 ### 8.1 验证对象与判定方法
@@ -509,7 +521,7 @@ SC14 通过具体上界和回收条件限制部分占用路径。stdio 限制会
 
 按照第 2.5 节的证据分层，受控夹具固定请求、会话和资源状态，观察执行层对这些条件的反应。来源、路径和只读等检查以允许或拒绝结果判断，会话和挂载变化进一步观察进程标识与实际挂载状态。上层任务决策的评价按 SC01 另行组织。
 
-E0 与 E1 分别固定到软件提交和产物记录。E0 对应 0.12.19、`a741509`，E1 对应 0.13.4、`5e67c3b`；两者保留独立的命令、工具链、测试结果与产物摘要。E0、E1 的数量分别描述各自版本的测试集合，E2 另外记录工作负载授权的联动检查。[26] 功能与覆盖范围以对应记录核对。源码检查说明机制位置，运行记录说明指定输入下的观察，二者在追踪表中共同使用。[17][21]
+E0 与 E1 分别固定到软件提交和产物记录。E0 对应 0.12.19、`a741509`，E1 对应 0.13.4、`5e67c3b`；两者保留独立的命令、工具链、测试结果与产物摘要。E0、E1 的数量分别描述各自版本的测试集合，E2 记录工作负载授权的联动检查，E3 观察中继故障期间各入口的实际调用结果。[26][27] 功能与覆盖范围以对应记录核对。源码检查说明机制位置，运行记录说明指定输入下的观察，二者在追踪表中共同使用。[17][21]
 
 ### 8.2 历史基线 E0 的运行证据
 
@@ -579,7 +591,25 @@ E2 记录中，Meter 的 109 项单元测试全部通过；SSMCP 的 127 项库�
 
 本批证据不改变 E0 与 E1 的历史结果。WAG 强化凭据和执行对象控制，任务是否适合当前业务、工具内部副作用及系统总资源条件仍需要相应控制主体提供信息。SC02、SC13、SC14 保持部分落实；断言单次使用是本地接受策略，已启动工具的取消仍服从原有执行生命周期。
 
-### 8.5 安全约束到实现与观察的追踪
+### 8.5 三中继故障隔离验证 E3
+
+E3 检查首个中继不可用时，后续中继能否将新请求送到各自指定的资源。实验在同一台 Linux 主机上运行一个后台发布进程和三个独立的接收端进程，使用回环地址、临时 TLS 证书与预置测试授权。各入口将同名工具分别映射到 `/site-1`、`/site-2` 和 `/site-3`。每次探测新建 MCP 会话，调用 `echo` 并核对返回的上游路径和载荷长度，因而可以识别连通但路由错误的情况。[27]
+
+实验使用同一套三中继夹具，分别运行软件 0.20.1 和 0.20.2 候选构建。两次观察结果一致。下表中的 A、B、C 按配置顺序排列。
+
+| 实验阶段 | 实际观察 |
+| --- | --- |
+| 仅启动 B、C，再启动发布端 | B、C 均完成工具调用，分别返回各自的上游路径 |
+| 启动 A | 三个入口的探测均通过，发布进程没有重启 |
+| 终止 A 并等待其退出 | B、C 仍可分别完成新的调用，发布进程保持运行 |
+| 重新启动 A | A 恢复连接，三个入口的调用均通过 |
+| 为 B 添加挂载并重载配置 | B 的目录出现新增项，三个入口原有探测均通过 |
+
+两次实验均在 A 尚未启动时向 B 连续发起 12 次调用。计数代理记录的累计 TCP 连接数在这组调用前后均为 4，说明这一阶段的调用复用了既有连接。上述观察支持两个构建在已授权条件下的故障隔离，未显示两者在此场景中存在差异。
+
+每次探测都由夹具明确选择入口。实验未测量故障切换时延、持续可用率或在途请求的完成情况，也未覆盖首次设备授权与移动系统的后台调度。[27]
+
+### 8.6 安全约束到实现与观察的追踪
 
 下表按约束编号汇总证据。“已实现”表示前文限定对象上已有机制，“部分落实”表示还需要其他控制补足，“拟议”表示设计要求。实现状态与运行证据分别列出，使每项结论对应具体对象和观察。
 
@@ -589,7 +619,7 @@ E2 记录中，Meter 的 109 项单元测试全部通过；SSMCP 的 127 项库�
 | SC02 | 部分落实 | 配置挂载与 CLI 运行身份；E0 验证资源接入，E2 将工作负载策略与原有 ACL 相交；任务级最小权限仍依赖部署和上层任务控制 |
 | SC03 | 已实现 | 发布代理只读检查；E1 私有桥单测及只读工具调用返回拒绝 |
 | SC04 | 已实现 | 对端信任与令牌校验；E0 信任变化和认证边界；E2 记录 WAG 断言、资源限制与专用用途检查 |
-| SC05 | 已实现 | 账户、端点和会话关联；E0 跨账户与撤销；E2 将登记、主体、资源和策略关联到 MCP 会话及上下文 |
+| SC05 | 已实现 | 账户、端点和会话关联；E0 跨账户与撤销；E2 检查工作负载与会话归属。E3 核对各中继的实际资源路径 |
 | SC06 | 已实现 | 目标配置校验；E1 多目标缺少选择时拒绝，切换后资源符合所选目标 |
 | SC07 | 已实现 | 私有桥凭据和路径检查；E1 无凭据及隐藏路径拒绝；来源规则另有源码依据 |
 | SC08 | 已实现 | 原生文件适配器；E0 路径穿越、外部符号链接、只读及编辑条件 |
@@ -600,7 +630,7 @@ E2 记录中，Meter 的 109 项单元测试全部通过；SSMCP 的 127 项库�
 | SC13 | 部分落实 | 协议错误、退出码和日志；E1 失败工具反馈，E2 增加工作负载及授权判断归属；完整业务结果关联与未知状态处置仍需评价 |
 | SC14 | 部分落实 | 限额、闲置和进程清理；库级闲置回收测试，未进行系统总资源压力评价 |
 
-### 8.6 结论强度与后续验证输入
+### 8.7 结论强度与后续验证输入
 
 追踪结果支持三层判断。首先，约束能够对应到具体配置、检查及状态操作，形成可审查的执行设计；其次，既有夹具覆盖了部分允许、拒绝、恢复和清理路径；最后，模型决策、未知业务结果与总资源条件仍存在独立的验证缺口。已实现状态只说明限定对象上存在控制，危险能否得到控制还取决于相关约束的组合和适用条件。后续评价据各项约束的对象、后果与缺口选择输入，并继续沿同一编号记录证据。
 
@@ -646,6 +676,8 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 | 取消与所有权压力 | 准备、阻塞提交和清理各阶段的交错 | 实际挂载、守卫持有和清理完成状态 |
 | 资源与反馈治理 | 持续负载、异常输出及停止请求 | 占用、反馈延迟、任务完成与释放情况 |
 
+多中继的保护范围取决于各路径共用哪些组件。三个域名若指向同一网关，网关停机就会同时切断三个入口。即使接收端分开部署，设备断电、发布进程退出、共同网络中断或共用身份服务在续期时失效，仍可能影响全部路径。E3 只在同一主机上隔离接收端进程，跨主机、跨网络和授权续期期间的共同故障还需单独验证。
+
 工作负载授权的评价还需要区分本地协议条件与真实平台互联。受控签名能够构造错误声明、越权请求和撤销后的使用，真实平台测试则检验其发行者、换钥、声明格式及令牌更新行为。两类材料分别记录，避免把本地通过结果扩展为所有平台已经接入。发布配置与可信登记也属于控制条件，改变发行者、租户或权限范围后应重新运行相关输入。
 
 ### 9.5 协议、平台与工程推广
@@ -667,6 +699,8 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 运行证据分别固定到历史与增量源码。历史基线保留三十项通过的单元测试、一项忽略和四组通过的集成夹具；增量实现具有一百一十一项通过的库级测试、一项忽略，以及真实 FUSE/TLS 场景的通过记录。安全约束、实现位置、验证输入和观察结果之间的追踪矩阵，使这些结果能够支持对应控制点的行为判断，并为增加场景提供明确入口。
 
 工作负载授权扩展将动态智能体的身份接入同一控制结构。Meter 依据可信登记与本地策略决定授权，SSMCP 在资源请求、会话和传输票据中维持相应归属，独立 E2 记录保存受控签名与真实服务之间的隔离联动检查。该扩展沿用既有危险和安全约束编号，使协议接入能够回到凭据、对象、反馈与生命周期的控制问题，而不扩大任务语义或在途操作停止的保证。[26]
+
+三中继实验说明，分开建立和恢复发布连接，能够在单个中继停机时为新调用保留其他入口。可用路径需要独立授权并覆盖目标资源。对于已经发出的变更请求，切换入口后仍需核查执行结果，避免将通道恢复误判为操作完成。[27]
 
 后续工作将依据尚需完善的约束，引入任务智能体和领域工作流程，扩展语义核对、未知结果处理、取消交错与持续负载评价。研究重点是保持任务目标、可达能力、实际执行和反馈之间的一致关系，使智能体能力扩展能够伴随可说明、可干预和可验证的系统控制。
 
@@ -724,10 +758,12 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 
 [26] lightjunction. **SSMCP and Meter workload authorization validation record**. 验证日期：2026-12-09. [WAG 增量验证记录](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/validation/wag-2026-12-09.json). 记录受控签名、授权服务与 MCP 资源接收端的隔离联动检查，源码和运行产物按该记录固定。
 
+[27] lightjunction. **SSMCP 三中继故障隔离验证记录**. 2026-12-11. [运行记录](https://github.com/LIghtJUNction/ssmcp/blob/main/paper/relay-validation.json)与[测试夹具](https://github.com/LIghtJUNction/ssmcp/blob/main/tests/background-multi.py). 发布任务与隧道重连分别见 `src/client.rs` 和 `src/tunnel/client.rs`。
+
 ## 版本与许可
 
-本稿为《面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例》开源论文修订稿 v0.4，修订日期为 2026-12-09，作者署名为 lightjunction。设计分析以软件资源操作为边界，历史基线、mcpfs 增量与 WAG 隔离联动验证分别记录。
+本稿为《面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例》开源论文修订稿 v0.5，修订日期为 2026-12-11，作者署名为 lightjunction。设计分析以软件资源操作为边界，历史基线、mcpfs 投影、WAG 联动与多中继故障隔离验证分别记录。
 
 © 2026 lightjunction。除另有标注的第三方材料外，本文正文、原创图表及公开 PDF 采用 Creative Commons Attribution 4.0 International（CC BY 4.0）许可。引用、分享与改编时，请保留作者署名、论文标题、出处及许可证链接，并说明修改。[19] 对应软件和第三方源码继续按各自许可证使用。
 
-建议引用：lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例[R/OL]. 开源论文修订稿 v0.4，2026. https://github.com/LIghtJUNction/ssmcp/tree/main/paper.
+建议引用：lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例[R/OL]. 开源论文修订稿 v0.5，2026. https://github.com/LIghtJUNction/ssmcp/tree/main/paper.

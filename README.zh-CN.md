@@ -457,7 +457,7 @@ url = "http://127.0.0.1:7330/mcp"
 
 **面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例**
 
-作者：**lightjunction** · 开源论文修订稿 **v0.4 · 2026-12-09**
+作者：**lightjunction** · 开源论文修订稿 **v0.5 · 2026-12-11**
 
 [Markdown 正文](paper/ssmcp-paper.md) · [Typst 排版](paper/ssmcp-paper.typ) · [构建与复现方法](paper/README.md) · [修订审查](paper/review.md)
 
@@ -467,13 +467,15 @@ url = "http://127.0.0.1:7330/mcp"
 
 v0.4 新增 WAG -02 的工作负载身份、权限范围、会话续期和撤销分析。[E2 记录](docs/validation/wag-2026-12-09.json)固定 SSMCP 与 Meter 的源码提交：Meter 109 项、SSMCP 127 项测试通过（另有 1 项忽略），16 组 WAG 与 14 组既有资源访问检查通过。这些是隔离环境中的功能验证，真实 Anthropic beta 互操作尚未联调。
 
-可直接阅读[论文 v0.4 PDF，共 30 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.4/ssmcp-paper.pdf)，或从 Markdown 正文重建。此前以聚合网关为主题的文稿保留为[历史 v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf)。
+v0.5 新增三中继部署图和[故障隔离实验](paper/relay-validation.json)。首个中继在启动时离线或在运行中停机，其余两个中继均可继续完成新请求。实验使用预先授权的独立入口，在途会话仍需由调用方处理。
+
+可直接阅读[论文 v0.5 PDF，共 31 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.5/ssmcp-paper.pdf)，或从 Markdown 正文重建。此前以聚合网关为主题的文稿保留为[历史 v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf)。
 
 论文正文、原创图表与生成 PDF 采用 [CC BY 4.0](paper/LICENSE)。Git 保存可编辑源文件；软件和第三方组件分别遵循对应许可证。
 
 ### Citation
 
-> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. 开源论文修订稿 v0.4，2026-12-09.
+> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. 开源论文修订稿 v0.5，2026-12-11.
 
 机器可读引用信息：[CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib)。
 

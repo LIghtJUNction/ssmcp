@@ -456,7 +456,7 @@ Start p2mcp, then publish with `ssmcp your-name@mcp.example.com`. Add `https://m
 
 **System Safety Design and Implementation for Tool-Using AI Agents: A Case Study of SSMCP**
 
-Author: **lightjunction** · Open-source revision **v0.4 · 2026-12-09**
+Author: **lightjunction** · Open-source revision **v0.5 · 2026-12-11**
 
 [Chinese manuscript](paper/ssmcp-paper.md) · [Typst layout](paper/ssmcp-paper.typ) · [Build and reproduction notes](paper/README.md) · [Revision review](paper/review.md)
 
@@ -466,13 +466,15 @@ The historical software baseline is **0.12.19 at a741509**, with **30 Rust tests
 
 Revision v0.4 adds WAG -02 workload identity, scoped grants, session renewal and revocation analysis. Its [E2 record](docs/validation/wag-2026-12-09.json) pins both SSMCP and Meter source commits: 109 Meter and 127 SSMCP tests passed (1 SSMCP test ignored), with 16 WAG and 14 existing resource-access scenario groups passed. These are isolated functional checks; real Anthropic beta interoperability is not claimed.
 
-Read the [v0.4 PDF, 30 pages](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.4/ssmcp-paper.pdf), or rebuild it from the Markdown source. The earlier gateway-focused paper remains available as the [historical v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf).
+Revision v0.5 adds a three-relay deployment diagram and a [controlled failure experiment](paper/relay-validation.json). When the first relay was unavailable at startup or stopped during operation, the other two continued serving new requests. The test used independent authorizations and did not migrate active sessions.
+
+Read the [v0.5 PDF, 31 pages](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.5/ssmcp-paper.pdf), or rebuild it from the Markdown source. The earlier gateway-focused paper remains available as the [historical v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf).
 
 Paper text, original figures and generated PDFs use [CC BY 4.0](paper/LICENSE). Git stores editable sources; software and third-party components retain their corresponding licenses.
 
 ### Citation
 
-> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. Open-source revision v0.4, 2026-12-09.
+> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. Open-source revision v0.5, 2026-12-11.
 
 Machine-readable metadata: [CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib).
 

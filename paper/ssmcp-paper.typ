@@ -36,7 +36,11 @@
 #show raw: set text(font: ("DejaVu Sans Mono", "Noto Sans Mono CJK SC"), size: 8.2pt)
 #show raw.where(block: true): set block(inset: 7pt, fill: luma(96%), radius: 2pt)
 #show table: set text(size: 8.8pt)
-#set table(inset: 4pt)
+#set table(stroke: (x, y) => (
+  top: if y == 0 { 0.7pt } else if y == 1 { 0.5pt } else { 0.3pt + luma(75%) },
+  bottom: 0.3pt + luma(75%),
+))
+#show table.cell.where(y: 0): set text(weight: "bold")
 #set figure(numbering: none, supplement: none)
 #set figure.caption(separator: [])
 #show figure.where(kind: image): set figure(placement: top)

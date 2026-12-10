@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "scope": "Linux loopback. One publisher and three separately addressed ssmcpd processes with preconfigured trust and synthetic authorizations. Every probe opens a new MCP session and validates its echo result against the expected upstream path. No real OAuth approval, Android execution, in-flight transfer, latency guarantee or provider availability measurement.",
+  "environment": {
+    "os": "Linux",
+    "architecture": "x86_64",
+    "python": "3.12.16",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "openssl": "OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "build_command": [
+    "cargo",
+    "build",
+    "--locked",
+    "--bins"
+  ],
+  "test_command": [
+    "python3",
+    "tests/background-multi.py",
+    "--bin-dir",
+    "target/debug"
+  ],
+  "fixture_sha256": {
+    "tests/background-multi.py": "5ee598825b9ccb72c47b4c592c9978986721d4907505b827281b1d8212c60b73",
+    "tests/https-tunnel.py": "7396a60214d14c0d75807a4d84af6c1f0d951c6e30a5796e04bb14873ac86ac1"
+  },
+  "source_note": "Both runs used the three-relay fixture identified above. For each build, apply any listed changed Linux build inputs to the base commit using the files shipped with this paper. Android-only UI sources are outside the Linux dependency list. Binary digests identify the debug executables tested, not release assets.",
+  "runs": [
+    {
+      "checked_date": "2026-12-11",
+      "time_zone": "Asia/Taipei",
+      "source_base_commit": "c9bd78afbe52caca84298435ebb4184fa5eca70f",
+      "source_base_tree": "c7191d348dfe02dd185bca2626bb5e600b2b818f",
+      "changed_linux_build_inputs_sha256": {},
+      "cargo_lock_sha256": "b0fc58375933a0bbe5da668eac23250f7b7f9909badc3ab407e8d48fc6067fb5",
+      "binary_versions": {
+        "ssmcp": "ssmcp 0.20.1",
+        "ssmcpd": "ssmcpd 0.20.1"
+      },
+      "binary_sha256": {
+        "ssmcp": "cc1b5b72fe0560a61da5e0b4c15efe755b9153b53122dc2c6c18dd9bcf844a09",
+        "ssmcpd": "c2ca955f8ba8f7427a3e576383427470eedeabff842200c267c63e0234164e39"
+      },
+      "test_exit_code": 0,
+      "summary": [
+        "PASS second and third relays both serve requests with first target offline at startup",
+        "PASS 12 sequential requests reuse WSS: publisher TCP connections 4 -> 4",
+        "PASS one publisher reaches all three independent relays with distinct mounts",
+        "PASS relay restart recovers without restarting the publisher or other relay",
+        "PASS temporary publisher name survives retries and target-specific mount reload"
+      ]
+    },
+    {
+      "checked_at": "2026-12-11T05:27:20+08:00",
+      "test_elapsed_seconds": 12.848,
+      "test_exit_code": 0,
+      "summary": [
+        "PASS second and third relays both serve requests with first target offline at startup",
+        "PASS 12 sequential requests reuse WSS: publisher TCP connections 4 -> 4",
+        "PASS one publisher reaches all three independent relays with distinct mounts",
+        "PASS relay restart recovers without restarting the publisher or other relay",
+        "PASS temporary publisher name survives retries and target-specific mount reload"
+      ],
+      "source_base_commit": "c9bd78afbe52caca84298435ebb4184fa5eca70f",
+      "source_base_tree": "c7191d348dfe02dd185bca2626bb5e600b2b818f",
+      "changed_linux_build_inputs_sha256": {
+        "Cargo.lock": "6d360c1145f1ddbe3c9adf11954821d54d4511d5c25d738442d1450b122edb66",
+        "Cargo.toml": "025046d4b848c6b669ffaafa1bc8ebd7cc236453fcc71762592d942c3a68927d",
+        "src/publisher_oauth.rs": "81a61e6270d25d452a070a79e3ed39527c1a42b725ba7af0021fd0891c52f837",
+        "src/publisher_oauth/accounts.rs": "fefd68cd3e664235041d783734dedbb105778b27d6cee842ff829e1f55b1acd3",
+        "src/publisher_oauth/device.rs": "01e49555a5a531a8e7c92868a4715370ec99c0cd27f78feec60152f579104e80"
+      },
+      "cargo_lock_sha256": "6d360c1145f1ddbe3c9adf11954821d54d4511d5c25d738442d1450b122edb66",
+      "binary_sha256": {
+        "ssmcp": "4ceeb2e499b0b08e64579b93bc23bc3721ecb6f89d1de42acb1da400e93ef38a",
+        "ssmcpd": "21a58b94166c89b5de6a630fb61122495c92ed490ceba169fe5d21a584557e34"
+      },
+      "binary_versions": {
+        "ssmcp": "ssmcp 0.20.2",
+        "ssmcpd": "ssmcpd 0.20.2"
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160mm" height="54mm" viewBox="0 0 960 324" role="img" aria-labelledby="title desc">
+  <title id="title">一个发布端通过三个中继提供访问路径</title>
+  <desc id="desc">中继 A 停机时，调用方可以选择已授权的中继 B 或 C 访问设备。三个中继共用同一发布端。</desc>
+  <rect width="960" height="324" fill="white"/>
+  <g font-family="Noto Sans CJK SC, sans-serif" text-anchor="middle" fill="#17202e">
+    <g fill="none" stroke="#21669f" stroke-width="3.2">
+      <path d="M206 162 H356 M604 162 H754"/>
+      <path d="M206 187 C274 187 277 270 356 270 M604 270 C683 270 686 187 754 187"/>
+      <path d="M206 137 C274 137 277 54 356 54 M604 54 C683 54 686 137 754 137" stroke="#758296" stroke-dasharray="8 8"/>
+    </g>
+    <rect x="4" y="103" width="202" height="118" rx="8" fill="#f1f5f9"/>
+    <rect x="754" y="103" width="202" height="118" rx="8" fill="#f1f5f9"/>
+    <g font-size="28" font-weight="700">
+      <text x="105" y="154">MCP 调用方</text>
+      <text x="855" y="154">设备发布端</text>
+    </g>
+    <g font-size="22" fill="#475569">
+      <text x="105" y="191">选择可用入口</text>
+      <text x="855" y="191">并行建立隧道</text>
+    </g>
+    <rect x="356" y="13" width="248" height="82" rx="8" fill="#f1f5f9"/>
+    <rect x="356" y="121" width="248" height="82" rx="8" fill="#eaf4fc"/>
+    <rect x="356" y="229" width="248" height="82" rx="8" fill="#eaf4fc"/>
+    <g font-size="25" font-weight="700" fill="#18547f">
+      <text x="480" y="63" fill="#475569">中继 A　停机</text>
+      <text x="480" y="171">中继 B　可用</text>
+      <text x="480" y="279">中继 C　可用</text>
+    </g>
+  </g>
+</svg>

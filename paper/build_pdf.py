@@ -83,7 +83,7 @@ def source_document(source: Path) -> tuple[dict, list, list]:
                        if item.get("t") == "Header"
                        and text_of(item["c"][2]) == "参考文献"), None)
     if references is not None:
-        body.insert(references, {"t": "RawBlock", "c": ["typst", "#set par(justify: false)"]})
+        body.insert(references, {"t": "RawBlock", "c": ["typst", "#set par(justify: false)\n#set text(size: 9.5pt)"]})
     images(body)
     return document, abstract, body
 
