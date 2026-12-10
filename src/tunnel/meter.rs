@@ -62,16 +62,40 @@ impl Meter {
         bearer: &HeaderValue,
         query: &serde_json::Value,
     ) -> std::result::Result<serde_json::Value, StatusCode> {
+        self.query("/internal/access", Some(bearer), query).await
+    }
+
+    pub(super) async fn shares(
+        &self,
+        query: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, StatusCode> {
+        self.query("/internal/shares", None, query).await
+    }
+
+    async fn query(
+        &self,
+        route: &'static str,
+        bearer: Option<&HeaderValue>,
+        query: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, StatusCode> {
         let mut uri = self.endpoint.clone().into_parts();
-        uri.path_and_query = Some("/internal/access".parse().expect("static access route"));
+        uri.path_and_query = Some(route.parse().expect("static policy route"));
         let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let request = Request::post(uri)
-            .header(header::AUTHORIZATION, bearer)
+        let mut request = Request::post(uri);
+        if let Some(bearer) = bearer {
+            request = request.header(header::AUTHORIZATION, bearer);
+        }
+        let request = request
             .header(header::CONTENT_TYPE, "application/json")
             .header("x-meter-key", &self.key)
             .body(Body::from(query.to_string()))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        timeout(Duration::from_secs(5), async {
+        let wait = if query["op"] == "federate" || query["op"] == "action" {
+            20
+        } else {
+            5
+        };
+        timeout(Duration::from_secs(wait), async {
             let response = self
                 .client
                 .request(request)

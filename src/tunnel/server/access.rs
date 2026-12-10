@@ -59,7 +59,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it); use user@relay for named read-only shares\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -677,6 +677,7 @@ impl Relay {
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
                 directory_entry("_teams", "/_teams"),
+                directory_entry("_shared", "/_shared"),
             ]);
         }
         entries.extend(devices);
@@ -1082,6 +1083,20 @@ impl Relay {
             let target = self
                 .access_target(key, bearer, client, &path, shell.home.as_deref())
                 .await?;
+            if action["kind"] == "grant"
+                && (action.get("visibility").is_some()
+                    || action["user"].as_str().is_some_and(|u| u.contains('@')))
+            {
+                if key != target.key
+                    || target.projection
+                    || bearer.to_str().is_ok_and(|b| b.contains("wag-oauth1."))
+                {
+                    return Err(tool_error("Only your own native files can be shared"));
+                }
+                self.access_check(bearer, client, &target, "read").await?;
+                let directory=self.export_directory(key,&target.device,&target.path).await.map_err(|_|tool_error("Select an online native directory or non-executable file on an updated publisher"))?;
+                action["directory"] = json!(directory);
+            }
             let result=self.access_query(bearer,json!({"op":"action","owner":target.owner,"device":target.device,"path":target.path,"action":action}),client).await.map_err(|status|tool_error(if status==StatusCode::FORBIDDEN{"Permission denied"}else{"Action request failed"}))?;
             return Ok(output(result));
         }
@@ -1115,6 +1130,38 @@ impl Relay {
         } else {
             normalized(&shell.root, &shell.cwd, &raw).map_err(tool_error)?
         };
+        if path == "/_shared"
+            || path.starts_with("/_shared/")
+            || path
+                .strip_prefix("/_users/")
+                .and_then(|v| v.split('/').next())
+                .is_some_and(|name| !name.starts_with('@') && name.contains('@'))
+        {
+            if !matches!(verb, "read" | "stat" | "ls" | "cd" | "chroot") {
+                return Err(tool_error("Federated shares are read-only"));
+            }
+            let mut op = json_args.unwrap_or_else(|| json!({}));
+            let enter = matches!(verb, "cd" | "chroot");
+            op["op"] = json!(if enter { "stat" } else { verb });
+            op["path"] = json!(path);
+            let response = self
+                .access_query(bearer, json!({"op":"federate","action":op}), client)
+                .await
+                .map_err(|_| tool_error("Remote share unavailable or access denied"))?;
+            if !enter {
+                return Ok(response);
+            }
+            if response["structuredContent"]["kind"] != "directory"
+                || response["structuredContent"]["path"] != path
+            {
+                return Err(tool_error("Directory unavailable"));
+            }
+            if verb == "chroot" {
+                shell.root = path.clone();
+            }
+            shell.cwd = path;
+            return Ok(output(location(shell)));
+        }
         if cloud::virtual_path(&path) {
             return self
                 .context_command(
@@ -1147,6 +1194,7 @@ impl Relay {
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
                 directory_entry("_teams", "/_teams"),
+                directory_entry("_shared", "/_shared"),
             ];
             self.context_listing(bearer, client, "/", None, &mut entries)
                 .await;
@@ -1275,6 +1323,13 @@ impl Relay {
             let args = json_args.take().unwrap_or_else(|| json!({}));
             let cwd = if cloud::virtual_path(&shell.cwd)
                 || collaboration::virtual_path(&shell.cwd)
+                || shell.cwd == "/_shared"
+                || shell.cwd.starts_with("/_shared/")
+                || shell
+                    .cwd
+                    .strip_prefix("/_users/")
+                    .and_then(|r| r.split('/').next())
+                    .is_some_and(|n| n.contains('@'))
                 || matches!(shell.cwd.as_str(), "/_hosts" | "/_users")
                 || (shell.cwd == "/" && self.primary_device(key).is_none())
             {
