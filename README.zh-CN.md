@@ -116,6 +116,21 @@ ssmcp logout your-name@mcp.example.com
 
 配置增删改、`.d` 来源定位、按 ID 退出、JSON 输出和候选配置的启用方式见[登录、退出与原子化配置命令](docs/cli-management.zh-CN.md)。扫描只读本地来源；生成只写文件引用，默认 `mount = false`，需要自动挂载时明确添加 `--mount`。
 
+### 临时启动配置
+
+把启动参数放在目标或命令之前。每个 `--set KEY=VALUE` 只覆盖当前进程的一项配置。同一字段多次赋值时，最后一次生效。文件热重载后仍会应用这些覆盖项。
+
+```sh
+ssmcp --set /publisher_name=light your-name@mcp.example.com
+ssmcp -F ./lab.toml --set publisher_name=light --set /hosts/your-name@mcp.example.com/server_port=8443 --check-config
+ssmcp --config-toml 'publisher_name = "light"' --check-config
+printf '%s\n' 'publisher_name = "light"' | ssmcp -F - your-name@mcp.example.com
+```
+
+键可以是顶层字段名或 JSON Pointer。值可以是 TOML 字面量或普通字符串。数字形式的名称要保留 TOML 引号，例如 `--set 'publisher_name="123"'`。用 `--check-config` 可以在连接前校验最终配置。需要保存时用 `config set`。
+
+`-F -` 从标准输入读取完整的 UTF-8 TOML，读到 EOF 为止。`--config-toml` 直接接收一个完整的 TOML 参数。两者上限均为 1 MiB，相对路径从工作目录解析，跳过文件监听、配置片段和相邻的 `ssmcp.env`。每次启动选择一个来源，之后可叠加 `--set`。命令行参数可能对其他进程可见，私密内容建议走标准输入。临时参数也适用于 `--background`、本地 `shell` 和受支持的 `mount`。登录、信任和配置编辑仍沿用各自的保存方式。
+
 ## 配置参考
 
 配置位于 `~/.config/ssmcp/config.toml`；可用 `-F FILE` 指定另一份配置。`config.d/*.toml` 是同一配置的模块，加载顺序与冲突处理见[模块化配置](docs/configuration.d.md)。
