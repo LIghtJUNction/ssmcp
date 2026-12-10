@@ -52,6 +52,10 @@ def verify_cli(client, scratch):
                 assert result.stdout == f"ssmcp {version}\n", result.stdout
 
     invalid = [
+        ["--set"], ["--set", "missing-value", "--check-config"],
+        ["-F", "-", "--config-toml", "", "--check-config"],
+        ["--set", "/abc/~3=bad", "--check-config"],
+        ["--set", "publisher_name=\"unfinished", "--check-config"],
         [], ["-F"], ["-F", missing], ["--unknown"],
         ["--background", "--unknown"], ["dev", "extra"],
         ["-F", missing, "--unknown"], ["-F", malformed, "--unknown"],
@@ -83,6 +87,54 @@ def verify_cli(client, scratch):
     if sys.platform.startswith("linux"):
         result = run(["config", "save"], input="{\n")
         assert result.returncode == 1 and not result.stdout and result.stderr, result
+
+    # A complete memory source must not consult the broken default, files
+    # next to the process, or a companion environment in the current directory.
+    runtime = scratch / "launch"
+    write(runtime / "ssmcp.env", "invalid environment\n")
+    write(runtime / "a.txt", "first")
+    write(runtime / "b=2.txt", "replacement")
+    text = '[mounts]\n"/note" = "a.txt"\n'
+    for flags, data in ((["-F", "-"], text), (["--config-toml", text], None)):
+        result = run([*flags, "--set", "/mounts/~1note=b=2.txt", "shell", "read /note"],
+                     cwd=runtime, input=data)
+        assert result.returncode == 0 and json.loads(result.stdout)["text"] == "replacement", result
+        result = run([*flags, "--check-config"], cwd=runtime, input=data)
+        assert result.returncode == 0 and "Configuration valid" in result.stdout, result
+        invalid = 'publisher_name = ["private-marker"]'
+        result = run([*flags, "--check-config"] if data else ["--config-toml", invalid, "--check-config"],
+                     cwd=runtime, input=invalid if data else None)
+        assert result.returncode == 1 and "private-marker" not in result.stderr, result
+        assert "line 1" in result.stderr, result
+    result = run(["-F", "-", "--set", "publisher_name=desk", "--check-config"],
+                 input='private-marker = [')
+    assert result.returncode == 1 and "private-marker" not in result.stderr, result
+    result = run(["-F", "-", "--check-config"], input="[" + " " * (1024 * 1024))
+    assert result.returncode == 1 and "1 MiB" in result.stderr, result
+    write(runtime / "config.d/10-test.toml", "[broken")
+    result = run(["--config-toml", text, "--check-config"], cwd=runtime)
+    assert result.returncode == 0, result
+
+    # Override an inline table in a fragment and a field in the main file.
+    main = scratch / "local.toml"
+    fragment = scratch / "local.d/20-paths.toml"
+    write(main, 'publisher_name = "original"\n')
+    write(fragment, '[mounts]\n"/note" = { source = "launch/a.txt", mode = "0400" }\n')
+    originals = [main.read_bytes(), fragment.read_bytes()]
+    result = run(["--set", "/publisher_name=default", "-F", main,
+                  "--set", "publisher_name=light", "--set", "/mounts/~1note/source=launch/b=2.txt",
+                  "--set", "/hosts/alice@server/server_port=8443", "shell", "read /note"])
+    assert result.returncode == 0 and json.loads(result.stdout)["text"] == "replacement", result
+    result = run(["-F", main, "shell", "read /note"])
+    assert result.returncode == 0 and json.loads(result.stdout)["text"] == "first", result
+    result = run(["-F", main, "--set", "publisher_name=default", "--check-config"])
+    assert result.returncode == 1 and "publisher_name" in result.stderr, result
+    result = run(["-F", main, "--set", "publisher_name=light", "config", "set",
+                  "publisher_name", '"persistent"'])
+    assert result.returncode != 0, result
+    assert originals == [main.read_bytes(), fragment.read_bytes()]
+    assert malformed.read_text() == "[broken\n"
+    print("PASS stdin, inline TOML and temporary overrides preserve original files")
 
 
 def main():
@@ -306,10 +358,44 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
             with contextlib.closing(Meta(connect, token, endpoint)) as demo:
                 assert demo.structured("read /demo/hello.txt")["text"] == "Hello from SSMCP\n"
 
+        # Publish full TOML without consulting the saved config or inheriting
+        # its mounts. Use both the foreground and configured background paths.
+        direct = f"""
+[background]
+target = "native"
+[hosts."github-1@localhost"]
+alias = "native"
+server_port = {port}
+ca_file = "cert.pem"
+[mounts]
+"/sample" = "launch/a.txt"
+"""
+        for name, flags in (("from-pipe", ["-F", "-"]), ("from-text", ["--config-toml", direct])):
+            args = [client, *flags, "--set", "publisher_name=" + name,
+                    "--background" if name == "from-pipe" else "native"]
+            with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, cwd=scratch) as launched:
+                try:
+                    if name == "from-pipe":
+                        launched.stdin.write(direct.encode())
+                    launched.stdin.close()
+                    endpoint = "/mcp/_hosts/" + name
+                    FIXTURE["wait_for_publisher"](connect, launched, token, endpoint)
+                    with contextlib.closing(Meta(connect, token)) as device:
+                        assert device.structured(f"read /_hosts/{name}/sample")["text"] == "first"
+                        assert device.shell(f"stat /_hosts/{name}/demo")["isError"]
+                finally:
+                    if launched.poll() is None:
+                        launched.terminate()
+                    try:
+                        launched.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        launched.kill()
+        assert config.read_bytes() == (contents + "\n# Native reload check.\n").encode()
+
     print(json.dumps({
         "platform": sys.platform, "architecture": platform.machine(), "status": "passed",
         "checks": ["versions", "help", "quickstart config", "explicit config", "default config",
-                   "default credentials", "companion env",
+                   "default credentials", "companion env", "stdin", "inline TOML", "temporary overrides",
                    "TLS", "HTTP MCP", "stdio MCP", "CLI argv and exit status", "file operations",
                    "home paths", "skill collection", "context resume", "mount reload"],
     }))

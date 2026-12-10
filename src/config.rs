@@ -421,7 +421,6 @@ impl Config {
         Ok((destination, host))
     }
 
-    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn load_contents(
         path: &Path,
         contents: &str,
@@ -515,10 +514,11 @@ impl Config {
         Ok(config)
     }
 
-    #[cfg(test)]
+    /// Parse a complete in-memory document. TOML diagnostics normally
+    /// include a line of input, which may contain private settings.
     pub(crate) fn parse(path: &Path, contents: &str) -> Result<Self> {
         let config: Self =
-            toml::from_str(contents).map_err(|error| format!("{}: {error}", path.display()))?;
+            toml::from_str(contents).map_err(|e| document_error(path, contents, e.span()))?;
         config.finish()
     }
 
@@ -825,6 +825,20 @@ impl Config {
             None => Err(format!("no configured alias {target:?}").into()),
         }
     }
+}
+
+pub(crate) fn document_error(
+    path: &Path,
+    text: &str,
+    span: Option<std::ops::Range<usize>>,
+) -> String {
+    let mut message = format!("{}: invalid TOML syntax or setting", path.display());
+    if let Some(span) = span {
+        let before = &text.as_bytes()[..span.start.min(text.len())];
+        let line = before.iter().filter(|&&byte| byte == b'\n').count() + 1;
+        message.push_str(&format!(" at line {line}"));
+    }
+    message
 }
 
 pub(crate) const SYSTEM_PATH: &str = "/etc/ssmcp/config.toml";

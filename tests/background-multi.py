@@ -140,7 +140,7 @@ def main():
             thread.start()
             config = scratch / "client.toml"
             config.write_text(
-                'publisher_name = "test-phone"\n'
+                'publisher_name = "on-disk"\n'
                 '[background]\ntargets = ["primary", "secondary"]\n'
                 + "\n".join(
                     f'[hosts."github-{index + 1}@localhost"]\n'
@@ -166,7 +166,7 @@ def main():
                     ))
                     fixture.wait_for_listener(first, ports[0])
                     publisher, _ = stack.enter_context(fixture.running(
-                        [client, "-F", config, "--background"], env
+                        [client, "-F", config, "--set", "publisher_name=test-phone", "--background"], env
                     ))
                     ready(publisher, 0)
                     probe(0)
@@ -216,7 +216,8 @@ def main():
                             time.sleep(0.1)
                     probe(0)
                     probe(1)
-                    print("PASS target-specific mount reload keeps both relay identities")
+                    assert 'publisher_name = "on-disk"' in config.read_text()
+                    print("PASS temporary publisher name survives retries and target-specific mount reload")
             finally:
                 proxy.close()
                 upstream.shutdown()
