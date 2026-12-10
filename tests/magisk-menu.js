@@ -14,14 +14,28 @@ const html = fs.readFileSync("src/client/android-menu.html", "utf8");
 const source = fs.readFileSync("src/client/android-menu.js", "utf8").replace("SSMCP_LOCALES", JSON.stringify(locales));
 const peer = { challenge: "observed-nonce", authority: "relay.example:443", fingerprint: "SHA256:exact-observed-key", purpose: "publisher tunnel" };
 
+function node(tagName) {
+  return {
+    tagName, textContent: "", value: "", hidden: false, disabled: false, children: [],
+    dataset: {}, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() {},
+    set innerHTML(_) { throw new Error("menu must render untrusted strings as text"); },
+    append(child) { this.children.push(child); child.remove = () => this.children.splice(this.children.indexOf(child), 1); },
+    replaceChildren() { this.children = []; },
+    get lastElementChild() { return this.children.at(-1); },
+  };
+}
+
+function find(element, tagName) {
+  return element.children.flatMap(child => child.tagName === tagName ? [child] : find(child, tagName));
+}
+
 async function fixture(initiallyConnected = true) {
   const elements = new Map();
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
-    elements.set("#" + id, {
-      textContent: "", value: "", hidden: ["trust", "config"].includes(id), disabled: true,
-      dataset: {}, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() {},
-      set innerHTML(_) { throw new Error("menu must render untrusted strings as text"); },
-    });
+    const item = node();
+    item.hidden = ["trust", "config", "relays"].includes(id);
+    item.disabled = true;
+    elements.set("#" + id, item);
   }
   const buttons = [...html.matchAll(/<button\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => elements.get("#" + id));
   const translated = [...html.matchAll(/data-i18n="([^"]+)"/g)].map(([, key]) => {
@@ -31,6 +45,7 @@ async function fixture(initiallyConnected = true) {
   let view = { state: "stopped", start: { key: "trust_required" }, trust: structuredClone(peer) };
   const calls = [];
   const confirms = [];
+  const copies = [];
   let consent = true;
   let failure = false;
   let connected = initiallyConnected;
@@ -38,12 +53,13 @@ async function fixture(initiallyConnected = true) {
   let timerId = 0;
   const timers = new Map();
   const context = vm.createContext({
-    document: { documentElement: {}, querySelector: selector => {
+    URL,
+    document: { createElement: node, documentElement: {}, querySelector: selector => {
       assert.ok(elements.has(selector), selector); return elements.get(selector);
     }, querySelectorAll: selector => selector === "button" ? buttons : translated },
     location: { hash: "#private-menu-token" },
     history: { replaceState(_state, _title, path) { assert.equal(path, "/"); } },
-    navigator: { languages: ["en-US"] },
+    navigator: { languages: ["en-US"], clipboard: { writeText: async code => copies.push(code) } },
     window: { confirm(question) { confirms.push(question); return consent; } },
     AbortController,
     setTimeout(handler, delay) { timers.set(++timerId, { handler, delay }); return timerId; },
@@ -59,6 +75,7 @@ async function fixture(initiallyConnected = true) {
         view.start = { key: path.endsWith("approve") ? "trust_saved" : "trust_cancelled" };
         return { ok: true };
       }
+      if (path === "/retry") return { ok: true, status: 202 };
       assert.equal(path, "/start");
       view.start = { key: "start_pending" };
       return { ok: true };
@@ -66,7 +83,8 @@ async function fixture(initiallyConnected = true) {
   });
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
-  return { elements, calls, confirms, timers,
+  return { elements, calls, confirms, timers, copies,
+    async update(status) { view = structuredClone(status); await vm.runInContext("refresh()", context); },
     consent(value) { consent = value; }, failure() { failure = true; },
     async disconnect() { connected = false; await vm.runInContext("refresh()", context); },
     async reconnect() { connected = true; await vm.runInContext("refresh()", context); },
@@ -87,7 +105,7 @@ async function main() {
     assert.equal(app.calls.length, 0);
     app.consent(true);
     await app.elements.get("#trust-approve").onclick();
-    assert.deepEqual(app.calls.map(([path]) => path), ["/trust/approve", "/start"]);
+    assert.deepEqual(app.calls.map(([path]) => path), ["/trust/approve"]);
     assert.deepEqual(JSON.parse(app.calls[0][1].body), {
       challenge: peer.challenge, authority: peer.authority, fingerprint: peer.fingerprint,
     });
@@ -128,7 +146,7 @@ async function main() {
     assert.equal([...app.timers.values()][0].delay, 3000);
     await app.reconnect();
     assert.equal(app.elements.get("#trust-approve").disabled, false);
-    assert.equal(app.elements.get("#status").textContent, locales.en.status_stopped);
+    assert.equal(app.elements.get("#status").textContent, locales.en.menu_stopped);
     assert.equal(app.elements.get("#config-text").value, "preserve my unsaved draft");
     assert.equal(app.timers.size, 1);
     assert.equal([...app.timers.values()][0].delay, 1500);
@@ -148,7 +166,64 @@ async function main() {
     assert.equal(app.elements.get("#status").textContent, locales.en.menu_disconnected);
     assert.equal(app.timers.size, 0);
   }
-  console.log("PASS Android menu trust controls, transient recovery, bounded retry, startup refresh, draft preservation, and expiry");
+  {
+    const app = await fixture();
+    const list = app.elements.get("#relay-list");
+    const expires_at = Math.floor(Date.now() / 1000) + 180;
+    const first = { target: "a@failed.example", state: "failed", detail: "<img src=invalid>" };
+    const second = { target: "b@online.example", state: "authorized" };
+    const third = { target: "c@one.example", state: "authorizing", prompt: {
+      code: "AAAA-BBBB", url: "https://one.example/device?user_code=AAAA-BBBB", expires_at,
+    } };
+    const fourth = { target: "d@two.example", state: "authorizing", prompt: {
+      code: "CCCC-DDDD", url: "https://two.example/device", expires_at,
+    } };
+    const status = { state: "partial", connections: [{ target: second.target, connected: true }],
+      relays: [first, second, third, fourth], start: { key: "start_pending" }, trust: peer };
+    await app.update(status);
+    assert.equal(app.elements.get("#status").textContent, "1 / 4 online");
+    assert.equal(app.elements.get("#stop").disabled, false);
+    assert.equal(app.elements.get("#trust-approve").disabled, false);
+    assert.equal(app.elements.get("#start").disabled, true);
+    assert.equal(app.elements.get("#message").textContent, "");
+    assert.equal(list.children.length, 4);
+    assert.equal(find(list.children[0], "p")[0].textContent, first.detail);
+    assert.equal(find(list.children[1], "span")[1].textContent, locales.en.relay_connected);
+    assert.deepEqual(find(list, "code").map(node => node.textContent), ["AAAA-BBBB", "CCCC-DDDD"]);
+    assert.deepEqual(find(list, "a").map(node => node.href), [third.prompt.url, fourth.prompt.url]);
+    assert.ok(find(list, "a").every(link => link.target === "_blank" && link.rel === "noopener noreferrer"));
+    const copy = find(list.children[3], "button").find(item => item.className === "flat copy");
+    await copy.onclick();
+    assert.deepEqual(app.copies, ["CCCC-DDDD"]);
+    assert.equal(copy.textContent, locales.en.copied);
+    await app.update(status);
+    assert.ok(find(list.children[3], "button").includes(copy));
+    await find(list.children[0], "button")[0].onclick();
+    assert.deepEqual(app.calls.map(([path]) => path), ["/retry"]);
+    assert.deepEqual(JSON.parse(app.calls[0][1].body), { target: first.target });
+    await app.disconnect();
+    assert.equal(list.children.length, 0);
+    await app.reconnect();
+    assert.equal(find(list, "code").length, 2);
+    third.prompt.expires_at = 1;
+    fourth.prompt.url = "javascript:void(0)";
+    await app.update(status);
+    assert.equal(find(list, "code").length, 0);
+    assert.equal(find(list, "a").length, 0);
+    assert.equal(find(list.children[2], "p")[0].textContent, locales.en.login_expired);
+    assert.equal(find(list.children[3], "p")[0].textContent, locales.en.invalid_login);
+    fourth.prompt = { code: "", url: "https://two.example/authorize", expires_at };
+    await app.update(status);
+    assert.equal(find(list, "code").length, 0);
+    assert.equal(find(list, "a")[0].href, fourth.prompt.url);
+    await app.update({ state: "connected", connections: status.connections });
+    assert.equal(list.children.length, 1);
+    assert.equal(find(list, "a").length, 0);
+    assert.equal(app.elements.get("#status").textContent, "1 / 1 online");
+    await app.expire();
+    assert.equal(list.children.length, 0);
+  }
+  console.log("PASS Android menu trust, relay status, isolated sign-in, code expiry, retry and draft recovery");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
