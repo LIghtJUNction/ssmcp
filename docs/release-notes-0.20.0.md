@@ -1,5 +1,9 @@
 # SSMCP v0.20.0
 
+> Unpublished candidate. Official build run [48461332867](https://github.com/LIghtJUNction/ssmcp/actions/runs/48461332867) failed the native macOS search-only directory permission regression. This immutable tag is retained as evidence and must not be promoted. See [v0.20.1](release-notes-0.20.1.md) for the corrected candidate.
+>
+> 未发布候选版本。macOS 原生目录权限回归未通过；保留原标签作为构建记录，不提升为正式发行。修正版见 v0.20.1。
+
 ## English
 
 This release adds Network Fabric and the unified filesystem interface. It also ships the atomic login, logout and configuration commands introduced after v0.19.0.
