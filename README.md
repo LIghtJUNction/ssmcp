@@ -15,6 +15,8 @@ SSMCP places authorized device resources in one file tree, operated through one 
 
 **Meter** is the separate account and billing project. It provides GitHub sign-in and OAuth authorization for the deployment described here; commercial deployments also use it for Waffo orders and traffic quotas. [Receiver and OAuth deployment](docs/commercial.md)
 
+**Cloudflare Workers:** Self-host a private SSMCP receiver without a VPS. The existing SSMCP client publishes with device-code authorization. [SSMCP Worker and deployment guide](https://github.com/LIghtJUNction/ssmcp-worker)
+
 English · [简体中文](README.zh-CN.md)
 
 **Windows GUI:** [SSMCP for Windows (ssmcp-win)](https://github.com/LIghtJUNction/ssmcp-win) — a desktop client with a bundled CLI for managing publishing, resources, configuration, and saved accounts.
