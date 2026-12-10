@@ -201,7 +201,7 @@ def main():
                     # Hot reload must stay bound to each configured target.
                     config.write_text(config.read_text().replace(
                         '"/probe" = "resource:/site-2"',
-                        '"/probe" = "resource:/site-2"\n"/extra" = "meta"',
+                        '"/probe" = "resource:/site-2"\n"/extra" = ""',
                     ))
                     with contextlib.closing(fixture.Meta(
                         lambda: connect(1), "fixture-oauth:2",

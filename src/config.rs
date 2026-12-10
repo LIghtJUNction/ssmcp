@@ -118,21 +118,56 @@ enum MountSpec {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MountOptions {
-    resource: String,
     #[serde(default)]
-    read_only: bool,
+    source: String,
+    mode: Option<ModeSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ModeSpec {
+    Octal(String),
+    Integer(u16),
+}
+
+impl ModeSpec {
+    fn bits(&self) -> Result<u16> {
+        let mode = match self {
+            Self::Integer(mode) => *mode,
+            Self::Octal(mode)
+                if (3..=4).contains(&mode.len())
+                    && mode.bytes().all(|digit| (b'0'..=b'7').contains(&digit)) =>
+            {
+                u16::from_str_radix(mode, 8)?
+            }
+            _ => {
+                return Err(
+                    "mode must be an octal string such as 0750 or a TOML 0o750 integer".into(),
+                );
+            }
+        };
+        if mode > 0o777 {
+            return Err(
+                "mode must contain only user, group and other rwx bits (0000..0777)".into(),
+            );
+        }
+        Ok(mode)
+    }
 }
 
 impl MountSpec {
     fn resource(&self) -> &str {
         match self {
-            Self::Reference(resource) => resource,
-            Self::Options(options) => &options.resource,
+            Self::Reference(source) => source,
+            Self::Options(options) => &options.source,
         }
     }
 
-    fn read_only(&self) -> bool {
-        matches!(self, Self::Options(options) if options.read_only)
+    fn mode(&self) -> Result<u16> {
+        match self {
+            Self::Options(options) => options.mode.as_ref().map_or(Ok(0o777), ModeSpec::bits),
+            Self::Reference(_) => Ok(0o777),
+        }
     }
 }
 pub(crate) type Mounts = BTreeMap<String, Mount>;
@@ -205,45 +240,35 @@ impl MountPlan {
 
 #[derive(Clone)]
 pub(crate) enum Mount {
-    Meta,
+    Directory,
     Http { uri: Uri, headers: HeaderMap },
     Stdio(Stdio),
     Imported(Arc<imports::Resource>),
-    Cli { program: PathBuf, cwd: PathBuf },
-    Skill(PathBuf),
-    Skills,
     Native(Arc<native::NativeMount>),
-    ReadOnly(Arc<Mount>),
+    Network(Arc<crate::network::Policy>),
+    Mode { mount: Arc<Mount>, mode: u16 },
 }
 
 impl Mount {
     pub(crate) fn unrestricted(&self) -> &Self {
         match self {
-            Self::ReadOnly(mount) => mount.unrestricted(),
+            Self::Mode { mount, .. } => mount.unrestricted(),
             _ => self,
         }
     }
 
-    pub(crate) fn is_meta(&self) -> bool {
-        matches!(
-            self.unrestricted(),
-            Self::Meta | Self::Skills | Self::Native(_)
-        )
-    }
-
-    pub(crate) fn read_only(&self) -> bool {
+    /// Export ceiling. A directory's bits apply to that directory, not its children.
+    pub(crate) fn mode(&self) -> u16 {
         match self {
-            Self::ReadOnly(_) => true,
-            Self::Native(mount) => mount.read_only(),
-            _ => false,
+            Self::Mode { mount, mode } => mount.mode() & mode,
+            _ => 0o777,
         }
     }
 
-    fn with_read_only(self) -> Self {
-        if self.read_only() {
-            self
-        } else {
-            Self::ReadOnly(Arc::new(self))
+    pub(crate) fn with_mode(self, mode: u16) -> Self {
+        Self::Mode {
+            mount: Arc::new(self),
+            mode: mode & 0o777,
         }
     }
 
@@ -311,20 +336,6 @@ pub(crate) fn canonical_mount(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn resource_path(reference: &str) -> &str {
-    reference.strip_prefix("resource:").unwrap_or(reference)
-}
-
-fn skill_mount(path: &str) -> bool {
-    path.rsplit_once('/')
-        .is_some_and(|(_, name)| name.starts_with('$'))
-}
-
-fn skill_collection(path: &str) -> bool {
-    path.rsplit_once('/')
-        .is_some_and(|(_, name)| name.starts_with("$$"))
-}
-
 fn local_path(base: &Path, reference: &str) -> Result<PathBuf> {
     if let Ok(relative) = Path::new(reference).strip_prefix("~") {
         let home = home_dir().ok_or("cannot expand ~ in a local resource path")?;
@@ -334,45 +345,11 @@ fn local_path(base: &Path, reference: &str) -> Result<PathBuf> {
     }
 }
 
-fn discover_skills(directory: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let directory = directory.canonicalize()?;
-    let mut skills = Vec::new();
-    for entry in fs::read_dir(&directory)? {
-        let entry = entry?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !valid_mount_segment(&name) || name.starts_with('.') {
-            continue;
-        }
-        let Ok(path) = entry.path().canonicalize() else {
-            continue;
-        };
-        if path.starts_with(&directory) && path.join("SKILL.md").is_file() {
-            skills.push((name, path));
-        }
-    }
-    skills.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-    Ok(skills)
-}
-
-fn native_reference(reference: &str) -> Option<(bool, &str)> {
-    reference
-        .strip_prefix("file:")
-        .map(|path| (false, path))
-        .or_else(|| reference.strip_prefix("dir:").map(|path| (true, path)))
-        .or_else(|| {
-            reference
-                .strip_prefix("directory:")
-                .map(|path| (true, path))
-        })
-}
-
-fn open_native(base: &Path, path: &str, directory: bool, read_only: bool) -> Result<Mount> {
+fn open_native(base: &Path, path: &str) -> Result<Mount> {
     if path.trim().is_empty() || path.contains('\0') {
         return Err("native mount needs a local path".into());
     }
-    let mount = native::NativeMount::open(&local_path(base, path)?, directory, read_only)
+    let mount = native::NativeMount::open_auto(&local_path(base, path)?)
         .map_err(|error| format!("cannot mount local path {path:?}: {error}"))?;
     Ok(Mount::Native(Arc::new(mount)))
 }
@@ -406,34 +383,15 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
                 format!("{section} mount {path:?} is reserved for receiver namespaces").into(),
             );
         }
-        if let Some((_, target)) = native_reference(resource) {
-            if target.trim().is_empty() || target.contains('\0') {
-                return Err(format!("{section} mount {path:?} needs a local path").into());
-            }
-        } else if let Some(name) = resource.strip_prefix("resource:") {
-            if !valid_mount(name) {
-                return Err(
-                    format!("{section} mount {path:?} has an invalid resource path").into(),
-                );
-            }
-        } else if skill_mount(canonical) {
-            if resource.trim().is_empty() || resource.contains('\0') {
-                return Err(format!("{section} mount {path:?} requires a skill directory").into());
-            }
-        } else if let Some(program) = resource.strip_prefix('!') {
-            if program.trim().is_empty()
-                || program.contains('\0')
-                || Path::new(program).file_name().is_none()
-            {
-                return Err(
-                    format!("{section} mount {path:?} requires an executable after '!'").into(),
-                );
-            }
-        } else if resource != "meta" && !valid_mount(resource_path(resource)) {
-            return Err(format!(
-                "{section} mount {path:?} must reference a resource path, \"meta\", or an executable such as \"!zrun\""
-            ).into());
+        if resource.contains('\0') {
+            return Err(format!("{section} mount {path:?} has an invalid source").into());
         }
+        if let Some(name) = resource.strip_prefix("resource:")
+            && !valid_mount(name)
+        {
+            return Err(format!("{section} mount {path:?} has an invalid resource path").into());
+        }
+        mounts[path].get_ref().mode()?;
     }
     Ok(())
 }
@@ -610,9 +568,17 @@ impl Config {
             return Err("publisher_name must be 1-64 ASCII letters, digits, dots, underscores or hyphens, start with a letter, digit or underscore, and must not be default".into());
         }
         validate_mounts("[mounts]", &self.mounts)?;
-        for resource in self.resources.keys() {
+        for (resource, declaration) in &self.resources {
             if !valid_mount(resource) {
                 return Err(format!("invalid resource path {resource:?}").into());
+            }
+            if declaration["type"].as_str().is_some_and(|kind| {
+                matches!(kind, "cli" | "skill" | "skills" | "file" | "directory")
+            }) {
+                return Err(format!(
+                    "resource {resource:?}: mount its local path directly with source and mode"
+                )
+                .into());
             }
         }
         let mut aliases = BTreeSet::new();
@@ -697,6 +663,17 @@ impl Config {
         }
     }
 
+    /// Resolve local mounts without authorization, publishing or network IO.
+    pub(crate) fn local_mounts(&self, target: Option<&str>) -> Result<MountPlan> {
+        match target {
+            Some(target) => {
+                let (destination, host) = self.host(target)?;
+                self.mounts_for(destination, host)
+            }
+            None => self.mounts_for("", &DEFAULT_HOST),
+        }
+    }
+
     /// Resolve the selected host's mounts in configuration order.
     pub(crate) fn mounts_for(&self, destination: &str, host: &Host) -> Result<MountPlan> {
         let host_section = format!("[hosts.{destination:?}.mounts]");
@@ -769,33 +746,13 @@ impl Config {
                     continue;
                 }
             }
-            if matches!(mount, Mount::Skills) {
-                let location = reference
-                    .strip_prefix("resource:")
-                    .and_then(|name| self.resources.get(name))
-                    .and_then(|resource| resource["path"].as_str())
-                    .unwrap_or(reference);
-                let directory = local_path(&self.base, location)?;
-                let skills = discover_skills(&directory).map_err(|error| {
-                    format!(
-                        "mount {path:?} cannot scan {}: {error}",
-                        directory.display()
-                    )
-                })?;
-                for (name, skill) in skills {
-                    let child = format!("{path}/{name}");
-                    let generated = format!("{source} (discovered skill {})", skill.display());
-                    if plan.claim(&child, generated) {
-                        plan.routes.insert(child, Mount::Skill(skill));
-                    }
-                }
-            }
+            let mode = declaration.mode()?;
             plan.routes.insert(
                 path.to_owned(),
-                if declaration.read_only() {
-                    mount.with_read_only()
-                } else {
+                if mode == 0o777 {
                     mount
+                } else {
+                    mount.with_mode(mode)
                 },
             );
         }
@@ -809,109 +766,44 @@ impl Config {
             );
         }
         for directory in directories {
-            plan.routes.entry(directory).or_insert(Mount::Meta);
-        }
-        let read_only: Vec<_> = plan
-            .routes
-            .iter()
-            .filter(|(_, mount)| mount.read_only())
-            .map(|(path, _)| path.clone())
-            .collect();
-        for (path, mount) in &mut plan.routes {
-            if read_only.iter().any(|parent| {
-                parent == "/"
-                    || parent == path
-                    || path
-                        .strip_prefix(parent.as_str())
-                        .is_some_and(|tail| tail.starts_with('/'))
-            }) {
-                *mount = mount.clone().with_read_only();
-            }
+            plan.routes.entry(directory).or_insert(Mount::Directory);
         }
         Ok(plan)
     }
 
-    fn cli_mount(&self, program: &str) -> Mount {
-        let program = Path::new(program);
-        let program = if program
-            .parent()
-            .is_some_and(|parent| !parent.as_os_str().is_empty())
-        {
-            self.base.join(program)
-        } else {
-            program.to_owned()
-        };
-        Mount::Cli {
-            program,
-            cwd: self.base.clone(),
-        }
-    }
-
     fn resolve_mount(&self, path: &str, reference: &str) -> Result<Mount> {
-        if let Some((directory, target)) = native_reference(reference) {
-            return open_native(&self.base, target, directory, false);
+        if reference.is_empty() {
+            return Ok(Mount::Directory);
         }
-        if let Some(name) = reference.strip_prefix("resource:") {
-            if let Some(resource) = self.resources.get(name) {
-                match resource["type"].as_str() {
-                    Some(kind @ ("file" | "directory")) => {
-                        let target = resource["path"]
-                            .as_str()
-                            .ok_or("native mount needs a local path")?;
-                        let read_only = resource
-                            .get("read_only")
-                            .map(|value| value.as_bool().ok_or("read_only must be a boolean"))
-                            .transpose()?
-                            .unwrap_or_default();
-                        return open_native(&self.base, target, kind == "directory", read_only);
-                    }
-                    Some("cli") => {
-                        return Ok(self.cli_mount(
-                            resource["command"]
-                                .as_str()
-                                .filter(|value| !value.is_empty())
-                                .ok_or("missing CLI command")?,
-                        ));
-                    }
-                    Some("skill") => {
-                        return local_path(
-                            &self.base,
-                            resource["path"]
-                                .as_str()
-                                .filter(|value| !value.is_empty())
-                                .ok_or("missing skill directory")?,
-                        )
-                        .map(Mount::Skill);
-                    }
-                    Some("skills") => return Ok(Mount::Skills),
-                    _ => {}
+        let Some(resource) = reference.strip_prefix("resource:") else {
+            return open_native(&self.base, reference);
+        };
+        if let Some(service) = self.resources.get(resource) {
+            if service["type"].as_str() == Some("network") {
+                if path != crate::network::PATH {
+                    return Err("network resources must be mounted at /network".into());
                 }
+                return crate::network::Policy::parse(service.clone())
+                    .map(|policy| Mount::Network(Arc::new(policy)));
             }
-        } else {
-            if skill_collection(path) {
-                return Ok(Mount::Skills);
+            if service["type"].as_str().is_some_and(|kind| {
+                matches!(kind, "cli" | "skill" | "skills" | "file" | "directory")
+            }) {
+                return Err(format!(
+                    "resource {resource:?}: mount its local path directly with source and mode"
+                )
+                .into());
             }
-            if skill_mount(path) {
-                return local_path(&self.base, reference).map(Mount::Skill);
-            }
-            if reference == "meta" {
-                return Ok(Mount::Meta);
-            }
-            if let Some(program) = reference.strip_prefix('!') {
-                return Ok(self.cli_mount(program));
-            }
-        }
-        let resource = resource_path(reference);
-        let service = if let Some(service) = self.resources.get(resource) {
-            Ok(Mount::Imported(Arc::new(imports::Resource::new(
+            return Ok(Mount::Imported(Arc::new(imports::Resource::new(
                 service.clone(),
                 self.base.clone(),
                 self.environment.clone(),
-            ))))
-        } else {
-            imports::resolve(&self.catalog, resource)
-        };
-        service.map_err(|error| format!("mount {path:?} references {resource:?}: {error}").into())
+            ))));
+        }
+        if self.catalog.contains_key(resource) {
+            return imports::resolve(&self.catalog, resource);
+        }
+        Err(format!("mount {path:?} references unknown resource {resource:?}").into())
     }
 
     fn find_host(&self, target: &str) -> Option<(&str, &Host)> {
@@ -980,8 +872,7 @@ mod tests {
     #[test]
     fn built_in_guide_paths_are_reserved() {
         for path in ["/SKILLS.md", "/SKILLS.md/", "/SKILLS.md/child"] {
-            let config: Config =
-                toml::from_str(&format!("[mounts]\n{path:?} = \"meta\"\n")).unwrap();
+            let config: Config = toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
             assert!(
                 config
                     .validate()
@@ -990,7 +881,7 @@ mod tests {
                     .contains("reserved")
             );
         }
-        let config: Config = toml::from_str("[mounts]\n\"/SKILLS.md-extra\" = \"meta\"\n").unwrap();
+        let config: Config = toml::from_str("[mounts]\n\"/SKILLS.md-extra\" = \"\"\n").unwrap();
         config.validate().unwrap();
         let mut plan = super::MountPlan::default();
         assert!(!plan.claim("/SKILLS.md", "automatic import".into()));
@@ -1005,7 +896,7 @@ mod tests {
 [hosts."alice@server"]
 alias = "dev"
 [hosts."alice@server".mounts]
-"/notes" = "/notes"
+"/notes" = "resource:/notes"
 [resources."/notes"]
 url = "http://127.0.0.1:4100/mcp"
 "#,
@@ -1031,15 +922,15 @@ url = "http://127.0.0.1:4100/remote"
 url = "http://127.0.0.1:4200/shared"
 
 [mounts]
-"/notes" = "/local-notes"
-"/shared" = "/shared"
+"/notes" = "resource:/local-notes"
+"/shared" = "resource:/shared"
 
 [hosts."alice@local"]
 
 [hosts."alice@remote"]
 [hosts."alice@remote".mounts]
 "/notes" = "resource:/remote-notes"
-"/remote" = "/remote-notes"
+"/remote" = "resource:/remote-notes"
 "#,
         )
         .unwrap();
@@ -1056,7 +947,7 @@ url = "http://127.0.0.1:4200/shared"
         let local = config.mounts_for("alice@local", local).unwrap().routes;
         let plan = config.mounts_for("alice@remote", remote).unwrap();
         assert_eq!(plan.conflicts.len(), 1);
-        assert!(plan.conflicts[0].contains(r#"[mounts] "/notes" = "/local-notes""#));
+        assert!(plan.conflicts[0].contains(r#"[mounts] "/notes" = "resource:/local-notes""#));
         assert!(
             plan.conflicts[0]
                 .contains(r#"[hosts."alice@remote".mounts] "/notes" = "resource:/remote-notes""#)
@@ -1074,22 +965,27 @@ url = "http://127.0.0.1:4200/shared"
         let config: Config = toml::from_str(
             r#"
 [hosts."alice@server".mounts]
-"/notes/" = "meta"
+"/notes/" = ""
 [mounts]
-"/notes" = "!printf"
+"/notes" = "resource:/notes"
 [hosts."bob@server".mounts]
-"/notes/" = "!ignored"
+"/notes/" = ""
+[resources."/notes"]
+url = "http://127.0.0.1:4100/mcp"
 "#,
         )
         .unwrap();
         config.validate().unwrap();
         let (name, host) = config.host("alice@server").unwrap();
         let plan = config.mounts_for(name, host).unwrap();
-        assert!(matches!(plan.routes["/notes"], Mount::Meta));
-        assert!(plan.conflicts[0].contains(r#""/notes/" = "meta""#));
+        assert!(matches!(plan.routes["/notes"], Mount::Directory));
+        assert!(plan.conflicts[0].contains(r#""/notes/" = """#));
         let (name, host) = config.host("bob@server").unwrap();
         let plan = config.mounts_for(name, host).unwrap();
-        assert!(matches!(plan.routes["/notes"], Mount::Cli { .. }));
+        assert!(matches!(
+            plan.routes["/notes"].resolve().unwrap(),
+            Mount::Http { .. }
+        ));
     }
 
     #[test]
@@ -1098,11 +994,11 @@ url = "http://127.0.0.1:4200/shared"
 [hosts."alice@server"]
 alias = "dev"
 [hosts."alice@server".mounts]
-"/" = "/notes"
+"/" = "resource:/notes"
 [hosts."bob@server"]
 alias = "dev"
 [hosts."bob@server".mounts]
-"/" = "/notes"
+"/" = "resource:/notes"
 [resources."/notes"]
 url = "http://127.0.0.1:4100/mcp"
 "#;
@@ -1126,13 +1022,15 @@ url = "http://127.0.0.1:4100/mcp"
     }
 
     #[test]
-    fn mount_options_preserve_strings_and_inherit_read_only() {
+    fn mount_modes_apply_to_the_node_without_changing_child_modes() {
         let config: Config = toml::from_str(
             r#"
 [mounts]
-"/safe" = { resource = "meta", read_only = true }
-"/safe/tool" = { resource = "!printf", read_only = false }
-"/unsafe" = "!printf"
+"/safe" = { mode = "0500" }
+"/safe/tool" = { source = "resource:/tools", mode = "0100" }
+"/ordinary" = "resource:/tools"
+[resources."/tools"]
+url = "http://127.0.0.1:4100/mcp"
 [hosts."alice@server"]
 "#,
         )
@@ -1140,24 +1038,115 @@ url = "http://127.0.0.1:4100/mcp"
         config.validate().unwrap();
         let (name, host) = config.host("alice@server").unwrap();
         let routes = config.mounts_for(name, host).unwrap().routes;
-        assert!(routes["/safe"].is_meta());
-        assert!(routes["/safe"].read_only());
-        assert!(routes["/safe/tool"].read_only());
+        assert!(matches!(routes["/safe"].unrestricted(), Mount::Directory));
+        assert_eq!(routes["/safe"].mode(), 0o500);
+        assert_eq!(routes["/safe/tool"].mode(), 0o100);
+        assert_eq!(routes["/ordinary"].mode(), 0o777);
         assert!(matches!(
             routes["/safe/tool"].resolve().unwrap(),
-            Mount::Cli { .. }
+            Mount::Http { .. }
         ));
-        assert!(!routes["/unsafe"].read_only());
     }
 
     #[test]
-    fn mount_options_reject_missing_and_misspelled_fields() {
+    fn mounts_infer_local_files_and_directories_without_name_prefixes() {
+        let scratch = super::native::tests::Scratch::new();
+        std::fs::create_dir(scratch.0.join("skills")).unwrap();
+        std::fs::write(scratch.0.join("skills/SKILL.md"), "ordinary file").unwrap();
+        let input = r#"[mounts]
+"/skills" = "skills"
+"/!notes" = { source = "skills/SKILL.md", mode = 0o400 }
+"/$$folder" = { mode = "0700" }
+"#;
+        let config = Config::load_snapshot(
+            &scratch.0.join("config.toml"),
+            &super::sources::Snapshot {
+                contents: input.into(),
+                fragments: Vec::new(),
+            },
+            super::environment::Environment::default(),
+        )
+        .unwrap();
+        let (name, host) = config.host("alice@server").unwrap();
+        let routes = config.mounts_for(name, host).unwrap().routes;
+        assert!(
+            matches!(routes["/skills"].unrestricted(), Mount::Native(native) if native.is_directory())
+        );
+        assert!(
+            matches!(routes["/!notes"].unrestricted(), Mount::Native(native) if !native.is_directory())
+        );
+        assert!(matches!(
+            routes["/$$folder"].unrestricted(),
+            Mount::Directory
+        ));
+        assert_eq!(routes["/!notes"].mode(), 0o400);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resource_sources_are_explicit_even_when_a_local_path_has_the_same_name() {
+        let scratch = super::native::tests::Scratch::new();
+        let native = scratch.0.join("notes");
+        std::fs::write(&native, "ordinary local file").unwrap();
+        let source = native.to_str().unwrap();
+        let input = format!(
+            "[mounts]\n\"/native\" = {source:?}\n\"/service\" = \"resource:{source}\"\n[resources.{source:?}]\nurl = \"http://127.0.0.1:4100/mcp\"\n"
+        );
+        let config = Config::load_snapshot(
+            &scratch.0.join("config.toml"),
+            &super::sources::Snapshot {
+                contents: input,
+                fragments: Vec::new(),
+            },
+            super::environment::Environment::default(),
+        )
+        .unwrap();
+        let mounts = config.local_mounts(None).unwrap().routes;
+        assert!(matches!(mounts["/native"].unrestricted(), Mount::Native(_)));
+        assert!(matches!(
+            mounts["/service"].resolve().unwrap(),
+            Mount::Http { .. }
+        ));
+    }
+
+    #[test]
+    fn local_mounts_are_offline_and_do_not_select_a_background_identity() {
+        let config = Config::parse(
+            std::path::Path::new("config.toml"),
+            r#"
+[background]
+target = "alice@server"
+[mounts]
+"/shared" = { mode = "0500" }
+[hosts."alice@server".mounts]
+"/host-only" = {}
+"#,
+        )
+        .unwrap();
+        let common = config.local_mounts(None).unwrap().routes;
+        assert!(common.contains_key("/shared"));
+        assert!(!common.contains_key("/host-only"));
+        let selected = config.local_mounts(Some("alice@server")).unwrap().routes;
+        assert!(selected.contains_key("/shared"));
+        assert!(selected.contains_key("/host-only"));
+    }
+
+    #[test]
+    fn mount_options_reject_old_kinds_and_invalid_modes() {
         for value in [
             r#"{ read_only = true }"#,
-            r#"{ resource = "meta", read_only = "true" }"#,
-            r#"{ resource = "meta", readonly = true }"#,
+            r#"{ resource = "meta" }"#,
+            r#"{ source = "", readonly = true }"#,
+            r#"{ source = "", mode = true }"#,
         ] {
             assert!(toml::from_str::<Config>(&format!("[mounts]\n\"/safe\" = {value}\n")).is_err());
+        }
+        for value in [r#""4788""#, r#""4755""#, "512", "-1", r#""rwx""#] {
+            let input = format!("[mounts]\n\"/safe\" = {{ mode = {value} }}\n");
+            assert!(
+                Config::parse(std::path::Path::new("config.toml"), &input).is_err(),
+                "{input}"
+            );
         }
     }
 
@@ -1171,8 +1160,7 @@ url = "http://127.0.0.1:4100/mcp"
             "/_users/alice",
             "/_/actions",
         ] {
-            let config: Config =
-                toml::from_str(&format!("[mounts]\n{path:?} = \"meta\"\n")).unwrap();
+            let config: Config = toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
             assert!(config.validate().is_err(), "{path}");
             let mut plan = super::MountPlan::default();
             assert!(!plan.claim(path, "automatic import".into()));

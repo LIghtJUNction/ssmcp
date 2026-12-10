@@ -547,7 +547,7 @@ pub(crate) async fn command(args: &[OsString], explicit: Option<&Path>) -> Resul
                 match *arg {
                     "--json" if !json => json = true,
                     "--device-code" if browser.is_none() => browser = Some(Browser::DeviceCode),
-                    "--browser" if browser.is_none() => browser = Some(Browser::LocalBrowser),
+                    "--browser" if browser.is_none() => browser = Some(Browser::Local),
                     value if !value.starts_with('-') && target.is_none() => target = Some(value),
                     _ => return Ok(usage(false)),
                 }

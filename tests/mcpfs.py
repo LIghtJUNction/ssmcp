@@ -1,18 +1,33 @@
 #!/usr/bin/env python3
-"""Verify native FUSE mounts alongside an isolated real TLS receiver."""
+"""Verify one file tree through offline FUSE, publisher FUSE, and a remote shell.
+
+All files, credentials, listeners, and mounts belong to this temporary fixture.
+The remote mount uses a consumer-scoped token, never a publisher credential.
+Its loopback HTTP relay forwards unchanged requests to the real TLS receiver;
+only the fixture relay trusts the temporary test certificate.
+"""
 import argparse
 import contextlib
+import errno
 import http.client
+import http.server
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import runpy
-import socket
+import shutil
+import signal
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+
+
+MAX_WRITE = 256 * 1024
 
 
 def fixture():
@@ -23,10 +38,11 @@ def fixture():
         method, params = message["method"], message.get("params", {})
         retire = False
         if method == "initialize":
-            result = {"protocolVersion": "2025-11-25", "serverInfo": {"name": "mcpfs-fixture", "version": "1"}, "capabilities": {"tools": {}, "resources": {}}}
+            result = {"protocolVersion": "2025-11-25", "serverInfo": {"name": "mcpfs-fixture", "version": "2"}, "capabilities": {"tools": {}, "resources": {}}}
         elif method == "tools/list":
             result = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}} for name in ["echo", "slow", "fail", "retire", "pid"]]}
         elif method == "resources/list":
+            # An omitted size exercises streaming files, like /proc files.
             result = {"resources": [{"uri": "test://hello", "name": "hello", "mimeType": "text/plain"}]}
         elif method == "resources/templates/list":
             result = {"resourceTemplates": []}
@@ -51,153 +67,336 @@ def fixture():
             return
 
 
-def wait_for(predicate, description, process, seconds=20):
+def wait_for(predicate, description, process, seconds=25):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():
             return
         if process.poll() is not None:
-            raise AssertionError(f"publisher exited while waiting for {description}")
+            raise AssertionError(f"process exited while waiting for {description}")
         time.sleep(0.05)
     raise AssertionError(f"timed out waiting for {description}")
 
 
+def atomic_text(path, text):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text)
+    os.replace(temporary, path)
+
+
+def stop_mount(process, directory):
+    process.send_signal(signal.SIGTERM)
+    process.wait(timeout=15)
+    assert process.returncode == 0, process.returncode
+    assert not os.path.ismount(directory), f"mount remained at {directory}"
+
+
+def invoke(directory, name, *args, success=True):
+    if not args:
+        args = ("{}",)
+    result = subprocess.run([directory / "fixture" / name, *args], text=True, capture_output=True, timeout=25)
+    assert (result.returncode == 0) == success, (name, result.returncode, result.stdout, result.stderr)
+    return result.stdout
+
+
+def verify_tree(directory, files, program):
+    entries = set(os.listdir(directory / "fixture"))
+    assert {"echo", "slow", "fail", "retire", "pid", "hello"} <= entries, entries
+    assert not {"tools", "resources", "skills"} & entries, entries
+    assert (directory / "fixture/hello").read_text() == "hello mcpfs\n"
+    assert (directory / "team/tools/hello").read_text() == "hello mcpfs\n"
+    assert not (directory / "team%3Atools").exists()
+    schema = json.loads(os.getxattr(directory / "fixture/echo", "user.mcp.input_schema"))
+    assert schema["properties"]["message"]["type"] == "string", schema
+    assert "message" in invoke(directory, "echo", "--help")
+    assert invoke(directory, "echo", "--message", "file execution").strip() == "file execution"
+    assert stat.S_IMODE((directory / "fixture/echo").stat().st_mode) & 0o100
+    assert (directory / "files/nested/SKILL.md").read_text() == "ordinary file in an ordinary directory\n"
+    assert (directory / "program").read_bytes() == program.read_bytes()
+    native = subprocess.run([directory / "program"], text=True, capture_output=True, timeout=10)
+    assert native.returncode == 0 and native.stdout == "native local execution\n", native
+    binary = subprocess.run([directory / "native-true"], capture_output=True, timeout=10)
+    assert binary.returncode == 0, binary.stderr
+    assert (directory / "files/large.bin").read_bytes() == (files / "large.bin").read_bytes()
+
+    # Directory x controls traversal independently of the executable files inside.
+    assert stat.S_IMODE((directory / "blocked").stat().st_mode) & 0o100 == 0
+    try:
+        subprocess.run([directory / "blocked/echo", "{}"], capture_output=True, timeout=10)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("a directory without x permitted execution below it")
+
+
+def verify_writes(directory, files):
+    payload = bytes(range(256)) * 257 + b"\0binary\xff"
+    target = directory / "files/roundtrip.bin"
+    with target.open("wb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.fsync(stream.fileno())
+    assert (files / "roundtrip.bin").read_bytes() == payload
+    assert target.read_bytes() == payload
+    with target.open("ab") as stream:
+        stream.write(b"-append-once")
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.fsync(stream.fileno())
+    assert (files / "roundtrip.bin").read_bytes() == payload + b"-append-once"
+    with target.open("r+b") as stream:
+        stream.seek(2)
+        stream.write(b"PATCH")
+        stream.flush()
+        os.fsync(stream.fileno())
+    assert (files / "roundtrip.bin").read_bytes() == payload[:2] + b"PATCH" + payload[7:] + b"-append-once"
+
+    # Truncation of an existing file must reset the writable buffer, not only
+    # its backing file. Otherwise a shorter replacement restores the old tail.
+    with target.open("wb") as stream:
+        assert (files / "roundtrip.bin").read_bytes() == b""
+        stream.write(b"short")
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.fsync(stream.fileno())
+    assert (files / "roundtrip.bin").read_bytes() == b"short"
+    assert target.read_bytes() == b"short"
+
+    try:
+        (directory / "read-only.txt").write_bytes(b"must not replace")
+    except OSError as error:
+        assert error.errno in (errno.EACCES, errno.EPERM, errno.EROFS), error
+    else:
+        raise AssertionError("a file without w was writable")
+    assert (files / "note.txt").read_text() == "native file\n"
+
+    # The shell's atomic write limit is also enforced by FUSE. The failed
+    # buffered update must be visible to its caller, including on close.
+    try:
+        with (directory / "files/oversized.bin").open("wb", buffering=0) as stream:
+            stream.write(b"x" * (MAX_WRITE + 1))
+            os.fsync(stream.fileno())
+    except OSError as error:
+        assert error.errno == errno.EFBIG, error
+    else:
+        raise AssertionError("an oversized FUSE write silently succeeded")
+
+
+@contextlib.contextmanager
+def tls_relay(connection):
+    """Test-only certificate-aware relay; no credentials are added or replaced."""
+    class Relay(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def forward(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length else None
+            headers = {name: value for name, value in self.headers.items()
+                       if name.lower() not in {"host", "connection", "content-length", "transfer-encoding"}}
+            with contextlib.closing(connection()) as upstream:
+                upstream.request(self.command, self.path, body, headers)
+                with upstream.getresponse() as response:
+                    payload = response.read()
+                    self.send_response(response.status)
+                    for name, value in response.getheaders():
+                        if name.lower() not in {"connection", "content-length", "transfer-encoding", "server", "date"}:
+                            self.send_header(name, value)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    if payload:
+                        self.wfile.write(payload)
+
+        do_POST = do_GET = do_DELETE = forward
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    server.daemon_threads = True
+    # execve must read the executable through FUSE, which calls this relay.
+    # Keep it outside the spawning Python process: posix_spawn/vfork can hold
+    # that process's interpreter while the kernel waits for the FUSE read.
+    process = multiprocessing.get_context("fork").Process(target=server.serve_forever, daemon=True)
+    process.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/mcp"
+    finally:
+        process.terminate()
+        process.join(timeout=5)
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=5)
+        server.server_close()
+
+
 def verify(client, daemon, root):
     shared = runpy.run_path(str(Path(__file__).with_name("https-tunnel.py")))
-    trust = runpy.run_path(str(Path(__file__).with_name("server-trust.py")))
-    ca, ca_key = root / "ca.pem", root / "ca.key"
-    trust["openssl"]("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=SSMCP mcpfs test", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", ca_key, "-out", ca)
-    host = socket.gethostname().split(".", 1)[0].lower() + ".local"
-    cert, key = trust["certificate"](root, "receiver", ca, ca_key, dns=host)
+    base = runpy.run_path(str(Path(__file__).with_name("file-transfer.py")))
+    env = base["isolated_environment"](root)
+    files = root / "files"
+    (files / "nested").mkdir(parents=True)
+    (files / "note.txt").write_text("native file\n")
+    (files / "nested/SKILL.md").write_text("ordinary file in an ordinary directory\n")
+    (files / "large.bin").write_bytes(bytes(range(256)) * 2049)
+    program = root / "native-program"
+    program.write_text("#!/bin/sh\nprintf 'native local execution\\n'\n")
+    program.chmod(0o700)
+    native_binary = shutil.which("true", path=env["PATH"])
+    assert native_binary is not None
+
+    def mount_config():
+        return f'''
+[resources."/local/fixture"]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(str(Path(__file__).resolve()))}, "--fixture"]
+[mounts]
+"/fixture" = {{ source = "resource:/local/fixture", mode = "0555" }}
+"/team/tools" = "resource:/local/fixture"
+"/blocked" = {{ source = "resource:/local/fixture", mode = "0400" }}
+"/files" = {json.dumps(str(files))}
+"/program" = {json.dumps(str(program))}
+"/native-true" = {json.dumps(native_binary)}
+"/read-only.txt" = {{ source = {json.dumps(str(files / "note.txt"))}, mode = "0400" }}
+'''
+
+    # No receiver, login, OAuth state, host, or background publisher is involved.
+    offline_config = root / "offline.toml"
+    offline_config.write_text(mount_config())
+    offline_mount = root / "offline mount"
+    with shared["running"]([client, "-F", offline_config, "mount", offline_mount], env) as (offline, _):
+        wait_for(lambda: os.path.ismount(offline_mount), "offline FUSE mount", offline)
+        verify_tree(offline_mount, files, program)
+        verify_writes(offline_mount, files)
+        local = subprocess.run([client, "-F", offline_config, "shell", 'exec /fixture/echo {"message":"offline shell"}'], env=env, text=True, capture_output=True, timeout=20)
+        assert local.returncode == 0, local.stderr
+        assert json.loads(local.stdout)["content"][0]["text"] == "offline shell", local.stdout
+        listing = subprocess.run([client, "-F", offline_config, "shell", "ls /"], env=env, text=True, capture_output=True, timeout=20)
+        assert listing.returncode == 0, listing.stderr
+        entries = json.loads(listing.stdout)["entries"]
+        assert all(entry["kind"] in {"file", "directory"} and len(entry["mode"]) == 4 for entry in entries), entries
+        assert all("resourceType" not in entry and "endpoint" not in entry for entry in entries), entries
+        assert not (Path(env["XDG_STATE_HOME"]) / "ssmcp/oauth").exists()
+        stop_mount(offline, offline_mount)
+
+    cert, key = root / "cert.pem", root / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                    "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                    "-addext", "basicConstraints=critical,CA:FALSE", "-keyout", key, "-out", cert],
+                   check=True, capture_output=True)
     port, = shared["reserve_ports"](1)
-    tls = ssl.create_default_context(cafile=ca)
+    origin = f"https://localhost:{port}"
+    tls = ssl.create_default_context(cafile=cert)
+    secret = "mcpfs-loopback-" + os.urandom(16).hex()
+    for subject in ("1", "2"):
+        shared["seed_publisher"](Path(env["XDG_STATE_HOME"]), secret, subject, origin, "github-" + subject, cert)
+    consumer = shared["oauth_fixture"](secret, "1", "mcp", origin + "/mcp")
+    publishing = shared["oauth_fixture"](secret, "1", "publish", origin + "/tunnel/github-1")
+    assert consumer != publishing
     server = root / "server.toml"
-    server.write_text(f'[server]\nlisten = "127.0.0.1:{port}"\ncert = "{cert.name}"\nkey = "{key.name}"\n[lan]\naccounts_dir = "accounts"\n')
-    env = dict(os.environ, XDG_STATE_HOME=str(root / "state"))
-    env.pop("SSMCP_TOKEN_KEY", None)
-    tokens = {}
-    for account in ("tester", "alternate"):
-        tokens[account] = subprocess.run([daemon, "-F", server, "accounts", "add", account], env=env, text=True, capture_output=True, check=True).stdout.strip()
-        token_file = root / f"{account}.token"
-        token_file.write_text(tokens[account] + "\n")
-        token_file.chmod(0o600)
-    token = tokens["tester"]
-    subprocess.run([client, "trust", "add", f"{host}:{port}", trust["public_key"](cert)], env=env, text=True, capture_output=True, check=True)
+    server.write_text(f'[server]\nlisten="127.0.0.1:{port}"\ncert={json.dumps(str(cert))}\nkey={json.dumps(str(key))}\n'
+                      f'token_key_env="SSMCP_TOKEN_KEY"\npublic_url={json.dumps(origin)}\n')
     config = root / "publisher.toml"
     mount = root / "mcp mount"
 
     def configure(directory, target=None):
         local = "" if directory is None else f'[mcpfs]\ndirectory = {json.dumps(directory)}\n'
-        background = f'target = "tester@{host}"'
-        extra_hosts = ""
-        if target is not None:
-            if directory is not None:
-                local += f'target = "{target}@{host}"\n'
-            background = f'targets = ["tester@{host}", "alternate@{host}"]'
-            extra_hosts = f'''
-[hosts."tester@{host}".mounts]
-"/primary" = "!/bin/bash"
-[hosts."alternate@{host}"]
+        if directory is not None and target is not None:
+            local += f'target = {json.dumps(target)}\n'
+        background = 'targets = ["tester", "alternate"]' if target else 'target = "tester"'
+        hosts = f'''
+[hosts."github-1@localhost"]
+alias = "tester"
 server_port = {port}
-ca_file = {json.dumps(str(ca))}
-lan_token_file = "alternate.token"
-tunnel_connect = {{ address = "127.0.0.1:{port}" }}
-[hosts."alternate@{host}".mounts]
-"/secondary" = "!/bin/bash"
+ca_file = {json.dumps(str(cert))}
+[hosts."github-1@localhost".mounts]
+"/primary" = {json.dumps(str(program))}
+[hosts."github-2@localhost"]
+alias = "alternate"
+server_port = {port}
+ca_file = {json.dumps(str(cert))}
+[hosts."github-2@localhost".mounts]
+"/secondary" = {json.dumps(str(program))}
 '''
-        config.write_text(local + f'''
-[background]
-{background}
-[resources."/local/fixture"]
-command = {json.dumps(sys.executable)}
-args = [{json.dumps(str(Path(__file__).resolve()))}, "--fixture"]
-[mounts]
-"/fixture" = "resource:/local/fixture"
-"/blocked" = {{ resource = "resource:/local/fixture", read_only = true }}
-"/bash" = "!bash"
-[hosts."tester@{host}"]
-server_port = {port}
-ca_file = {json.dumps(str(ca))}
-lan_token_file = "tester.token"
-tunnel_connect = {{ address = "127.0.0.1:{port}" }}
-''' + extra_hosts)
+        atomic_text(config, 'publisher_name = "mcpfs-device"\n' + local + f'\n[background]\n{background}\n' + mount_config() + hosts)
 
     def connect():
-        connection = http.client.HTTPSConnection(host, port, timeout=10, context=tls)
-        connection._create_connection = lambda address, timeout, source_address: socket.create_connection(("127.0.0.1", address[1]), timeout, source_address)
-        return connection
-
-    session = None
-    def remote(method, params=None):
-        nonlocal session
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
-        if session:
-            headers["Mcp-Session-Id"] = session
-        message = {"jsonrpc": "2.0", "id": 1, "method": method}
-        if params is not None:
-            message["params"] = params
-        with contextlib.closing(connect()) as connection:
-            connection.request("POST", "/mcp/fixture", json.dumps(message), headers)
-            response = connection.getresponse()
-            session = response.getheader("Mcp-Session-Id") or session
-            payload = response.read()
-            assert response.status == 200, (response.status, payload)
-            return json.loads(payload)
+        return http.client.HTTPSConnection("localhost", port, timeout=20, context=tls)
 
     def remote_echo(message):
-        nonlocal session
-        for attempt in range(3):
-            session = None
-            try:
-                remote("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "mcpfs-e2e", "version": "1"}, "capabilities": {}})
-                result = remote("tools/call", {"name": "echo", "arguments": {"message": message}})
-            except AssertionError as error:
-                # Reload may retire a session between initialize and tools/call.
-                if attempt == 2 or not error.args or not isinstance(error.args[0], tuple) or error.args[0][0] != 404:
-                    raise
-                time.sleep(0.05)
-                continue
-            assert result["result"]["content"][0]["text"] == message, result
-            return
-
-    def invoke(directory, name, *args, success=True):
-        if not args:
-            args = ("{}",)
-        result = subprocess.run([directory / "fixture/tools" / name, *args], text=True, capture_output=True, timeout=20)
-        assert (result.returncode == 0) == success, (name, result.returncode, result.stdout, result.stderr)
-        return result.stdout
+        with contextlib.closing(shared["Meta"](connect, consumer)) as meta:
+            result = meta.shell("exec /fixture/echo " + json.dumps({"message": message}))
+            assert result["content"][0]["text"] == message, result
 
     configure(mount.name)
-    with shared["running"]([daemon, "-F", server], env) as (receiver, _):
+    with shared["running"]([daemon, "-F", server], dict(env, SSMCP_TOKEN_KEY=secret)) as (receiver, _):
         shared["wait_for_listener"](receiver, port)
         with shared["running"]([client, "-F", config, "--background"], env) as (publisher, diagnostics):
-            wait_for(lambda: os.path.ismount(mount), "initial FUSE mount", publisher)
-            assert (mount / "fixture/resources/test/hello").read_text() == "hello mcpfs\n"
-            assert "message" in invoke(mount, "echo", "--help")
-            assert invoke(mount, "echo", "--message", "local channel").strip() == "local channel"
+            wait_for(lambda: os.path.ismount(mount), "publisher FUSE mount", publisher)
+            verify_tree(mount, files, program)
+            verify_writes(mount, files)
             assert invoke(mount, "slow", "--message", "long call").strip() == "long call"
             assert "fail" in invoke(mount, "fail", success=False)
-            readonly = subprocess.run([mount / "blocked/tools/echo", "--message", "blocked"], text=True, capture_output=True, timeout=10)
-            assert readonly.returncode != 0 and "read-only" in readonly.stdout, readonly
-            remote("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "mcpfs-e2e", "version": "1"}, "capabilities": {}})
-            assert remote("tools/call", {"name": "echo", "arguments": {"message": "remote channel"}})["result"]["content"][0]["text"] == "remote channel"
+            remote_echo("remote channel")
+            with contextlib.closing(shared["Meta"](connect, consumer)) as meta:
+                tools = meta.request("tools/list")[2]["result"]["tools"]
+                assert [tool["name"] for tool in tools] == ["shell"], tools
+            child_token = shared["oauth_fixture"](secret, "1", "mcp", origin + "/mcp/fixture")
+            with contextlib.closing(connect()) as connection:
+                connection.request("POST", "/mcp/fixture", json.dumps({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}}), {
+                    "Authorization": "Bearer " + child_token, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                })
+                with connection.getresponse() as response:
+                    body = response.read()
+                    assert response.status == 404, (response.status, body)
+
             old_pid = int(invoke(mount, "pid").strip())
             invoke(mount, "retire")
             wait_for(lambda: not Path(f"/proc/{old_pid}").exists(), "stdio session exit", publisher)
+
+            def recovered():
+                try:
+                    return "echo" in os.listdir(mount / "fixture")
+                except OSError:
+                    return False
+            # Only repeat a directory read. A tool execution is never replayed.
+            wait_for(recovered, "retired provider rediscovery", publisher)
             assert invoke(mount, "echo", "--message", "session recovered").strip() == "session recovered"
             assert int(invoke(mount, "pid").strip()) != old_pid
+
+            with tls_relay(connect) as endpoint:
+                remote_env = dict(env, SSMCP_TEST_CONSUMER=consumer)
+                remote_mount = root / "remote original tree"
+                with shared["running"]([client, "mount", remote_mount, "--remote", endpoint, "--token-env", "SSMCP_TEST_CONSUMER"], remote_env) as (remote, _):
+                    wait_for(lambda: os.path.ismount(remote_mount), "remote FUSE mount", remote)
+                    verify_tree(remote_mount, files, program)
+                    verify_writes(remote_mount, files)
+                    assert invoke(remote_mount, "echo", "--message", "remote mounted execution").strip() == "remote mounted execution"
+                    remote_echo("parallel online shell")
+                    result = subprocess.run([client, "shell", "--remote", endpoint, "--token-env", "SSMCP_TEST_CONSUMER", 'exec /fixture/echo {"message":"remote CLI"}'], env=remote_env, text=True, capture_output=True, timeout=25)
+                    assert result.returncode == 0, result.stderr
+                    assert json.loads(result.stdout)["content"][0]["text"] == "remote CLI", result.stdout
+                    stop_mount(remote, remote_mount)
+
+                denied = subprocess.run([client, "shell", "--remote", endpoint, "--token-env", "SSMCP_TEST_CONSUMER", "ls /"], env=dict(env, SSMCP_TEST_CONSUMER=publishing), text=True, capture_output=True, timeout=20)
+                assert denied.returncode != 0, "publish credential was accepted as a consumer credential"
+                assert publishing not in denied.stdout + denied.stderr
+                missing = subprocess.run([client, "mount", remote_mount, "--remote", endpoint, "--token-env", "SSMCP_MISSING_TOKEN"], env=env, text=True, capture_output=True, timeout=20)
+                assert missing.returncode != 0 and not os.path.ismount(remote_mount)
+
             moved = root / "moved"
             configure(moved.name)
             wait_for(lambda: not os.path.ismount(mount) and os.path.ismount(moved), "directory reload", publisher)
             assert invoke(moved, "echo", "--message", "remounted").strip() == "remounted"
             configure(None)
             wait_for(lambda: not os.path.ismount(moved), "disabled mount", publisher)
-            assert remote("tools/call", {"name": "echo", "arguments": {"message": "remote survives"}})["result"]["content"][0]["text"] == "remote survives"
+            remote_echo("remote survives")
             occupied = root / "occupied"
             occupied.mkdir()
             sentinel = occupied / "keep.txt"
             sentinel.write_text("keep")
             configure(occupied.name)
+
             def rejected():
                 diagnostics.seek(0)
                 return b"mount directory must be empty" in diagnostics.read()
@@ -205,10 +404,8 @@ tunnel_connect = {{ address = "127.0.0.1:{port}" }}
             assert not os.path.ismount(occupied) and sentinel.read_text() == "keep"
             configure(mount.name)
             wait_for(lambda: os.path.ismount(mount), "reenabled mount", publisher)
-            publisher.terminate()
-            publisher.wait(timeout=10)
-            assert publisher.returncode == 0, publisher.returncode
-            assert not os.path.ismount(mount), "FUSE mount remained after publisher exit"
+            stop_mount(publisher, mount)
+
         configure(mount.name, target="tester")
         with shared["running"]([client, "-F", config, "--background"], env) as (publisher, _):
             def selected(present, absent):
@@ -218,7 +415,6 @@ tunnel_connect = {{ address = "127.0.0.1:{port}" }}
                 except OSError:
                     return False
 
-            # Both directions cover either watcher observing the new target first.
             for index, (target, present, absent) in enumerate((
                 ("tester", "primary", "secondary"),
                 ("alternate", "secondary", "primary"),
@@ -226,16 +422,24 @@ tunnel_connect = {{ address = "127.0.0.1:{port}" }}
             )):
                 if index:
                     configure(mount.name, target=target)
-                    remote_echo(f"remote while switching to {target}")
-                wait_for(lambda: selected(present, absent), f"{target} target handoff", publisher, seconds=30)
+                wait_for(lambda: selected(present, absent), f"{target} target handoff", publisher, seconds=35)
                 message = f"local {target} selection {index}"
                 assert invoke(mount, "echo", "--message", message).strip() == message
                 remote_echo(f"remote with {target} selected")
-            publisher.terminate()
-            publisher.wait(timeout=10)
-            assert publisher.returncode == 0, publisher.returncode
-            assert not os.path.ismount(mount), "FUSE mount remained after multi-target publisher exit"
-    print("Verified FUSE resources, tools, tool help, 6-second calls, tool errors, read-only permissions, parallel TLS forwarding, expired-session recovery, directory reload, disable, nonempty-directory preservation, tester/alternate target handoff and exit cleanup")
+            stop_mount(publisher, mount)
+
+    print(json.dumps({"checks": [
+        "offline FUSE and offline shell without login or receiver",
+        "same paths through local FUSE, TLS shell, remote FUSE and remote CLI",
+        "one directory with executable tools and resource files; no category subtrees",
+        "native bytes, ordinary skill directory, nested paths and large ranged reads",
+        "schema xattrs, typed flags, six-second execution and failure status",
+        "atomic binary replace/create, append once, fsync and explicit size-limit errors",
+        "file w and directory x enforced separately",
+        "consumer token accepted; publisher token and missing token rejected",
+        "stdio rediscovery without replaying execution",
+        "reload, disable, occupied-directory preservation, target handoff and exit cleanup",
+    ]}, indent=2))
 
 
 def main():

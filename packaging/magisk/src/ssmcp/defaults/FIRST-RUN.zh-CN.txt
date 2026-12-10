@@ -2,5 +2,5 @@ SSMCP 首次连接
 1. 打开「操作」→「编辑配置」。取消 [background] 和 target 前面的注释，以「连接名@接收端地址」格式填写 target，然后保存。
 2. 点击「启动服务」。先向服务器运营者核实显示的每个指纹，再选择「信任并继续」。按提示完成浏览器授权，服务随后启动。
 3. 查看连接状态和日志。
-4. /mcp/bin/!sh 使用 Android 模块用户的权限运行 shell。
+4. /bin/sh 使用 Android 模块用户的权限运行 shell。
 教程：https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

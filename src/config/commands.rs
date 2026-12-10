@@ -246,15 +246,14 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
     if result.force && result.output.is_none() {
         return Err("--force requires --output".into());
     }
-    if let Some(fragment) = &result.fragment {
-        if fragment.is_empty()
+    if let Some(fragment) = &result.fragment
+        && (fragment.is_empty()
             || fragment.starts_with('.')
             || !fragment.ends_with(".toml")
             || Path::new(fragment).components().count() != 1
-            || fragment.contains(['/', '\\'])
-        {
-            return Err("--fragment requires one non-hidden .toml filename".into());
-        }
+            || fragment.contains(['/', '\\']))
+    {
+        return Err("--fragment requires one non-hidden .toml filename".into());
     }
     Ok(result)
 }
@@ -341,13 +340,12 @@ fn merge(target: &mut Json, incoming: Json) {
     match (target, incoming) {
         (Json::Object(target), Json::Object(incoming)) => {
             for (key, value) in incoming {
-                if key == "imports" {
-                    if let (Some(Json::Array(existing)), Json::Array(incoming)) =
+                if key == "imports"
+                    && let (Some(Json::Array(existing)), Json::Array(incoming)) =
                         (target.get_mut(&key), &value)
-                    {
-                        existing.extend(incoming.iter().cloned());
-                        continue;
-                    }
+                {
+                    existing.extend(incoming.iter().cloned());
+                    continue;
                 }
                 if let Some(existing) = target.get_mut(&key) {
                     merge(existing, value);

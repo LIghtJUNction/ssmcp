@@ -1,14 +1,5 @@
-[resources."/local/demo-file"]
-type = "file"
-path = "demo-hello.txt"
-read_only = true
-
-[resources."/local/demo-directory"]
-type = "directory"
-path = "demo-shared"
-read_only = true
-
+# Local sources are automatically files or directories. No source means an empty directory.
 [mounts]
-"/demo/hello.txt" = "resource:/local/demo-file"
-"/demo/shared" = "resource:/local/demo-directory"
-"/empty" = "meta"
+"/demo/hello.txt" = { source = "demo-hello.txt", mode = "0444" }
+"/demo/shared" = { source = "demo-shared", mode = "0555" }
+"/empty" = { mode = "0755" }

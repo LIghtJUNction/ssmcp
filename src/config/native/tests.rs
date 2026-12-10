@@ -160,3 +160,94 @@ fn append_and_range_reads_reject_symlinks_and_fifos() {
     }
     assert_eq!(fs::read(scratch.0.join("note")).unwrap(), b"unchanged");
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_read_write_and_directory_traversal_are_independent() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let directory = scratch.0.join("private");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("note"), b"known").unwrap();
+    fs::set_permissions(directory.join("note"), fs::Permissions::from_mode(0o600)).unwrap();
+    let mount = scratch.mount(false);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o100)).unwrap();
+    let known = mount.read("private/note");
+    let listing = mount.entries("private");
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o600)).unwrap();
+    let blocked = mount.read("private/note");
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(known.unwrap(), b"known");
+    assert_eq!(listing.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(blocked.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_replace_requires_parent_write_but_append_only_needs_file_write() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let directory = scratch.0.join("readable");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("note"), b"old").unwrap();
+    fs::set_permissions(directory.join("note"), fs::Permissions::from_mode(0o600)).unwrap();
+    let mount = scratch.mount(false);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
+    let replace = mount.write("readable/note", WriteAction::Replace(b"replacement"));
+    let create = mount.write("readable/new", WriteAction::Create(b"new"));
+    let append = mount.append("readable/note", b"+append");
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(replace.is_err());
+    assert!(create.is_err());
+    assert!(append.is_ok());
+    assert_eq!(fs::read(directory.join("note")).unwrap(), b"old+append");
+    assert!(!directory.join("new").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn native_mode_reports_publisher_capabilities_and_uses_only_permission_bits() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("note"), b"private").unwrap();
+    fs::set_permissions(scratch.0.join("note"), fs::Permissions::from_mode(0o400)).unwrap();
+    let mount = scratch.mount(false);
+    let info = mount.info("note").unwrap();
+    assert_eq!(info.mode(), 0o400);
+    assert_eq!(serde_json::to_value(info).unwrap()["mode"], "0400");
+    assert!(mount.read("note").is_ok());
+    assert!(mount.append("note", b"no").is_err());
+    fs::set_permissions(scratch.0.join("note"), fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn creation_publishes_requested_mode_together_with_complete_contents() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let mount = scratch.mount(false);
+    mount
+        .create_with_mode("note", b"complete", Some(0o400))
+        .unwrap();
+    assert_eq!(fs::read(scratch.0.join("note")).unwrap(), b"complete");
+    assert_eq!(
+        fs::metadata(scratch.0.join("note"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o400
+    );
+    assert!(
+        mount
+            .create_with_mode("note", b"changed", Some(0o600))
+            .is_err()
+    );
+    assert!(
+        mount
+            .create_with_mode("invalid", b"bad", Some(0o4755))
+            .is_err()
+    );
+    assert!(!scratch.0.join("invalid").exists());
+    assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 1);
+}

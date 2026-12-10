@@ -10,10 +10,6 @@ const harnessPresets = [
   ["Cursor", "~/.cursor/mcp.json", "/cursor"],
   ["Shared MCP", "~/.config/mcp/mcp.json", "/shared"]
 ]
-const cliExamples = [
-  ["/bin/!zrun", "!zrun"], ["/bin/!bash", "!bash"], ["/bin/!zsh", "!zsh"],
-  ["/bin/!ssh", "!ssh"], ["/bin/!python3", "!python3"], ["/bin/!system-python", "!/usr/bin/python3"]
-]
 
 function hasGuide(text) {
   return text.includes(guideMarker)
@@ -65,19 +61,11 @@ ${harnessPresets.map(([name, path, prefix]) => `# ${name} → /mcp${prefix}/…
 # "/codex-notes" = "resource:/codex/notes"
 # "/search" = "resource:/claude/search"
 #
-# ${strings.t("exampleMeta")}
-# "/empty" = "meta"
-# ${strings.t("exampleCli")}
-${cliExamples.map(([path, program]) => `# "${path}" = "${program}"`
-  + (program === "!zrun" ? " # Execute shell commands efficiently." : "")).join("\n")}
-# ${strings.t("exampleSkill")}
-# "/skills/$skill_a" = "~/.agents/skills/skill_a"
-# ${strings.t("exampleSkillCollection")}
-# "/skills/$$skills_a/" = "~/.agents/skills"
-
-# ${strings.t("exampleNative")}
-# "/files/notes.txt" = "file:~/Documents/notes.txt"
-# "/files/project" = "dir:~/Documents/project"
+# "/empty" = { mode = "0755" }
+# "/bin/bash" = { source = "/usr/bin/bash", mode = "0500" }
+# "/skills" = "~/.agents/skills"
+# "/notes.txt" = "~/Documents/notes.txt"
+# "/project" = { source = "~/Documents/project", mode = "0700" }
 #
 # ${strings.t("exampleHostMounts")}
 # [hosts."alice@example.com".mounts]
@@ -110,11 +98,11 @@ const sections = [
 const keys = {
   background: ['target = ', 'targets = []'],
   imports: ['path = ""', 'prefix = "/codex"', 'mount = true'],
-  resources: ['type = "stdio"', 'type = "streamable-http"', 'type = "file"', 'type = "directory"',
-    'path = ""', 'read_only = true', 'url = "http://127.0.0.1:4100/mcp"',
+  resources: ['type = "stdio"', 'type = "streamable-http"', 'url = "http://127.0.0.1:4100/mcp"',
     'command = ""', 'args = []', 'cwd = "."', 'env = {}', 'env_vars = []',
     'headers = {}', 'http_headers = {}', 'env_http_headers = {}',
     'bearer_token_env_var = ""', 'bearer_token_file = ""'],
+  mounts: ['source = ""', 'mode = "0750"'],
   hosts: ['alias = ""', 'publisher_name = ""', 'server_port = 443', 'ca_file = ""']
 }
 

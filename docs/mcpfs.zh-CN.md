@@ -1,63 +1,202 @@
-# 本地 MCP 文件系统
+# 同一棵文件树：shell 与 FUSE
 
-Linux 上的 SSMCP 可以一边向 ssmcpd 转发 MCP，一边通过内置的 OpenAI mcpfs 将同一组路由挂载为本地目录。文件系统和工具执行助手都包含在 `ssmcp` 二进制中。
+[English](mcpfs.md) · [入门指南](getting-started.zh-CN.md)
 
-## 配置目录
+SSMCP 0.20.0 对外只有文件、目录和权限位。在线 MCP 入口只提供一个 `shell` 工具，Linux 则可通过集成的 OpenAI mcpfs 执行助手和 FUSE 适配器挂载相同路径。`/team/notes/search` 在本地仍是这个路径，不增加分类目录，也不把斜线替换成冒号。
 
-在发布端 `config.toml` 中添加顶层配置：
+## 配置文件树
+
+本地来源会自动识别为文件或目录。省略来源就建立虚拟目录。包含 `SKILL.md` 的目录按普通目录使用。
+
+```toml
+[mounts]
+"/notes" = { source = "./notes", mode = "0755" }
+"/guide.txt" = { source = "./guide.txt", mode = "0444" }
+"/skills" = "./skills"
+"/empty" = { mode = "0555" }
+```
+
+挂载前，在 `config.toml` 同目录创建这些来源：
+
+```sh
+mkdir -p notes skills
+printf 'A note\n' > notes/today.txt
+printf 'Shared guide\n' > guide.txt
+```
+
+`source` 的相对路径以配置文件所在目录为基准。`mode` 限制当前挂载节点的权限，不修改源文件的系统权限。目录的权限不会递归套用到子文件：目录没有 `w` 时不能创建或原子替换目录项，已有子文件能否追加仍取决于该文件的 `w`。
+
+MCP 连接也是目录。先声明连接，再用显式的 `resource:` 来源引用挂到路径：
+
+```toml
+[resources."/services/notes"]
+url = "http://127.0.0.1:3000/mcp"
+
+[mounts]
+"/notes-service" = "resource:/services/notes"
+```
+
+已有 `[mounts]` 表时，把条目合并进去。`resource:` 标明已配置的连接，绝对本地路径仍表示本地路径。HTTP 服务需要已经运行；stdio 连接使用其原有的 `command`、`args` 定义。服务的 `search` 工具成为可执行文件 `/notes-service/search`，公布的资源文件与它并列。本地可执行程序直接填写普通文件路径。
+
+## 不登录，直接操作本地树
+
+```sh
+ssmcp -F ./config.toml shell 'ls /'
+ssmcp -F ./config.toml shell 'stat /notes/today.txt'
+ssmcp -F ./config.toml shell 'read /notes/today.txt'
+ssmcp -F ./config.toml shell 'write {"path":"/notes/today.txt","text":"Updated note\n"}'
+```
+
+每条命令读取本地配置，完成一次操作后退出，不启动发布连接，也不需要接收端。在 `shell` 后加 `--target ALIAS`，可选择该目标的专属挂载。用引号包住整条命令，避免操作系统 shell 解释其中的 JSON。
+
+## 在 Linux 本地挂载
+
+运行环境需要 `/dev/fuse`、FUSE 3 的 `fusermount3` 和 Bash。Arch Linux、Debian、Ubuntu 对应的包均为 `fuse3` 与 `bash`。文件系统适配器和 mcpfs 执行助手包含在 `ssmcp` 程序内。
+
+```sh
+ssmcp -F ./config.toml mount "$HOME/MCP"
+```
+
+保持这个前台进程运行，在另一终端使用：
+
+```sh
+ls "$HOME/MCP/notes"
+cat "$HOME/MCP/notes/today.txt"
+printf 'Edited through FUSE\n' > "$HOME/MCP/notes/today.txt"
+cat "$HOME/MCP/skills/SKILL.md"
+```
+
+最后一条命令适用于你已创建该文件的情况。本地文件来源不要求登录或联网；MCP 来源仍需建立自身连接。`ssmcp -F ./config.toml mount "$HOME/MCP" --target work` 会选择目标专属挂载，不会因此连接发布接收端。
+
+挂载点不存在时会创建；它必须为空目录，不能已经被挂载，也不能是末级符号链接。命令行中的相对挂载点以当前终端目录为基准。按 Ctrl-C 停止进程并卸载，或运行 `fusermount3 -u -- "$HOME/MCP"`。
+
+## 使用在线 shell
+
+用 `ssmcp -F ./config.toml your-name@mcp.example.com` 发布配置的文件树。在 MCP 客户端添加 `https://mcp.example.com/mcp`，授权消费者连接，然后调用唯一的 `shell` 工具：
+
+```json
+{"command":"ls /notes-service"}
+```
+
+```json
+{"command":"read /notes-service/search"}
+```
+
+```json
+{"command":"exec /notes-service/search {\"query\":\"project notes\"}"}
+```
+
+`cd`、`pwd`、`chroot` 操作当前 shell 会话的目录。执行直接指定文件路径，不需要先选中 MCP。路径包含空格时使用 `exec {"path":"/a directory/search","args":{"query":"notes"}}`。子 MCP 的原始端点不属于公开接口。
+
+Linux 命令行也能使用同一个远端 shell，凭据由独立的消费者环境变量明确传入：
+
+```sh
+read -rs -p 'MCP access token: ' SSMCP_MCP_TOKEN
+printf '\n'
+export SSMCP_MCP_TOKEN
+ssmcp shell --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN 'ls /'
+ssmcp shell --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN 'exec /notes-service/search {"query":"project notes"}'
+```
+
+该令牌必须允许消费这个 MCP 入口。发布端的登录记录不会被拿来充当消费者凭据。CLI 读取指定的进程环境变量，不启动消费者 OAuth 登录流程，也不自动刷新该令牌。
+
+## 把远端原树挂到本地
+
+沿用上面的消费者令牌：
+
+```sh
+ssmcp mount "$HOME/RemoteMCP" \
+  --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN
+```
+
+在另一终端中，远端 `/notes-service/search` 对应本地文件 `$HOME/RemoteMCP/notes-service/search`：
+
+```sh
+ls "$HOME/RemoteMCP/notes-service"
+"$HOME/RemoteMCP/notes-service/search" --help
+"$HOME/RemoteMCP/notes-service/search" --query 'project notes'
+cat "$HOME/RemoteMCP/notes/today.txt"
+```
+
+远端适配器通过原有 `shell` 入口完成列目录、查属性、读写与执行，不会再把 shell 本身变成另一棵 `tools/shell` 树。发布机器和接收端需要保持可用。消费者会话关闭或过期时，操作返回错误；使用有效令牌重新挂载，不要据此假定上一次写入或执行没有发生。
+
+当前版本的远端 CLI shell 和 FUSE 挂载要求 Linux。其他受支持平台仍可发布本地树，并通过 MCP 客户端使用在线 `shell`。
+
+## 读取、执行与权限位
+
+| 文件 | 在线或本地 `ssmcp shell` | Linux FUSE |
+| --- | --- | --- |
+| 本地数据文件 | `read` 返回文件字节，`write`、`create`、`append` 修改源文件 | 普通读取与已支持的写入操作访问同一源文件 |
+| 本地可执行文件 | `exec` 在提供该文件树的电脑上运行程序 | 暴露原始字节，`./program` 由挂载电脑的内核运行 |
+| MCP 可执行文件 | `read` 返回 JSON 描述与参数定义，`exec` 调用工具 | 读取获得 mcpfs 执行脚本，运行脚本向同一后端发送 `exec` |
+| MCP 资源文件 | `read` 获取服务公布的资源 | 普通流式读取取得相同字节；上游未公布大小时，`stat` 的大小可能为零 |
+| 目录 | 用 `ls`、`cd`、`stat` 操作 | 普通目录查找与枚举 |
+
+需要在远端发布机器运行本地程序时，用 `ssmcp shell --remote … 'exec /path {"args":["argument"]}'`。从远端 FUSE 挂载直接执行程序字节，会在挂载电脑上运行，因此该电脑需要兼容的程序格式、解释器与动态库。
+
+在线执行检查 `x`，不要求同时具备 `w` 或 `r`。FUSE 的本地执行先要读取原生程序字节，所以只有 `x`、没有 `r` 的来源不能走这条本地执行路径。原生文件的在线执行后端目前实现于 Linux 和 Android。
+
+MCP 执行脚本复用 mcpfs 的 `--help`、带类型的 `--name VALUE` 参数、JSON 对象参数和标准输入。参数定义位于扩展属性 `user.mcp.input_schema`，输出定义存在时位于 `user.mcp.output_schema`。脚本与 JSON 描述是同一个可执行文件的两种呈现，最终使用同一执行后端。集成的 ioctl 协议把每次调用绑定到打开的文件；读取文件本身不会触发工具执行。
+
+`stat`、`ls` 只提供属性与可执行内容的 MIME 标记，不提供参数定义或说明正文。FUSE 通过另一次必须经过 `r` 检查的 `read` 获取描述。只有查看属性或执行的授权，不会因此获得参数定义。适配器读取的单个描述上限为 1 MiB。
+
+文件读取需要 `r`，写入需要 `w`，执行需要 `x`。穿过目录需要 `x`，列举目录需要 `r+x`，创建或原子替换目录项需要父目录的 `w+x`。本地内核检查展示的 mode，共享操作层继续检查来源限制与远端授权。
+
+## 写入与原子性
+
+替换、创建复用共享原生文件实现的原子操作。FUSE 先缓存可写文件，在 `flush` 或 `fsync` 时提交替换。`O_APPEND` 的追加缓冲只提交一次；重复刷新不会重复追加同一批字节。后端在报告成功前完成文件同步。
+
+替换缓冲上限为 256 KiB，与 `write`、`create` 一致；每批追加缓冲也限制为 256 KiB。更大的更新返回 `EFBIG`。读取采用有界分段，可以读取更大的文件。应用通过 `fsync` 获知当前缓冲更新是否成功提交。
+
+一串文件操作不是一个事务。以截断方式打开文件，可能在后续缓冲写入前就把文件清空。追加或同步失败时，部分字节可能已经到达来源。错误会保留在当前打开句柄上，后续 `flush`、`fsync` 或关闭不会重放这次结果不确定的操作；决定重试前先检查源文件。
+
+适配器实现了路径查找、列目录、读取、可执行文件调用、文件创建、缓冲替换、追加、截断和刷新/同步。它尚未提供完整 POSIX 修改接口：创建/删除目录、重命名、硬链接、任意时间戳或所有者修改不在已实现范围内。对未截断的文件做局部更新时，需要先能读取原内容，以便在替换时保留未修改的字节。修改权限取决于 shell 后端支持的操作；有 `w` 位不代表每个 POSIX 系统调用都已实现。
+
+## 发布时自动挂载
+
+增加顶层配置：
 
 ```toml
 [mcpfs]
 directory = "~/MCP"
 ```
 
-随后使用平常的命令启动发布端，例如 `ssmcp your-name@mcp.example.com`。系统需要可访问的 `/dev/fuse`、FUSE 3 的 `fusermount3` 和 Bash；Arch Linux、Debian、Ubuntu 对应的运行包均为 `fuse3` 与 `bash`。
-
-相对路径以配置文件所在目录为基准，`~/` 使用发布账号的主目录。SSMCP 会创建缺失的目录；挂载点须为空目录，已有挂载或末级符号链接会得到明确错误。
-
-同时发布到多个服务器时，通过 `target` 明确选择本地目录使用哪一组路由：
+发布进程启动时会挂载自己的文件树。这个表中的相对路径以配置文件目录为基准，`~/` 使用发布账号的家目录。同时向多个目标发布时，明确选择本地使用的树：
 
 ```toml
 [background]
-targets = ["standalone", "api"]
+targets = ["work", "personal"]
 
 [mcpfs]
 directory = "~/MCP"
-target = "standalone"
+target = "work"
 
 [hosts."your-name@mcp.example.com"]
-alias = "standalone"
+alias = "work"
 
-[hosts."your-name@api.example.com"]
-alias = "api"
+[hosts."your-name@other.example.com"]
+alias = "personal"
 ```
 
-`target` 接受别名或 `user@host`。两个远端继续转发，本地目录包含所选目标的公共挂载及主机专属挂载。
+保存发布端配置会刷新挂载。修改 `directory` 会移动自动挂载点；修改 `target` 会等前一个目标卸载后交接；删除 `[mcpfs]` 会卸载。挂载失败会记录错误，发布连接继续工作。目标目录不为空时保留其中的内容。发布进程正常退出时会卸载文件系统。
 
-## 使用
+独立的本地 `mount` 命令也通过同一发布代理监视配置变化，其挂载点始终是命令行指定的目录。手动卸载发布进程的自动挂载后，日志会记录状态；重载配置或重启发布进程即可再次挂载。
 
-每个 MCP、CLI 或独立技能挂载对应一个服务器目录。`/notes` 对应 `notes/`，`/team/notes` 对应 `team%3Anotes/`，挂在根路径的 MCP 对应 `root%3A/`。mcpfs 还会按服务公布的内容生成合并的 `tools/`、`resources/` 和 `skills/`。
+目录发现可以为后续操作重新连接已退出的后端。执行失败不会自动重放工具调用。远端认证仍受所提供的消费者令牌与会话约束。
 
-例如 `/notes` 服务公布了 `search` 工具：
+## 实现与验证
+
+共同语义由[文件操作层](../src/proxy/filesystem.rs)、[shell 解析器](../src/proxy/shell.rs)与[原生文件操作](../src/config/native.rs)定义。[FUSE 适配器](../src/client/mcpfs/fuse.rs)经[本地/远端适配层](../src/client/mcpfs.rs)调用这些操作。
+
+仓库固定引入 [OpenAI mcpfs](https://github.com/openai/mcpfs) 提交 `48b359f59fb58b7d679594d42dadaa205fd2e62c`，复用其执行脚本生成器、参数解析器、ioctl 状态机和 MCP HTTP 传输。Apache-2.0 许可证、归属与适配记录见 [vendor/mcpfs](../vendor/mcpfs/README.ssmcp.md)。
+
+[集成测试](../tests/mcpfs.py)使用真实 FUSE 挂载、离线客户端、隔离的 TLS 接收端和远端原树挂载，覆盖消费者与发布者凭据区分、原生字节与 ELF 执行、MCP 参数定义与错误、写入上限、fsync、后端退出、配置变更、目标交接与退出清理：
 
 ```sh
-ls ~/MCP/notes/tools
-~/MCP/notes/tools/search --help
-~/MCP/notes/tools/search --query "项目笔记"
+cargo test --locked --lib
+cargo build --locked --bins
+python3 tests/mcpfs.py --bin-dir /path/to/cargo/debug
 ```
-
-资源文件可以用 `cat`、`head` 等普通命令读取。SSMCP 原有的 `file:`、`dir:` 挂载继续通过原生 MCP 文件接口访问；本地 mcpfs 根据 MCP 服务公布的目录生成文件。
-
-文件系统本身只读，执行 `tools/` 下的文件仍会发起 MCP 工具调用。发布端配置的 `read_only` 限制继续控制这些调用。远端客户端和本地 mcpfs 共用路由定义与权限检查；stdio 会话仍按 MCP 客户端分别建立。
-
-## 生命周期
-
-保存发布端 TOML 后，SSMCP 更新路由并重新挂载文件系统。修改 `directory` 会移动挂载；修改 `target` 时，原目标释放目录后再由新目标接管；删除 `[mcpfs]` 会卸载；发布端正常退出也会卸载。手动运行 `fusermount3 -u -- ~/MCP` 后，日志会记录卸载状态；修改并保存配置或重启发布端即可恢复。
-
-挂载时会发现工具和资源目录，工具名称与参数定义在重新挂载时刷新。发现服务或 FUSE 挂载失败时，错误写入发布端日志，HTTPS 转发继续运行；已有目录内容保持原样。
-
-工具调用和资源读取的期限为 300 秒。stdio 服务因空闲而被回收后，下次文件系统请求会重新初始化会话。本地桥仅监听回环地址，使用每次启动独立生成的内存令牌，并限定到所选 MCP 路由。
-
-实现固定使用 [OpenAI mcpfs](https://github.com/openai/mcpfs) 提交 `48b359f59fb58b7d679594d42dadaa205fd2e62c`，Apache-2.0 许可证、归属及适配记录位于 `vendor/mcpfs/`。`tests/mcpfs.py` 使用临时证书、本地 ssmcpd 与真实 FUSE 挂载，验证双通道调用、长调用、权限、会话恢复、配置重载、多目标双向切换和退出清理；运行方式见 [English guide](mcpfs.md)。
-
-本次[验证记录](validation/mcpfs-2026-12-08.json)列出对应源码提交、命令、环境和二进制摘要。

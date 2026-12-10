@@ -48,6 +48,13 @@ path = "/docs/reference"
 operations = ["list", "inspect", "traverse", "read"]
 
 # Further grants use another [[providers.permissions]] table.
-# Supported operations: list, inspect, traverse, read, write, create, call.
-# A call grant to a general shell/MCP endpoint authorizes that endpoint's
-# capabilities; it does not constrain the semantics of commands or tool args.
+# Supported operations: list, inspect, traverse, read, write, create, exec.
+# An exec grant names an executable FILE. It does not grant read access to the
+# file's descriptor or execution of sibling files. The program controls its own
+# command semantics; granting a general shell also permits that shell's powers.
+#
+# Optional example, after reviewing the exact executable to authorize:
+# [[providers.permissions]]
+# device = "build-host"
+# path = "/tools/build"
+# operations = ["exec"]

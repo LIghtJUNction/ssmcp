@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "release": "v0.20.0",
+  "validated_at": "2026-12-10T02:56:52.940505+00:00",
+  "base_commit": "5c39776ae2e1c8ccf34bd1e2bba26af65568534b",
+  "source_fingerprint": "5f2809acce6c558cf8415707150d7536ba8609feba42da2c69f9a4f444437d6b",
+  "fingerprint_method": "SHA-256 over sorted git-listed Rust sources, Cargo.toml and Cargo.lock, each path + NUL + bytes + NUL; paths include untracked source files.",
+  "toolchain": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+  "rust_tests": {
+    "ssmcp": {
+      "passed": 212,
+      "failed": 0,
+      "ignored": 1
+    },
+    "meter": {
+      "passed": 114,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "checks": [
+    {
+      "name": "unit",
+      "command": "cargo test --offline -- --nocapture",
+      "exit_code": 0,
+      "log_sha256": "cf23603f0c23a9d68222b6436c74866823c305d58a9ddd99d12ab2f01966fe63"
+    },
+    {
+      "name": "windows-check",
+      "command": "cargo check --offline --all-targets --target x86_64-pc-windows-gnu",
+      "exit_code": 0,
+      "log_sha256": "b8a7137a43313726a8ff19a265af8976046fc0b99d637d744bf4882449b54d7d"
+    },
+    {
+      "name": "android-check",
+      "command": "cargo check --offline --all-targets --target aarch64-linux-android",
+      "exit_code": 0,
+      "log_sha256": "42a654ef9b419201f0ed448520bb8541a423c2288f2cd64347aa982ce7b88a07"
+    },
+    {
+      "name": "portable-smoke",
+      "command": "python3 tests/portable-smoke.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "a9e7475028e3e592574d798b8d9ccceca1eefe13d7740e5073a87358eddae647"
+    },
+    {
+      "name": "auth-cli",
+      "command": "python3 tests/auth-cli.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "9cc4549feb2680c227310c675b6100a7552dd772b10afa55d598357764d7a491"
+    },
+    {
+      "name": "https",
+      "command": "python3 tests/https-tunnel.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "da6a9b15c0b0ed92a80b0244db003971bd9defecb73f6b3970edc8e7b1041b8c"
+    },
+    {
+      "name": "background-multi",
+      "command": "python3 tests/background-multi.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "7caa3779e0c1bae380490ce6346c6bc6612ed5c870641da8a647b20a009470ad"
+    },
+    {
+      "name": "file-transfer",
+      "command": "python3 tests/file-transfer.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "4c623767d5ef07f39181530ec91b6f7dcd35cabb54dab6200d4a6c8896d38eac"
+    },
+    {
+      "name": "device-transfer",
+      "command": "python3 tests/device-transfer.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "8a1a2e7ec4eb6d012c381a4738912710c7221638a7f5cad9ab0c9fcd3ef6d3d2"
+    },
+    {
+      "name": "receive-file",
+      "command": "python3 .ssmcp/tmp/receive-public-dns.py python3 tests/receive-file.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "c3068a34ed2a967adf86a07f32fe893b8e388aee649515026377b258bb82d80f"
+    },
+    {
+      "name": "network-fabric",
+      "command": "python3 tests/network-fabric.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "7b63c02e532825137597e6184833b3b86349380049a4c528ef793c471c6cff5a"
+    },
+    {
+      "name": "network-access",
+      "command": "python3 tests/network-access.py --bin-dir /var/tmp/project-z-cargo-target/debug --meter /var/tmp/project-z-cargo-target/debug/meter",
+      "exit_code": 0,
+      "log_sha256": "65770f5104a4a21adc006609b319adc742a8c88f9a036f9a82458e0dbe214bfe"
+    },
+    {
+      "name": "mcpfs",
+      "command": "python3 tests/mcpfs.py --bin-dir /var/tmp/project-z-cargo-target/debug",
+      "exit_code": 0,
+      "log_sha256": "eb4e3671da8eea79f2881aab6a442546588db1f21c55ab3992cb61b240bb8d6a"
+    },
+    {
+      "name": "resource-access",
+      "command": "python3 tests/resource-access-e2e.py --ssmcp /var/tmp/project-z-cargo-target/debug/ssmcp --ssmcpd /var/tmp/project-z-cargo-target/debug/ssmcpd --meter /var/tmp/project-z-cargo-target/debug/meter",
+      "exit_code": 0,
+      "log_sha256": "5ab9941fbc984c13800a280e0a2859f03a67817b2076cad4527fd523ab0f61e8"
+    },
+    {
+      "name": "wag",
+      "command": "python3 tests/wag-e2e.py --ssmcp /var/tmp/project-z-cargo-target/debug/ssmcp --ssmcpd /var/tmp/project-z-cargo-target/debug/ssmcpd --meter /var/tmp/project-z-cargo-target/debug/meter",
+      "exit_code": 0,
+      "log_sha256": "ef2252a3e0caefa14a0c6921cbabea17c033fc6daaf960498e5751fe85e625fe"
+    },
+    {
+      "name": "magisk-startup",
+      "command": "python3 tests/magisk-startup.py",
+      "exit_code": 0,
+      "log_sha256": "f144ce9f6774e598861641d129d173ae0e3e2eb6df568c544ff0a0fbea228e08"
+    },
+    {
+      "name": "meter-unit",
+      "command": "cargo test --offline -- --nocapture (Meter repository)",
+      "exit_code": 0,
+      "log_sha256": "daf14b3865b94a99a38760ec194fbed0e22ce572160be47f3618a38256d6325c"
+    }
+  ],
+  "scope": "Local isolated fixture validation; no production database access. Official native release builds and live deployment are separate gates.",
+  "notes": [
+    "The public API exposes one shell; file/directory kind and octal mode replace resource categories.",
+    "MCP executable descriptors are obtained through read permission, never metadata listing.",
+    "The remote mcpfs fixture uses a separate TLS relay process to avoid Python vfork/GIL deadlock during native exec.",
+    "Receive-file validation used verified public-IP DNS inside a private user/mount namespace; no host DNS, TLS or SSRF setting was changed.",
+    "Cross checks are compile checks, not claims of native Windows/Android execution.",
+    "CLI remote access and FUSE currently require Linux; native execution supports Linux and Android.",
+    "Execution and append are not replayed automatically; multi-file and multi-account commands do not form a distributed transaction."
+  ],
+  "meter_base_commit": "9e4be156461933612e55101c566ee94212911b39",
+  "meter_source_fingerprint": "13e3ca68a6f048b324fe7f90748531bdf388ee2e052f7a939e02eeaeea7f53d8",
+  "release_assets": "https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.20.0",
+  "locally_built_artifacts": {
+    "ssmcp": {
+      "sha256": "c061160698ec3e9c38d17f1566fdf69d179c78542ad6d532df5aad1823dc8992",
+      "platform": "x86_64-unknown-linux-gnu",
+      "glibc_baseline": "local Arch build; official Linux release archives use Ubuntu 22.04"
+    },
+    "ssmcpd": {
+      "sha256": "f7d88fbb86e0a91115ec2d7c14cf8abfc169eb57b4858de8be4db8bf99d3ec4b",
+      "platform": "x86_64-unknown-linux-gnu",
+      "glibc_baseline": "local Arch build; official Linux release archives use Ubuntu 22.04"
+    },
+    "meter": {
+      "sha256": "24f346048b8def92dfab13d7615859cba586fd6b55d679167a44e47637ad775b",
+      "platform": "x86_64-unknown-linux-gnu",
+      "glibc_baseline": "local Arch build; official Linux release archives use Ubuntu 22.04"
+    },
+    "ssmcp-android": {
+      "sha256": "6eb873f629e3b158891b2c6c6534784a6e181c5a78c138f7e7fe86ab43ea2ffc",
+      "platform": "aarch64-linux-android",
+      "api_level": 26
+    }
+  }
+}

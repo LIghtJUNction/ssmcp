@@ -8,7 +8,6 @@ pub(crate) use accounts::{Accounts, read_token as read_lan_token};
 pub(crate) use auth::Credentials;
 #[cfg(target_os = "linux")]
 pub(crate) use client::PublisherConflict;
-#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) use client::connect_tls;
 pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
@@ -41,7 +40,7 @@ const PUBLISHER_HEADER: &str = "x-ssmcp-publisher";
 const PUBLISHER_ERROR: &str = "x-ssmcp-publisher-error";
 pub(crate) const PUBLISHERS_DIR: &str = "/_hosts";
 
-fn websocket_config() -> WebSocketConfig {
+pub(crate) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .read_buffer_size(CHUNK_SIZE)
         .write_buffer_size(0)
@@ -72,7 +71,7 @@ pub(crate) fn endpoint(path: &str) -> String {
     }
 }
 
-async fn bridge<S, T>(socket: WebSocketStream<S>, tcp: T) -> Result<()>
+pub(crate) async fn bridge<S, T>(socket: WebSocketStream<S>, tcp: T) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
     T: AsyncRead + AsyncWrite + Unpin,

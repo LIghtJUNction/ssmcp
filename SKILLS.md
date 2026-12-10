@@ -1,6 +1,6 @@
 ---
 name: ssmcp
-description: Browse mounted files and tools on a chosen device, or control Codex, Claude Code, and other configured harnesses through a published p2mcp mount. Use when an SSMCP shell is available.
+description: Browse device files and tools, schedule authorized Network Fabric exits, or control configured AI harnesses through p2mcp. Use when an SSMCP shell is available.
 ---
 
 # SSMCP usage
@@ -13,7 +13,29 @@ If the device is known, run `ls /_hosts/DEVICE` directly. Use `ls /_hosts` only 
 
 Prefer a listed `p2mcp` mount for controlling a configured AI harness. Use a listed shell/CLI mount for ordinary host commands, launching the harness, and capturing its terminal. Use native file operations for mounted files. Names such as `DEVICE`, `PROJECT`, and `CONTEXT` below are placeholders; copy actual paths and IDs from results.
 
-SSMCP accepts one resource-shell command per call. Its paths identify published resources, not arbitrary OS paths. Run OS commands, pipelines, and scripts through an advertised CLI tool.
+SSMCP accepts one filesystem operation per shell call. Its paths identify mounted files and directories. Run OS commands, pipelines and scripts by executing a listed shell program with an args array. The MCP catalog has one shell tool; there is no active provider selection.
+
+## Use an authorized network exit
+
+Use Network Fabric through direct root-shell commands. Do not send `net` to a device's Bash mount or wrap it in `resume`. Run `net list` once, select an explicitly enabled exit, and inspect `net info --via EXIT` when the required capability or policy is unknown. Never enable sharing or widen destination/device permissions without authorization.
+
+```text
+net test --host SOURCE --via EXIT --target example.com:443
+net run {"host":"SOURCE","via":"EXIT","cwd":"/absolute/project","command":["git","pull"],"ttl":300}
+net fetch {"via":"EXIT","url":"https://example.com/archive.tar.gz","output":"/transfers/archive.tar.gz"}
+net open {"host":"SOURCE","via":"EXIT","hosts":["example.com"],"ports":[443],"ttl":120,"max_bytes":8388608,"session":"task"}
+net status ID
+net close ID
+net revoke ID
+```
+
+Replace device names and IDs with returned values. `host` runs the adapter/command; `via` opens the destination connection. Fetch downloads on the exit; transfer only the needed result with the existing device-to-device `transfer` command. For `fetch`, `dns` and `test`, an omitted `host` uses the exit's own device identity, which must be authorized by its policy.
+
+Keep the lease receipt and close it when the task ends. The SOCKS5 URL contains a temporary password; omit it from logs and reports. `socks5h` resolves names at the exit. A session label supports grouped closure, such as `net close {"session":"task"}`. Reconnection requires a new lease; interrupted TCP requests are never replayed. On an unavailable exit, stop and report the failure; do not switch to the source device's own network.
+
+`net run` applies a child-only proxy environment. curl and HTTPS Git are supported; another executable requires `proxy_aware=true` after verifying its behavior. It does not isolate arbitrary processes, hooks or helpers from the OS network. Prefer native `net fetch` for destination-enforced retrieval. Do not repeat a command after a lost receipt without checking whether it executed.
+
+Responses larger than 32 KiB need an exit-side mounted `output` file. Redirects require a separately authorized fetch. Default policy denies private/metadata addresses and unlisted ports. Live external ACL/WAG revocation is checked every five seconds; explicit lease revocation cancels immediately. Consult [Network Fabric](docs/network-fabric.md) for policy fields, bounds, payload-counter semantics and supported extension capabilities.
 
 ## Control a harness with p2mcp
 
@@ -21,11 +43,12 @@ p2mcp forwards the harness's model requests to you. Complete the loop: receive a
 
 ### Locate or launch one conversation
 
-Select the listed controller once and retain its tool schemas and returned context:
+List the controller directory and read the executable schemas needed for the task:
 
 ```text
-exec /_hosts/DEVICE/p2mcp
-resume CONTEXT call list_sessions {"workspace":"/absolute/PROJECT","active":true}
+ls /_hosts/DEVICE/p2mcp
+read /_hosts/DEVICE/p2mcp/list_sessions
+exec /_hosts/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT","active":true}
 ```
 
 Match the exact workspace and task preview before taking control. Reuse the intended conversation unless the user requested a new one. A single active request can still belong to another task. `list_models` is useful only when the configured model itself needs discovery or diagnosis.
@@ -45,8 +68,8 @@ Use a real PTY or an installed terminal for an interactive harness, retain its p
 Start with the selected active request:
 
 ```text
-resume CONTEXT call receive {"request_id":"REQUEST_ID","include_tools":false}
-resume CONTEXT call inspect_request {"request_id":"REQUEST_ID","path":"/tools","limit":16384}
+exec /_hosts/DEVICE/p2mcp/receive {"request_id":"REQUEST_ID","include_tools":false}
+exec /_hosts/DEVICE/p2mcp/inspect_request {"request_id":"REQUEST_ID","path":"/tools","limit":16384}
 ```
 
 Read the native instructions and relevant messages. Inspect only the tool definitions needed for the next action. `inspect_request` uses a JSON Pointer inside the native request; `/tools` is not inside the receive envelope. Follow `next_offset` with the same request and path when a page is incomplete; use `/tools/INDEX` after locating an entry. Partial inspection does not produce a context cursor. For a large message history, inspect `/input` (or the protocol\'s actual message field) and its entries in bounded pages. Reuse a receive cursor only after the preceding context has been retained or reconstructed.
@@ -58,8 +81,8 @@ Retain the complete receive result and its `cursor`. Prefer `structuredContent`,
 Use the actual native tool name and schema. For a request that advertises `exec_command`, a minimal read-only call is:
 
 ```text
-resume CONTEXT call respond {"request_id":"REQUEST_ID","text":"I will inspect the project.","tool_calls":[{"id":"UNIQUE_CALL_ID","name":"exec_command","type":"function","arguments":{"cmd":"pwd","workdir":"/absolute/PROJECT","yield_time_ms":1000,"max_output_tokens":1000}}]}
-resume CONTEXT call receive {"conversation_id":"CONVERSATION_ID","cursor":"CURSOR","include_tools":false,"wait_ms":10000}
+exec /_hosts/DEVICE/p2mcp/respond {"request_id":"REQUEST_ID","text":"I will inspect the project.","tool_calls":[{"id":"UNIQUE_CALL_ID","name":"exec_command","type":"function","arguments":{"cmd":"pwd","workdir":"/absolute/PROJECT","yield_time_ms":1000,"max_output_tokens":1000}}]}
+exec /_hosts/DEVICE/p2mcp/receive {"conversation_id":"CONVERSATION_ID","cursor":"CURSOR","include_tools":false,"wait_ms":10000}
 ```
 
 Generate a fresh tool-call ID and preserve an advertised namespace. Function tools use `arguments`; custom tools use `type: "custom"` and raw `input`. Do not substitute a shell command for a native tool whose schema differs.
@@ -68,21 +91,19 @@ Keep `conversation_id` across turns. Each response or retry can create a new `re
 
 Inspect exit codes and actual outputs before proceeding. `delivered: true` means the response reached the harness. Continue until the requested task is complete and checked, then send final text through `respond`. If a request ended, receive the next active request in the same conversation; never repeat a completed mutation merely to recover control. Omit `cursor` to recover a full view when the preceding context has been lost.
 
-## Call other mounted tools
+## Execute a file
 
-After discovering a mount and its schema, independent calls can use an absolute path:
-
-```text
-call /_hosts/DEVICE/bash bash {"args":["-c","pwd"]}
-```
-
-This example requires a listed `bash` mount exposing `bash(args)`. A direct call opens and closes a downstream MCP session; a stdio mount starts and stops its process per call. For repeated calls needing the same downstream session, select the mount with `exec` and reuse its returned context:
+A path identifies the executable directly. Programs use an argument array; MCP tool files use the schema returned by read/stat:
 
 ```text
-resume CONTEXT call bash {"args":["-c","pwd"]}
+exec /_hosts/DEVICE/bash {"args":["-lc","pwd"]}
+read /_hosts/DEVICE/p2mcp/list_sessions
+exec /_hosts/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT"}
 ```
 
-Preserve `content`, `structuredContent`, `isError`, and `_meta`; display only the useful result. On errors, read the text content too. For CLI tools, inspect `stdout`, `stderr`, and `exitCode`.
+Only files and directories are exposed. A directory is entered with cd and enumerated with ls. A file with x can be executed without w. MCP/stdio/HTTP are source transports, not additional node kinds. Upstream tool names with path separators are encoded into literal filenames; reuse the returned path without URL-decoding it.
+
+Preserve content, structuredContent, isError, and _meta; display the useful result once. On errors, read text content too. Native executable results contain stdout, stderr, and exitCode. Execution is never automatically replayed after a timeout or disconnected session. Inspect the actual result before explicitly retrying a mutation.
 
 ## Read and edit mounted files
 
@@ -115,15 +136,15 @@ A ranged read returns `offset`, `next_offset`, `size`, and `eof` alongside `text
 
 Keep a unique message marker when retries matter. A failed or timed-out append may already have written bytes: inspect the log before retrying. This command does not provide exactly-once delivery or synchronize an editor that saves an older whole-file buffer. Refresh such editors before saving, and coordinate whole-file edits with the other writers.
 
-For a listed `$skill` mount, use `exec` and its advertised read tool. List a `$$skills` collection only when a required skill needs discovery.
+A skill is an ordinary directory: read its SKILL.md using the listed path. Other files in the package use the same read/ls commands.
 
 ## Transfer large files
 
-For files selected from a ChatGPT conversation or Library, prefer the root MCP `receive_file` tool when it is advertised. Follow the client-visible `file` parameter: if it asks for an absolute local path, materialize the selected file when necessary and pass its existing absolute filesystem path; do not pass its file ID or a `sandbox:` link in that field. If the client accepts a selected file reference, use that reference. Let the client expand the input through `openai/fileParams` into the `file` object received by SSMCP. Pass an explicit destination such as `/_hosts/PHONE/transfers/video.mp4`. The server fetches the file and forwards it through the existing device connection, so the sandbox does not need to reach the upload URL.
+For files selected from a ChatGPT conversation or Library, use the root shell's optional file parameter together with a receive_file JSON command containing the explicit destination. Follow the advertised file input: when it asks for an absolute local path, materialize the selected file and pass that existing path, not a file ID or sandbox link. A client that accepts a selected file reference can use that reference. The openai/fileParams adapter expands it into a file object; the receiver fetches the bytes and forwards them over the authorized device connection. No second public MCP tool is required.
 
 Never fabricate a `download_url` from a file ID, `sandbox:` path or `sediment:` URI. Optional expected size and SHA-256 must come from actual file metadata. Keep `overwrite` false unless replacement is intended. Use `transfer status ID` until `complete`; `downloading` and `running` are progress states. Use `transfer list` after a lost receipt, and `transfer cancel ID` to stop it. Signed URLs never belong in user-facing output. A stale connector catalog may need tool discovery refreshed; an expired source URL needs a fresh platform reference. Both receiver and destination publisher need v0.17.0 or later for this tool. See [file transfer](docs/file-transfer.md#receive-a-chatgpt-file) for limits and recovery.
 
-If a client already has a real platform-provided HTTPS reference, the root shell accepts `receive_file JSON` with the same expanded object containing `download_url` and `file_id`. The shell does not expand local paths or file IDs. For an unexpanded-input or invalid-identifier error, reselect the file using the dedicated tool and its advertised input type; preserve a valid source file instead of regenerating it or retrying sandbox HTTP uploads.
+If a client already has a real platform-provided HTTPS reference, the root shell accepts `receive_file JSON` with the same expanded object containing `download_url` and `file_id`. The shell does not expand local paths or file IDs. For an unexpanded-input or invalid-identifier error, reselect the file using the shell tool’s optional file parameter and its advertised input type; preserve a valid source file instead of regenerating it or retrying sandbox HTTP uploads.
 
 For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
 
@@ -155,21 +176,21 @@ The destination becomes visible only after length and SHA-256 verification. By d
 
 ## Keep state and recover
 
-- `cd PATH` changes directory; bare `cd` returns to the current root.
-- `chroot PATH` narrows the session root; `..` cannot escape it.
-- `exec PATH` selects an MCP or enters a Meta directory; bare `exec` clears the selection.
-- `enter PATH` saves the current state; `exit` restores it.
-- `ls`, `read`, `cd`, `chroot`, `exec`, and `enter` accept JSON `path` fields.
+- cd PATH changes directory; bare cd returns to the current root.
+- pwd returns root and cwd.
+- chroot PATH narrows the session root; .. cannot escape it.
+- exec PATH JSON executes a file. It does not select a provider or change directories.
+- JSON path fields preserve whitespace. Use exec {"path":"/path with spaces","args":{...}}.
 
-When a command returns `context`, retain its complete value, including a device prefix. Use `resume CONTEXT COMMAND` across fresh MCP sessions. Paths remain relative to that context's root. Contexts belong to the same account and endpoint and expire after five idle minutes; reselect the same mount if one expires.
+Retain the full context returned by cd/chroot, including any device prefix. Use resume CONTEXT COMMAND when the client creates a new MCP session. Context stores cwd/root only and is bound to its account and endpoint. Prefer absolute paths when no navigation state is needed. Expired context does not authorize replaying a previous execution.
 
-If a device disconnects, locate that same device again and recover the intended conversation. After a timed-out mutation, inspect its actual file, process, or request before retrying. Use `help` for a concrete syntax question, and an authorized alternative only when a required capability is absent or fails.
+If a device disconnects, locate that same device and recover the intended harness conversation. After a timed-out mutation, inspect its file, process or request before retrying. A failed provider session is discarded; the next explicit operation can reconnect. Safe discovery may be retried, while exec and append must not be blindly repeated.
 
-Treat separate SSMCP deployments independently. Keep their URLs, authentication, contexts, account data, and human-action links tied to the originating instance.
+Separate deployments retain separate URLs, accounts, consumer tokens, contexts and human-action links.
 
 ## Control an already connected Android phone
 
-Use the phone's listed shell mount directly. A published layout can expose `/_hosts/default/bin/!sh` with a `sh` tool and `args` array; retain the actual discovered device and tool schema instead of assuming this layout for every phone. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
+Execute the phone's listed shell file directly, for example exec /_hosts/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
 
 For Unicode input through an installed Termux API, check whether clipboard writes are restricted to foreground use. A successful command exit alone does not prove that the clipboard changed. Bring the permitted clipboard app to the foreground, set the text, compare the clipboard with the intended text, and return to the verified target. Inspect the composer before sending. Preserve the existing permission policy; restore the user's screen after the operation.
 
@@ -186,24 +207,25 @@ On an account receiver with its access service enabled, `/_host` selects this se
 
 `/_users/NAME/` is the permitted projection of that user's ordinary mount root. Root entries beginning with `_` are excluded, and reserved namespaces cannot be entered through this projection. Use `/_users/NAME/~DEVICE/PATH` when sharing or accessing a specific device. These paths describe SSMCP mounts; local filesystem paths must first be explicitly mounted.
 
-Mounts accept the existing string syntax or a parameter table:
+Mount local files/directories or a configured provider using a source and optional octal mode:
 
 ```toml
 [mounts]
-"/notes" = { resource = "dir:/srv/notes", read_only = true }
+"/notes" = { source = "/srv/notes", mode = "0750" }
+"/skills" = "~/.agents/skills"
+"/bash" = { source = "/usr/bin/bash", mode = "0500" }
 ```
 
-`read_only` is a publisher-enforced ceiling inherited by child mounts. It cannot be widened by sharing, chmod, or a password unlock. Ordinary MCP/CLI tool execution is restricted on a read-only mount; native file reads and explicitly supported built-in reads remain available. The mount table accepts `resource` and `read_only`; configure virtual Linux permissions through the receiver's `chmod` or `access` command.
+Mode applies to that node. Directory x permits lookup; it does not grant x to every child. File reads require r, writes require w, and execution requires x. Listing needs directory r+x. Atomic creation/replacement also checks source-parent w+x. Native source permissions remain a ceiling; receiver chmod changes virtual authorization, never the source machine's OS mode.
 
-Resource modes use owner/group/other `rwx` bits and default to `700`. Files require `r` to read and `w` to modify. Directory listing uses `r`; traversal uses `x`; creating entries also requires directory `w`. Generic MCP calls require both `w` and `x` and must pass read-only and lock checks. Permissions are rechecked on every operation, including resumed contexts and existing MCP sessions.
+The receiver uses owner/group/other permissions, explicit shares, lock conditions and workload scopes. Every operation checks current authorization. Legacy explicit policies/shares do not silently gain executable-file access from old traversal bits; an authorized human can grant the new file permission explicitly. See docs/access.md for migration and effective-mode calculation.
 
-Use the receiver's shell commands to request human-approved changes:
+Use human-confirmed permission commands:
 
 ```text
-chmod {"path":"/_hosts/DEVICE/notes","mode":"750","group":["alice"]}
+chmod {"path":"/_hosts/DEVICE/notes","mode":"0750","group":["alice"]}
 share {"path":"/_hosts/DEVICE/notes","user":"alice","permissions":"r-x","expires_in":604800}
 lock {"path":"/_hosts/DEVICE/notes"}
-access {"kind":"permissions","path":"/_hosts/DEVICE/notes","read_only":true}
 access {"kind":"change_password","path":"/_hosts/DEVICE/notes"}
 access {"kind":"reset_password","path":"/_hosts/DEVICE/notes"}
 access {"kind":"remove_password","path":"/_hosts/DEVICE/notes"}

@@ -2,7 +2,7 @@
 
 [简体中文](getting-started.zh-CN.md) · [README and configuration reference](../README.md)
 
-SSMCP publishes resources from your computer through an HTTPS receiver. Install the client on the computer that owns the files and MCP servers, then authorize a connection to your receiver. This guide publishes a text file, a directory, and an empty Meta directory without another local server.
+SSMCP 0.20.0 organizes local sources as one tree of files, directories, and permission bits. Inspect it locally first, then log in to a receiver and publish the same paths. The online endpoint has one shell tool; Linux can also mount the local or remote tree through FUSE. This guide uses the matching client and receiver version.
 
 ## Install the client
 
@@ -31,10 +31,10 @@ The default directory is `~/.local/bin`. Add the `export PATH` line to your shel
 To select a specific release or installation directory:
 
 ```sh
-sh install.sh --version v0.12.17 --dir "$HOME/.local/bin"
+sh install.sh --version v0.20.0 --dir "$HOME/.local/bin"
 ```
 
-For a matching version of the installer itself, replace `releases/latest/download/install.sh` in its URL with `releases/download/v0.12.17/install.sh`.
+For a matching version of the installer itself, replace `releases/latest/download/install.sh` in its URL with `releases/download/v0.20.0/install.sh`.
 
 ### Windows PowerShell
 
@@ -51,7 +51,7 @@ $ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
 
 The installer adds `%LOCALAPPDATA%\ssmcp\bin` to your user `PATH`. Open a new terminal to call `ssmcp` by name. The example uses its full path because a child installer cannot update the parent terminal's environment. `-ExecutionPolicy Bypass` applies only to that PowerShell process. If Windows PowerShell lacks the required .NET version, invoke the installer with `pwsh.exe` instead.
 
-Use `-Version v0.12.17` for a specific release and `-InstallDir 'C:\Tools\ssmcp'` for another directory. Update `$ssmcpExe` to match a custom directory. `-NoModifyPath` leaves `PATH` unchanged. To pin the installer too, use `releases/download/v0.12.17/install.ps1` in its URL.
+Use `-Version v0.20.0` for a specific release and `-InstallDir 'C:\Tools\ssmcp'` for another directory. Update `$ssmcpExe` to match a custom directory. `-NoModifyPath` leaves `PATH` unchanged. To pin the installer too, use `releases/download/v0.20.0/install.ps1` in its URL.
 
 Arch users can choose the AUR source package `ssmcp` or binary package `ssmcp-bin`. Android has a separate [Magisk guide](../packaging/magisk/README.md). From a source checkout, `cargo install --path . --locked` installs both Rust executables; it does not install service units.
 
@@ -76,11 +76,10 @@ $ssmcpExe = Join-Path $env:USERPROFILE '.cargo\bin\ssmcp.exe'
 
 This is Cargo's default installation path. If you customized the installation root, use the executable path printed by Cargo.
 
-## Publish a local demo
 
-The [example configuration](../examples/quickstart.toml) accompanies this source revision. The commands below download its current `main` version. Its relative file and directory mounts are also supported by release `0.12.17`. For an exact source revision, replace `main` in the download URL with that commit ID.
+## Try the file tree locally
 
-Choose the block for your system. Each creates a separate demo directory, leaving your usual configuration in place.
+The [example configuration](../examples/quickstart.toml) uses the 0.20.0 `source` and `mode` syntax. The following commands create a separate demo directory and download the matching release example. When working from this checkout, you can copy its `examples/quickstart.toml` instead.
 
 ### Linux and macOS
 
@@ -88,10 +87,11 @@ Choose the block for your system. Each creates a separate demo directory, leavin
 ssmcp_demo_dir="$HOME/ssmcp-demo-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$ssmcp_demo_dir/demo-shared"
 curl --proto '=https' --tlsv1.2 -fsSLo "$ssmcp_demo_dir/config.toml" \
-  https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/examples/quickstart.toml
+  https://raw.githubusercontent.com/LIghtJUNction/ssmcp/v0.20.0/examples/quickstart.toml
 printf 'Hello from SSMCP\n' > "$ssmcp_demo_dir/demo-hello.txt"
 printf 'A shared note\n' > "$ssmcp_demo_dir/demo-shared/note.txt"
-ssmcp -F "$ssmcp_demo_dir/config.toml" your-name@mcp.example.com
+ssmcp -F "$ssmcp_demo_dir/config.toml" shell 'ls /'
+ssmcp -F "$ssmcp_demo_dir/config.toml" shell 'read /demo/hello.txt'
 ```
 
 ### Windows PowerShell
@@ -102,55 +102,127 @@ $ssmcpSharedDir = Join-Path $ssmcpDemoDir 'demo-shared'
 [IO.Directory]::CreateDirectory($ssmcpSharedDir) | Out-Null
 $ssmcpDemoConfig = Join-Path $ssmcpDemoDir 'config.toml'
 Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpDemoConfig -Uri `
-    'https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/examples/quickstart.toml'
+    'https://raw.githubusercontent.com/LIghtJUNction/ssmcp/v0.20.0/examples/quickstart.toml'
 $ssmcpUtf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $ssmcpDemoDir 'demo-hello.txt'), "Hello from SSMCP`n", $ssmcpUtf8)
 [IO.File]::WriteAllText((Join-Path $ssmcpSharedDir 'note.txt'), "A shared note`n", $ssmcpUtf8)
 if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
     $ssmcpExe = (Get-Command ssmcp -CommandType Application -ErrorAction Stop).Source
 }
+& $ssmcpExe -F $ssmcpDemoConfig shell 'ls /'
+& $ssmcpExe -F $ssmcpDemoConfig shell 'read /demo/hello.txt'
+```
+
+`UTF8Encoding($false)` writes UTF-8 without a byte-order mark in Windows PowerShell and PowerShell 7. The example retains the executable chosen during installation; in a new terminal it finds `ssmcp` on `PATH`.
+
+The local `shell` command performs one operation and exits. It does not log in, start a publishing connection, or require a receiver. When an operation supplies structured data, the CLI prints that JSON object directly; otherwise it prints the original result.
+
+| Path | Source | Operation |
+| --- | --- | --- |
+| `/demo/hello.txt` | `demo-hello.txt` | Read one file |
+| `/demo/shared` | `demo-shared` | List a directory and access its files |
+| `/empty` | No source | List an empty virtual directory |
+
+Relative sources resolve beside `config.toml`; `/demo` is an implicit parent directory. Local sources are detected as files or directories. `mode` limits the permissions of the specified node. Directory permissions do not recursively change child-file permissions: directory `w+x` controls creation and atomic replacement, while a child's `w` controls its own writes and append operations.
+
+On Linux, the same demo can be mounted without logging in:
+
+```sh
+ssmcp -F "$ssmcp_demo_dir/config.toml" mount "$ssmcp_demo_dir/local"
+```
+
+While it runs, open another terminal, set `ssmcp_demo_dir` to the absolute demo directory created above, and run `cat "$ssmcp_demo_dir/local/demo/hello.txt"`. The mount needs `/dev/fuse`, `fusermount3`, and Bash. See the [filesystem guide](mcpfs.md) for installation requirements, remote mounts, and supported writes.
+
+## Log in, list identities, and publish
+
+Replace `your-name@mcp.example.com` with your configured connection name and receiver. Save authorization first, then start publishing:
+
+```sh
+ssmcp -F "$ssmcp_demo_dir/config.toml" login your-name@mcp.example.com
+ssmcp auth list
+ssmcp -F "$ssmcp_demo_dir/config.toml" your-name@mcp.example.com
+```
+
+In the PowerShell demo terminal, use:
+
+```powershell
+& $ssmcpExe -F $ssmcpDemoConfig login your-name@mcp.example.com
+& $ssmcpExe auth list
 & $ssmcpExe -F $ssmcpDemoConfig your-name@mcp.example.com
 ```
 
-`UTF8Encoding($false)` writes UTF-8 without a byte-order mark in both Windows PowerShell and PowerShell 7.
+On first contact, verify the displayed [server public-key fingerprint](../README.md#server-identity). Then follow the authorization URL and device code shown in the terminal. `login` saves authorization and exits; `--device-code` explicitly chooses device authorization, while `--browser` requests the browser callback flow. Starting `ssmcp user@server` remains a direct way to log in and publish.
 
-The demo keeps the `$ssmcpExe` selected during installation. In a new terminal it uses `PATH`; to choose a particular installation, set `$ssmcpExe` to that executable's full path before running the block.
+`auth list` reads the identities and login history stored by this client. It includes logged-out records and does not query whether a server or another device is currently online. Use `auth list --json` for machine-readable output.
 
-Replace `your-name@mcp.example.com` with your connection name and receiver. On the first connection, verify and accept the displayed [server public-key fingerprint](../README.md#server-identity), then approve publishing in the browser and leave the publisher running. The example mounts two read-only resources and an empty Meta directory:
+To stop using a saved identity from another terminal:
 
-| Mount | Local source | Purpose |
-| --- | --- | --- |
-| `/demo/hello.txt` | `demo-hello.txt` | Read one text file |
-| `/demo/shared` | `demo-shared` | Browse a directory and read its files |
-| `/empty` | `meta` | Browse an empty directory |
+```sh
+ssmcp -F ./config.toml logout your-name@mcp.example.com
+ssmcp auth list --json
+ssmcp -F ./config.toml auth forget your-name@mcp.example.com
+```
 
-Relative paths resolve from `config.toml`, so the demo works from any terminal directory. The `/demo` parent is created automatically.
+Use the configuration containing that target, or an explicit `user@server`. `logout` removes the local OAuth secrets and stops matching publishers running this version. Entry points sharing one credential record are logged out together. The history remains until `auth forget`; forget requires that the record is already logged out. `logout --all` and `auth forget --all` apply to all local records. These commands do not revoke other devices or delete the mount configuration.
 
-## Read the demo from an MCP client
+## Read the published tree from an MCP client
 
-Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server and authorize the same account used by the publisher. Its Meta MCP exposes a tool named `shell`; pass each command below as its `command` argument.
+Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server and authorize the account that may consume this tree. Its single tool is `shell`. Pass a command as the tool's `command` argument:
 
-| Command | Expected result |
+```json
+{"command":"read /demo/hello.txt"}
+```
+
+| Command | Result |
 | --- | --- |
-| `ls` | The root contains `demo` and `empty` |
-| `read /demo/hello.txt` | `Hello from SSMCP` |
-| `ls /demo/shared` | Contains `note.txt` |
-| `read /demo/shared/note.txt` | `A shared note` |
-| `ls /empty` | An empty directory |
+| `ls /` | Lists the root, including `demo` and `empty` |
+| `stat /demo/hello.txt` | Reports a file and its mode |
+| `read /demo/hello.txt` | Reads `Hello from SSMCP` |
+| `ls /demo/shared` | Lists `note.txt` |
+| `read /demo/shared/note.txt` | Reads `A shared note` |
+| `cd /demo` followed by `pwd` | Changes and reports the session directory |
+| `ls /empty` | Lists an empty directory |
 
-For example, call `shell` with `{"command":"read /demo/hello.txt"}`. These are Meta MCP commands; they are not commands to paste into your operating system's terminal. Keep the publisher online while using its mounts.
+These are filesystem-shell operations. They can be sent through the MCP tool or through `ssmcp shell`; they are not installed as standalone OS commands named `read` or `exec`. Keep the publisher online while consuming its remote tree.
 
-## Add your own resources
+On Linux, an explicit consumer token can also be used from the terminal:
 
-Use the [configuration reference](../README.md) for HTTP MCP, stdio MCP, CLI, skill, and file mounts. Merge entries into existing TOML tables instead of adding a second `[mounts]` table. A local HTTP MCP server must already be running; SSMCP starts stdio servers when a client initializes them.
+```sh
+ssmcp shell --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN 'read /demo/hello.txt'
+ssmcp mount "$HOME/RemoteMCP" --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN
+```
 
-Programs run on the publishing computer. Imported Linux commands and paths need their Windows equivalents. In an existing Node MCP definition on Windows, use `command = "npx.cmd"` and retain that server's argument list. Rust can omit `.exe` when finding a program, but [other extensions must be explicit](https://doc.rust-lang.org/std/process/struct.Command.html#method.new).
+Set `SSMCP_MCP_TOKEN` to an access token authorized for that MCP endpoint; the [filesystem guide](mcpfs.md#use-the-online-shell) shows an input example. Publisher login credentials are not reused for consumption. The remote mount preserves paths, so the demo file is `$HOME/RemoteMCP/demo/hello.txt`.
 
-To run a PowerShell script, use `powershell.exe` or `pwsh.exe` as `command`, with `-NoProfile`, `-File`, and its path as separate `args`. Background jobs do not load your interactive shell profile; use absolute program paths for user-managed Node or Python installations.
+## Add files, directories, and MCP connections
 
-In TOML, write Windows paths with forward slashes, such as `"C:/Users/Alice/Documents"`, or literal single quotes, such as `'C:\Users\Alice\Documents'`. Keep the executable in `command` and its arguments in `args`.
+Use `source` for a local path or an explicit `resource:` reference to an MCP connection, and `mode` when a node needs a permission limit:
 
-Publishing uses the receiver's OAuth service. `bearer_token_env_var` and `bearer_token_file` configure credentials for a local upstream MCP server. The receiver's `SSMCP_TOKEN_KEY` stays on the server. The old `ssmcpd token` and `token-publisher` commands are no longer supported; see the [receiver deployment guide](commercial.md).
+```toml
+[mounts]
+"/docs" = { source = "./docs", mode = "0755" }
+"/skills" = "./skills"
+"/empty" = { mode = "0555" }
+"/notes" = "resource:/services/notes"
+
+[resources."/services/notes"]
+url = "http://127.0.0.1:3000/mcp"
+```
+
+Create the local sources and start the HTTP MCP server before using those entries. Merge entries into existing TOML tables. A stdio resource instead keeps its existing `command` and `args` settings; SSMCP starts it when the backend is needed. See the [configuration reference](../README.md) for imports and upstream credentials.
+
+If the notes service advertises a `search` tool, the path is `/notes/search`. `read /notes/search` returns its description and input schema; `exec /notes/search {"query":"plan"}` calls it. A directory containing a skill is read using the same operations, such as `read /skills/review/SKILL.md`.
+
+Native `exec` runs on the computer providing the namespace. A native executable read from FUSE runs through the mounting computer's kernel; use `ssmcp shell --remote … 'exec …'` when execution must happen on the remote publisher. MCP executable files in FUSE use the mcpfs wrapper and shared remote execution backend. The [execution table](mcpfs.md#reads-execution-and-permission-bits) explains the byte/schema representation and the read-permission requirement for native FUSE execution.
+
+On Windows, use Windows-compatible programs and paths in stdio definitions. For Node MCP definitions, use `command = "npx.cmd"` with the server's normal argument list. Rust can omit `.exe` when finding a program, but [other extensions must be explicit](https://doc.rust-lang.org/std/process/struct.Command.html#method.new). A PowerShell-hosted MCP server uses `powershell.exe` or `pwsh.exe` as `command`, with `-NoProfile`, `-File`, and its script path as separate arguments.
+
+Use forward slashes in Windows TOML paths, such as `"C:/Users/Alice/Documents"`, or single-quoted literal paths, such as `'C:\Users\Alice\Documents'`. Background jobs do not load the interactive shell profile; use absolute paths for user-managed Node or Python installations.
+
+The receiver's `SSMCP_TOKEN_KEY` stays on the server. Upstream MCP credentials belong to their upstream connection settings. A consumer access token belongs to the consuming client. The [receiver deployment guide](commercial.md) describes server setup.
+
 
 ## Configuration and environment
 
@@ -162,38 +234,52 @@ Publishing uses the receiver's OAuth service. `bearer_token_env_var` and `bearer
 | Trusted server identities | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | Home used for `~/` | `HOME` | `USERPROFILE` |
 
-The Windows local-resource `~/` fix is in the current source. With release 0.12.17, use an absolute file or skill path in native PowerShell. The relative-path demo above works with that release.
-
 `-F FILE` selects a configuration explicitly. A nonempty `XDG_CONFIG_HOME` changes the default to `ssmcp/config.toml` below that directory. An absolute `XDG_STATE_HOME` places authorization in `ssmcp/oauth` and server trust in `ssmcp/known_servers.json` below it. Windows configuration is under `.config`; the default authorization state is under `AppData\Local`.
 
 Write one `NAME=value` assignment per line in `ssmcp.env`. Use `${NAME}` or `${NAME:-default}` in supported TOML settings. Process environment values take precedence. On Unix, use `chmod 600` for files containing secrets; on Windows, limit access to the publishing account through file permissions.
 
-Saving the publisher TOML reloads mounts in foreground and user-managed background processes. Restart after changing the destination, port, CA, imported files, or `ssmcp.env`. Linux system services using protected systemd credentials also need a restart after configuration edits.
+Changes to the main configuration and its ordered `.d` fragments reload mounts; `config list` reports the effective entries and their sources. Restart the connection after changing its identity, port, CA, or process environment. System services using protected systemd credentials also need a restart to read updated credentials.
 
-### Configuration commands on Linux
+### Edit, scan, and generate configuration
 
-`ssmcp config read` returns the user configuration as a JSON string, or `null` if it does not exist. `ssmcp config save < update.json` reads an object with `original` and `contents`: use the value returned by `read` as `original`, and the new TOML text as `contents`. The save fails if the file has changed since it was read. Append `--system` to select `/etc/ssmcp/config.toml`; these commands otherwise use the default user configuration path.
+Configuration operations are separate commands. They do not sign in, start a publisher, scan the network, or execute discovered programs:
 
-For a configuration that does not yet exist, `update.json` can contain:
-
-```json
-{
-  "original": null,
-  "contents": "[mounts]\n"
-}
+```sh
+ssmcp -F ./config.toml config path
+ssmcp -F ./config.toml config list
+ssmcp -F ./config.toml config validate
+ssmcp -F ./config.toml config get /mounts/~1notes
+ssmcp -F ./config.toml config set /mounts/~1notes '{ source = "./notes", mode = "0755" }'
+ssmcp -F ./config.toml config add /mounts/~1skills ./skills --string
+ssmcp -F ./config.toml config unset /mounts/~1skills
 ```
 
-`config save`, `config mount`, and `config resource` each read one JSON request from stdin. Compact and formatted multiline JSON are accepted. If the writer keeps stdin open, finish the last JSON line with a newline and flush it; SSMCP processes the complete request without waiting for EOF. When input reaches EOF, the final newline is optional.
+Create `notes` and `skills` beside the configuration before adding these example sources. Keys use JSON Pointer: `~1` represents `/` inside a key, so `/mounts/~1notes` selects the mount named `/notes`. Values are TOML literals unless `--string` is supplied. `add` rejects an existing key, `set` replaces it, and `unset` succeeds when the key is already absent.
 
-The request limit is 14 MiB + 1 KiB across all lines, including JSON escaping and whitespace; the saved TOML file is limited to 1 MiB. Malformed JSON, an incomplete request at EOF, or an oversized request produces a diagnostic on stderr and exit code `1`. A successful save returns `0` without writing to stdout. Other CLI output and exit codes are described in [command-line behavior](../README.md#command-line-behavior).
+Edits validate the result and atomically replace the owning configuration file under a lock. Existing entries are changed in their source file, including a configuration fragment. `--fragment NAME.toml` selects a fragment explicitly. Each invocation is one file update; a sequence of invocations is not a transaction across multiple files.
+
+Discover and import existing MCP definitions:
+
+```sh
+ssmcp config scan
+ssmcp config scan ./existing-mcp.json
+ssmcp config generate --source ./existing-mcp.json --mount --output ./generated.toml
+ssmcp -F ./generated.toml config validate
+ssmcp -F ./generated.toml shell 'ls /'
+```
+
+Use a real existing file in place of `existing-mcp.json`. With no paths, `scan` checks known local MCP configuration locations and returns its findings as JSON. `generate` writes TOML references to selected source files rather than copying credentials. `--mount` enables the imported entries; without it, imports are registered without automatic mounts. `--output` creates a new file atomically and rejects an existing destination unless `--force` is given. Omitting `--output` prints the TOML for review.
+
+The Linux JSON editor interface remains available for callers that need compare-and-save behavior: `config read` returns the original TOML as a JSON string, and `config save` accepts `{"original":…, "contents":…}` from stdin. A concurrent change causes the save to fail. `config mount` and `config resource` also accept JSON requests; `ssmcp config --help` lists the command interfaces. See [command-line behavior](../README.md#command-line-behavior) for output and exit codes.
+
 
 ## Run in the background
 
-Establish server trust and complete foreground authorization under the same OS account, configuration, and state directory that the job will use. Stop that foreground publisher before starting the job. `--background` requires trusted server identities and reuses saved authorization without interactive confirmation or login; it does not detach the process. The OS service manager keeps it running.
+Run `ssmcp login` with the OS account, configuration, and state directory that the job will use, establishing server trust and saved authorization. `--background` reuses that state without interactive confirmation or login and does not detach the process; the OS service manager keeps it running. If the target already has a foreground publisher, stop it before starting its background job.
 
 ### Linux
 
-Use the [systemd instructions](../README.md#background-publishing). The AUR packages include the units. A client installed by `install.sh` alone does not provide them. `ssmcp config`, systemd integration, and the Omarchy widget are Linux-specific.
+Use the [systemd instructions](../README.md#background-publishing). The AUR packages include the units. A client installed by `install.sh` alone does not provide them. The systemd integration and Omarchy widget are Linux-specific; atomic configuration commands and the local shell do not require a service manager.
 
 ### macOS: LaunchAgent
 
@@ -255,4 +341,4 @@ Stop the background job, rerun the installer, check `ssmcp --version`, and start
 
 If a command is missing, check the installation directory and `PATH`. If a mount fails, run its upstream program on that computer and check the configured path, extension, and arguments. If background authorization is missing, complete foreground authorization with the same user and state directory.
 
-Repeat the demo reads after installation or an upgrade. For source validation, see [Development](../README.md#development) and the [native build workflow](../.github/workflows/release.yml). Native build, unit-test, and loopback protocol results describe those checks; they do not verify real browser OAuth or login/logout behavior of background jobs. Test those interactions on the machine where you will use them.
+Repeat the local and online demo reads after upgrading. The [account/config CLI integration test](../tests/auth-cli.py) covers identity and configuration operations; the [filesystem test](../tests/mcpfs.py) covers offline, local, remote, and FUSE behavior. See [Development](../README.md#development) and the [native build workflow](../.github/workflows/release.yml) for source and platform checks.

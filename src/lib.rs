@@ -1,6 +1,7 @@
 //! Core implementation shared by the SSMCP forwarding commands.
 
 mod config;
+mod network;
 mod proxy;
 mod publisher_oauth;
 mod server_trust;
@@ -9,7 +10,7 @@ mod tunnel;
 pub mod client;
 pub mod daemon;
 
-const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] [--device-code | --browser] <user@host | alias>\n       ssmcp [-F FILE] --background [user@host | alias]\n       ssmcp [-F FILE] login <user@host | alias> [--device-code | --browser]\n       ssmcp [-F FILE] logout <user@host | alias> | --id ID | --all\n       ssmcp [-F FILE] auth <login | logout | list | forget>\n       ssmcp [-F FILE] config <path | list | get | add | set | unset | scan | generate | validate>\n       ssmcp trust <list | add | remove>\n       ssmcp [-F FILE] --check-config";
+const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE] [--device-code | --browser] <user@host | alias>\n       ssmcp [-F FILE] --background [user@host | alias]\n       ssmcp [-F FILE] login <user@host | alias> [--device-code | --browser]\n       ssmcp [-F FILE] logout <user@host | alias> | --id ID | --all\n       ssmcp [-F FILE] auth <login | logout | list | forget>\n       ssmcp [-F FILE] config <path | list | get | add | set | unset | scan | generate | validate>\n       ssmcp [-F FILE] shell [--target ALIAS | --remote URL --token-env NAME] COMMAND\n       ssmcp [-F FILE] mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME]\n       ssmcp trust <list | add | remove>\n       ssmcp [-F FILE] --check-config";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;

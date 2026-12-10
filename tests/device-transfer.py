@@ -149,8 +149,8 @@ public_url = {json.dumps(origin)}
             config = directory / "publisher.toml"
             config.write_text(f'''publisher_name = {json.dumps(device)}
 [mounts]
-"/files" = {json.dumps('dir:' + str(files[device]))}
-"/readonly" = {{ resource = {json.dumps('dir:' + str(readonly))}, read_only = true }}
+"/files" = {json.dumps(str(files[device]))}
+"/readonly" = {{ source = {json.dumps(str(readonly))}, mode = "0555" }}
 [hosts."github-1@localhost"]
 alias = "fixture"
 server_port = {port}

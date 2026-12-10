@@ -1,0 +1,16 @@
+# Explicit opt-in: review hosts/devices and set enabled=true after authorization.
+[resources."/network"]
+type = "network"
+enabled = false
+hosts = ["example.com", "github.com", "*.githubusercontent.com"]
+ports = [80, 443]
+devices = ["light", "phk110", "arch-dmit"]
+max_bytes = 67108864
+max_connections = 8
+ttl_secs = 300
+idle_secs = 60
+allow_private = false
+allow_run = false
+
+[mounts]
+"/network" = "resource:/network"

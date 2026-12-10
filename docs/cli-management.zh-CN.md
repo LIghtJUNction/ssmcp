@@ -133,9 +133,9 @@ ssmcp config set /background/targets '["work", "bob@other.example"]'
 `KEY` 可以是顶层字段名，也可以是 JSON pointer。斜杠分隔层级；字段名内部的 `/` 写为 `~1`，`~` 写为 `~0`。例如挂载路径 `/notes` 对应键 `/mounts/~1notes`：
 
 ```sh
-ssmcp config add /mounts/~1notes dir:/srv/notes --string \
+ssmcp config add /mounts/~1notes /srv/notes --string \
   --fragment 20-notes.toml
-ssmcp config set /mounts/~1notes dir:/srv/shared-notes --string
+ssmcp config set /mounts/~1notes /srv/shared-notes --string
 ssmcp config unset /mounts/~1notes
 ```
 

@@ -7,7 +7,9 @@ Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps
 1. Open **Action → Edit configuration**. Uncomment `[background]` and set `target` to your connection name and receiver in `name@host` form, or use a `targets` list for several receivers. Save the configuration.
 2. Select **Start service**. For each new server, the menu shows its exact host, port, and TLS public-key fingerprint. Verify that fingerprint with the server operator, then select **Trust and continue** and confirm the displayed identity. If discovery names a separate relay, review its identity separately. Complete GitHub authorization when prompted. Already authorized receivers can connect while another receiver awaits authorization. Check the connection status and recent logs. The publisher also starts at boot unless paused from the menu.
 
-The bundled config mounts `/mcp/bin/!sh` using Android's `/system/bin/sh`. This shell runs with the module user's root privileges. An upgrade refreshes stock configs and removes obsolete manual-login fields from customized configs while preserving their mounts, environment, and startup commands.
+The bundled config mounts Android's `/system/bin/sh` at `/bin/sh` with mode `0755`. From the account's root shell, run `exec /_hosts/my-phone/bin/sh {"args":["-c","id"]}`, replacing `my-phone` with the device name. This program runs with the module user's root privileges.
+
+An upgrade converts the old path prefixes and empty-directory syntax in `config.toml` and its fragments, validates the combined configuration, and atomically replaces each changed file. Environment and startup commands are preserved. Legacy `read_only` settings and native resource declarations need explicit migration before installation; the upgrader leaves all configuration files unchanged when it detects one. A directory's mode controls that directory and does not make its existing child files read-only.
 
 ### Device name and multiple receivers
 
@@ -29,7 +31,7 @@ The module creates `/data/adb/ssmcp/config.d/` with mode `0700` and preserves it
 ```toml
 # /data/adb/ssmcp/config.d/20-files.toml
 [mounts]
-"/phone-files" = "dir:/sdcard/Documents"
+"/phone-files" = { source = "/sdcard/Documents", mode = "0755" }
 ```
 
 Define each setting once. A duplicate key reports both source files. Rename a fragment to `.toml.disabled` to disable it. Mount changes reload after two matching 500 ms observations; invalid fragments leave the last valid mounts active. Restart after changing connection settings or `publisher_name`.

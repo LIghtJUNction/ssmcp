@@ -141,7 +141,7 @@ def main():
                 f'[hosts."github-{index + 1}@localhost"]\nalias = "{alias}"\n'
                 f'server_port = {port}\nca_file = "cert.pem"\n'
                 f'tunnel_connect = {{ address = "127.0.0.1:{proxies[index].server_address[1]}" }}\n'
-                f'[hosts."github-{index + 1}@localhost".mounts]\n"/probe" = "meta"\n'
+                f'[hosts."github-{index + 1}@localhost".mounts]\n"/probe" = ""\n'
                 for index, alias in enumerate(("primary", "secondary"))
             ),
             encoding="utf-8",
