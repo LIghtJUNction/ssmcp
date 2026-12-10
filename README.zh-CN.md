@@ -17,6 +17,8 @@ SSMCP 把已授权设备的资源放进一棵文件树，通过一个 shell 读�
 
 [English](README.md) · 简体中文
 
+**Windows 图形客户端：**[SSMCP for Windows（ssmcp-win）](https://github.com/LIghtJUNction/ssmcp-win) — 内置 SSMCP CLI，可通过图形界面管理资源发布、挂载、配置和已保存的账号。
+
 挂载与共享使用 rwx 权限位；托管账号可以共享文件和目录，并设置口令锁。需要人确认或输入口令时，服务器返回本站链接。参见[用户资源、访问权限与人工确认](docs/access.md)。
 
 **想让你的 AI 控制你电脑上的 Codex 或 Claude Code 吗？** 使用 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 吧！通过 `p2mcp wrap codex` 或 `p2mcp wrap claude` 启动本地 harness，再通过 SSMCP 接入你的 AI。

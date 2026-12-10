@@ -17,6 +17,8 @@ SSMCP places authorized device resources in one file tree, operated through one 
 
 English · [简体中文](README.zh-CN.md)
 
+**Windows GUI:** [SSMCP for Windows (ssmcp-win)](https://github.com/LIghtJUNction/ssmcp-win) — a desktop client with a bundled CLI for managing publishing, resources, configuration, and saved accounts.
+
 Mounts and shares use rwx permission bits. Hosted accounts can share files and directories and protect them with password locks; human-only steps return a same-site confirmation link. See [users, resource permissions, and human actions](docs/access.md).
 
 **Want your AI to control Codex or Claude Code on your own computer?** Use [p2mcp](https://github.com/LIghtJUNction/p2mcp) with SSMCP. Launch your local harness with `p2mcp wrap codex` or `p2mcp wrap claude`, then connect your AI through SSMCP.
