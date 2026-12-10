@@ -34,7 +34,7 @@ ssmcp -F ./config.toml shell 'ls /skills'
 ssmcp -F ./config.toml shell 'exec /bin/bash {"args":["-lc","pwd"]}'
 ```
 
-本地 `shell` 不要求登录，也不启动发布连接。每次 CLI 调用执行一条命令后退出；跨调用使用完整路径即可。原生文件执行目前支持 Linux 和 Android；其他受支持平台仍可发布文件与 MCP 连接。
+本地 `shell` 不要求登录，也不启动发布连接。每次 CLI 调用执行完命令、命令链或脚本后退出。跨调用使用完整路径即可。原生文件执行目前支持 Linux 和 Android；其他受支持平台仍可发布文件与 MCP 连接。
 
 ## 3. 登录并发布
 
@@ -55,7 +55,7 @@ ssmcp auth forget alice@receiver.example
 
 ## 4. 用一个 shell 操作在线目录
 
-在 MCP 客户端添加 `https://receiver.example/mcp` 并授权消费者连接。唯一工具为 `shell`，参数是 `command`，例如：
+在 MCP 客户端添加 `https://receiver.example/mcp` 并授权消费者连接。先用 `shell` 的 `command` 参数列出根目录。
 
 ```json
 {"command":"ls /"}
@@ -89,7 +89,25 @@ ssmcp auth forget alice@receiver.example
 
 `cd`、`chroot` 返回的上下文可用于 `resume CONTEXT COMMAND`，让这一次命令使用保存的目录和根；当前连接后续的普通命令仍使用自己的位置。恢复只能保持或收窄当前根，不能借助较早的上下文扩大已经限制的根。需要更大的根时新建会话。没有进入 MCP、退出 MCP 或切换特殊挂载类型的状态。
 
-文件系统 shell 解释文件操作命令；操作系统的管道、变量和脚本由明确挂载的解释器处理，例如 `exec /bin/bash {"args":["-lc","your command"]}`。各命令的完整参数见 `help`。
+### 一次调用运行脚本或串联挂载操作
+
+把已挂载的 Bash 或 sh 路径填入 `interpreter`，将完整脚本写进 `command`。目标设备用 `-c` 执行脚本，管道、变量、重定向、循环和退出状态都遵循该解释器的规则。脚本内的路径属于设备操作系统。执行权限与普通 `exec` 一致，授予解释器的执行权限后，调用方可以用发布进程的身份运行命令。
+
+```json
+{"interpreter":"/bin/bash","command":"set -o pipefail; for n in 1 2 3; do echo $n; done | grep 2 && echo found"}
+```
+
+CLI 和只接受 `command` 的客户端可以使用 `exec PATH -- SCRIPT`。`--` 后的第一个空白分隔脚本，余下内容原样传给解释器。若要在脚本后继续串联挂载操作，请用原有的 `exec PATH {"args":["-c","..."]}` 形式。
+
+```text
+exec /bin/bash -- if test -f README.md; then head README.md; fi
+read /docs/plan.txt || read /docs/backup.txt
+read /docs/plan.txt | exec /bin/bash -- grep -i todo | sort -u
+```
+
+挂载命令链支持 `ls`、`stat`、`read`、`pwd`、`cd`、`create`、`write`、`edit`、`append` 和 `exec`。用 `&&` 在成功后继续，`||` 在失败后继续，分号或换行无条件继续。每一步单独检查权限，已完成的操作不会回滚。路径含操作符时用 JSON，如 `read {"path":"/docs/a;b"}`。链内的 `cd` 只影响本次调用。跨设备时用完整路径。单独调用 `chroot`，用 `resume CONTEXT` 作为整条命令链的前缀。
+
+`| exec` 将前一步成功返回的文本送到下一步。原生程序使用标准输入，MCP 工具需接受字符串参数 `stdin`。输入失败时跳过下游，`||` 仍可处理失败。一次最多串联 32 步，管道文本、累计标准输出和累计标准错误各限 256 KiB。命令链返回 `stdout`、`stderr` 和最后执行步骤的 `exitCode`。需要流式处理大量数据时，把管道完整写进设备脚本。
 
 ## 5. 按权限判断能做什么
 

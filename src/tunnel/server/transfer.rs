@@ -12,11 +12,9 @@ pub(super) fn decorate_shell(tool: &mut Value) {
 }
 
 pub(super) fn shell_command(arguments: &Value) -> Result<String, Value> {
-    let command = arguments["command"]
-        .as_str()
-        .ok_or_else(|| tool_error("command must be a string"))?;
+    let command = crate::shell_program::tool_command(arguments).map_err(tool_error)?;
     let Some(file) = arguments.get("file") else {
-        return Ok(command.to_owned());
+        return Ok(command.into_owned());
     };
     let (verb, rest) = command
         .trim()

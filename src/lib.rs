@@ -5,6 +5,7 @@ mod network;
 mod proxy;
 mod publisher_oauth;
 mod server_trust;
+mod shell_program;
 mod tunnel;
 
 pub mod client;

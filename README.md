@@ -217,7 +217,14 @@ Use actual names from listings. Nodes have only `kind: file|directory` and an oc
 | Modify a file | File `w`; atomic replacement also checks source parent `w+x` |
 | Create a file | Parent directory `w+x` |
 
-`cd`, `pwd`, `chroot` and `resume` retain only cwd/root state. Use JSON paths for whitespace, for example `exec {"path":"/tool with spaces","args":{}}`. Each call performs one operation and preserves the provider's `content`, `structuredContent` and `isError`. Execution and append are never automatically replayed after a disconnect.
+`cd`, `pwd`, `chroot` and `resume` retain only cwd/root state. Use JSON paths for whitespace, for example `exec {"path":"/tool with spaces","args":{}}`. Single operations preserve the provider's `content`, `structuredContent` and `isError`. Execution and append are never automatically replayed after a disconnect.
+
+Run a full script in one call. Set `interpreter` to a mounted shell or use `exec PATH -- SCRIPT` to send it the rest of the command. You can also [chain mount operations](docs/filesystem.md) and pipe a file directly to standard input.
+
+```text
+exec /_hosts/laptop/bin/bash -- for n in 1 2 3; do echo "$n"; done | grep 2 && echo found
+read /_hosts/laptop/docs/notes.txt | exec /_hosts/laptop/bin/bash -- grep -i todo | head
+```
 
 ```sh
 ssmcp shell 'ls /'

@@ -573,6 +573,7 @@ impl Relay {
         if !root {
             return StatusCode::NOT_FOUND.into_response();
         }
+        let mut device_list = None;
         if request.method() == Method::POST {
             let (parts, body) = request.into_parts();
             let bytes = match axum::body::to_bytes(body, 8 * 1024 * 1024).await {
@@ -598,6 +599,9 @@ impl Relay {
                     )),
                     None,
                 );
+            }
+            if let Some(program) = hosts::device_program(&parts.headers, &message, bytes.len()) {
+                device_list = Some((message, program));
             }
             request = Request::from_parts(parts, Body::from(bytes));
         }
@@ -637,6 +641,74 @@ impl Relay {
         let restricted = bound_session
             .as_ref()
             .is_some_and(|session| session.scope.restricted());
+        if !restricted && let Some((mut rpc, mut program)) = device_list {
+            // Hold the original scope guard across the whole list. Every stage
+            // goes through normal per-device dispatch and accounting exactly once.
+            let (mut parts, _) = request.into_parts();
+            parts.headers.remove(header::CONTENT_LENGTH);
+            let result = if program.changes_directory() {
+                hosts::tool_error("use absolute paths in a multi-device list")
+            } else {
+                loop {
+                    let command = match program.next_command() {
+                        Ok(Some(command)) => command,
+                        Ok(None) => break program.finish(),
+                        Err(error) => break hosts::tool_error(error),
+                    };
+                    rpc["params"]["arguments"]["command"] = serde_json::json!(command);
+                    let request = Request::from_parts(parts.clone(), Body::from(rpc.to_string()));
+                    let response = self
+                        .forward_locked(
+                            key,
+                            request,
+                            billing.clone(),
+                            bound_session.as_ref(),
+                            root_guard.as_ref(),
+                        )
+                        .await;
+                    if !response.status().is_success() {
+                        return response;
+                    }
+                    let Ok(result) = hosts::stage_result(response, &rpc["id"]).await else {
+                        return StatusCode::BAD_GATEWAY.into_response();
+                    };
+                    if let Err(error) = program.record(&command, result) {
+                        break hosts::tool_error(error);
+                    }
+                }
+            };
+            let response = crate::proxy::mcp::reply(
+                Ok(Some(serde_json::json!({
+                    "jsonrpc":"2.0","id":rpc["id"],"result":result
+                }))),
+                None,
+            );
+            return public_response(response, None).await;
+        }
+        self.forward_locked(
+            key,
+            request,
+            billing,
+            bound_session.as_ref(),
+            root_guard.as_ref(),
+        )
+        .await
+    }
+
+    async fn forward_locked(
+        self: &Arc<Self>,
+        key: &str,
+        mut request: Request,
+        billing: Option<(&Meter, HeaderValue)>,
+        bound_session: Option<&RootSession>,
+        root_guard: Option<&hosts::RootRequestGuard>,
+    ) -> Response {
+        let root = request.uri().path() == "/";
+        let session_key = request
+            .headers()
+            .get(MCP_SESSION_HEADER)
+            .map(|id| (key.to_owned(), id.clone()));
+        let restricted = bound_session.is_some_and(|session| session.scope.restricted());
         let decoration = if root && request.method() == Method::POST {
             match self
                 .host_shell(

@@ -21,6 +21,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::hosts::{output, send_shell, send_shell_in, tool_error};
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
 use crate::proxy::mcp::{PROTOCOLS, reply, request_id, valid_protocol_header};
+use crate::shell_program::execution_arguments;
 
 const GUIDE_PATH: &str = "/SKILLS.md";
 const MAX_GUIDE: u64 = 64 * 1024;
@@ -247,31 +248,6 @@ fn arguments(input: &str) -> Result<(String, Option<Value>), &'static str> {
     }
 }
 
-fn execution_arguments(input: &str) -> Result<(String, Value), &'static str> {
-    let (path, args) = if input.starts_with('{') {
-        let value: Value =
-            serde_json::from_str(input).map_err(|_| "invalid execution arguments")?;
-        let path = value["path"]
-            .as_str()
-            .ok_or("provide an executable path")?
-            .to_owned();
-        let args = value.get("args").cloned().unwrap_or_else(|| json!({}));
-        (path, args)
-    } else {
-        let (path, tail) = split(input);
-        let args = if tail.is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(tail).map_err(|_| "invalid execution arguments")?
-        };
-        (path.to_owned(), args)
-    };
-    if path.is_empty() || !args.is_object() {
-        return Err("provide an executable path and a JSON argument object");
-    }
-    Ok((path, args))
-}
-
 fn node_mode(node: &Value) -> Option<u16> {
     if !matches!(node["kind"].as_str(), Some("file" | "directory")) {
         return None;
@@ -296,7 +272,7 @@ fn redact_unreadable_descriptors(node: &mut Value) {
 }
 
 fn shell_tools() -> Value {
-    let mut tool = json!({"name":"shell","description":"Operate files and directories using paths and Unix permissions.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}});
+    let mut tool = crate::shell_program::tool();
     super::transfer::decorate_shell(&mut tool);
     json!({"tools":[tool]})
 }
@@ -813,7 +789,7 @@ impl Relay {
                     };
                     let command = command.as_str();
                     let mut active = session.clone();
-                    let (verb, tail) = split(command.trim());
+                    let (verb, tail) = split(command.trim_start());
                     let command = if verb == "resume" {
                         let (context, command) = split(tail);
                         let saved = {
@@ -884,7 +860,7 @@ impl Relay {
                             Err(tool_error("Transfer authentication context unavailable"))
                         }
                     } else {
-                        self.access_command(key, bearer, &client, &mut shell, command)
+                        self.access_program(key, bearer, &client, &mut shell, command)
                             .await
                     };
                     drop(shell);
@@ -892,7 +868,10 @@ impl Relay {
                         Ok(value) => value,
                         Err(value) => value,
                     };
-                    if result["isError"] != true && matches!(split(command).0, "cd" | "chroot") {
+                    if result["isError"] != true
+                        && result["structuredContent"]["cwd"].is_string()
+                        && matches!(split(command.trim_start()).0, "cd" | "chroot")
+                    {
                         let context = match random_id("ctx-") {
                             Ok(id) => id,
                             Err(status) => return status.into_response(),
@@ -979,6 +958,32 @@ impl Relay {
         )
     }
 
+    async fn access_program(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        client: &str,
+        shell: &mut Shell,
+        command: &str,
+    ) -> Result<Value, Value> {
+        let Some(mut program) =
+            crate::shell_program::Program::parse(command).map_err(tool_error)?
+        else {
+            return self
+                .access_command(key, bearer, client, shell, command)
+                .await;
+        };
+        let mut scoped = shell.clone();
+        while let Some(cmd) = program.next_command().map_err(tool_error)? {
+            let result = self
+                .access_command(key, bearer, client, &mut scoped, &cmd)
+                .await
+                .unwrap_or_else(|err| err);
+            program.record(&cmd, result).map_err(tool_error)?;
+        }
+        Ok(program.finish())
+    }
+
     async fn access_command(
         &self,
         key: &str,
@@ -989,7 +994,9 @@ impl Relay {
     ) -> Result<Value, Value> {
         let (verb, arg) = split(command.trim());
         if verb == "help" && arg.is_empty() {
-            return Ok(json!({"content":[{"type":"text","text":HELP}]}));
+            return Ok(
+                json!({"content":[{"type":"text","text":format!("{HELP}\n{}",crate::shell_program::HELP)}]}),
+            );
         }
         if verb == "action" {
             let result = self

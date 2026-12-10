@@ -25,7 +25,7 @@ mod execute {
     use serde_json::{Value, json};
     use std::{io, process::Stdio, time::Duration};
     use tokio::{
-        io::{AsyncRead, AsyncReadExt},
+        io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
         process::Command,
         sync::Semaphore,
         time::timeout,
@@ -39,6 +39,7 @@ mod execute {
     struct Arguments {
         #[serde(default)]
         args: Vec<String>,
+        stdin: Option<String>,
     }
 
     pub(crate) async fn call_handle(
@@ -92,12 +93,12 @@ mod execute {
         arguments: &Value,
     ) -> Result<Value, &'static str> {
         let arguments = Arguments::deserialize(arguments)
-            .map_err(|_| "expected an object with args: string[]")?;
+            .map_err(|_| "expected args: string[] and optional stdin: string")?;
         let Ok(_permit) = permits.try_acquire() else {
             return Ok(tool_error("Too many commands are running"));
         };
         Ok(
-            match timeout(COMMAND_TIMEOUT, run(command, &arguments.args)).await {
+            match timeout(COMMAND_TIMEOUT, run(command, arguments)).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(error)) => tool_error(format!("{label}: {error}")),
                 Err(_) => tool_error(format!("{label}: command timed out after 60 seconds")),
@@ -105,10 +106,14 @@ mod execute {
         )
     }
 
-    async fn run(mut command: Command, args: &[String]) -> io::Result<Value> {
+    async fn run(mut command: Command, arguments: Arguments) -> io::Result<Value> {
         command
-            .args(args)
-            .stdin(Stdio::null())
+            .args(arguments.args)
+            .stdin(if arguments.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -119,7 +124,18 @@ mod execute {
         let mut group = ProcessGroup(child.id());
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
-        let (stdout, stderr) = tokio::try_join!(capture(stdout), capture(stderr))?;
+        // Feed stdin concurrently so a child can fill stdout before reading.
+        let input = child.stdin.take();
+        let feed = async move {
+            if let (Some(mut input), Some(text)) = (input, arguments.stdin)
+                && let Err(err) = input.write_all(text.as_bytes()).await
+                && err.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(err);
+            }
+            Ok(())
+        };
+        let (stdout, stderr, ()) = tokio::try_join!(capture(stdout), capture(stderr), feed)?;
         let status = child.wait().await?;
         #[cfg(unix)]
         {

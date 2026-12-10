@@ -217,9 +217,16 @@ stat /_hosts/laptop/docs/notes.txt
 | 修改文件 | 文件 `w`；原子替换还检查源目录 `w+x` |
 | 新建文件 | 父目录 `w+x` |
 
-`cd`、`pwd`、`chroot` 和 `resume` 只管理工作目录与会话根。路径含空格时使用 JSON，例如 `exec {"path":"/tool with spaces","args":{}}`。一次调用执行一个操作，结果保留 `content`、`structuredContent` 和 `isError`。断线后不会自动重放执行或追加操作。
+`cd`、`pwd`、`chroot` 和 `resume` 只管理工作目录与会话根。路径含空格时使用 JSON，例如 `exec {"path":"/tool with spaces","args":{}}`。单独执行操作时，结果保留 `content`、`structuredContent` 和 `isError`。断线后不会自动重放执行或追加操作。
 
 本机离线访问和远端访问使用相同命令：
+
+一次调用即可运行完整脚本。用 `interpreter` 指定已挂载的解释器，或用 `exec 路径 -- 脚本` 把余下内容交给它。也可以[串联挂载操作](docs/filesystem.zh-CN.md)，把文件内容直接送入下一步的标准输入。
+
+```text
+exec /_hosts/laptop/bin/bash -- for n in 1 2 3; do echo "$n"; done | grep 2 && echo found
+read /_hosts/laptop/docs/notes.txt | exec /_hosts/laptop/bin/bash -- grep -i todo | head
+```
 
 ```sh
 ssmcp shell 'ls /'

@@ -115,7 +115,7 @@ if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
 
 `UTF8Encoding($false)` writes UTF-8 without a byte-order mark in Windows PowerShell and PowerShell 7. The example retains the executable chosen during installation; in a new terminal it finds `ssmcp` on `PATH`.
 
-The local `shell` command performs one operation and exits. It does not log in, start a publishing connection, or require a receiver. When an operation supplies structured data, the CLI prints that JSON object directly; otherwise it prints the original result.
+The local `shell` command runs an operation, [a chain or a script](filesystem.md) and exits. It does not log in, start a publishing connection, or require a receiver. When an operation supplies structured data, the CLI prints that JSON object directly; otherwise it prints the original result.
 
 | Path | Source | Operation |
 | --- | --- | --- |
