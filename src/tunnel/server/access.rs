@@ -18,16 +18,9 @@ use ring::{
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
-use super::hosts::{output, send_shell, tool_error};
-use super::{
-    DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response,
-    send_to_publisher,
-};
-use crate::proxy::{
-    MOUNT_CATALOG_MEDIA_TYPE,
-    mcp::{PROTOCOLS, reply, request_id, valid_protocol_header},
-    split_direct_call,
-};
+use super::hosts::{output, send_shell, send_shell_in, tool_error};
+use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
+use crate::proxy::mcp::{PROTOCOLS, reply, request_id, valid_protocol_header};
 
 const GUIDE_PATH: &str = "/SKILLS.md";
 const MAX_GUIDE: u64 = 64 * 1024;
@@ -60,8 +53,7 @@ fn read_guide(path: &str, args: Option<&Value>) -> Result<Value, Value> {
 }
 
 fn guide_entry(path: &str, size: usize) -> Value {
-    json!({"name":"SKILLS.md","kind":"file","resourceType":"file","path":path,
-        "permissions":"read-only","readOnly":true,"size":size,"modifiedAt":null})
+    json!({"name":"SKILLS.md","kind":"file","path":path,"mode":"0444","size":size,"modifiedAt":null})
 }
 
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -69,13 +61,12 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "help                         Show this help\nls [path]                    List mounted resources\nread PATH                    Read a mounted file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change a writable mounted file\nupload/download JSON         Transfer a native file over HTTPS (absolute /_hosts/DEVICE/path, root shell only)\ntransfer SOURCE DESTINATION   Copy a file between devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount\ncd/chroot/exec/enter PATH     Navigate or select a mounted MCP\nexit                         Return to the previous shell\ncall TOOL [JSON]             Call the selected MCP\ncall /PATH TOOL [JSON]       Call a mounted MCP directly\nresume CONTEXT COMMAND       Continue this client's saved shell\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's own device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted ordinary root\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Request a password; enter it only on the returned web page\nchmod {\"path\":\"/docs\",\"mode\":\"750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status; never returns a password";
+const HELP: &str = "help                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
     sessions: Mutex<HashMap<String, Session>>,
     contexts: Mutex<HashMap<String, Session>>,
-    raw: Mutex<HashMap<(String, String, String, String), RawSession>>,
 }
 
 #[derive(Clone)]
@@ -125,14 +116,63 @@ struct Shell {
     root: String,
     cwd: String,
     home: Option<String>,
-    selected: Option<Selected>,
-    frames: Vec<(String, String, Option<Selected>, Option<String>)>,
 }
 
-#[derive(Clone)]
-struct Selected {
-    target: Target,
-    context: String,
+fn path_within(root: &str, path: &str) -> bool {
+    root == "/"
+        || path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+fn valid_location(shell: &Shell) -> bool {
+    normalized("/", "/", &shell.root).as_deref() == Ok(shell.root.as_str())
+        && normalized("/", "/", &shell.cwd).as_deref() == Ok(shell.cwd.as_str())
+        && path_within(&shell.root, &shell.cwd)
+}
+
+fn resumable(current: &Shell, saved: &Shell) -> bool {
+    valid_location(current) && valid_location(saved) && path_within(&current.root, &saved.root)
+}
+
+/// Borrow the saved shell for this command without rebinding the MCP session.
+/// Keep both roots stable during execution and order locks to avoid mutual-resume deadlocks.
+async fn guarded_shell(
+    current: &Session,
+    active: &Session,
+) -> Result<
+    (
+        Option<tokio::sync::OwnedMutexGuard<Shell>>,
+        tokio::sync::OwnedMutexGuard<Shell>,
+    ),
+    Value,
+> {
+    if Arc::ptr_eq(&current.shell, &active.shell) {
+        let shell = active.shell.clone().lock_owned().await;
+        return if valid_location(&shell) {
+            Ok((None, shell))
+        } else {
+            Err(tool_error(
+                "Directory context contains an invalid root or working directory",
+            ))
+        };
+    }
+    let (current, saved) = if Arc::as_ptr(&current.shell) < Arc::as_ptr(&active.shell) {
+        let current = current.shell.clone().lock_owned().await;
+        let saved = active.shell.clone().lock_owned().await;
+        (current, saved)
+    } else {
+        let saved = active.shell.clone().lock_owned().await;
+        let current = current.shell.clone().lock_owned().await;
+        (current, saved)
+    };
+    if !resumable(&current, &saved) {
+        return Err(tool_error(
+            "Saved directory context is outside the current filesystem root",
+        ));
+    }
+    Ok((Some(current), saved))
 }
 
 #[derive(Clone)]
@@ -143,71 +183,6 @@ struct Target {
     path: String,
     display: String,
     projection: bool,
-}
-
-struct RawSession {
-    activity: Instant,
-    owner_key: String,
-    device: String,
-    path: String,
-}
-
-impl RawSession {
-    fn new(target: &Target) -> Self {
-        Self {
-            activity: Instant::now(),
-            owner_key: target.key.clone(),
-            device: target.device.clone(),
-            path: target.path.clone(),
-        }
-    }
-
-    fn matches(&self, target: &Target) -> bool {
-        self.owner_key == target.key && self.device == target.device && self.path == target.path
-    }
-}
-
-fn raw_shell_is_mcp(catalog: &Value, target: &Target) -> bool {
-    if catalog["version"] != 1 {
-        return false;
-    }
-    let Some(entries) = catalog["entries"].as_array() else {
-        return false;
-    };
-    let mut matches = entries.iter().filter(|entry| entry["path"] == target.path);
-    matches.next().is_some_and(|entry| entry["kind"] == "mcp") && matches.next().is_none()
-}
-
-async fn raw_shell_mount_is_mcp(
-    publisher: &Publisher,
-    target: &Target,
-) -> Result<bool, &'static str> {
-    const UNAVAILABLE: &str = "Raw shell mount verification is unavailable; upgrade this device's publisher. Use the account root shell for directories";
-    let request = Request::builder()
-        .method(Method::OPTIONS)
-        .uri("/")
-        .header(header::ACCEPT, MOUNT_CATALOG_MEDIA_TYPE)
-        .body(Body::empty())
-        .expect("valid internal mount catalog request");
-    let response = send_to_publisher(publisher, request)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    if !response.status().is_success()
-        || response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .is_none_or(|value| value != MOUNT_CATALOG_MEDIA_TYPE)
-    {
-        return Err(UNAVAILABLE);
-    }
-    let bytes = to_bytes(response.into_body(), LIMIT)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    let catalog: Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
-    if catalog["version"] != 1 || !catalog["entries"].is_array() {
-        return Err(UNAVAILABLE);
-    }
-    Ok(raw_shell_is_mcp(&catalog, target))
 }
 
 fn public_target_path(path: &str) -> Result<String, &'static str> {
@@ -240,22 +215,12 @@ fn child(path: &str, name: &str) -> String {
 }
 
 fn normalized(root: &str, cwd: &str, input: &str) -> Result<String, &'static str> {
-    if input.len() > 4096
-        || input
-            .chars()
-            .any(|c| c.is_control() || c == '\\' || c == '%')
-    {
+    // This is a JSON shell path, not a URI. Percent escapes are literal filename
+    // bytes and are never decoded; provider names such as "a%2Fb" stay one entry.
+    if input.len() > 4096 || input.chars().any(|c| c.is_control() || c == '\\') {
         return Err("invalid resource path");
     }
     let absolute = input.starts_with('/');
-    let input = if root != "/" {
-        input
-            .strip_prefix(root)
-            .filter(|tail| tail.is_empty() || tail.starts_with('/'))
-            .unwrap_or(input)
-    } else {
-        input
-    };
     let base = if absolute { root } else { cwd };
     let mut parts: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
     let floor = root.split('/').filter(|s| !s.is_empty()).count();
@@ -282,8 +247,62 @@ fn arguments(input: &str) -> Result<(String, Option<Value>), &'static str> {
     }
 }
 
+fn execution_arguments(input: &str) -> Result<(String, Value), &'static str> {
+    let (path, args) = if input.starts_with('{') {
+        let value: Value =
+            serde_json::from_str(input).map_err(|_| "invalid execution arguments")?;
+        let path = value["path"]
+            .as_str()
+            .ok_or("provide an executable path")?
+            .to_owned();
+        let args = value.get("args").cloned().unwrap_or_else(|| json!({}));
+        (path, args)
+    } else {
+        let (path, tail) = split(input);
+        let args = if tail.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(tail).map_err(|_| "invalid execution arguments")?
+        };
+        (path.to_owned(), args)
+    };
+    if path.is_empty() || !args.is_object() {
+        return Err("provide an executable path and a JSON argument object");
+    }
+    Ok((path, args))
+}
+
+fn node_mode(node: &Value) -> Option<u16> {
+    if !matches!(node["kind"].as_str(), Some("file" | "directory")) {
+        return None;
+    }
+    let value = node["mode"].as_str()?;
+    (value.len() == 4
+        && value.starts_with('0')
+        && value.bytes().all(|byte| (b'0'..=b'7').contains(&byte)))
+    .then(|| u16::from_str_radix(value, 8).ok())
+    .flatten()
+}
+
+fn redact_unreadable_descriptors(node: &mut Value) {
+    if node_mode(node).is_some_and(|mode| mode & 0o400 != 0) {
+        return;
+    }
+    if let Some(fields) = node.as_object_mut() {
+        for field in ["description", "inputSchema", "outputSchema"] {
+            fields.remove(field);
+        }
+    }
+}
+
+fn shell_tools() -> Value {
+    let mut tool = json!({"name":"shell","description":"Operate files and directories using paths and Unix permissions.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}});
+    super::transfer::decorate_shell(&mut tool);
+    json!({"tools":[tool]})
+}
+
 fn directory_entry(name: &str, path: &str) -> Value {
-    json!({"name":name,"path":path,"kind":"directory","resourceType":"meta","endpoint":format!("/mcp{path}")})
+    json!({"name":name,"path":path,"kind":"directory","mode":"0555"})
 }
 
 fn rpc_result(rpc: &Value, result: Value, session: Option<String>) -> Response {
@@ -435,15 +454,36 @@ impl Relay {
         let decision = self.access_query(bearer, json!({"op":"check","owner":target.owner,"device":target.device,"path":target.path,"permission":permission}), client).await
             .map_err(|_| tool_error("Access service unavailable; request was not executed"))?;
         if decision["owner_key"] != target.key {
-            return Err(tool_error(
-                "Resource owner changed; select the resource again",
-            ));
+            return Err(tool_error("Resource owner changed; resolve the path again"));
         }
         if decision["allowed"] == true {
             Ok(())
         } else {
             Err(denied(decision))
         }
+    }
+
+    pub(super) async fn network_access_check(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        client: &str,
+        device: &str,
+        permission: &str,
+    ) -> Result<(), Value> {
+        let target = self
+            .access_target(
+                key,
+                bearer,
+                client,
+                &format!("/_hosts/{device}/network"),
+                None,
+            )
+            .await?;
+        if target.key != key || target.device != device || target.path != "/network" {
+            return Err(tool_error("Network target changed"));
+        }
+        self.access_check(bearer, client, &target, permission).await
     }
 
     pub(super) async fn transfer_access_check(
@@ -480,7 +520,11 @@ impl Relay {
                 .to_owned();
             self.access_check(bearer, client, &parent, "create").await?;
         }
-        self.access_check(bearer, client, &target, permission).await
+        if permission == "create" {
+            Ok(())
+        } else {
+            self.access_check(bearer, client, &target, permission).await
+        }
     }
 
     async fn access_peer(&self, target: &Target) -> Result<Arc<Publisher>, Value> {
@@ -493,6 +537,63 @@ impl Relay {
         let peer = self.access_peer(target).await?;
         send_shell(&peer, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"shell","arguments":{"command":command}}})).await
             .map_err(tool_error)
+    }
+
+    async fn publisher_stat(&self, target: &Target) -> Result<Value, Value> {
+        let result = self
+            .access_send(target, &format!("stat {}", json!({"path":target.path})))
+            .await?;
+        if result["isError"] == true {
+            return Err(result);
+        }
+        let node = result["structuredContent"].clone();
+        if node["path"] != target.path || node_mode(&node).is_none() {
+            return Err(tool_error("Device returned invalid filesystem metadata"));
+        }
+        Ok(node)
+    }
+
+    async fn access_stat(
+        &self,
+        bearer: &HeaderValue,
+        client: &str,
+        target: &Target,
+    ) -> Result<Value, Value> {
+        self.access_check(bearer, client, target, "inspect").await?;
+        let mut node = self.publisher_stat(target).await?;
+        node["name"] = json!(
+            target
+                .path
+                .rsplit('/')
+                .find(|part| !part.is_empty())
+                .unwrap_or("root")
+        );
+        let decorated = self
+            .access_query(
+                bearer,
+                json!({"op":"decorate","owner":target.owner,"device":target.device,
+                "path":target.path,"entries":[node]}),
+                client,
+            )
+            .await
+            .map_err(|_| tool_error("Access service unavailable"))?;
+        let mut node = decorated["entries"]
+            .as_array()
+            .and_then(|entries| {
+                (entries.len() == 1
+                    && entries[0]["path"] == target.path
+                    && node_mode(&entries[0]).is_some())
+                .then(|| entries[0].clone())
+            })
+            .ok_or_else(|| tool_error("File metadata unavailable or permission denied"))?;
+        redact_unreadable_descriptors(&mut node);
+        node["path"] = json!(target.display);
+        if target.path == GUIDE_PATH
+            && let Ok(guide) = site_guide()
+        {
+            node["size"] = json!(guide.len());
+        }
+        Ok(node)
     }
 
     async fn access_listing(&self, bearer: &HeaderValue, client: &str, target: &Target) -> Value {
@@ -516,14 +617,35 @@ impl Relay {
                 }
             }
         }
+        // The user projection contains permitted device roots even when its
+        // default publisher is private. Do not require inspecting that default
+        // before exposing independently authorized navigation scaffolding.
+        let mut node = match self.access_stat(bearer, client, target).await {
+            Ok(node) => node,
+            Err(error) => {
+                return if devices.is_empty() {
+                    error
+                } else {
+                    output(
+                        json!({"path":target.display,"kind":"directory","mode":"0555","entries":devices}),
+                    )
+                };
+            }
+        };
+        if node["kind"] == "file" {
+            node["entries"] = json!([node.clone()]);
+            return output(node);
+        }
         if let Err(error) = self.access_check(bearer, client, target, "list").await {
             return if devices.is_empty() {
                 error
             } else {
-                output(json!({"path":target.display,"entries":devices}))
+                output(
+                    json!({"path":target.display,"kind":"directory","mode":"0555","entries":devices}),
+                )
             };
         }
-        let mut result = match self
+        let result = match self
             .access_send(target, &format!("ls {}", json!({"path":target.path})))
             .await
         {
@@ -533,8 +655,13 @@ impl Relay {
         if result["isError"] == true {
             return result;
         }
-        let Some(entries) = result["structuredContent"]["entries"].as_array_mut() else {
-            return tool_error("invalid directory response");
+        if result["structuredContent"]["path"] != target.path
+            || result["structuredContent"]["kind"] != "directory"
+        {
+            return tool_error("Device returned invalid directory metadata");
+        }
+        let Some(mut entries) = result["structuredContent"]["entries"].as_array().cloned() else {
+            return tool_error("Device returned an invalid directory listing");
         };
         if target.projection {
             entries.retain(|entry| {
@@ -543,30 +670,32 @@ impl Relay {
                 })
             });
         }
-        let decorated = match self.access_query(bearer, json!({"op":"decorate","owner":target.owner,"device":target.device,"path":target.path,"entries":entries}), client).await {
-            Ok(value)=>value, Err(_)=>return tool_error("Access service unavailable"),
+        let decorated = match self
+            .access_query(
+                bearer,
+                json!({"op":"decorate","owner":target.owner,"device":target.device,
+                "path":target.path,"entries":entries}),
+                client,
+            )
+            .await
+        {
+            Ok(value) => value,
+            Err(_) => return tool_error("Access service unavailable"),
         };
         let Some(mut entries) = decorated["entries"].as_array().cloned() else {
-            return tool_error("invalid permission response");
+            return tool_error("Access service returned an invalid directory listing");
         };
         for entry in &mut entries {
-            let original = entry["path"].as_str().unwrap_or("");
+            redact_unreadable_descriptors(entry);
             let name = entry["name"].as_str().unwrap_or("");
-            let path = if original == target.path && target.path != "/" {
-                target.display.clone()
-            } else {
-                child(&target.display, name)
-            };
+            let path = child(&target.display, name);
             if name == "SKILLS.md"
-                && matches!(target.path.as_str(), "/" | GUIDE_PATH)
+                && target.path == "/"
                 && let Ok(guide) = site_guide()
             {
                 entry["size"] = json!(guide.len());
             }
             entry["path"] = json!(path);
-            if entry.get("endpoint").is_some() {
-                entry["endpoint"] = json!(format!("/mcp{path}"));
-            }
         }
         if target.display == "/" {
             entries.extend([
@@ -576,7 +705,8 @@ impl Relay {
             ]);
         }
         entries.extend(devices);
-        output(json!({"path":target.display,"entries":entries}))
+        node["entries"] = json!(entries);
+        output(node)
     }
 
     pub(super) async fn access_forward(
@@ -597,6 +727,9 @@ impl Relay {
                     .encode(digest::digest(&digest::SHA256, bearer.as_bytes()).as_ref())
             });
         let endpoint = request.uri().path().to_owned();
+        if endpoint != "/" {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         let mut ids = request.headers().get_all(MCP_SESSION_HEADER).iter();
         let first = ids.next();
         let id = first
@@ -622,19 +755,8 @@ impl Relay {
             entry.activity = Instant::now();
             Some(entry.clone())
         });
-        if id.as_deref().is_some_and(|id| id.starts_with("access-")) && session.is_none() {
-            let raw = self.access_sessions.raw.lock().expect("raw sessions");
-            let known_upstream = raw
-                .get(&(
-                    key.to_owned(),
-                    client.clone(),
-                    endpoint.clone(),
-                    id.clone().expect("session id"),
-                ))
-                .is_some_and(|entry| entry.activity.elapsed() < IDLE);
-            if !known_upstream {
-                return StatusCode::NOT_FOUND.into_response();
-            }
+        if id.is_some() && session.is_none() {
+            return StatusCode::NOT_FOUND.into_response();
         }
         if request.method() == Method::DELETE && session.is_some() {
             self.access_sessions
@@ -682,40 +804,14 @@ impl Relay {
             }
             let result = match rpc["method"].as_str() {
                 Some("ping") => json!({}),
-                Some("tools/list") => {
-                    let mut tools = vec![
-                        json!({"name":"shell","description":"Browse and operate authorized mounted resources. Human-only operations return a confirmation link.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}}),
-                    ];
-                    if endpoint == "/" {
-                        tools.push(super::transfer::receive_descriptor());
-                    }
-                    json!({"tools":tools})
-                }
-                Some("tools/call") if rpc["params"]["name"] == "receive_file" => {
-                    if endpoint != "/" || session.shell.lock().await.root != "/" {
-                        tool_error(
-                            "receive_file requires the authenticated account root MCP endpoint",
-                        )
-                    } else if let Some(audience) = request
-                        .extensions()
-                        .get::<super::transfer::Audience>()
-                        .map(|value| value.0.clone())
-                    {
-                        self.receive_file(
-                            key,
-                            bearer,
-                            &audience,
-                            rpc["params"]["arguments"].clone(),
-                        )
-                        .await
-                    } else {
-                        tool_error("File receive authentication context unavailable")
-                    }
-                }
+                Some("tools/list") => shell_tools(),
                 Some("tools/call") if rpc["params"]["name"] == "shell" => {
-                    let Some(command) = rpc["params"]["arguments"]["command"].as_str() else {
-                        return rpc_failure(&rpc, "command is required");
+                    let command = match super::transfer::shell_command(&rpc["params"]["arguments"])
+                    {
+                        Ok(command) => command,
+                        Err(error) => return rpc_result(&rpc, error, None),
                     };
+                    let command = command.as_str();
                     let mut active = session.clone();
                     let (verb, tail) = split(command.trim());
                     let command = if verb == "resume" {
@@ -743,7 +839,7 @@ impl Relay {
                             return rpc_result(
                                 &rpc,
                                 tool_error(
-                                    "Shell context unavailable or expired; select the resource again",
+                                    "Directory context unavailable or expired; navigate again",
                                 ),
                                 None,
                             );
@@ -753,10 +849,25 @@ impl Relay {
                     } else {
                         command
                     };
-                    let mut shell = active.shell.lock().await;
-                    let result = if let Some((transfer_verb, input)) =
-                        super::transfer::command(command)
-                    {
+                    let (_current, mut shell) = match guarded_shell(&session, &active).await {
+                        Ok(guards) => guards,
+                        Err(error) => return rpc_result(&rpc, error, None),
+                    };
+                    let result = if let Some(network_input) = super::network::command(command) {
+                        if verb == "resume" || endpoint != "/" || shell.root != "/" {
+                            Err(tool_error(
+                                "net requires a direct command in the authenticated root shell",
+                            ))
+                        } else if let Some(audience) =
+                            request.extensions().get::<super::transfer::Audience>()
+                        {
+                            Ok(self
+                                .network_command(key, bearer, &audience.0, &client, network_input)
+                                .await)
+                        } else {
+                            Err(tool_error("Network authorization context unavailable"))
+                        }
+                    } else if let Some((transfer_verb, input)) = super::transfer::command(command) {
                         if verb == "resume" || endpoint != "/" || shell.root != "/" {
                             Err(tool_error(
                                 "upload/download/transfer/receive_file require a direct command in the root shell; resumed or chroot sessions are unsupported",
@@ -781,12 +892,7 @@ impl Relay {
                         Ok(value) => value,
                         Err(value) => value,
                     };
-                    if result["isError"] != true
-                        && matches!(
-                            split(command).0,
-                            "exec" | "enter" | "cd" | "chroot" | "exit"
-                        )
-                    {
+                    if result["isError"] != true && matches!(split(command).0, "cd" | "chroot") {
                         let context = match random_id("ctx-") {
                             Ok(id) => id,
                             Err(status) => return status.into_response(),
@@ -815,37 +921,7 @@ impl Relay {
             if rpc.get("id").is_none() {
                 return StatusCode::BAD_REQUEST.into_response();
             }
-            let virtual_root = matches!(endpoint.as_str(), "/" | "/_hosts" | "/_users" | "/_host")
-                || endpoint
-                    .strip_prefix("/_hosts/")
-                    .is_some_and(|tail| !tail.contains('/'))
-                || endpoint
-                    .strip_prefix("/_users/")
-                    .is_some_and(|tail| !tail.contains('/'));
-            let directory = if virtual_root {
-                true
-            } else {
-                match self
-                    .access_target(key, bearer, &client, &endpoint, None)
-                    .await
-                {
-                    Ok(target) => {
-                        if let Err(error) =
-                            self.access_check(bearer, &client, &target, "inspect").await
-                        {
-                            return rpc_result(&rpc, error, None);
-                        }
-                        self.access_send(&target, &format!("ls {}", json!({"path":target.path})))
-                            .await
-                            .is_ok_and(|result| {
-                                result["isError"] != true
-                                    && result["structuredContent"]["entries"].is_array()
-                            })
-                    }
-                    Err(error) => return rpc_result(&rpc, error, None),
-                }
-            };
-            if directory {
+            {
                 let id = match random_id("access-") {
                     Ok(id) => id,
                     Err(status) => return status.into_response(),
@@ -876,8 +952,6 @@ impl Relay {
                             root: endpoint.clone(),
                             cwd: endpoint,
                             home,
-                            selected: None,
-                            frames: Vec::new(),
                         })),
                     },
                 );
@@ -887,156 +961,22 @@ impl Relay {
                     .unwrap_or(PROTOCOLS[0]);
                 return rpc_result(
                     &rpc,
-                    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"ssmcp-meta","version":env!("CARGO_PKG_VERSION")}}),
+                    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")}}),
                     Some(id),
                 );
             }
         }
-        *request.body_mut() = Body::from(bytes);
-        self.access_raw(key, bearer, &client, request, &rpc, billing.clone())
-            .await
-    }
-
-    async fn access_raw(
-        &self,
-        key: &str,
-        bearer: &HeaderValue,
-        client: &str,
-        mut request: Request,
-        rpc: &Value,
-        billing: Option<(&Meter, HeaderValue)>,
-    ) -> Response {
-        if !matches!(
-            *request.method(),
-            Method::GET | Method::POST | Method::DELETE
-        ) {
+        if method != Method::POST {
             return (
                 StatusCode::METHOD_NOT_ALLOWED,
-                [(header::ALLOW, "GET, POST, DELETE")],
+                [(header::ALLOW, "POST, DELETE")],
             )
                 .into_response();
         }
-        let endpoint = request.uri().path().to_owned();
-        let target = match self
-            .access_target(key, bearer, client, &endpoint, None)
-            .await
-        {
-            Ok(target) => target,
-            Err(error) => return rpc_result(rpc, error, None),
-        };
-        let permission = match rpc["method"].as_str() {
-            Some(
-                "initialize"
-                | "ping"
-                | "tools/list"
-                | "resources/list"
-                | "resources/templates/list"
-                | "resources/read"
-                | "prompts/list"
-                | "prompts/get"
-                | "notifications/initialized",
-            ) => "read",
-            _ if request.method() != Method::POST => "read",
-            _ => "call",
-        };
-        let session = request
-            .headers()
-            .get(MCP_SESSION_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        if session.is_some() || request.method() != Method::POST || rpc["method"] != "initialize" {
-            let mut raw = self.access_sessions.raw.lock().expect("raw sessions");
-            raw.retain(|_, entry| entry.activity.elapsed() < IDLE);
-            let identity = (
-                key.to_owned(),
-                client.to_owned(),
-                endpoint.clone(),
-                session.clone().unwrap_or_default(),
-            );
-            let Some(entry) = raw.get_mut(&identity) else {
-                return StatusCode::NOT_FOUND.into_response();
-            };
-            if !entry.matches(&target) {
-                raw.remove(&identity);
-                return (
-                    StatusCode::NOT_FOUND,
-                    "MCP target changed; initialize again",
-                )
-                    .into_response();
-            }
-            entry.activity = Instant::now();
-        }
-        if let Err(error) = self.access_check(bearer, client, &target, permission).await {
-            return public_response(rpc_result(rpc, error, None), billing).await;
-        }
-        let peer = match self.access_peer(&target).await {
-            Ok(peer) => peer,
-            Err(error) => return rpc_result(rpc, error, None),
-        };
-        if rpc["method"] == "tools/call" && rpc["params"]["name"] == "shell" {
-            // The publisher handles this OPTIONS catalog before mount dispatch.
-            // Root MCP tool output cannot assert that a native directory is MCP.
-            // Keep the same connected publisher for verification and forwarding.
-            match raw_shell_mount_is_mcp(&peer, &target).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    return rpc_result(
-                        rpc,
-                        tool_error(
-                            "Raw shell calls require an MCP mount; use the account root shell for directories",
-                        ),
-                        None,
-                    );
-                }
-                Err(message) => return rpc_result(rpc, tool_error(message), None),
-            }
-        }
-        let routed = request.uri().query().map_or_else(
-            || target.path.clone(),
-            |query| format!("{}?{query}", target.path),
-        );
-        let uri = match routed.parse() {
-            Ok(uri) => uri,
-            Err(_) => return StatusCode::BAD_REQUEST.into_response(),
-        };
-        *request.uri_mut() = uri;
-        let method = request.method().clone();
-        let response = match send_to_publisher(&peer, request).await {
-            Ok(response) => response,
-            Err(status) => return status.into_response(),
-        };
-        if response.status().is_success() {
-            let mut raw = self.access_sessions.raw.lock().expect("raw sessions");
-            if method == Method::DELETE {
-                raw.remove(&(
-                    key.to_owned(),
-                    client.to_owned(),
-                    endpoint,
-                    session.unwrap_or_default(),
-                ));
-            } else if let Some(id) = response
-                .headers()
-                .get(MCP_SESSION_HEADER)
-                .and_then(|value| value.to_str().ok())
-            {
-                if raw.len() >= MAX_SESSIONS {
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-                raw.insert(
-                    (key.to_owned(), client.to_owned(), endpoint, id.to_owned()),
-                    RawSession::new(&target),
-                );
-            } else if rpc["method"] == "initialize" {
-                if raw.len() >= MAX_SESSIONS {
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-                raw.insert(
-                    (key.to_owned(), client.to_owned(), endpoint, String::new()),
-                    RawSession::new(&target),
-                );
-            }
-        }
-        public_response(response, billing).await
+        rpc_failure(
+            &rpc,
+            "initialize the filesystem shell first; raw MCP forwarding is disabled",
+        )
     }
 
     async fn access_command(
@@ -1120,63 +1060,14 @@ impl Relay {
             let result=self.access_query(bearer,json!({"op":"action","owner":target.owner,"device":target.device,"path":target.path,"action":action}),client).await.map_err(|status|tool_error(if status==StatusCode::FORBIDDEN{"Permission denied"}else{"Action request failed"}))?;
             return Ok(output(result));
         }
-        if verb == "exit" && arg.is_empty() {
-            let (root, cwd, selected, home) = shell
-                .frames
-                .pop()
-                .ok_or_else(|| tool_error("already at the outermost shell"))?;
-            shell.root = root;
-            shell.cwd = cwd;
-            shell.selected = selected;
-            shell.home = home;
+        if verb == "pwd" && arg.is_empty() {
             return Ok(output(location(shell)));
-        }
-        if verb == "exec" && arg.is_empty() {
-            shell.selected = None;
-            return Ok(output(location(shell)));
-        }
-        if verb == "call" {
-            let (target, call, direct) = if let Some((path, call)) = split_direct_call(arg) {
-                let path = normalized(&shell.root, &shell.cwd, path).map_err(tool_error)?;
-                (
-                    self.access_target(key, bearer, client, &path, shell.home.as_deref())
-                        .await?,
-                    call,
-                    true,
-                )
-            } else {
-                let selected = shell
-                    .selected
-                    .as_ref()
-                    .ok_or_else(|| tool_error("select a mounted MCP with exec first"))?;
-                (selected.target.clone(), arg, false)
-            };
-            self.access_check(bearer, client, &target, "call").await?;
-            let (tool, data) = split(call);
-            if tool.is_empty() {
-                return Err(tool_error("provide a tool name"));
-            }
-            let args: Value = if data.is_empty() {
-                json!({})
-            } else {
-                serde_json::from_str(data).map_err(|_| tool_error("invalid tool arguments"))?
-            };
-            if !args.is_object() {
-                return Err(tool_error("tool arguments must be an object"));
-            }
-            let command = if direct {
-                format!("call {} {tool} {args}", target.path)
-            } else {
-                format!(
-                    "resume {} call {tool} {args}",
-                    shell.selected.as_ref().expect("selected").context
-                )
-            };
-            return self.access_send(&target, &command).await;
         }
         if !matches!(
             verb,
-            "ls" | "read"
+            "stat"
+                | "ls"
+                | "read"
                 | "write"
                 | "edit"
                 | "create"
@@ -1184,30 +1075,39 @@ impl Relay {
                 | "cd"
                 | "chroot"
                 | "exec"
-                | "enter"
         ) {
             return Err(tool_error("unknown command; run help"));
         }
-        let (raw, mut json_args) = arguments(arg).map_err(tool_error)?;
+        let (raw, mut json_args) = if verb == "exec" {
+            let (path, args) = execution_arguments(arg).map_err(tool_error)?;
+            (path, Some(args))
+        } else {
+            arguments(arg).map_err(tool_error)?
+        };
         let path = if verb == "cd" && raw.is_empty() {
             shell.root.clone()
         } else {
             normalized(&shell.root, &shell.cwd, &raw).map_err(tool_error)?
         };
         if path == GUIDE_PATH && shell.root == "/" {
-            match verb {
-                "read" => return read_guide(&path, json_args.as_ref()),
+            let guide = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
+            let mut node = guide_entry(&path, guide.len());
+            return match verb {
+                "read" => read_guide(&path, json_args.as_ref()),
+                "stat" => Ok(output(node)),
                 "ls" => {
-                    let guide = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
-                    return Ok(output(
-                        json!({"path":path,"entries":[guide_entry(&path, guide.len())]}),
-                    ));
+                    node["entries"] = json!([node.clone()]);
+                    Ok(output(node))
                 }
-                "write" | "edit" | "create" | "append" => {
-                    return Err(tool_error("SKILLS.md is read-only"));
-                }
-                _ => {}
-            }
+                _ => Err(tool_error("Permission denied: SKILLS.md mode is 0444")),
+            };
+        }
+        let virtual_directory = matches!(path.as_str(), "/_hosts" | "/_users")
+            || (path == "/" && self.primary_device(key).is_none());
+        if virtual_directory && verb == "stat" {
+            return Ok(output(
+                json!({"path":path,"kind":"directory","mode":"0555"}),
+            ));
         }
         if verb == "ls" && path == "/" && self.primary_device(key).is_none() {
             let mut entries = vec![
@@ -1218,7 +1118,9 @@ impl Relay {
             if let Ok(guide) = site_guide() {
                 entries.insert(0, guide_entry(GUIDE_PATH, guide.len()));
             }
-            return Ok(output(json!({"path":path,"entries":entries})));
+            return Ok(output(
+                json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
+            ));
         }
         if verb == "ls" && path == "/_hosts" {
             let mut entries = Vec::new();
@@ -1235,35 +1137,28 @@ impl Relay {
                     entries.push(directory_entry(&name, &child("/_hosts", &name)));
                 }
             }
-            return Ok(output(json!({"path":path,"entries":entries})));
+            return Ok(output(
+                json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
+            ));
         }
         if verb == "ls" && path == "/_users" {
-            return self
+            let mut result = self
                 .access_query(bearer, json!({"op":"users"}), client)
                 .await
-                .map(output)
-                .map_err(|_| tool_error("User directory unavailable"));
+                .map_err(|_| tool_error("User directory unavailable"))?;
+            result["kind"] = json!("directory");
+            result["mode"] = json!("0555");
+            return Ok(output(result));
         }
-        if matches!(verb, "cd" | "chroot" | "exec" | "enter")
-            && matches!(path.as_str(), "/_hosts" | "/_users")
-        {
-            if verb == "enter" {
-                if shell.frames.len() >= 8 {
-                    return Err(tool_error("shell nesting limit reached"));
-                }
-                shell.frames.push((
-                    shell.root.clone(),
-                    shell.cwd.clone(),
-                    shell.selected.clone(),
-                    shell.home.clone(),
-                ));
-            }
-            shell.cwd = path.clone();
-            shell.selected = None;
+        if virtual_directory && matches!(verb, "cd" | "chroot") {
             if verb == "chroot" {
-                shell.root = path;
+                shell.root = path.clone();
             }
+            shell.cwd = path;
             return Ok(output(location(shell)));
+        }
+        if virtual_directory {
+            return Err(tool_error("operation requires a file"));
         }
         let target = self
             .access_target(key, bearer, client, &path, shell.home.as_deref())
@@ -1271,7 +1166,10 @@ impl Relay {
         if verb == "ls" {
             return Ok(self.access_listing(bearer, client, &target).await);
         }
-        if verb == "create" {
+        if verb == "stat" {
+            return self.access_stat(bearer, client, &target).await.map(output);
+        }
+        if matches!(verb, "create" | "write" | "edit") {
             let mut parent = target.clone();
             parent.path = target
                 .path
@@ -1279,81 +1177,96 @@ impl Relay {
                 .map(|(path, _)| if path.is_empty() { "/" } else { path })
                 .unwrap_or("/")
                 .to_owned();
+            parent.display = path
+                .rsplit_once('/')
+                .map(|(path, _)| if path.is_empty() { "/" } else { path })
+                .unwrap_or("/")
+                .to_owned();
+            // Atomic replacement and entry creation both mutate the parent.
             self.access_check(bearer, client, &parent, "create").await?;
+            if verb == "create" {
+                let parent_node = self.publisher_stat(&parent).await?;
+                if parent_node["kind"] != "directory"
+                    || node_mode(&parent_node).is_none_or(|mode| mode & 0o300 != 0o300)
+                {
+                    return Err(tool_error(
+                        "parent directory requires write and search permission",
+                    ));
+                }
+            }
         }
-        let permission = match verb {
-            "read" => "read",
-            "write" | "edit" | "append" => "write",
-            "create" => "create",
-            _ => "traverse",
-        };
-        self.access_check(bearer, client, &target, permission)
-            .await?;
+        if verb != "create" {
+            let permission = match verb {
+                "read" => "read",
+                "write" | "edit" | "append" => "write",
+                "exec" => "exec",
+                _ => "traverse",
+            };
+            self.access_check(bearer, client, &target, permission)
+                .await?;
+            let node = self.publisher_stat(&target).await?;
+            let mode = node_mode(&node).ok_or_else(|| tool_error("invalid filesystem metadata"))?;
+            if matches!(verb, "cd" | "chroot") {
+                if node["kind"] != "directory" || mode & 0o100 == 0 {
+                    return Err(tool_error("directory search permission required"));
+                }
+                if verb == "chroot" {
+                    shell.root = path.clone();
+                }
+                if target.key == key {
+                    shell.home = Some(target.device.clone());
+                }
+                shell.cwd = path;
+                return Ok(output(location(shell)));
+            }
+            if node["kind"] != "file" {
+                return Err(tool_error("operation requires a file"));
+            }
+            let required = match verb {
+                "read" => 0o400,
+                "exec" => 0o100,
+                _ => 0o200,
+            };
+            if mode & required == 0 {
+                return Err(tool_error("file permission denied"));
+            }
+        }
+        if verb == "exec" {
+            let args = json_args.take().unwrap_or_else(|| json!({}));
+            let cwd = if matches!(shell.cwd.as_str(), "/_hosts" | "/_users")
+                || (shell.cwd == "/" && self.primary_device(key).is_none())
+            {
+                None
+            } else {
+                let cwd = self
+                    .access_target(key, bearer, client, &shell.cwd, shell.home.as_deref())
+                    .await?;
+                if cwd.key == target.key && cwd.device == target.device {
+                    self.access_check(bearer, client, &cwd, "traverse").await?;
+                    let node = self.publisher_stat(&cwd).await?;
+                    if node["kind"] != "directory"
+                        || node_mode(&node).is_none_or(|mode| mode & 0o100 == 0)
+                    {
+                        return Err(tool_error("working directory requires search permission"));
+                    }
+                    Some(cwd.path)
+                } else {
+                    None
+                }
+            };
+            let peer = self.access_peer(&target).await?;
+            let command = format!("exec {}", json!({"path":target.path,"args":args}));
+            return send_shell_in(
+                &peer,
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"shell","arguments":{"command":command}}}),
+                cwd.as_deref(),
+            )
+            .await
+            .map_err(tool_error);
+        }
         if verb == "read" && target.path == GUIDE_PATH {
             return read_guide(&path, json_args.as_ref());
-        }
-        if matches!(verb, "cd" | "chroot" | "exec" | "enter") {
-            if verb == "enter" && shell.frames.len() >= 8 {
-                return Err(tool_error("shell nesting limit reached"));
-            }
-            let listing = self
-                .access_send(&target, &format!("ls {}", json!({"path":target.path})))
-                .await?;
-            let directory = listing["isError"] != true
-                && listing["structuredContent"]["entries"].is_array()
-                && !listing["structuredContent"]["entries"]
-                    .as_array()
-                    .is_some_and(|entries| {
-                        entries.len() == 1
-                            && entries[0]["kind"] == "file"
-                            && entries[0]["path"] == target.path
-                    });
-            let mut tools = None;
-            let selected = if directory {
-                None
-            } else if matches!(verb, "exec" | "enter") {
-                self.access_check(bearer, client, &target, "read").await?;
-                let mut result = self
-                    .access_send(&target, &format!("exec {}", json!({"path":target.path})))
-                    .await?;
-                if result["isError"] == true {
-                    return Err(result);
-                }
-                let context = result["structuredContent"]["context"]
-                    .as_str()
-                    .ok_or_else(|| tool_error("Device did not provide a selected MCP context"))?
-                    .to_owned();
-                tools = Some(result["structuredContent"]["tools"].take());
-                Some(Selected {
-                    target: target.clone(),
-                    context,
-                })
-            } else {
-                return Err(tool_error("directory not found"));
-            };
-            if verb == "enter" {
-                shell.frames.push((
-                    shell.root.clone(),
-                    shell.cwd.clone(),
-                    shell.selected.clone(),
-                    shell.home.clone(),
-                ));
-            }
-            if target.key == key {
-                shell.home = Some(target.device.clone());
-            }
-            if directory {
-                shell.cwd = path.clone();
-            }
-            if verb == "chroot" {
-                shell.root = path;
-            }
-            shell.selected = selected;
-            let mut state = location(shell);
-            if let Some(tools) = tools {
-                state["tools"] = tools;
-            }
-            return Ok(output(state));
         }
         let mut params = json_args
             .take()
@@ -1375,7 +1288,16 @@ impl Relay {
 }
 
 fn location(shell: &Shell) -> Value {
-    json!({"root":shell.root,"cwd":shell.cwd,"active":shell.selected.as_ref().map(|selected|&selected.target.display)})
+    let cwd = if shell.root == "/" {
+        shell.cwd.as_str()
+    } else {
+        shell
+            .cwd
+            .strip_prefix(&shell.root)
+            .filter(|tail| tail.starts_with('/'))
+            .unwrap_or("/")
+    };
+    json!({"root":shell.root,"cwd":cwd})
 }
 
 #[cfg(test)]
@@ -1392,8 +1314,6 @@ mod tests {
                 root: "/".into(),
                 cwd: "/".into(),
                 home: None,
-                selected: None,
-                frames: Vec::new(),
             })),
         }
     }
@@ -1509,79 +1429,78 @@ mod tests {
         assert!(Arc::ptr_eq(&sessions["session-0"].shell, &original));
     }
 
-    fn raw_target() -> Target {
-        Target {
-            owner: Some("alice".into()),
-            key: "owner-a".into(),
-            device: "light".into(),
-            path: "/tool".into(),
-            display: "/_users/alice/~light/tool".into(),
-            projection: true,
-        }
+    #[test]
+    fn only_the_filesystem_shell_is_advertised() {
+        let tools = shell_tools();
+        assert_eq!(tools["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(tools["tools"][0]["name"], "shell");
     }
 
     #[test]
-    fn raw_session_keeps_its_resolved_owner_device_and_path() {
-        let target = raw_target();
-        let session = RawSession::new(&target);
-        assert!(session.matches(&target));
-        let mut changed = target.clone();
-        changed.key = "owner-b".into();
-        assert!(!session.matches(&changed));
-        let mut changed = target.clone();
-        changed.device = "other".into();
-        assert!(!session.matches(&changed));
-        let mut changed = target;
-        changed.path = "/other".into();
-        assert!(!session.matches(&changed));
-    }
-
-    #[test]
-    fn raw_shell_requires_a_trusted_exact_mcp_catalog_entry() {
-        let mut target = raw_target();
-        assert!(raw_shell_is_mcp(
-            &json!({"version":1,"entries":[
-                {"path":"/tool","kind":"mcp"}
-            ]}),
-            &target
-        ));
-        for kind in ["directory", "file", "meta"] {
-            assert!(!raw_shell_is_mcp(
-                &json!({"version":1,"entries":[
-                    {"path":"/tool","kind":kind}
-                ]}),
-                &target
-            ));
-        }
-        for catalog in [
-            json!({"version":1,"entries":[{"path":"/other","kind":"mcp"}]}),
-            json!({"version":2,"entries":[{"path":"/tool","kind":"mcp"}]}),
-            json!({"version":1,"entries":[
-                {"path":"/tool","kind":"mcp"}, {"path":"/tool","kind":"directory"}
-            ]}),
-            json!({"structuredContent":{"entries":[
-                {"name":"tool","path":"/tool","kind":"mcp"}
-            ]}}),
-            json!({}),
+    fn execution_arguments_bind_a_file_path_and_an_object() {
+        assert_eq!(
+            execution_arguments("/tools/run {\"value\":1}").unwrap(),
+            ("/tools/run".into(), json!({"value":1}))
+        );
+        assert_eq!(
+            execution_arguments("{\"path\":\"/my tools/run\",\"args\":{\"args\":[\"a\"]}}")
+                .unwrap(),
+            ("/my tools/run".into(), json!({"args":["a"]}))
+        );
+        for bad in [
+            "",
+            "/tools/run []",
+            "{\"args\":{}}",
+            "{\"path\":\"/tool\",\"args\":null}",
         ] {
-            assert!(!raw_shell_is_mcp(&catalog, &target));
+            assert!(execution_arguments(bad).is_err(), "{bad}");
         }
-        target.path = "/".into();
-        assert!(raw_shell_is_mcp(
-            &json!({"version":1,"entries":[
-                {"path":"/","kind":"mcp"}
-            ]}),
-            &target
-        ));
+        assert_eq!(
+            normalized("/", "/", "/tools/../safe/run").unwrap(),
+            "/safe/run"
+        );
+    }
+
+    #[test]
+    fn filesystem_metadata_rejects_old_kinds_and_non_octal_modes() {
+        assert_eq!(
+            node_mode(&json!({"kind":"file","mode":"0500"})),
+            Some(0o500)
+        );
+        assert_eq!(
+            node_mode(&json!({"kind":"directory","mode":"0755"})),
+            Some(0o755)
+        );
+        for node in [
+            json!({"kind":"mcp","mode":"0755"}),
+            json!({"kind":"file","mode":"755"}),
+            json!({"kind":"file","mode":"4755"}),
+            json!({"kind":"file","mode":"r-x"}),
+        ] {
+            assert!(node_mode(&node).is_none());
+        }
     }
 
     #[test]
     fn projected_resources_cannot_address_internal_publisher_routes() {
-        for path in ["/_", "/_/meta", "//_/meta", "/docs/../_/meta", "/%5f/meta"] {
+        for path in ["/_", "/_/fs", "//_/fs", "/docs/../_/fs"] {
             assert!(public_target_path(path).is_err(), "{path}");
         }
-        assert_eq!(public_target_path("/docs/_/meta").unwrap(), "/docs/_/meta");
+        assert_eq!(public_target_path("/docs/_/fs").unwrap(), "/docs/_/fs");
         assert_eq!(public_target_path("/notes").unwrap(), "/notes");
+        assert_eq!(public_target_path("/%5f/fs").unwrap(), "/%5f/fs");
+        assert_eq!(
+            normalized("/", "/", "/tools/a%2Fb").unwrap(),
+            "/tools/a%2Fb"
+        );
+        assert_eq!(
+            normalized("/", "/", "/tools/a%252Fb").unwrap(),
+            "/tools/a%252Fb"
+        );
+        assert_eq!(
+            normalized("/docs", "/docs", "/%2e%2e/secret").unwrap(),
+            "/docs/%2e%2e/secret"
+        );
         assert_eq!(public_target_path("/").unwrap(), "/");
     }
 
@@ -1593,16 +1512,60 @@ mod tests {
         );
         assert_eq!(
             normalized("/docs", "/docs/sub", "/docs/file").unwrap(),
-            "/docs/file"
+            "/docs/docs/file"
         );
         assert_eq!(
             normalized("/", "/docs", "/_users/alice/~light/file").unwrap(),
             "/_users/alice/~light/file"
         );
-        for path in ["/%2e%2e/secret", "/a\\b", "/a\0b"] {
+        for path in ["/a\\b", "/a\0b"] {
             assert!(normalized("/", "/", path).is_err());
         }
     }
+    #[test]
+    fn saved_contexts_cannot_expand_the_current_root_or_escape_it() {
+        let shell = |root: &str, cwd: &str| Shell {
+            root: root.into(),
+            cwd: cwd.into(),
+            home: None,
+        };
+        let current = shell("/docs", "/docs");
+        assert!(resumable(&current, &shell("/docs", "/docs/sub")));
+        assert!(resumable(&current, &shell("/docs/sub", "/docs/sub/deeper")));
+        for saved in [
+            shell("/", "/docs"),
+            shell("/other", "/other"),
+            shell("/docs-more", "/docs-more"),
+            shell("/docs", "/outside"),
+            shell("/docs", "/docs/../outside"),
+            shell("docs", "docs"),
+        ] {
+            assert!(!resumable(&current, &saved));
+        }
+        assert_eq!(location(&current), json!({"root":"/docs","cwd":"/"}));
+        assert_eq!(
+            location(&shell("/docs", "/docs/sub")),
+            json!({"root":"/docs","cwd":"/sub"})
+        );
+    }
+
+    #[test]
+    fn unreadable_metadata_does_not_reveal_executable_descriptions() {
+        let mut node = json!({
+            "kind":"file", "mode":"0111", "path":"/run",
+            "description":"protected", "inputSchema":{"type":"object"},
+            "outputSchema":{"type":"object"}
+        });
+        redact_unreadable_descriptors(&mut node);
+        for field in ["description", "inputSchema", "outputSchema"] {
+            assert!(node.get(field).is_none());
+        }
+        assert_eq!(node["mode"], "0111");
+        let mut readable = json!({"kind":"file","mode":"0444","inputSchema":{}});
+        redact_unreadable_descriptors(&mut readable);
+        assert!(readable.get("inputSchema").is_some());
+    }
+
     #[test]
     fn private_context_ids_are_unpredictable_and_distinct() {
         let a = random_id("ctx-").unwrap();

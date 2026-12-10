@@ -7,9 +7,43 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
-use mcpfs_vfs::{FsError, MAX_TOOL_INPUT, ToolStatus, Vfs};
+use mcpfs_vfs::{FsError, MAX_TOOL_INPUT, ToolOutput, ToolStatus, Vfs};
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// The ioctl protocol only needs executable files and their open handles.
+/// Both catalog-backed MCP files and a live SSMCP namespace implement this.
+pub trait ToolFilesystem: Send + Sync {
+    fn validate_tool(&self, ino: u64, fh: u64) -> std::result::Result<(), FsError>;
+    fn release(&self, ino: u64, fh: u64) -> bool;
+    fn clear_handles(&self);
+    fn invoke(
+        &self,
+        ino: u64,
+        fh: u64,
+        arguments: serde_json::Map<String, Value>,
+    ) -> impl std::future::Future<Output = std::result::Result<ToolOutput, FsError>> + Send;
+}
+
+impl ToolFilesystem for Vfs {
+    fn validate_tool(&self, ino: u64, fh: u64) -> std::result::Result<(), FsError> {
+        Vfs::validate_tool(self, ino, fh)
+    }
+    fn release(&self, ino: u64, fh: u64) -> bool {
+        Vfs::release(self, ino, fh)
+    }
+    fn clear_handles(&self) {
+        Vfs::clear_handles(self)
+    }
+    async fn invoke(
+        &self,
+        ino: u64,
+        fh: u64,
+        arguments: serde_json::Map<String, Value>,
+    ) -> std::result::Result<ToolOutput, FsError> {
+        Vfs::invoke(self, ino, fh, arguments).await
+    }
+}
 
 pub const FRAME: usize = 4096;
 const HEADER: usize = 4;
@@ -33,6 +67,7 @@ pub fn errno(error: FsError) -> i32 {
         FsError::SnapshotBudget => libc::ENOSPC,
         FsError::NoAttribute => libc::ENODATA,
         FsError::NotTool => libc::ENOTTY,
+        FsError::PermissionDenied => libc::EACCES,
         FsError::Io => libc::EIO,
     }
 }
@@ -199,13 +234,13 @@ impl Ioctls {
         }
     }
 
-    pub fn clear(&self, vfs: &Vfs) {
+    pub fn clear(&self, vfs: &(impl ToolFilesystem + ?Sized)) {
         let mut calls = self.calls.lock().unwrap();
         vfs.clear_handles();
         calls.clear();
     }
 
-    pub fn release(&self, vfs: &Vfs, ino: u64, fh: u64) {
+    pub fn release(&self, vfs: &(impl ToolFilesystem + ?Sized), ino: u64, fh: u64) {
         if vfs.release(ino, fh) {
             let call = self.calls.lock().unwrap().remove(&fh);
             drop(call);
@@ -215,7 +250,7 @@ impl Ioctls {
     /// Prepare RUN synchronously so a later APPEND cannot race argument decoding.
     pub fn prepare(
         &self,
-        vfs: &Vfs,
+        vfs: &(impl ToolFilesystem + ?Sized),
         ino: u64,
         fh: u64,
         cmd: u32,
@@ -256,7 +291,7 @@ impl Ioctls {
 }
 
 impl Run {
-    pub async fn execute(self, vfs: &Vfs) -> Result<i32, i32> {
+    pub async fn execute(self, vfs: &(impl ToolFilesystem + ?Sized)) -> Result<i32, i32> {
         let Self {
             ino,
             fh,

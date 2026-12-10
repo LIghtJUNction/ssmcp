@@ -51,6 +51,7 @@ struct Entry {
     size: u64,
     sha256: String,
     upload: bool,
+    overwrite: bool,
     expires: Instant,
     lifecycle: AtomicU8,
     phase: Arc<AsyncMutex<Phase>>,
@@ -170,6 +171,58 @@ fn valid_hash(hash: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+// The export ceiling applies to each node. NativeMount independently validates
+// effective local permissions against capability handles at open and commit.
+async fn access_denial(
+    proxy: &Arc<Proxy>,
+    path: &str,
+    upload: bool,
+    overwrite: bool,
+) -> Option<Response> {
+    let checked: crate::Result<()> = async {
+        let mut filesystem = super::filesystem::Filesystem::default();
+        if !upload || overwrite {
+            let info = filesystem
+                .check(
+                    proxy,
+                    &proxy.mounts,
+                    path,
+                    if upload { 0o200 } else { 0o400 },
+                )
+                .await?;
+            if info["kind"] != "file" {
+                return Err("transfer path must name a regular file".into());
+            }
+        }
+        if upload {
+            let direct = super::filesystem::native_target(proxy, path)
+                .is_some_and(|(mount, tail)| tail.is_empty() && !mount.is_directory());
+            if !direct {
+                let parent = filesystem
+                    .check(proxy, &proxy.mounts, super::filesystem::parent(path), 0o300)
+                    .await?;
+                if parent["kind"] != "directory" {
+                    return Err("transfer parent must be a directory".into());
+                }
+            } else if !overwrite {
+                return Err("new files require a directory mount".into());
+            }
+        }
+        Ok(())
+    }
+    .await;
+    checked.err().map(|error| {
+        let message = error.to_string();
+        let status = match error.downcast_ref::<io::Error>().map(io::Error::kind) {
+            Some(io::ErrorKind::NotFound) => StatusCode::NOT_FOUND,
+            Some(io::ErrorKind::PermissionDenied) => StatusCode::FORBIDDEN,
+            _ if message.contains("permission denied") => StatusCode::FORBIDDEN,
+            _ => StatusCode::BAD_REQUEST,
+        };
+        failure(status, message)
+    })
+}
+
 pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     if request.uri().query().is_some() {
         return failure(
@@ -202,10 +255,8 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     let Some(entry) = entry else {
         return failure(StatusCode::NOT_FOUND, "transfer expired or not found");
     };
-    let current = super::meta::native_target(proxy, &entry.path);
-    if current.is_none_or(|(mount, _)| !Arc::ptr_eq(mount, &entry.mount))
-        || (entry.upload && proxy.read_only(&entry.path))
-    {
+    let current = super::shell::native_target(proxy, &entry.path);
+    if current.is_none_or(|(mount, _)| !Arc::ptr_eq(mount, &entry.mount)) {
         let _ = entry.lifecycle.compare_exchange(
             ACTIVE,
             CANCELLED,
@@ -214,8 +265,17 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         );
         return failure(
             StatusCode::FORBIDDEN,
-            "mount changed or is read-only; request a new transfer",
+            "mount changed; request a new transfer",
         );
+    }
+    if let Some(response) = access_denial(proxy, &entry.path, entry.upload, entry.overwrite).await {
+        let _ = entry.lifecycle.compare_exchange(
+            ACTIVE,
+            CANCELLED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        return response;
     }
     if request.method() == Method::DELETE {
         let completed = match entry.lifecycle.compare_exchange(
@@ -296,7 +356,10 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         // Detaching this task from the HTTP response future preserves the disk
         // offset, digest and final receipt even if that response is cancelled.
         let entry = Arc::clone(&entry);
-        return match tokio::spawn(async move { upload(&entry, &mut phase, request).await }).await {
+        let proxy = Arc::clone(proxy);
+        return match tokio::spawn(async move { upload(&proxy, &entry, &mut phase, request).await })
+            .await
+        {
             Ok(response) => response,
             Err(_) => failure(StatusCode::INTERNAL_SERVER_ERROR, "upload worker failed"),
         };
@@ -358,16 +421,13 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             );
         }
     };
-    if upload && proxy.read_only(&spec.path) {
-        return failure(StatusCode::FORBIDDEN, "mount is read-only");
-    }
     if !upload && (spec.size.is_some() || spec.sha256.is_some() || spec.overwrite) {
         return failure(
             StatusCode::BAD_REQUEST,
             "download does not accept upload options",
         );
     }
-    let (mount, tail) = match super::meta::native_target(proxy, &spec.path) {
+    let (mount, tail) = match super::shell::native_target(proxy, &spec.path) {
         Some((mount, tail)) => (Arc::clone(mount), tail.to_owned()),
         None => {
             return failure(
@@ -376,6 +436,9 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             );
         }
     };
+    if let Some(response) = access_denial(proxy, &spec.path, upload, spec.overwrite).await {
+        return response;
+    }
     if checking {
         if spec.size.is_some() || spec.sha256.is_some() {
             return failure(
@@ -507,6 +570,7 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
         size,
         sha256: sha256.clone(),
         upload,
+        overwrite: spec.overwrite,
         expires: Instant::now() + TTL,
         lifecycle: AtomicU8::new(ACTIVE),
         phase: Arc::new(AsyncMutex::new(phase)),
@@ -546,7 +610,12 @@ async fn file_stamp(file: &File) -> io::Result<Stamp> {
         .map_err(|_| io::Error::other("file identity unavailable"))?
 }
 
-async fn upload(entry: &Entry, phase: &mut Phase, request: Request) -> Response {
+async fn upload(
+    proxy: &Arc<Proxy>,
+    entry: &Entry,
+    phase: &mut Phase,
+    request: Request,
+) -> Response {
     let Phase::Upload(state) = phase else {
         return failure(
             StatusCode::CONFLICT,
@@ -693,6 +762,11 @@ async fn upload(entry: &Entry, phase: &mut Phase, request: Request) -> Response 
             return failure(StatusCode::INSUFFICIENT_STORAGE, error.to_string());
         }
     };
+    if let Some(response) = access_denial(proxy, &entry.path, true, entry.overwrite).await {
+        entry.lifecycle.store(CANCELLED, Ordering::Release);
+        *phase = Phase::Failed;
+        return response;
+    }
     if Instant::now() >= entry.expires
         || entry
             .lifecycle
@@ -898,6 +972,84 @@ mod tests {
         assert_eq!(byte_range("bytes=0-", 0), None);
     }
 
+    #[tokio::test]
+    async fn transfers_check_node_modes_without_inheriting_directory_write_bits() {
+        use crate::config::{Mount, Mounts, native::tests::Scratch};
+
+        async fn probe(
+            proxy: &Arc<Proxy>,
+            action: &str,
+            path: &str,
+            overwrite: bool,
+        ) -> StatusCode {
+            forward(
+                proxy,
+                Request::post(ENDPOINT)
+                    .body(Body::from(
+                        json!({"action":action,"path":path,"overwrite":overwrite}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .status()
+        }
+        let scratch = Scratch::new();
+        std::fs::create_dir(scratch.0.join("nested")).unwrap();
+        let file = scratch.0.join("nested/note");
+        std::fs::write(&file, "note").unwrap();
+        let native = Arc::new(scratch.mount(false));
+        let make = |mode| {
+            Proxy::new(Mounts::from([
+                ("/".into(), Mount::Directory),
+                (
+                    "/files".into(),
+                    Mount::Native(native.clone()).with_mode(mode),
+                ),
+            ]))
+        };
+        let lookup = make(0o500);
+        assert_eq!(
+            probe(&lookup, "check_upload", "/files/new", false).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            probe(&lookup, "check_upload", "/files/nested/new", false).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            probe(&lookup, "check_upload", "/files/nested/note", true).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            probe(&lookup, "download", "/files/nested/note", false).await,
+            StatusCode::OK
+        );
+        let blocked = make(0o400);
+        assert_eq!(
+            probe(&blocked, "check_upload", "/files/nested/new", false).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            probe(&blocked, "download", "/files/nested/note", false).await,
+            StatusCode::FORBIDDEN
+        );
+        let file_only = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            (
+                "/note".into(),
+                Mount::Native(Arc::new(NativeMount::open_auto(&file).unwrap())).with_mode(0o200),
+            ),
+        ]));
+        assert_eq!(
+            probe(&file_only, "download", "/note", false).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            probe(&file_only, "check_upload", "/note", true).await,
+            StatusCode::OK
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn expired_and_invalidated_entries_are_not_retained() {
         let transfers = Transfers::new();
@@ -909,6 +1061,7 @@ mod tests {
             size: 0,
             sha256: String::new(),
             upload: true,
+            overwrite: false,
             expires: Instant::now() + TTL,
             lifecycle: AtomicU8::new(ACTIVE),
             phase: Arc::new(AsyncMutex::new(Phase::Complete)),

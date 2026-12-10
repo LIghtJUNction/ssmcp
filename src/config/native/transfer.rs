@@ -121,6 +121,7 @@ impl NativeMount {
             .lock()
             .map_err(|_| io::Error::other("file writer is unavailable"))?;
         let (dir, name) = self.file_location(path)?;
+        require_permissions(&dir.dir_metadata()?, 0o3)?;
         let (original, permissions) = if overwrite {
             let file = open_regular(&dir, name, Access::Write)?.into_std();
             let metadata = file.metadata()?;
@@ -169,6 +170,7 @@ impl NativeMount {
             .writes
             .lock()
             .map_err(|_| io::Error::other("file writer is unavailable"))?;
+        require_permissions(&staged.dir.dir_metadata()?, 0o3)?;
         let file = open_regular(&staged.dir, Path::new(&staged.temp), Access::Write)?.into_std();
         if Stamp::of(&file)? != *verified {
             return Err(io::Error::other(
@@ -201,7 +203,7 @@ impl NativeMount {
     }
 }
 
-fn rename_new(dir: &Dir, source: &str, target: &Path) -> io::Result<()> {
+pub(super) fn rename_new(dir: &Dir, source: &str, target: &Path) -> io::Result<()> {
     // Linux/Android shared storage may reject hard links; renameat2 keeps both
     // the no-clobber guarantee and atomic visibility without a copy fallback.
     #[cfg(any(target_os = "linux", target_os = "android"))]

@@ -290,8 +290,32 @@ pub(crate) async fn connect(
     token_envs: &[String],
     local_bridge: bool,
 ) -> Result<Session> {
+    connect_options(
+        uri,
+        command,
+        bearer_token,
+        token_envs,
+        local_bridge,
+        local_bridge,
+    )
+    .await
+}
+
+/// SSMCP speaks the initialize lifecycle; remote commands never enable replay.
+pub(crate) async fn connect_filesystem(uri: &str, token: &str) -> Result<Session> {
+    connect_options(uri, &[], Some(token), &[], true, false).await
+}
+
+async fn connect_options(
+    uri: &str,
+    command: &[OsString],
+    bearer_token: Option<&str>,
+    token_envs: &[String],
+    initialize: bool,
+    reinitialize: bool,
+) -> Result<Session> {
     let mut cache = Cache::default();
-    let mode = if local_bridge {
+    let mode = if initialize {
         cache.client_config.protocol_version = ProtocolVersion::V_2025_11_25;
         ClientLifecycleMode::Initialize
     } else {
@@ -326,7 +350,7 @@ pub(crate) async fn connect(
         config = config.auth_header(token);
     }
     // Only SSMCP's private loopback bridge opts into expired-session recovery.
-    config.reinit_on_expired_session = local_bridge;
+    config.reinit_on_expired_session = reinitialize;
     let transport =
         StreamableHttpClientTransport::with_client(crate::http::BoundedHttpClient::new()?, config);
     Ok(timeout(TIMEOUT, cache.serve_with_lifecycle(transport, mode)).await??)
@@ -799,6 +823,19 @@ fn resource_data(
         digest: digest.into(),
         fetched,
     })
+}
+
+/// Call the single filesystem shell without projecting another tools/ tree.
+pub(crate) async fn shell(client: &Client, command: &str) -> Result<Value> {
+    let params = CallToolRequestParams::new("shell".to_owned()).with_arguments(
+        serde_json::Map::from_iter([("command".to_owned(), Value::String(command.to_owned()))]),
+    );
+    let message = ClientRequest::CallToolRequest(CallToolRequest::new(params));
+    let ServerResult::CallToolResult(result) = request(client, message, REQUEST_TIMEOUT).await?
+    else {
+        return Err(ServiceError::UnexpectedResponse.into());
+    };
+    Ok(serde_json::to_value(result)?)
 }
 
 /// Perform one tool call and serialize the selected payload for the mount.

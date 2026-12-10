@@ -74,16 +74,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == f"Bearer {token}"
         size = int(self.headers["Content-Length"])
         request = json.loads(self.rfile.read(size))
-        if self.path == "/meta-http":
-            self.meta_http(request)
-            return
-        assert request["method"] == "initialize"
-        body = json.dumps({"id": request["id"], "path": self.path}).encode()
-        self.send_response(200)
-        self.send_header("Mcp-Session-Id", "session")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.meta_http(request)
 
     def meta_http(self, request):
         method = request["method"]
@@ -102,9 +93,15 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         else:
             assert method == "tools/call" and request["params"]["name"] in ("echo", "/echo")
             arguments = request["params"]["arguments"]
-            result = arguments["result"] if "result" in arguments else {
-                "content": [{"type": "text", "text": arguments.get("text", "")}]
-            }
+            if arguments.get("hold"):
+                self.server.first_event.set()
+                assert self.server.release_event.wait(5), "in-flight call was not released"
+            result = arguments["result"] if "result" in arguments else (
+                {"content": [{"type": "text", "text": "probe"}],
+                 "structuredContent": {"path": self.path, "size": len(arguments["probe"])}}
+                if "probe" in arguments else
+                {"content": [{"type": "text", "text": arguments.get("text", "")}]}
+            )
         reply = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result})
         self.send_response(200)
         if method == "initialize":
@@ -123,7 +120,6 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_DELETE(self):
-        assert self.path == "/meta-http"
         assert self.headers["Mcp-Session-Id"] == "meta-http"
         self.send_response(204)
         self.end_headers()
@@ -222,12 +218,12 @@ def automatic_endpoint(connect, process, token):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         assert process.poll() is None
-        catalog = Meta(connect, token, "/mcp/_hosts")
+        catalog = Meta(connect, token)
         try:
-            entries = catalog.structured("ls")["entries"]
+            entries = catalog.structured("ls /_hosts")["entries"]
             for entry in entries:
                 if entry["name"].startswith("_auto-"):
-                    return entry["endpoint"]
+                    return entry["path"]
         finally:
             catalog.close()
         time.sleep(0.1)
@@ -236,15 +232,18 @@ def automatic_endpoint(connect, process, token):
 
 def wait_for_publisher(connect, process, token, prefix="/mcp", wait_seconds=5):
     deadline = time.monotonic() + wait_seconds
+    expected = prefix.removeprefix("/mcp").rstrip("/")
+    last = None
     while process.poll() is None and time.monotonic() < deadline:
-        with contextlib.closing(connect()) as connection:
-            connection.request("GET", f"{prefix}/unknown", headers={"Authorization": f"Bearer {token}"})
-            with connection.getresponse() as response:
-                if response.status == 404:
+        try:
+            with contextlib.closing(Meta(connect, token)) as shell:
+                last = shell.structured("ls /_hosts")["entries"]
+                if last and (not expected or any(entry["path"] == expected for entry in last)):
                     return
-                assert response.status == 503, response.status
+        except (AssertionError, OSError) as error:
+            last = repr(error)
         time.sleep(0.03)
-    raise AssertionError("publisher unavailable")
+    raise AssertionError(("publisher unavailable", expected, last))
 
 
 def verify_reconnect(client, daemon, server, server_env, env, connect, tls_port):
@@ -260,27 +259,39 @@ def verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
         def do_POST(self):
             assert self.headers["Authorization"] == "Bearer upstream-token"
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            request_id = request["id"]
-            with count_lock:
-                counts[request_id] = counts.get(request_id, 0) + 1
-            if request_id == "interrupted":
-                received.set()
-                assert release.wait(20), "reconnect fixture did not release the response"
-            body = json.dumps({"id": request_id}).encode()
+            method = request["method"]
+            if method == "notifications/initialized":
+                self.send_response(202)
+                self.send_header("Content-Length","0")
+                self.end_headers()
+                return
+            if method == "initialize":
+                result = {"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}
+            elif method == "tools/list":
+                result = {"tools":[{"name":"record","inputSchema":{"type":"object"}}]}
+            else:
+                assert method == "tools/call" and request["params"]["name"] == "record"
+                request_id = request["params"]["arguments"]["id"]
+                with count_lock:
+                    counts[request_id] = counts.get(request_id, 0) + 1
+                if request_id == "interrupted":
+                    received.set()
+                    assert release.wait(20), "reconnect fixture did not release the response"
+                result = {"content":[{"type":"text","text":request_id}],
+                          "structuredContent":{"id":request_id}}
+            body = json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}).encode()
             try:
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
-                assert request_id == "interrupted"
+                pass
 
     def request(request_id):
-        with contextlib.closing(connect()) as connection:
-            connection.request("POST", "/mcp/notes", json.dumps({"method": "initialize", "id": request_id}),
-                               {"Authorization": "Bearer fixture-oauth:1"})
-            with connection.getresponse() as response:
-                return response.status, response.read()
+        with contextlib.closing(Meta(connect, "fixture-oauth:1")) as shell:
+            return shell.shell("exec /notes/record " + json.dumps({"id":request_id}))
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), ReconnectUpstream) as upstream:
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
@@ -301,116 +312,79 @@ ca_file = "cert.pem"
                 wait_for_listener(receiver, tls_port)
                 with running([client, "-F", config, "dev"], env) as (publisher, _):
                     wait_for_publisher(connect, publisher, "fixture-oauth:1")
-                    assert request("before")[0] == 200
+                    assert request("before")["structuredContent"] == {"id":"before"}
                     with ThreadPoolExecutor(max_workers=1) as pool:
                         pending = pool.submit(request, "interrupted")
                         assert received.wait(5), "request never reached the publisher"
                         receiver.terminate()
                         receiver.wait(timeout=3)
                         try:
-                            assert pending.result(timeout=8)[0] >= 500
-                        except (OSError, http.client.HTTPException):
-                            pass
+                            outcome = pending.result(timeout=8)
+                        except (OSError, http.client.HTTPException, AssertionError):
+                            outcome = {"isError":True}
+                        assert outcome.get("isError"), outcome
                         assert publisher.poll() is None, "publisher exited during relay outage"
                         with running([daemon, "-F", server], server_env) as (replacement, _):
                             wait_for_listener(replacement, tls_port)
                             wait_for_publisher(connect, publisher, "fixture-oauth:1", wait_seconds=20)
                             release.set()
-                            status, body = request("after")
-                            assert status == 200 and json.loads(body) == {"id": "after"}, (status, body)
+                            assert request("after")["structuredContent"] == {"id":"after"}
                             assert publisher.poll() is None
                             with count_lock:
-                                assert counts == {"before": 1, "interrupted": 1, "after": 1}, counts
+                                assert counts == {"before":1,"interrupted":1,"after":1}, counts
         finally:
             release.set()
             upstream.shutdown()
             thread.join()
 
 
-def verify_mount(connect, token, mount, payload_size=0, upstream_path="/upstream"):
-    connection = connect()
-    try:
-        body = json.dumps({"jsonrpc": "2.0", "method": "initialize", "id": 1,
-                           "params": {"protocolVersion": "2025-11-25"}, "payload": "x" * payload_size})
-        headers = {"Authorization": f"Bearer {token}"}
-        connection.request("POST", f"{mount}?a=%2F", body, headers)
-        with connection.getresponse() as response:
-            assert response.status == 200, response.status
-            session = response.headers["Mcp-Session-Id"]
-            assert session.startswith("ssmcp-") if mount == "/mcp" else session == "session"
-            assert json.load(response) == {"id": 1, "path": f"{upstream_path}?a=%2F"}
-    finally:
-        connection.close()
+def verify_mount(connect, token, mount, payload_size=0, upstream_path="/upstream", hold=False):
+    path = mount.removeprefix("/mcp").rstrip("/") + "/echo"
+    with contextlib.closing(Meta(connect, token)) as shell:
+        result = shell.shell("exec " + path + " " + json.dumps({"probe": "x" * payload_size, "hold": hold}))
+        if result.get("structuredContent") != {"path": upstream_path, "size": payload_size}:
+            raise AssertionError({"mount": mount, "result": result,
+                                  "root": shell.shell("ls /"),
+                                  "parent": shell.shell("ls " + (path.rsplit("/", 1)[0] or "/"))})
 
 
 def verify_stdio(connect, token, started, unused):
     assert not started.exists()
-    connection = connect()
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-    }
-
-    def post(method, request_id=None):
-        request = {"jsonrpc": "2.0", "method": method}
-        if request_id is not None:
-            request["id"] = request_id
-        connection.request("POST", "/mcp/stdio", json.dumps(request), headers)
-        return connection.getresponse()
-
+    shell = Meta(connect, token)
     try:
-        connection.request("GET", "/mcp/codex/unused", headers=headers)
-        with connection.getresponse() as response:
-            assert response.status == 404
-        with post("tools/list", 1) as response:
-            assert response.status == 400
-        assert not started.exists()
-        with post("initialize", 2) as response:
-            assert response.status == 200, (response.status, response.read(), started.exists())
-            headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
-            assert json.load(response)["result"]["serverInfo"]["name"] == "notes"
+        assert not started.exists(), "initializing shell must not start a provider"
+        listing = shell.structured("ls /stdio")["entries"]
+        assert {entry["name"] for entry in listing} == {"read_note", "code_mode"}
+        assert all(entry["kind"] == "file" and int(entry["mode"], 8) & 0o100 for entry in listing)
         assert started.exists()
-        with post("notifications/initialized") as response:
-            assert response.status == 202
-        with post("tools/list", "list") as response:
-            assert json.load(response)["result"]["tools"][0]["name"] == "read_note"
-        events = connect()
-        try:
-            events.request("GET", "/mcp/stdio", headers={
-                "Accept": "text/event-stream",
-                "Authorization": f"Bearer {token}",
-                "Mcp-Session-Id": headers["Mcp-Session-Id"],
-            })
-            with events.getresponse() as stream:
-                assert stream.status == 200
-                with post("tools/call", 3) as response:
-                    assert json.load(response)["result"]["content"][0]["text"] == "stdio note"
-                assert b"notifications/message" in stream.readline()
-        finally:
-            events.close()
-        connection.request("DELETE", "/mcp/stdio", headers=headers)
-        with connection.getresponse() as response:
-            assert response.status == 204
-        with post("tools/list", 4) as response:
-            assert response.status == 404
+        descriptor = json.loads(shell.structured("read /stdio/read_note")["text"])
+        assert descriptor["inputSchema"]["type"] == "object"
+        for _ in range(65):
+            assert shell.shell("exec /stdio/read_note")["content"][0]["text"] == "stdio note"
+        # Direct provider JSON-RPC is unavailable even though the directory exists.
+        status, _, reply = shell.request("tools/call", {"name":"read_note", "arguments":{}})
+        assert status != 200 or "error" in reply
         pid = int(started.read_text())
-        deadline = time.monotonic() + 3
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            assert time.monotonic() < deadline, "stdio process survived session deletion"
-            time.sleep(0.02)
-        assert not unused.exists()
     finally:
-        connection.close()
+        shell.close()
+    assert shell.request("tools/list")[0] == 404
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        assert time.monotonic() < deadline, "stdio process survived shell deletion"
+        time.sleep(0.02)
+    assert not unused.exists()
+
 
 class Meta:
     def __init__(self, connect, token, endpoint="/mcp"):
         self.connect = connect
-        self.endpoint = endpoint
+        # Public MCP has one endpoint. Scoped test sessions enter a directory
+        # through shell chroot; a mount path is never a second MCP transport.
+        self.endpoint = "/mcp"
         self.headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -418,11 +392,14 @@ class Meta:
         }
         self.next_id = 0
         status, headers, payload = self.request("initialize", {"protocolVersion": "2025-11-25"})
-        assert status == 200 and payload["result"]["serverInfo"]["name"] == "ssmcp-meta", payload
+        assert status == 200 and payload["result"]["serverInfo"]["name"] == "ssmcp-filesystem", payload
         self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
         self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
         assert self.request("notifications/initialized", notification=True)[0] == 202
-        assert "shell" in [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]]
+        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell"]
+        scope = endpoint.removeprefix("/mcp").rstrip("/") or "/"
+        if scope != "/":
+            self.structured("chroot " + json.dumps({"path": scope}))
 
     def request(self, method, params=None, notification=False):
         self.next_id += 1
@@ -441,7 +418,9 @@ class Meta:
         return message["result"]
 
     def structured(self, command):
-        return self.shell(command)["structuredContent"]
+        result = self.shell(command)
+        assert "structuredContent" in result, (command, result)
+        return result["structuredContent"]
 
     def close(self):
         with contextlib.closing(self.connect()) as connection:
@@ -453,16 +432,15 @@ class Meta:
 def verify_meta_reload(connect, token, config, diagnostics, started, request, upstream):
     original = config.read_text()
 
-    def wait_for_exit(*pids):
+    def wait_for_exit(pid):
         deadline = time.monotonic() + 3
-        for pid in pids:
-            while True:
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    break
-                assert time.monotonic() < deadline, f"stdio process {pid} survived cleanup"
-                time.sleep(0.02)
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            assert time.monotonic() < deadline, f"stdio process {pid} survived mount removal"
+            time.sleep(0.02)
 
     def reload(contents):
         diagnostics.seek(0)
@@ -477,56 +455,33 @@ def verify_meta_reload(connect, token, config, diagnostics, started, request, up
             assert time.monotonic() < deadline, output.decode()
             time.sleep(0.05)
 
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-
-    def stdio_rpc(method, identifier, params=None):
-        return request("POST", "/mcp/stdio", headers=headers, body=json.dumps({
-            "jsonrpc": "2.0", "id": identifier, "method": method, "params": params or {},
-        }))
-
-    status, initialized, _ = stdio_rpc("initialize", 1, {"protocolVersion": "2025-11-25"})
-    assert status == 200
-    headers["Mcp-Session-Id"] = initialized["Mcp-Session-Id"]
-    direct_pid = int(started.read_text())
     shell = Meta(connect, token)
-    context = shell.structured("exec /meta/cat/stdio")["context"]
+    context = shell.structured("cd /meta/cat/stdio")["context"]
+    assert shell.shell("exec read_note")["content"][0]["text"] == "stdio note"
     pid = int(started.read_text())
-    shell.structured("enter /meta/empty")
     http = Meta(connect, token)
-    http.structured("exec /meta/cat/http")
-    http.structured("enter /meta/empty")
-
-    reload(original + "\n# Preserve active sessions across a comment-only save.\n")
-    assert shell.structured("exit")["active"] == "/meta/cat/stdio"
-    assert shell.shell("call read_note")["content"][0]["text"] == "stdio note"
+    assert http.shell('exec /meta/cat/http/echo {"text":"before reload"}')["content"][0]["text"] == "before reload"
+    reload(original + "\n# Preserve filesystem sessions across a comment-only save.\n")
+    assert shell.shell("exec read_note")["content"][0]["text"] == "stdio note"
     assert int(started.read_text()) == pid
-    os.kill(direct_pid, 0)
-    assert stdio_rpc("tools/call", 2, {"name": "read_note"})[0] == 200
     caller = Meta(connect, token)
-    assert caller.shell(f"resume {context} call read_note")["content"][0]["text"] == "stdio note"
+    assert caller.shell(f"resume {context} exec read_note")["content"][0]["text"] == "stdio note"
 
-    added = original.replace("[mounts]\n", '[mounts]\n"/reload-added" = "meta"\n', 1)
+    added = original.replace("[mounts]\n", '[mounts]\n"/reload-added" = ""\n', 1)
     reload(added)
-    assert "reload-added" in {entry["name"] for entry in shell.structured("ls")["entries"]}
-    assert caller.shell(f"resume {context} call read_note")["content"][0]["text"] == "stdio note"
+    assert "reload-added" in {entry["name"] for entry in shell.structured("ls /")["entries"]}
+    assert caller.shell(f"resume {context} exec read_note")["content"][0]["text"] == "stdio note"
     assert int(started.read_text()) == pid
-    assert http.structured("exit")["active"] == "/meta/cat/http"
-    assert http.shell('call echo {"text":"after reload"}')["content"][0]["text"] == "after reload"
-    http.structured("enter /meta/empty")
 
     replacement_started = config.parent / "reload-started"
     changed = added.replace('"resource:/codex/stdio"', '"resource:/local/reload-stdio"')
     changed += (f'\n[resources."/local/reload-stdio"]\ncommand = {json.dumps(sys.executable)}\n'
                 'args = ["stdio-server.py", "reload-started"]\n')
     reload(changed)
-    wait_for_exit(pid, direct_pid)
-    result = caller.shell(f"resume {context} call read_note")
-    assert result["isError"] and "exec" in result["content"][0]["text"], result
-    assert stdio_rpc("tools/call", 3, {"name": "read_note"})[0] == 404
-    shell.structured("exec /meta/cat/stdio")
+    wait_for_exit(pid)
+    assert caller.shell(f"resume {context} exec read_note")["content"][0]["text"] == "stdio note"
     replacement_pid = int(replacement_started.read_text())
     assert replacement_pid != pid
-    assert shell.shell("call read_note")["content"][0]["text"] == "stdio note"
 
     rotated = changed.replace(
         '/meta-http"\nheaders = { Authorization = "Bearer upstream-token" }',
@@ -535,28 +490,20 @@ def verify_meta_reload(connect, token, config, diagnostics, started, request, up
     assert rotated != changed
     upstream.meta_token = "rotated-token"
     reload(rotated)
-    result = http.shell("exit")
-    assert result["isError"] and "exec" in result["content"][0]["text"], result
-    assert http.shell('call echo {"text":"old credentials"}')["isError"]
-    http.structured("exec /meta/cat/http")
-    assert http.shell('call echo {"text":"new credentials"}')["content"][0]["text"] == "new credentials"
+    assert http.shell('exec /meta/cat/http/echo {"text":"rotated"}')["content"][0]["text"] == "rotated"
     upstream.meta_token = "upstream-token"
     reload(changed)
-    http.structured("exec /meta/cat/http")
-    http.structured("enter /meta/empty")
+    assert http.shell('exec /meta/cat/http/echo {"text":"restored"}')["content"][0]["text"] == "restored"
 
     removed = changed.replace('"/meta/cat/http" = "resource:/local/meta-http"\n', "")
     reload(removed)
-    assert http.shell("exit")["isError"]
-    assert http.shell('call echo {"text":"removed"}')["isError"]
-    assert caller.shell(f"resume {context} call read_note")["content"][0]["text"] == "stdio note"
-    os.kill(replacement_pid, 0)
-    caller.shell(f"resume {context} exec")
+    assert http.shell('exec /meta/cat/http/echo {"text":"removed"}')["isError"]
+    assert caller.shell(f"resume {context} exec read_note")["content"][0]["text"] == "stdio note"
+    reload(original)
     wait_for_exit(replacement_pid)
     shell.close()
     caller.close()
     http.close()
-    reload(original)
 
 
 def verify_usage_guide(shell, path="/SKILLS.md"):
@@ -564,7 +511,7 @@ def verify_usage_guide(shell, path="/SKILLS.md"):
     expected = expected_bytes.decode("utf-8")
     entry, = shell.structured("ls " + json.dumps({"path": path}))["entries"]
     assert entry["path"] == path and entry["kind"] == "file"
-    assert entry["permissions"] == "read-only"
+    assert entry["mode"] == "0444"
     assert entry["size"] == len(expected_bytes), (entry["size"], len(expected_bytes))
     result = shell.shell(f"read {path}")
     assert result["content"] == [{"type": "text", "text": expected}]
@@ -581,7 +528,7 @@ def verify_usage_guide(shell, path="/SKILLS.md"):
         ("edit", {"old_text": "SSMCP usage", "new_text": "changed"}),
     ):
         result = shell.shell(verb + " " + json.dumps({"path": path, **fields}))
-        assert result["isError"] and "read-only" in result["content"][0]["text"], result
+        assert result["isError"] and any(word in result["content"][0]["text"] for word in ("permission denied", "read-only", "not writable")), result
 
 
 def verify_device_files(connect, token, device):
@@ -622,7 +569,7 @@ def verify_device_files(connect, token, device):
         assert shell.shell("append " + json.dumps({"path": readonly, "text": "denied"}))["isError"]
         assert shell.shell("write " + json.dumps({"path": readonly, "text": "denied"}))["isError"]
 
-    for verb in ("exec", "enter", "cd", "chroot"):
+    for verb in ("cd", "chroot"):
         with contextlib.closing(Meta(connect, token)) as constructor:
             selected = constructor.structured(verb + " " + json.dumps({"path": f"{device}/native-files"}))
             context = selected["context"]
@@ -636,8 +583,6 @@ def verify_device_files(connect, token, device):
             if verb == "chroot":
                 assert caller.structured(f"resume {context} ls ..")["path"] == "/"
                 assert caller.shell(f"resume {context} read ../SKILLS.md")["isError"]
-            if verb == "enter":
-                assert caller.structured(f"resume {context} exit")["cwd"] == "/"
 
 
 def verify_native_files(connect, token, folder, outside):
@@ -645,13 +590,14 @@ def verify_native_files(connect, token, folder, outside):
     entries = {item["name"]: item for item in shell.structured("ls")["entries"]}
     assert entries["native-files"]["kind"] == "directory"
     assert entries["native-note"]["kind"] == "file"
-    assert entries["meta"]["resourceType"] == "meta"
-    assert entries["$$skills"]["resourceType"] == "skills"
-    assert entries["$x-skill"]["resourceType"] == "skill"
+    assert entries["meta"]["kind"] == "directory"
+    assert entries["$$skills"]["kind"] == "directory"
+    assert entries["$x-skill"]["kind"] == "directory"
+    assert all(entry["kind"] in ("file", "directory") and "resourceType" not in entry for entry in entries.values())
     files = {item["name"]: item for item in shell.structured("ls /native-files")["entries"]}
     assert files["nested"]["kind"] == "directory"
     assert "outside-link" not in files
-    assert len(files["text notes.txt"]["permissions"]) > 0
+    assert len(files["text notes.txt"]["mode"]) == 4
     assert files["text notes.txt"]["modifiedAt"] > 0
     assert files["text notes.txt"]["size"] == len("original")
     assert shell.structured('read {"path":"/native-files/text notes.txt"}')["text"] == "original"
@@ -701,14 +647,14 @@ def verify_native_files(connect, token, folder, outside):
 def verify_meta(connect, token, started):
     shell = Meta(connect, token)
     assert "chroot" in shell.shell("help")["content"][0]["text"]
-    assert "cat" not in [entry["name"] for entry in shell.structured("ls")["entries"]]
     parent = shell.structured("ls /meta")["entries"]
     assert [(entry["name"], entry["kind"]) for entry in parent] == [("cat", "directory"), ("empty", "directory")]
-    assert Meta(connect, token, "/mcp/meta/empty/").structured("ls")["entries"] == []
+    with contextlib.closing(Meta(connect, token, "/mcp/meta/empty/")) as empty:
+        assert empty.structured("ls")["entries"] == []
     nested = Meta(connect, token, "/mcp/meta/cat")
     assert [entry["name"] for entry in nested.structured("ls")["entries"]] == ["http", "stdio"]
     with contextlib.closing(connect()) as connection:
-        connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', nested.headers)
+        connection.request("POST", "/mcp/meta/cat", '{"jsonrpc":"2.0","id":1,"method":"ping"}', nested.headers)
         with connection.getresponse() as response:
             assert response.status == 404
     assert shell.structured("cd /meta/cat")["cwd"] == "/meta/cat"
@@ -716,91 +662,54 @@ def verify_meta(connect, token, started):
     assert shell.structured("cd")["cwd"] == "/"
     assert shell.structured("chroot /meta/cat")["cwd"] == "/"
     assert shell.structured("cd ../..")["cwd"] == "/"
-    assert shell.structured("ls ../../")["entries"][0]["endpoint"] == "/mcp/meta/cat/http"
+    assert shell.structured("ls ../../")["entries"][0]["path"] == "/http"
     assert shell.shell("exec /notes")["isError"]
-    assert shell.structured("exec stdio")["tools"][1]["name"] == "code_mode"
-    expect = {"content": [{"type": "text", "text": "nested input"}]}
+    tools = shell.structured("ls stdio")["entries"]
+    assert {entry["name"] for entry in tools} == {"read_note", "code_mode"}
+    assert all(entry["kind"] == "file" for entry in tools)
+    expect = {"content": [{"type":"text", "text":"nested input"}]}
     for _ in range(65):
-        assert shell.shell('call code_mode {"code":"nested input"}') == expect
+        assert shell.shell('exec stdio/code_mode {"code":"nested input"}') == expect
     pid = int(started.read_text())
     assert shell.shell("exec unknown")["isError"]
-    assert shell.shell('call code_mode {"code":"nested input"}') == expect
-    assert shell.structured("exec http")["tools"][0]["name"] == "echo"
-    assert shell.shell('call echo {"text":"HTTP tool"}')["content"][0]["text"] == "HTTP tool"
-    deadline = time.monotonic() + 3
-    while True:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
-        assert time.monotonic() < deadline, "stdio process survived exec switch"
-        time.sleep(0.02)
-    assert shell.structured("exec")["active"] is None
-    assert shell.shell("call echo")["isError"]
+    assert shell.shell('exec stdio/code_mode {"code":"nested input"}') == expect
+    assert shell.shell('exec http/echo {"text":"HTTP tool"}')["content"][0]["text"] == "HTTP tool"
+    os.kill(pid, 0)  # Accessing another file does not implicitly discard this provider.
+    for obsolete in ("exec", "enter http", "call echo"):
+        assert shell.shell(obsolete)["isError"]
     shell.close()
     nested.close()
 
 
 def verify_direct_call(connect, token, started):
-    # No selection or context is carried between these independent MCP sessions.
     for failed in (False, True):
-        shell = Meta(connect, token)
-        try:
+        with contextlib.closing(Meta(connect, token)) as shell:
             expected = {
-                "content": [{"type": "text", "text": "fresh direct call"}],
-                "structuredContent": {"path": "/unchanged", "context": "c" * 32},
-                "isError": failed,
-                "_meta": {"unchanged": True},
+                "content":[{"type":"text", "text":"fresh direct execution"}],
+                "structuredContent":{"path":"/unchanged", "context":"c"*32},
+                "isError":failed, "_meta":{"unchanged":True},
             }
-            command = "call /meta/cat/http echo " + json.dumps({"result": expected})
+            command = "exec /meta/cat/http/echo " + json.dumps({"result":expected})
             assert shell.shell(command) == expected
-            assert shell.structured("cd")["active"] is None
-            assert shell.shell('call echo {"text":"no implicit selection"}')["isError"]
-        finally:
-            shell.close()
-
+            assert "active" not in shell.structured("pwd")
+            assert shell.shell('exec echo {"text":"no implicit directory"}')["isError"]
     shell = Meta(connect, token)
     nested = Meta(connect, token, "/mcp/meta/cat")
     try:
-        shell.structured("exec /meta/cat/http")
-        # A slash-prefixed tool name remains the old selected-MCP form.
-        assert shell.shell('call /echo {"text":"legacy"}') == {
-            "content": [{"type": "text", "text": "legacy"}]
-        }
-        empty = {"content": [{"type": "text", "text": ""}]}
-        assert shell.shell("call /echo") == empty
-        assert shell.shell("call /meta/cat/http echo") == empty
-        assert shell.shell("call /meta/cat/stdio read_note") == {
-            "content": [{"type": "text", "text": "stdio note"}]
-        }
-        pid = int(started.read_text())
-        deadline = time.monotonic() + 3
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            assert time.monotonic() < deadline, "stdio process survived a direct call"
-            time.sleep(0.02)
+        empty = {"content":[{"type":"text", "text":""}]}
+        assert shell.shell("exec /meta/cat/http/echo") == empty
+        assert shell.shell("exec /meta/cat/stdio/read_note") == {"content":[{"type":"text","text":"stdio note"}]}
         for command in (
-            "call /meta/cat/http echo []",
-            "call /meta/cat/http echo {",
-            "call /missing echo {}",
-            "call /meta echo {}",
-            "call /native-note echo {}",
+            "exec /meta/cat/http/echo []", "exec /meta/cat/http/echo {",
+            "exec /missing/echo {}", "exec /meta {}", "exec /native-note {}",
+            "call /meta/cat/http echo {}", "enter /meta/cat/http",
         ):
             assert shell.shell(command)["isError"], command
-        assert shell.structured("cd")["active"] == "/meta/cat/http"
-        assert shell.shell('call echo {"text":"still selected"}') == {
-            "content": [{"type": "text", "text": "still selected"}]
-        }
         for scoped in (shell, nested):
             if scoped is shell:
                 shell.structured("chroot /meta/cat")
-            assert scoped.shell('call /http echo {"text":"scoped"}') == {
-                "content": [{"type": "text", "text": "scoped"}]
-            }
-            assert scoped.shell("call /../../notes read_note")["isError"]
+            assert scoped.shell('exec /http/echo {"text":"scoped"}') == {"content":[{"type":"text","text":"scoped"}]}
+            assert scoped.shell("exec /../../notes/read_note")["isError"]
     finally:
         nested.close()
         shell.close()
@@ -808,85 +717,57 @@ def verify_direct_call(connect, token, started):
 
 def verify_cli(connect, token, request, programs):
     root = Meta(connect, token)
-    entries = {entry["name"] for entry in root.structured("ls")["entries"]}
-    assert {f"!{name}" for name in programs} <= entries
+    entries = {entry["name"]:entry for entry in root.structured("ls /bin")["entries"]}
+    assert set(programs) <= entries.keys()
     for mount, (program, args) in programs.items():
-        name = Path(program).name
-        endpoint = f"/mcp/!{mount}"
-
-        def rpc(method, params):
-            status, _, body = request(
-                "POST", endpoint,
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
-            )
-            assert status == 200, (status, body)
-            return json.loads(body)
-
-        initialize = rpc("initialize", {"protocolVersion": "2025-11-25"})
-        assert initialize["result"]["serverInfo"]["name"] == "ssmcp-cli"
-        tools = rpc("tools/list", {})["result"]["tools"]
-        assert [tool["name"] for tool in tools] == [name]
-        assert rpc("tools/call", {"name": "other", "arguments": {"args": []}})["error"]["code"] == -32602
-        assert root.structured(f"exec /!{mount}")["tools"] == tools
-        invocation = {"args": args}
-        direct = rpc("tools/call", {"name": name, "arguments": invocation})["result"]
-        assert direct.get("structuredContent") == {
-            "stdout": "cli;$HOME", "stderr": "", "exitCode": 0,
-        }, (mount, program, direct)
-        assert root.shell(f"call {name} {json.dumps(invocation)}") == direct
-        assert root.shell(f"call /!{mount} {name} {json.dumps(invocation)}") == direct
+        assert entries[mount]["kind"] == "file" and int(entries[mount]["mode"],8) & 0o100
+        invocation = json.dumps({"args":args})
+        result = root.shell(f"exec /bin/{mount} {invocation}")
+        assert result.get("structuredContent") == {"stdout":"cli;$HOME","stderr":"","exitCode":0}, (mount,program,result)
+        # A file has no public child MCP tool to invoke around its x check.
+        status, _, body = request("POST", f"/mcp/bin/{mount}",
+            headers={"Authorization":f"Bearer {token}","Content-Type":"application/json"},
+            body=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                             "params":{"name":Path(program).name,"arguments":{"args":[]}}}))
+        assert status != 200 or "error" in json.loads(body), (status,body)
     root.close()
 
-    # Some MCP clients close the HTTP session after each tool call.
-    # The next session must be able to continue the selected MCP explicitly.
     mount = "bash" if "bash" in programs else next(iter(programs))
-    program, args = programs[mount]
+    _, args = programs[mount]
     constructor = Meta(connect, token)
-    context = constructor.structured(f"exec /!{mount}")["context"]
+    context = constructor.structured("cd /bin")["context"]
     constructor.close()
     assert constructor.request("ping")[0] == 404
     caller = Meta(connect, token)
-    call = f"call {Path(program).name} {json.dumps({'args': args})}"
-    assert caller.shell(call)["isError"]
-    assert caller.shell(f"resume {context} {call}")["structuredContent"]["stdout"] == "cli;$HOME"
-    child = caller.structured(f"resume {context} enter /meta/empty")
-    assert child["cwd"] == "/meta/empty" and child["active"] is None
+    command = f"exec {mount} " + json.dumps({"args":args})
+    assert caller.shell(command)["isError"]
+    assert caller.shell(f"resume {context} {command}")["structuredContent"]["stdout"] == "cli;$HOME"
+    child = caller.structured(f"resume {context} cd /meta/empty")
+    assert child["cwd"] == "/meta/empty" and "active" not in child
     assert child["context"] == context
-    replacement = caller.structured(f"resume {context} exec /meta/cat/http")
-    assert replacement["active"] == "/meta/cat/http"
-    parent = caller.structured(f"resume {context} exit")
-    assert parent["cwd"] == "/" and parent["active"] == f"/!{mount}"
-    assert caller.shell(f"resume {context} {call}")["structuredContent"]["stdout"] == "cli;$HOME"
+    assert caller.structured(f"resume {context} cd /bin")["context"] == context
+    assert caller.shell(f"resume {context} {command}")["structuredContent"]["stdout"] == "cli;$HOME"
     assert caller.shell(f"resume {context} exit")["isError"]
-    assert caller.shell(f"resume {'0' * 32} {call}")["isError"]
+    assert caller.shell(f"resume {'0'*32} {command}")["isError"]
     nested = Meta(connect, token, "/mcp/meta/cat")
-    assert nested.shell(f"resume {context} {call}")["isError"]
+    assert nested.shell(f"resume {context} {command}")["isError"]
     nested.close()
     caller.close()
 
 
 def verify_skill(connect, token, request):
-    root = Meta(connect, token)
-    assert root.structured("exec /$x-skill")["tools"][0]["name"] == "read"
-    assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
-    assert root.shell('call read {"path":"notes.txt"}')["content"][0]["text"] == "Skill notes\n"
-    assert root.shell('call read {"path":"../outside.txt"}')["isError"]
-    assert root.shell('call read {"path":"outside-link"}')["isError"]
-    assert [entry["name"] for entry in root.structured("ls /$$skills")["entries"]] == [
-        "collision", "x-skill",
-    ]
-    assert root.structured("exec /$$skills/x-skill")["tools"][0]["name"] == "read"
-    assert root.shell("call read")["content"][0]["text"] == "# Example skill\n"
-    assert root.structured("exec /$$skills/collision")["tools"][0]["name"] == "read"
-    assert root.shell("call read")["content"][0]["text"] == "# First skill\n"
-    status, _, body = request(
-        "POST", "/mcp/$x-skill",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
-    )
-    assert status == 200 and json.loads(body)["result"]["tools"][0]["name"] == "read"
-    root.close()
+    with contextlib.closing(Meta(connect, token)) as root:
+        assert root.structured("stat /$x-skill")["kind"] == "directory"
+        assert root.structured("read /$x-skill/SKILL.md")["text"] == "# Example skill\n"
+        assert root.structured("read /$x-skill/notes.txt")["text"] == "Skill notes\n"
+        for command in ("read /$x-skill/../outside.txt", "read /$x-skill/outside-link", "exec /$x-skill"):
+            assert root.shell(command)["isError"]
+        assert {entry["name"] for entry in root.structured("ls /$$skills")["entries"]} == {
+            ".hidden", "collision", "empty", "x-skill",
+        }
+        assert root.structured("read /$$skills/x-skill/SKILL.md")["text"] == "# Example skill\n"
+        assert root.structured("read /$$skills/collision/SKILL.md")["text"] == "# First skill\n"
+        assert root.structured("read /$$skills/.hidden/SKILL.md")["text"] == "# Hidden skill\n"
 
 
 def verify_meter(binary, client, daemon, scratch, server, config, env, connect, tls_port, cert):
@@ -936,12 +817,12 @@ public_url = "https://localhost:{tls_port}"
         return oauth_fixture_connection(upstream_connect(), token_key, origin)
 
     def wait_for_account_publisher(process, token, prefix="/mcp"):
-        expected = "/mcp/_hosts/default" if prefix == "/mcp" else prefix
+        expected = "/_hosts/default" if prefix == "/mcp" else prefix.removeprefix("/mcp")
         deadline = time.monotonic() + 5
         catalog = Meta(connect, token)
         try:
             while process.poll() is None and time.monotonic() < deadline:
-                if any(entry.get("endpoint") == expected
+                if any(entry.get("path") == expected
                        for entry in catalog.structured("ls /_hosts")["entries"]):
                     return
                 time.sleep(0.03)
@@ -1068,14 +949,14 @@ public_url = "https://localhost:{tls_port}"
                     verify_mount(connect, token, f"{edge_endpoint}/notes", 128)
                     account_root = Meta(connect, token)
                     try:
-                        assert {entry["endpoint"] for entry in account_root.structured("ls /_hosts")["entries"]} == {
-                            "/mcp/_hosts/default", edge_endpoint,
+                        assert {entry["path"] for entry in account_root.structured("ls /_hosts")["entries"]} == {
+                            "/_hosts/default", edge_endpoint.removeprefix("/mcp"),
                         }
                     finally:
                         account_root.close()
                     nested = Meta(connect, token, f"{edge_endpoint}/meta/cat")
                     entries = nested.structured("ls")["entries"]
-                    assert any(entry.get("endpoint") == f"{edge_endpoint}/meta/cat/http" for entry in entries)
+                    assert any(entry["name"] == "http" and entry["kind"] == "directory" for entry in entries)
                     nested.close()
 
                 manual = fresh_token("gh1", "github-123", token_key)
@@ -1123,7 +1004,7 @@ public_url = "https://localhost:{tls_port}"
                 assert request(connect(), "GET", "/account")[0] == 404
                 billing.terminate()
                 billing.wait(timeout=5)
-                assert request(connect(), "GET", "/mcp/notes", bearer)[0] == 503
+                assert request(connect(), "GET", "/mcp", bearer)[0] == 503
     with running([binary, meter_settings], metered_env) as (reopened, _):
         wait_for_listener(reopened, meter_port)
         response, body = request(local(), "GET", "/account/settings", web)
@@ -1821,87 +1702,84 @@ def verify_mount_editor(client, scratch, env):
     doc.write_text(
         '# keep this comment\n[[imports]]\npath = "codex.toml"\nprefix = "/codex"\n'
         '[hosts."github-1@localhost"]\nalias = "dev"\nserver_port = 9443\n'
-        '[mounts]\n"/keep" = "meta" # keep this entry\n')
+        '[mounts]\n"/keep" = "" # keep this entry\n')
     node = json.loads(subprocess.check_output([client, "config", "tree"], env=env))
     assert node["hosts"][0]["address"] == "localhost:9443"
     assert node["hosts"][0]["alias"] == "dev"
     assert node["resources"][0]["path"] == "/codex/notes"
 
-    def register(current, path, kind, source):
-        request = dict(revision=current["revision"], path=path, kind=kind, source=source)
+    def register(current, path, transport, source):
+        request = dict(revision=current["revision"], path=path, transport=transport, source=source)
         return subprocess.run([client, "config", "resource"], env=env,
-                              input=json.dumps(request) + "\n", text=True, capture_output=True)
+                              input=json.dumps(request)+"\n", text=True, capture_output=True)
 
     empty_mounts = node["hosts"][0]["mounts"]
-    for kind, source in [("http", "http://127.0.0.1:4100/mcp"), ("stdio", "python3"),
-                         ("cli", "fixture"), ("skill", "skills/demo"), ("skills", "skills")]:
-        path = f"/codex/local-{kind}"
-        result = register(node, path, kind, source)
+    for transport, source in [("http","http://127.0.0.1:4100/mcp"),("stdio",sys.executable)]:
+        path = f"/codex/local-{transport}"
+        result = register(node,path,transport,source)
         assert result.returncode == 0, result.stderr
         node = json.loads(result.stdout)
-        assert any(item["path"] == path and item["kind"] == kind and item["registered"]
+        assert any(item["path"]==path and item["kind"]=="directory"
+                   and item["transport"]==transport and item["registered"]
                    for item in node["resources"])
         assert node["hosts"][0]["mounts"] == empty_mounts
-    assert register(node, "/codex/notes", "http", "http://127.0.0.1:4100/mcp").returncode != 0
+    assert register(node,"/codex/notes","http","http://127.0.0.1:4100/mcp").returncode != 0
 
-    def edit(current, path, kind=None, source=None, previous=None):
-        request = dict(revision=current["revision"], host="github-1@localhost",
-                       previous=previous, path=path, kind=kind, source=source,
-                       args=["--version"])
-        return subprocess.run([client, "config", "mount"], env=env,
-                              input=json.dumps(request) + "\n", text=True, capture_output=True)
+    def edit(current, path, source=None, previous=None, mode=None):
+        request = dict(revision=current["revision"],host="github-1@localhost",
+                       previous=previous,path=path,source=source,mode=mode)
+        return subprocess.run([client,"config","mount"],env=env,
+                              input=json.dumps(request)+"\n",text=True,capture_output=True)
 
     original = node
-    for destination, kind, source in [
-        ("/notes", "resource", "/codex/notes"),
-        ("/shell", "resource", "/codex/local-cli"),
-        ("/$demo", "resource", "/codex/local-skill"),
-        ("/$$skills", "resource", "/codex/local-skills"),
-        ("/stream", "http", "http://127.0.0.1:4100/mcp"),
-        ("/stdio", "stdio", "python3"),
-        ("/folder", "folder", None),
+    for destination, source, mode in [
+        ("/notes","resource:/codex/notes","0500"),
+        ("/shell",str(Path(sys.executable).resolve()),"0500"),
+        ("/demo-skill","skills/demo","0500"),
+        ("/skills","skills","0500"),
+        ("/stream","resource:/codex/local-http","0500"),
+        ("/stdio","resource:/codex/local-stdio","0500"),
+        ("/folder",None,"0700"),
     ]:
-        reply = edit(node, destination, kind, source)
+        reply = edit(node,destination,source,mode=mode)
         assert reply.returncode == 0, reply.stderr
         node = json.loads(reply.stdout)
-    mounts = {row["path"]: row for row in node["hosts"][0]["mounts"]}
-    assert mounts["/$$skills/demo"]["editable"] is False
-    assert mounts["/stdio"]["kind"] == "stdio"
-    assert mounts["/notes"]["kind"] == "http"
-    assert edit(node, "/notes", "resource", "/codex/notes").returncode != 0
-    assert edit(original, "/stale", "folder").returncode != 0
-    rename = edit(node, "/renamed", "resource", "/codex/notes", previous="/notes")
+    mounts = {row["path"]:row for row in node["hosts"][0]["mounts"]}
+    assert "/skills/demo" not in mounts, "ordinary directories are not expanded into config entries"
+    assert mounts["/stdio"]["kind"] == mounts["/notes"]["kind"] == "directory"
+    assert mounts["/shell"]["kind"] == "file" and mounts["/shell"]["mode"] == "0500"
+    assert edit(node,"/notes","resource:/codex/notes").returncode != 0
+    assert edit(original,"/stale").returncode != 0
+    rename = edit(node,"/renamed","resource:/codex/notes",previous="/notes")
     assert rename.returncode == 0, rename.stderr
-    remove = edit(json.loads(rename.stdout), None, previous="/renamed")
+    renamed = json.loads(rename.stdout)
+    assert next(row for row in renamed["hosts"][0]["mounts"] if row["path"]=="/renamed")["mode"]=="0500"
+    remove = edit(renamed,None,previous="/renamed")
     assert remove.returncode == 0, remove.stderr
-    assert not any(row["path"] == "/renamed" for row in json.loads(remove.stdout)["hosts"][0]["mounts"])
+    assert not any(row["path"]=="/renamed" for row in json.loads(remove.stdout)["hosts"][0]["mounts"])
     assert '# keep this comment' in doc.read_text()
-    assert '"/keep" = "meta" # keep this entry' in doc.read_text()
-    # A plugin remains a separate source and changes the editor revision.
+    assert '"/keep" = "" # keep this entry' in doc.read_text()
     previous_node = json.loads(remove.stdout)
     fragments = config / "config.d"
     fragments.mkdir()
     plugin = fragments / "10-plugin.toml"
-    plugin.write_text('[hosts."github-1@localhost".mounts]\n"/plugin" = "meta"\n')
+    plugin.write_text('[hosts."github-1@localhost".mounts]\n"/plugin" = ""\n')
     plugin_contents = plugin.read_text()
-    check = subprocess.run([client, "-F", doc, "--check-config"], env=env,
-                           text=True, capture_output=True, timeout=5)
-    assert check.returncode == 0 and str(plugin) in check.stdout, check.stderr
-    node = json.loads(subprocess.check_output([client, "config", "tree"], env=env))
-    row = next(item for item in node["hosts"][0]["mounts"] if item["path"] == "/plugin")
-    assert row["editable"] is False and row["source_file"] == str(plugin)
-    assert str(plugin) in node["sources"]
-    assert node["revision"] != previous_node["revision"]
-    assert edit(previous_node, "/stale-plugin", "folder").returncode != 0
-    before_save = doc.read_text()
-    assert edit(node, "/plugin", "folder").returncode != 0
-    assert doc.read_text() == before_save
-    valid = edit(node, "/main-extra", "folder")
-    assert valid.returncode == 0, valid.stderr
-    assert plugin.read_text() == plugin_contents
+    check = subprocess.run([client,"-F",doc,"--check-config"],env=env,
+                           text=True,capture_output=True,timeout=5)
+    assert check.returncode == 0 and str(plugin) in check.stdout,check.stderr
+    node = json.loads(subprocess.check_output([client,"config","tree"],env=env))
+    row = next(item for item in node["hosts"][0]["mounts"] if item["path"]=="/plugin")
+    assert row["editable"] is False and row["source_file"]==str(plugin)
+    assert str(plugin) in node["sources"] and node["revision"]!=previous_node["revision"]
+    assert edit(previous_node,"/stale-plugin").returncode != 0
+    before_save=doc.read_text()
+    assert edit(node,"/plugin").returncode != 0
+    assert doc.read_text()==before_save
+    valid=edit(node,"/main-extra")
+    assert valid.returncode==0,valid.stderr
+    assert plugin.read_text()==plugin_contents
     assert '"/plugin"' not in doc.read_text()
-
-
 
 
 def main():
@@ -1925,6 +1803,7 @@ def main():
     ) as upstream:
         scratch = Path(name).resolve()
         upstream.first_event = threading.Event()
+        upstream.release_event = threading.Event()
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
         cert, key = scratch / "cert.pem", scratch / "key.pem"
@@ -2030,7 +1909,7 @@ headers = {{ Authorization = "Bearer upstream-token" }}
 "/stdio" = "resource:/codex/stdio"
 "/meta/cat/stdio" = "resource:/codex/stdio"
 "/meta/cat/http" = "resource:/local/meta-http"
-"/meta/empty/" = "meta"
+"/meta/empty/" = ""
 [hosts."github-1@localhost"]
 alias = "dev"
 server_port = {tls_port}
@@ -2039,7 +1918,7 @@ ca_file = {ca_file}
 server_port = {tls_port}
 ca_file = {ca_file}
 [hosts."github-2@localhost".mounts]
-"/search" = "/local/notes"
+"/search" = "resource:/local/notes"
 "/notes" = "resource:/local/bob-notes"
 """)
         server_env = dict(
@@ -2107,7 +1986,7 @@ ca_file = {ca_file}
             '"/notes" = "resource:/local/notes"',
             f'"/notes" = "http://127.0.0.1:{upstream.server_port}/upstream"',
         ))
-        denied(["-F", inline, "dev"], env, "must reference a resource path")
+        denied(["-F", inline, "dev"], env, "cannot mount local path")
 
         denied(["-F", config, "dev"], env, "Connection refused")
 
@@ -2213,15 +2092,9 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     assert '[hosts."github-2@localhost".mounts] "/notes" = "resource:/local/bob-notes"' in collision
                     verify_mount(connect, alice, "/mcp/notes")
                     assert request("GET", "/mcp/search", headers=bearer(alice))[0] == 404
-                    with contextlib.closing(connect()) as stream:
-                        stream.request("GET", "/mcp/notes", headers={
-                            **bearer(alice), "Mcp-Session-Id": "session",
-                        })
-                        with stream.getresponse() as response:
-                            assert response.status == 200
-                            assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
-                            upstream.first_event.set()
-                            assert response.read() == b""
+                    assert request("GET", "/mcp/notes", headers={
+                        **bearer(alice), "Mcp-Session-Id":"meta-http",
+                    })[0] in (400,404,405), "raw upstream sessions must not bypass shell"
 
                 original = config.read_text()
                 edited = original.replace('"/notes" = "resource:/local/notes"',
@@ -2229,30 +2102,26 @@ ca_file = {json.dumps(str(cert.resolve()))}
 
                 def wait_for_removed_mount(path):
                     deadline = time.monotonic() + 4
-                    while True:
-                        status, _, _ = request(
-                            "POST", path, headers=bearer(alice),
-                            body='{"method":"initialize","id":1}',
-                        )
-                        if status == 404:
-                            return
-                        assert status == 200, status
-                        assert time.monotonic() < deadline, f"publisher did not remove {path}"
-                        time.sleep(0.05)
+                    with contextlib.closing(Meta(connect, alice)) as shell:
+                        while True:
+                            result = shell.shell("stat " + path.removeprefix("/mcp"))
+                            if result.get("isError"):
+                                assert "file not found" in result["content"][0]["text"], result
+                                return
+                            assert time.monotonic() < deadline, f"publisher did not remove {path}"
+                            time.sleep(0.05)
 
                 upstream.first_event.clear()
-                with contextlib.closing(connect()) as stream:
-                    stream.request("GET", "/mcp/notes?reload=1", headers={
-                        **bearer(alice), "Mcp-Session-Id": "session",
-                    })
-                    with stream.getresponse() as response:
-                        assert response.read(len(b"data: ready\n\n")) == b"data: ready\n\n"
-                        replacement = scratch / "client-save.toml"
-                        replacement.write_text(edited)
-                        replacement.replace(config)
-                        wait_for_removed_mount("/mcp/notes")
-                        upstream.first_event.set()
-                        assert response.read() == b"data: finished\n\n"
+                upstream.release_event.clear()
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pending = pool.submit(verify_mount, connect, alice, "/mcp/notes", 128, "/upstream", True)
+                    assert upstream.first_event.wait(3), "executable call did not reach upstream"
+                    replacement = scratch / "client-save.toml"
+                    replacement.write_text(edited)
+                    replacement.replace(config)
+                    wait_for_removed_mount("/mcp/notes")
+                    upstream.release_event.set()
+                    pending.result(timeout=5)
                 verify_mount(connect, alice, "/mcp/live", upstream_path="/bob-notes")
 
                 config.write_text(edited.replace('"/live" = "resource:/local/bob-notes"',
@@ -2298,15 +2167,18 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 publisher.kill()
                 publisher.wait(timeout=5)
                 diagnostics.seek(0)
-                line = (
-                    f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (github-1) | "
-                    "MCP 7 · Meta MCP 3 · Skill 0 · Skills 0 · CLI2MCP 0 · File 0 · Directory 0"
-                )
+                line = f"{socket.gethostname()} -> https://localhost:{tls_port}/mcp (github-1) | "
                 output = diagnostics.read().decode()
-                assert line in output.splitlines()
+                assert any(row.startswith(line) for row in output.splitlines())
                 assert "reload rejected" in output, output
                 assert output.count("reloaded mounts from") == 7, output
-            assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 503
+            # Raw mount URLs never become a second MCP endpoint, online or offline.
+            assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 404
+            deadline = time.monotonic() + 5
+            while offline.structured("ls /_hosts")["entries"]:
+                assert time.monotonic() < deadline, "publisher stayed in the root catalog after exit"
+                time.sleep(0.03)
+            assert offline.shell("stat /notes")["isError"]
             meta_config = scratch / "meta-config.toml"
             programs = {
                 "printf": ["%s", "cli;$HOME"],
@@ -2317,7 +2189,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             }
             meta_env = dict(env, HOME=str(scratch), PATH=os.environ.get("PATH", os.defpath))
             programs = {
-                name: (name, args) for name, args in programs.items()
+                name: (str(Path(shutil.which(name, path=meta_env["PATH"])).resolve()), args) for name, args in programs.items()
                 if shutil.which(name, path=meta_env["PATH"])
             }
             executable = Path(sys.executable).resolve()
@@ -2325,7 +2197,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             programs["absolute-python"] = (str(executable), python_args)
             programs["relative-python"] = (os.path.relpath(executable, scratch), python_args)
             cli_mounts = "".join(
-                f'"/!{name}" = {json.dumps("!" + program)}\n' for name, (program, _) in programs.items()
+                f'"/bin/{name}" = {json.dumps(program)}\n' for name, (program, _) in programs.items()
             )
             skill_directory = scratch / ".agents" / "skills" / "x-skill"
             skill_directory.mkdir(parents=True)
@@ -2341,25 +2213,26 @@ ca_file = {json.dumps(str(cert.resolve()))}
             (skills / ".hidden").mkdir()
             (skills / ".hidden" / "SKILL.md").write_text("# Hidden skill\n")
             (skills / "external").symlink_to(scratch, target_is_directory=True)
-            skill_mount = '"/$x-skill" = "resource:/local/registered-skill"\n'
-            skill_collection = '"/$$skills" = "resource:/local/registered-skills"\n"/$$skills/collision" = "resource:/local/meta-http"\n'
-            skill_sources = (
-                '\n[resources."/local/registered-skill"]\ntype = "skill"\npath = "~/.agents/skills/x-skill"\n'
-                '\n[resources."/local/registered-skills"]\ntype = "skills"\npath = "~/.agents/skills"\n'
-            )
+            skill_mount = '"/$x-skill" = "~/.agents/skills/x-skill"\n'
+            skill_collection = '"/$$skills" = "~/.agents/skills"\n"/$$skills/collision" = "resource:/local/meta-http"\n'
+            skill_sources = ""
             native_folder = scratch / "native"
             native_folder.mkdir()
             (native_folder / "nested").mkdir()
             (native_folder / "text notes.txt").write_text("original")
             (native_folder / "outside-link").symlink_to(outside)
             (native_folder / "outside-dir").symlink_to(outside.parent, target_is_directory=True)
+            readonly_folder = scratch / "native-readonly"
+            readonly_folder.mkdir()
+            readonly_note = readonly_folder / "text notes.txt"
+            readonly_note.write_text("original")
+            readonly_note.chmod(0o400)
             native_mounts = (
-                '"/native-files" = "dir:native"\n'
-                '"/native-files/nested" = "meta"\n'
-                '"/native-note" = "file:native/text notes.txt"\n'
-                '"/read-only" = "resource:/local/native-read-only"\n'
+                '"/native-files" = "native"\n'
+                '"/native-files/nested" = ""\n'
+                '"/native-note" = "native/text notes.txt"\n'
+                '"/read-only" = { source = "native-readonly", mode = "0555" }\n'
             )
-            skill_sources += '\n[resources."/local/native-read-only"]\ntype = "directory"\npath = "native"\nread_only = true\n'
             auto_started = scratch / "autopreset-started"
             (scratch / "autopreset.json").write_text(json.dumps({"mcpServers": {
                 "native": {"command": sys.executable, "args": [program.name, auto_started.name]},
@@ -2402,37 +2275,38 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         'path = ' + json.dumps(str((scratch / "autopreset.json").resolve()))))
                     tree = json.loads(subprocess.check_output([client, "config", "tree"], env=tree_env))
                     automatic = [row for row in tree["shared"] if row["path"] == "/preset/native" and not row["editable"]]
-                    assert len(automatic) == 1 and automatic[0]["kind"] == "stdio"
-                assert preset.structured("exec /preset/native")["tools"][0]["name"] == "read_note"
+                    assert len(automatic) == 1 and automatic[0]["kind"] == "directory"
+                assert {entry["name"] for entry in preset.structured("ls /preset/native")["entries"]} == {"read_note","code_mode"}
                 assert auto_started.exists()
-                assert preset.shell("call read_note")["content"][0]["text"] == "stdio note"
-                preset.shell("exec")
+                assert preset.shell("exec /preset/native/read_note")["content"][0]["text"] == "stdio note"
                 preset.close()
                 verify_mount(connect, alice, "/mcp/preset/http", upstream_path="/preset")
-                assert request("GET", "/mcp/preset/unavailable", headers=bearer(alice))[0] == 502
+                with contextlib.closing(Meta(connect,alice)) as missing:
+                    assert missing.shell("ls /preset/unavailable")["isError"]
                 diagnostics.seek(0)
                 summary = diagnostics.read().decode()
-                assert f"MCP 9 · Meta MCP 5 · Skill 3 · Skills 1 · CLI2MCP {len(programs)} · File 1 · Directory 2" in summary
+                assert "CLI2MCP" not in summary and "Meta MCP" not in summary
                 assert 'mount path "/native-files/nested" belongs to a native mount' in summary
-                assert 'mount path "/$$skills/collision" is already occupied' in summary
+                assert 'mount path "/$$skills/collision" belongs to a native mount' in summary
                 assert 'Skipping [mounts] "/$$skills/collision" = "resource:/local/meta-http"' in summary
                 assert 'mount path "/preset/native" is already occupied by [[imports]]' in summary
                 assert 'skipping import [[imports]] path="missing-preset.json"' in summary
-                assert 'cannot load mount /preset/unavailable' in summary
                 initial = Meta(connect, alice)
                 with running([client, "-F", meta_config, "dev"], meta_env) as (secondary, _):
                     endpoint = automatic_endpoint(connect, secondary, alice)
                     wait_for_publisher(connect, secondary, alice, endpoint)
                     assert "_hosts" in [entry["name"] for entry in initial.structured("ls /")["entries"]]
                     devices = initial.structured("ls /_hosts")["entries"]
-                    assert {entry["endpoint"] for entry in devices} == {"/mcp/_hosts/default", endpoint}
+                    assert {entry["path"] for entry in devices} == {
+                        "/_hosts/default", endpoint.removeprefix("/mcp"),
+                    }
                     isolated = Meta(connect, bob)
                     try:
                         assert isolated.structured("ls /_hosts")["entries"] == []
                         assert isolated.shell(f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http")["isError"]
                         assert isolated.shell(f"read {endpoint.removeprefix('/mcp')}/SKILLS.md")["isError"]
                         assert isolated.shell(
-                            f"call {endpoint.removeprefix('/mcp')}/meta/cat/http echo {{}}"
+                            f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http/echo {{}}"
                         )["isError"]
                     finally:
                         isolated.close()
@@ -2449,21 +2323,22 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         },
                         "_meta": {"unchanged": True},
                     }
-                    direct_call = "call /meta/cat/http echo " + json.dumps({"result": direct_result})
+                    direct_call = "exec /meta/cat/http/echo " + json.dumps({"result": direct_result})
                     for _ in range(2):
                         fresh = Meta(connect, alice)
                         try:
-                            command = f"call {device}/meta/cat/http echo " + json.dumps({"result": direct_result})
+                            command = f"exec {device}/meta/cat/http/echo " + json.dumps({"result": direct_result})
                             assert fresh.shell(command) == direct_result
                             assert fresh.shell("call echo")["isError"]
                         finally:
                             fresh.close()
-                    selected = initial.structured(f"exec {device}/meta/cat/http")
-                    assert selected["tools"][0]["name"] == "echo"
+                    selected = initial.structured(f"cd {device}/meta/cat/http")
+                    assert selected["cwd"].endswith("/meta/cat/http")
                     assert selected["context"].startswith(device.rsplit("/", 1)[-1] + ":")
+                    device_context = selected["context"]
                     resumed = Meta(connect, alice)
                     try:
-                        command = 'call echo {"text":"from another device"}'
+                        command = 'exec echo {"text":"from another device"}'
                         result = resumed.shell(f"resume {selected['context']} {command}")
                         assert result["content"][0]["text"] == "from another device"
                         assert resumed.shell(f"resume {selected['context']} {direct_call}") == direct_result
@@ -2478,7 +2353,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                                     )},
                                 ],
                             }
-                            command = "call echo " + json.dumps({"result": expected})
+                            command = "exec echo " + json.dumps({"result": expected})
                             assert resumed.shell(f"resume {selected['context']} {command}") == expected
                     finally:
                         resumed.close()
@@ -2493,41 +2368,53 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         time.sleep(0.03)
                     session = Meta(connect, alice)
                     root_contexts = []
-                    for verb in ("exec", "enter", "cd", "chroot"):
+                    for verb in ("cd", "chroot"):
                         with contextlib.closing(Meta(connect, alice)) as constructor:
                             result = constructor.shell(verb + ' {"path":"/native-files"}')
                             selected = result["structuredContent"]
                             assert json.loads(result["content"][0]["text"]) == selected
-                            assert selected["context"].startswith(device.rsplit("/", 1)[-1] + ":")
+                            assert isinstance(selected["context"], str) and selected["context"]
                             root_contexts.append((verb, selected["context"]))
-                    selected = session.structured("exec /meta/cat/http")
+                    selected = session.structured("cd /meta/cat/http")
                     root_context = selected["context"]
-                    bare_context = root_context.split(":", 1)[1]
+                    assert isinstance(root_context, str) and root_context
                     assert session.structured(
-                        f"resume {bare_context} exec /meta/cat/http"
+                        f"resume {root_context} cd /meta/cat/http"
                     )["context"] == root_context
                     with running([client, "-F", meta_config, "dev"], meta_env) as (replacement, _):
                         wait_for_publisher(connect, replacement, alice, "/mcp/_hosts/default")
                         assert session.request("tools/list")[0] == 200
                         with contextlib.closing(Meta(connect, alice)) as fresh:
-                            assert fresh.structured("exec /meta/cat/http")["context"].startswith("default:")
-                            assert fresh.shell("call echo " + json.dumps({"result": direct_result})) == direct_result
+                            fresh_context = fresh.structured("cd /meta/cat/http")["context"]
+                            assert isinstance(fresh_context, str) and fresh_context
+                            assert fresh.shell("exec echo " + json.dumps({"result": direct_result})) == direct_result
+                            # The new default publisher must not absorb a public context
+                            # created on the still-connected secondary publisher.
                             assert fresh.shell(
-                                f"resume {root_context} call echo " + json.dumps({"result": direct_result})
+                                f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
+                            )["isError"]
+                            # A qualified device context retains its own explicit origin.
+                            assert fresh.shell(
+                                f"resume {device_context} exec echo " + json.dumps({"result": direct_result})
                             ) == direct_result
+                            # The existing public root session remains bound to its
+                            # secondary publisher after a new default comes online.
+                            assert session.shell(
+                                f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
+                            ) == direct_result
+                            assert session.shell(f"resume {fresh_context} exec echo {{}}")["isError"]
                             for verb, context in root_contexts:
-                                result = fresh.shell(f'resume {context} read {{"path":"device notes.txt"}}')
+                                result = session.shell(f'resume {context} read {{"path":"device notes.txt"}}')
                                 local = "/device notes.txt" if verb == "chroot" else "/native-files/device notes.txt"
                                 assert result["structuredContent"] == {"path": local, "text": "final"}
                                 assert result["content"] == [{"type": "text", "text": "final"}]
-                                assert fresh.structured(f"resume {context} cd .")["context"] == context
+                                assert session.structured(f"resume {context} cd .")["context"] == context
                                 if verb == "chroot":
-                                    assert fresh.structured(f"resume {context} ls ..")["path"] == "/"
-                                    assert fresh.shell(f"resume {context} read ../SKILLS.md")["isError"]
-                                if verb == "enter":
-                                    assert fresh.structured(f"resume {context} exit")["cwd"] == "/"
+                                    assert session.structured(f"resume {context} ls ..")["path"] == "/"
+                                    assert session.shell(f"resume {context} read ../SKILLS.md")["isError"]
+                            assert session.structured("pwd") == {"root": "/", "cwd": "/meta/cat/http"}
                         with contextlib.closing(Meta(connect, bob)) as isolated:
-                            assert isolated.shell(f"resume {root_context} call echo {{}}")["isError"]
+                            assert isolated.shell(f"resume {root_context} exec echo {{}}")["isError"]
                         session.close()
         verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
         print("PASS relay restart recovery with the same publisher and no replay of interrupted requests")
@@ -2539,7 +2426,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             print("PASS OAuth publishing, MCP authorization, endpoint isolation, and refresh")
         upstream.shutdown()
         thread.join()
-    print("PASS HTTPS publication, account isolation, imports, streaming, Meta shell, CLI and skill mounts, and initialization without a publisher")
+    print("PASS HTTPS publication, account isolation, ordinary files/directories, executable files, SSE decoding, and initialization without a publisher")
 
 
 if __name__ == "__main__":

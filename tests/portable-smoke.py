@@ -188,11 +188,11 @@ for line in sys.stdin:
         contents = (ROOT / "examples/quickstart.toml").read_text(encoding="utf-8") + f"""
 "/http" = "resource:/local/http"
 "/stdio" = "resource:/local/stdio"
-"/cli" = {json.dumps("!" + sys.executable)}
-"/note" = "file:~/work files/note.txt"
-"/files" = "dir:~/work files"
-"/$demo" = "~/skills/demo"
-"/$$skills" = "~/skills"
+"/cli" = {json.dumps(str(Path(sys.executable).resolve()))}
+"/note" = "~/work files/note.txt"
+"/files" = "~/work files"
+"/demo-skill" = "~/skills/demo"
+"/skills" = "~/skills"
 
 [background]
 target = "native"
@@ -233,26 +233,26 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
         token = "fixture-oauth:1"
         FIXTURE["wait_for_publisher"](connect, publisher, token)
         literal = "native spaces 中文 ;$HOME &|"
-        echo = "call echo " + json.dumps({"text": literal})
+        echo = "exec echo " + json.dumps({"text": literal})
         with contextlib.closing(Meta(connect, token)) as root:
             FIXTURE["verify_usage_guide"](root)
             entries = {entry["name"] for entry in root.structured("ls")["entries"]}
-            assert {"http", "stdio", "cli", "note", "files", "$demo", "$$skills", "demo", "empty"} <= entries
+            assert {"http", "stdio", "cli", "note", "files", "demo-skill", "skills", "demo", "empty"} <= entries
             assert root.structured("read /demo/hello.txt")["text"] == "Hello from SSMCP\n"
             assert root.structured("read /demo/shared/note.txt")["text"] == "A shared note\n"
             assert root.structured("ls /empty")["entries"] == []
             assert root.shell('write {"path":"/demo/hello.txt","text":"denied"}')["isError"]
             assert root.shell('create {"path":"/demo/shared/denied.txt","text":"denied"}')["isError"]
-            root.structured("exec /http")
+            root.structured("cd /http")
             assert root.shell(echo)["content"][0]["text"] == literal
-            context = root.structured("exec /stdio")["context"]
+            context = root.structured("cd /stdio")["context"]
             first = root.shell(echo)
             assert first["content"][0]["text"] == literal
             assert first["structuredContent"]["environment"] == "companion environment"
             assert first["structuredContent"]["calls"] == 1
 
         with contextlib.closing(Meta(connect, token)) as resumed:
-            second = resumed.shell(f"resume {context} {echo}")["structuredContent"]
+            second = resumed.structured(f"resume {context} {echo}")
             assert second["pid"] == first["structuredContent"]["pid"] and second["calls"] == 2
             diagnostics.seek(0)
             previous = diagnostics.read().count(b"reloaded mounts from")
@@ -264,19 +264,22 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
                     break
                 assert publisher.poll() is None and time.monotonic() < deadline
                 time.sleep(0.05)
-            third = resumed.shell(f"resume {context} {echo}")["structuredContent"]
+            third = resumed.structured(f"resume {context} {echo}")
             assert third["pid"] == second["pid"] and third["calls"] == 3
 
-            command = resumed.structured("exec /cli")
-            tool = command["tools"][0]["name"]
-            script = "import json,sys; print(json.dumps(sys.argv[1:])); sys.stderr.write('native stderr\\n')"
-            arguments = {"args": ["-c", script, literal, ""]}
-            result = resumed.shell(f"call {tool} {json.dumps(arguments)}")["structuredContent"]
-            assert json.loads(result["stdout"]) == [literal, ""]
-            assert result["stderr"].replace("\r\n", "\n") == "native stderr\n"
-            assert result["exitCode"] == 0
-            failed = resumed.shell(f"call {tool} " + json.dumps({"args": ["-c", "raise SystemExit(7)"]}))
-            assert failed["isError"] and failed["structuredContent"]["exitCode"] == 7
+            native = resumed.structured("stat /cli")
+            if sys.platform.startswith("linux"):
+                script = "import json,sys; print(json.dumps(sys.argv[1:])); sys.stderr.write('native stderr\\n')"
+                arguments = {"args": ["-c", script, literal, ""]}
+                result = resumed.shell(f"exec /cli {json.dumps(arguments)}")["structuredContent"]
+                assert json.loads(result["stdout"]) == [literal, ""]
+                assert result["stderr"].replace("\r\n", "\n") == "native stderr\n"
+                assert result["exitCode"] == 0
+                failed = resumed.shell("exec /cli " + json.dumps({"args": ["-c", "raise SystemExit(7)"]}))
+                assert failed["isError"] and failed["structuredContent"]["exitCode"] == 7
+            else:
+                assert int(native["mode"], 8) & 0o111 == 0
+                assert resumed.shell("exec /cli {}")["isError"]
 
             assert resumed.structured("read /note")["text"] == "native note\n"
             assert {entry["name"] for entry in resumed.structured("ls /files")["entries"]} == {"note.txt"}
@@ -294,10 +297,8 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
             page = resumed.structured("read " + json.dumps({"path": "/files/新 文件.txt", "offset": 8, "limit": 16}))
             assert page["text"] == "好🙂" and page["next_offset"] == 15 and page["eof"]
             assert resumed.shell("read /files/../cert.pem")["isError"]
-            resumed.structured("exec /$demo")
-            assert resumed.shell("call read")["content"][0]["text"] == "# Native skill\n"
-            resumed.structured("exec /$$skills/demo")
-            assert resumed.shell('call read {"path":"notes.txt"}')["content"][0]["text"] == "skill detail\n"
+            assert resumed.structured("read /demo-skill/SKILL.md")["text"] == "# Native skill\n"
+            assert resumed.structured("read /skills/demo/notes.txt")["text"] == "skill detail\n"
             assert publisher.poll() is None and receiver.poll() is None
 
         with FIXTURE["running"]([client, "-F", config, "native"], env) as (explicit, _):

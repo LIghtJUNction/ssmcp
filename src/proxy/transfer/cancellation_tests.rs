@@ -5,16 +5,13 @@ use std::{fs, path::Path};
 use tokio::sync::{mpsc, oneshot};
 
 fn proxy(scratch: &Scratch) -> Arc<Proxy> {
-    Proxy::new(
-        Mounts::from([
-            ("/".to_owned(), Mount::Meta),
-            (
-                "/files".to_owned(),
-                Mount::Native(Arc::new(scratch.mount(false))),
-            ),
-        ]),
-        Arc::default(),
-    )
+    Proxy::new(Mounts::from([
+        ("/".to_owned(), Mount::Directory),
+        (
+            "/files".to_owned(),
+            Mount::Native(Arc::new(scratch.mount(false))),
+        ),
+    ]))
 }
 
 fn payload(size: usize) -> Vec<u8> {
@@ -239,4 +236,36 @@ async fn deleting_in_flight_stream_prevents_publication_and_removes_partial_file
         request(&proxy, &id, Method::HEAD).await.status(),
         StatusCode::NOT_FOUND
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn losing_ancestor_lookup_permission_before_commit_discards_the_upload() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    fs::create_dir(scratch.0.join("nested")).unwrap();
+    let proxy = proxy(&scratch);
+    let bytes = payload(64 * 1024 + 19);
+    let first = 32 * 1024;
+    let id = prepare_file(&proxy, "nested/revoked.bin", &bytes).await;
+    let (handler, sender, consumed) = streaming_upload(Arc::clone(&proxy), &id, bytes.len());
+    sender
+        .send(Ok(Bytes::copy_from_slice(&bytes[..first])))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), consumed)
+        .await
+        .unwrap()
+        .unwrap();
+    let permissions = fs::metadata(&scratch.0).unwrap().permissions();
+    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o600)).unwrap();
+    let _ = sender
+        .send(Ok(Bytes::copy_from_slice(&bytes[first..])))
+        .await;
+    drop(sender);
+    let result = timeout(Duration::from_secs(5), handler).await;
+    fs::set_permissions(&scratch.0, permissions).unwrap();
+    assert_eq!(result.unwrap().unwrap().status(), StatusCode::FORBIDDEN);
+    assert!(!scratch.0.join("nested/revoked.bin").exists());
+    assert_eq!(fs::read_dir(scratch.0.join("nested")).unwrap().count(), 0);
 }

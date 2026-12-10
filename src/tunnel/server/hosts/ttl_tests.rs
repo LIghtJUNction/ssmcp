@@ -1,4 +1,4 @@
-//! Exercise the receiver dispatch path with the real publisher meta service.
+//! Exercise the receiver dispatch path with the real publisher filesystem service.
 //! No sockets, credentials, wall-clock waits, or external processes are needed.
 
 use super::*;
@@ -23,9 +23,11 @@ fn relay() -> Arc<Relay> {
         accounts: Default::default(),
         publishers_changed: Default::default(),
         root_sessions: Default::default(),
+        root_scopes: Default::default(),
         empty_meta: crate::proxy::Proxy::empty_meta(),
         access_sessions: Default::default(),
         transfers: crate::tunnel::server::transfer::Transfers::default(),
+        networks: crate::tunnel::server::network::Networks::default(),
     })
 }
 
@@ -43,8 +45,8 @@ impl Device {
             .unwrap();
         register(relay, owner, name, &publisher);
         let proxy = PublisherProxy::new(Mounts::from([
-            ("/".to_owned(), Mount::Meta),
-            ("/work".to_owned(), Mount::Meta),
+            ("/".to_owned(), Mount::Directory),
+            ("/work".to_owned(), Mount::Directory),
         ]));
         let mut receiver = publisher.park().unwrap();
         let serving_publisher = publisher.clone();
@@ -183,17 +185,93 @@ async fn catalog_wrong_owner_does_not_renew_or_revive() {
 #[tokio::test(start_paused = true)]
 async fn catalog_wrong_endpoint_does_not_renew() {
     let relay = relay();
-    let id = initialize(&relay, "alice", "/_hosts").await;
+    let id = initialize(&relay, "alice", "/").await;
     elapse(240).await;
-    assert_eq!(
-        shell(&relay, "alice", &id, "ls /_hosts").await.0,
-        StatusCode::NOT_FOUND
-    );
-    elapse(61).await;
     assert_eq!(
         shell_at(&relay, "alice", "/_hosts", &id, "help").await.0,
         StatusCode::NOT_FOUND
     );
+    elapse(61).await;
+    assert_eq!(
+        shell(&relay, "alice", &id, "ls /_hosts").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn chroot_blocks_receiver_qualified_dispatch_and_saved_private_contexts() {
+    let relay = relay();
+    let _origin = Device::new(&relay, "alice", "default");
+    let _other = Device::new(&relay, "alice", "other");
+    let id = initialize(&relay, "alice", "/").await;
+    let private = successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
+    let context = private["structuredContent"]["context"].as_str().unwrap();
+    successful(shell(&relay, "alice", &id, "chroot /work").await);
+    for command in [
+        "ls /_hosts".to_owned(),
+        "ls /_hosts/other/work".to_owned(),
+        "stat /_hosts/default".to_owned(),
+        format!("resume {context} ls /"),
+        "net help".to_owned(),
+        "download {\"path\":\"/_hosts/other/work\"}".to_owned(),
+    ] {
+        let (status, result) = shell(&relay, "alice", &id, &command).await;
+        assert_eq!(status, StatusCode::OK, "{command}");
+        assert_eq!(result["result"]["isError"], true, "{command}: {result}");
+    }
+    let location = successful(shell(&relay, "alice", &id, "pwd").await);
+    assert_eq!(
+        location["structuredContent"],
+        json!({"root":"/work","cwd":"/"})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn borrowed_root_scope_updates_the_original_without_rebinding_the_caller() {
+    let relay = relay();
+    let _origin = Device::new(&relay, "alice", "default");
+    let _other = Device::new(&relay, "alice", "other");
+    let a = initialize(&relay, "alice", "/").await;
+    let b = initialize(&relay, "alice", "/").await;
+    // A no-op cd at a fresh root does not allocate a saved context. Navigate
+    // first, then return to root so both contexts exercise the same scope.
+    successful(shell(&relay, "alice", &a, "cd /work").await);
+    successful(shell(&relay, "alice", &b, "cd /work").await);
+    let saved_a = successful(shell(&relay, "alice", &a, "cd /").await);
+    let saved_b = successful(shell(&relay, "alice", &b, "cd /").await);
+    let context_a = saved_a["structuredContent"]["context"].as_str().unwrap();
+    let context_b = saved_b["structuredContent"]["context"].as_str().unwrap();
+    let resume_a = format!("resume {context_b} pwd");
+    let resume_b = format!("resume {context_a} pwd");
+    let (first, second) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            shell(&relay, "alice", &a, &resume_a),
+            shell(&relay, "alice", &b, &resume_b)
+        )
+    })
+    .await
+    .expect("mutual resume must not deadlock");
+    successful(first);
+    successful(second);
+
+    successful(
+        shell(
+            &relay,
+            "alice",
+            &b,
+            &format!("resume {context_a} chroot /work"),
+        )
+        .await,
+    );
+    let location = successful(shell(&relay, "alice", &a, "pwd").await);
+    assert_eq!(location["structuredContent"]["root"], "/work");
+    let (_, denied) = shell(&relay, "alice", &a, "ls /_hosts/other/work").await;
+    assert_eq!(denied["result"]["isError"], true);
+    let (_, denied) = shell(&relay, "alice", &a, &format!("resume {context_b} ls /")).await;
+    assert_eq!(denied["result"]["isError"], true);
+    let location = successful(shell(&relay, "alice", &b, "pwd").await);
+    assert_eq!(location["structuredContent"]["root"], "/");
+    successful(shell(&relay, "alice", &b, "ls /_hosts/other/work").await);
 }
 
 #[tokio::test(start_paused = true)]
@@ -205,13 +283,13 @@ async fn bound_qualified_activity_preserves_original_shell_state() {
     let original_id = relay.root_sessions.lock().unwrap()[&("alice".to_owned(), id.clone())]
         .upstream_id
         .clone();
-    let state = successful(shell(&relay, "alice", &id, "enter /work").await);
+    let state = successful(shell(&relay, "alice", &id, "cd /work").await);
     assert_eq!(state["structuredContent"]["cwd"], "/work");
     // An origin ping at 240s alone is insufficient: the request at 270s
     // must renew too, or the valid request at 560s sees an expired origin.
     for seconds in [240, 30, 290] {
         elapse(seconds).await;
-        let result = successful(shell(&relay, "alice", &id, "exec /_hosts/other/work").await);
+        let result = successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
         assert!(
             result["structuredContent"]["context"]
                 .as_str()
@@ -219,9 +297,9 @@ async fn bound_qualified_activity_preserves_original_shell_state() {
                 .starts_with("other:")
         );
     }
-    let state = successful(shell(&relay, "alice", &id, "exec").await);
+    let state = successful(shell(&relay, "alice", &id, "pwd").await);
     assert_eq!(state["structuredContent"]["cwd"], "/work");
-    let state = successful(shell(&relay, "alice", &id, "exit").await);
+    let state = successful(shell(&relay, "alice", &id, "cd /").await);
     assert_eq!(state["structuredContent"]["cwd"], "/");
     assert_eq!(
         relay.root_sessions.lock().unwrap()[&("alice".to_owned(), id.clone())].upstream_id,
@@ -282,7 +360,7 @@ async fn offline_bound_origin_does_not_delay_another_device() {
     drop(origin);
     elapse(310).await;
     let before = Instant::now();
-    successful(shell(&relay, "alice", &id, "exec /_hosts/other/work").await);
+    successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
     assert!(before.elapsed() < ASSIGN_TIMEOUT);
 }
 
@@ -300,7 +378,7 @@ async fn unresponsive_origin_ping_is_bounded_for_another_device() {
     let held_channel = stalled.park().unwrap();
     register(&relay, "alice", "default", &stalled);
     let before = Instant::now();
-    successful(shell(&relay, "alice", &id, "exec /_hosts/other/work").await);
+    successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
     assert_eq!(before.elapsed(), ASSIGN_TIMEOUT);
     // A real origin ping was sent; the timeout did not rebind the root.
     assert!(held_channel.await.is_ok());

@@ -1,6 +1,7 @@
 mod access;
 mod hosts;
 mod keepalive;
+mod network;
 mod transfer;
 
 use axum::{
@@ -70,6 +71,7 @@ struct RootSession {
     upstream_id: HeaderValue,
     last_request: Instant,
     keepalive: Arc<tokio::sync::Mutex<()>>,
+    scope: Arc<hosts::RootScope>,
     disconnected_since: Option<Instant>,
 }
 
@@ -194,9 +196,11 @@ pub(super) struct Relay {
     accounts: Mutex<BTreeMap<String, Publishers>>,
     publishers_changed: Notify,
     root_sessions: Mutex<HashMap<(String, HeaderValue), RootSession>>,
+    root_scopes: hosts::RootScopes,
     empty_meta: Arc<Proxy>,
     access_sessions: access::AccessSessions,
     transfers: transfer::Transfers,
+    networks: network::Networks,
 }
 
 pub(crate) struct Server {
@@ -253,9 +257,11 @@ impl Server {
                 accounts: Mutex::new(BTreeMap::new()),
                 publishers_changed: Notify::new(),
                 root_sessions: Mutex::new(HashMap::new()),
+                root_scopes: hosts::RootScopes::default(),
                 empty_meta: Proxy::empty_meta(),
                 access_sessions: access::AccessSessions::default(),
                 transfers: crate::tunnel::server::transfer::Transfers::default(),
+                networks: crate::tunnel::server::network::Networks::default(),
             }),
         })
     }
@@ -331,6 +337,9 @@ impl Relay {
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
         let path = request.uri().path();
+        if path.starts_with(crate::network::PUBLIC) {
+            return self.network_stream(request).await;
+        }
         if transfer::is_public_path(path) {
             return self.serve_transfer(request).await;
         }
@@ -561,6 +570,38 @@ impl Relay {
         billing: Option<(&Meter, HeaderValue)>,
     ) -> Response {
         let root = request.uri().path() == "/";
+        if !root {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        if request.method() == Method::POST {
+            let (parts, body) = request.into_parts();
+            let bytes = match axum::body::to_bytes(body, 8 * 1024 * 1024).await {
+                Ok(bytes) => bytes,
+                Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            };
+            let message: serde_json::Value = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+            };
+            let allowed = message["jsonrpc"] == "2.0"
+                && match message["method"].as_str() {
+                    Some("initialize" | "ping" | "tools/list" | "notifications/initialized") => {
+                        true
+                    }
+                    Some("tools/call") => message["params"]["name"] == "shell",
+                    _ => false,
+                };
+            if !allowed {
+                return crate::proxy::mcp::reply(
+                    Ok(Some(
+                        serde_json::json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"only the filesystem shell is exposed"}}),
+                    )),
+                    None,
+                );
+            }
+            request = Request::from_parts(parts, Body::from(bytes));
+        }
+
         let session_key = request
             .headers()
             .get(MCP_SESSION_HEADER)
@@ -583,9 +624,28 @@ impl Relay {
         {
             return StatusCode::NOT_FOUND.into_response();
         }
+        // Serialize ordinary and qualified requests against the same saved
+        // shell scopes. Keepalive has a separate lock so long calls still renew.
+        let root_guard = if let Some(session) = &bound_session {
+            match self.guard_root_request(key, session, &mut request).await {
+                Ok(guard) => Some(guard),
+                Err(response) => return *response,
+            }
+        } else {
+            None
+        };
+        let restricted = bound_session
+            .as_ref()
+            .is_some_and(|session| session.scope.restricted());
         let decoration = if root && request.method() == Method::POST {
             match self
-                .host_shell(key, &mut request, bound_session.is_some(), &billing)
+                .host_shell(
+                    key,
+                    &mut request,
+                    bound_session.is_some(),
+                    restricted,
+                    &billing,
+                )
                 .await
             {
                 hosts::ShellDispatch::Forward(decoration) => decoration,
@@ -628,15 +688,15 @@ impl Relay {
             } else if path == PUBLISHERS_DIR
                 || (path == "/" && (primary.is_none() || is_catalog_session))
             {
-                let mut mounts = Mounts::from([("/".to_owned(), Mount::Meta)]);
+                let mut mounts = Mounts::from([("/".to_owned(), Mount::Directory)]);
                 if path == PUBLISHERS_DIR {
-                    mounts.insert(PUBLISHERS_DIR.to_owned(), Mount::Meta);
+                    mounts.insert(PUBLISHERS_DIR.to_owned(), Mount::Directory);
                     mounts.extend(
                         peers
                             .into_iter()
                             .flat_map(BTreeMap::keys)
                             .filter(|name| get(name).is_some())
-                            .map(|name| (format!("{PUBLISHERS_DIR}/{name}"), Mount::Meta)),
+                            .map(|name| (format!("{PUBLISHERS_DIR}/{name}"), Mount::Directory)),
                     );
                 }
                 (None, Some(Arc::new(mounts)))
@@ -681,24 +741,21 @@ impl Relay {
             return public_response(response, billing).await;
         }
         let publisher = publisher.expect("checked for a publisher or the catalog");
-        let device = if matches!(decoration, Some(hosts::Decoration::Context)) {
-            match self.publisher_name(key, &publisher) {
-                Some(name) => Some(name),
-                None => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            }
-        } else {
-            None
-        };
         let method = request.method().clone();
-        if let Some(session) = bound_session {
+        if let Some(session) = &bound_session {
             request
                 .headers_mut()
-                .insert(MCP_SESSION_HEADER, session.upstream_id);
+                .insert(MCP_SESSION_HEADER, session.upstream_id.clone());
         }
         match send_to_publisher(&publisher, request).await {
             Ok(response) => {
-                let response = if let Some(decoration) = decoration {
-                    decoration.apply(response, device.as_deref()).await
+                let response = if matches!(decoration, Some(hosts::Decoration::Context))
+                    && let (Some(session), Some(guard)) = (&bound_session, &root_guard)
+                {
+                    self.record_root_context(key, session, &guard.active, response)
+                        .await
+                } else if let Some(decoration) = decoration {
+                    decoration.apply(response, None).await
                 } else {
                     response
                 };
@@ -754,6 +811,7 @@ impl Relay {
                                 upstream_id,
                                 last_request: Instant::now(),
                                 keepalive: Arc::new(tokio::sync::Mutex::new(())),
+                                scope: Arc::new(hosts::RootScope::default()),
                                 disconnected_since: None,
                             },
                         );
@@ -882,9 +940,11 @@ mod tests {
             accounts: Mutex::new(BTreeMap::new()),
             publishers_changed: Notify::new(),
             root_sessions: Mutex::new(HashMap::new()),
+            root_scopes: hosts::RootScopes::default(),
             empty_meta: Proxy::empty_meta(),
             access_sessions: access::AccessSessions::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
+            networks: crate::tunnel::server::network::Networks::default(),
         });
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let permit = Arc::new(permit);

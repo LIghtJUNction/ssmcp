@@ -133,9 +133,9 @@ When switching from one background target to several, remove `target` before set
 A `KEY` is a top-level name or a JSON pointer. Slashes separate levels; escape a slash within a key as `~1` and a tilde as `~0`. The mount path `/notes`, for example, has the key `/mounts/~1notes`:
 
 ```sh
-ssmcp config add /mounts/~1notes dir:/srv/notes --string \
+ssmcp config add /mounts/~1notes /srv/notes --string \
   --fragment 20-notes.toml
-ssmcp config set /mounts/~1notes dir:/srv/shared-notes --string
+ssmcp config set /mounts/~1notes /srv/shared-notes --string
 ssmcp config unset /mounts/~1notes
 ```
 

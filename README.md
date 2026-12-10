@@ -8,18 +8,33 @@
 
 [Open or download the 36-second film with sound](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [Film source](docs/promo/config-to-infrastructure-v3/)
 
-SSMCP mounts and forwards MCP services. It ships two independent commands.
+SSMCP places authorized device resources in one file tree, operated through one shell. Files and directories use Unix permission bits; local paths and MCP connections share the same path rules.
 
-- `ssmcp` reads local resources and publishes them directly to the selected host over HTTPS.
-- `ssmcpd` runs on the receiving host, where it verifies bearer tokens and forwards requests to mounted MCP endpoints.
+- `ssmcp` serves local files and registered MCP connections, locally or over HTTPS to the selected host.
+- `ssmcpd` runs on the receiving host, verifies bearer tokens, and serves the authorized file tree through one MCP shell.
 
 **Meter** is the separate account and billing project. It provides GitHub sign-in and OAuth authorization for the deployment described here; commercial deployments also use it for Waffo orders and traffic quotas. [Receiver and OAuth deployment](docs/commercial.md)
 
 English · [简体中文](README.zh-CN.md)
 
-Mounts accept per-mount read-only options. Hosted accounts can share individual resources with Linux-style permissions and password locks; human-only steps return a same-site confirmation link. See [users, resource permissions, and human actions](docs/access.md).
+Mounts and shares use rwx permission bits. Hosted accounts can share files and directories and protect them with password locks; human-only steps return a same-site confirmation link. See [users, resource permissions, and human actions](docs/access.md).
 
 **Want your AI to control Codex or Claude Code on your own computer?** Use [p2mcp](https://github.com/LIghtJUNction/p2mcp) with SSMCP. Launch your local harness with `p2mcp wrap codex` or `p2mcp wrap claude`, then connect your AI through SSMCP.
+
+## Network Fabric
+
+Publish an explicitly authorized `/network` resource to share a device's network exit. AI agents use the existing root MCP shell:
+
+```text
+net list
+net test --host light --via arch-dmit --target example.com:443
+net run --host light --via arch-dmit -- git pull
+net fetch --via arch-dmit --url https://example.com/ --output /transfers/example.html
+```
+
+Native TCP streams reuse the existing HTTPS/WSS tunnel. SOCKS5 CONNECT is an authenticated loopback adapter created only on demand. Network sharing defaults off; leases enforce destination, port, source-device, lifetime, traffic and concurrency limits. `net close` and `net revoke` release the temporary resources.
+
+`net run` configures proxy-aware child processes; it does not provide OS-level network isolation for arbitrary applications. [Configuration, security boundaries and all commands](docs/network-fabric.md)
 
 ## Authorize agent workloads
 
@@ -29,7 +44,7 @@ WAG is optional and requires both an updated Meter and receiver. Configure expli
 
 ## Transfer large files
 
-ChatGPT can also send a selected conversation or Library file through the root MCP `receive_file` tool. SSMCP fetches the platform-provided HTTPS reference and delivers it to an authorized device mount; no direct sandbox connection or device port forwarding is needed. Both ends need v0.17.0 for this tool.
+ChatGPT can send a selected conversation or Library file through the single `shell` tool: pass its optional `file` input together with a `receive_file` command. SSMCP fetches the platform-provided HTTPS reference and delivers it to an authorized device path without a direct sandbox connection or device port forwarding. Both ends must use this filesystem protocol.
 
 Copy a mounted file between your connected devices with `transfer SOURCE DESTINATION` in the root MCP shell. The receiver streams the file through the existing device connections and returns a background job ID. Use `transfer status ID` to check completion, or `transfer resume ID` after an interrupted request. Files are verified by size and SHA-256 before the destination is published; existing files are protected by default.
 
@@ -99,115 +114,44 @@ See [login, logout, and atomic configuration commands](docs/cli-management.md) f
 
 ## Configuration reference
 
-Split modules into `config.d/*.toml` beside `config.toml`, or use the matching `.d` directory for a file selected with `-F`. Check the combined configuration with `ssmcp --check-config`. See [modular configuration](docs/configuration.d.md) for ordering, conflicts, reloads, and the [two-file example](examples/modular.toml).
-
-The default configuration is `~/.config/ssmcp/config.toml` on Linux/macOS and `%USERPROFILE%\.config\ssmcp\config.toml` on Windows. `XDG_CONFIG_HOME` overrides the configuration root; `ssmcp -F FILE` selects a file explicitly. The HTTP resource below expects a local MCP server on port 4100.
+The default configuration is `~/.config/ssmcp/config.toml`. Select another file with `-F FILE`; adjacent `config.d/*.toml` files form the same configuration. See [configuration modules](docs/configuration.d.md) for ordering and conflict handling.
 
 ```toml
-# Uncomment a complete preset to mount servers under its prefix. Edit path or prefix as needed.
-#
-# Codex → /mcp/codex/…
-# [[imports]]
-# path = "~/.codex/config.toml"
-# prefix = "/codex"
-# mount = true
-#
-# Claude Code → /mcp/claude/…
-# [[imports]]
-# path = "~/.claude.json"
-# prefix = "/claude"
-# mount = true
-#
-# Pi → /mcp/pi/…
-# [[imports]]
-# path = "~/.pi/agent/mcp.json"
-# prefix = "/pi"
-# mount = true
-#
-# Pi MCP Adapter → /mcp/pi-adapter/…
-# [[imports]]
-# path = "~/.pi/agent/mcp-adapter.json"
-# prefix = "/pi-adapter"
-# mount = true
-#
-# Gemini CLI → /mcp/gemini/…
-# [[imports]]
-# path = "~/.gemini/settings.json"
-# prefix = "/gemini"
-# mount = true
-#
-# Cursor → /mcp/cursor/…
-# [[imports]]
-# path = "~/.cursor/mcp.json"
-# prefix = "/cursor"
-# mount = true
-#
-# Shared MCP → /mcp/shared/…
-# [[imports]]
-# path = "~/.config/mcp/mcp.json"
-# prefix = "/shared"
-# mount = true
-
-# Define a loopback HTTP MCP server named /local/notes.
-[resources."/local/notes"]
-url = "http://127.0.0.1:4100/mcp"
-
-# A stdio server starts when an MCP client initializes a session.
-# [resources."/local/tools"]
-# command = "python3"
-# args = ["notes_server.py"]
-# cwd = "./tools"
-
-# Left side: path under the account’s MCP root. /notes is served at /mcp/notes.
-# Right side: publishing machine’s resource, written as resource:<name>.
-# Use "/" on the left to mount directly at /mcp.
 [mounts]
-"/notes" = "resource:/local/notes"
-# "/codex-notes" = "resource:/codex/notes"
-# Uncomment installed CLI tools to publish them on /mcp/bin/!<name>.
-# "/bin/!zrun" = "!zrun" # Execute shell commands efficiently.
-# "/bin/!bash" = "!bash"
-# "/bin/!zsh" = "!zsh"
-# "/bin/!ssh" = "!ssh"
-# "/bin/!python3" = "!python3"
-# "/bin/!system-python" = "!/usr/bin/python3"
-# Publish a local skill directory at /mcp/skills/$skill_a.
-# "/skills/$skill_a" = "~/.agents/skills/skill_a"
-# Publish all skills in a local directory at /mcp/skills/$$skills_a/<name>.
-# "/skills/$$skills_a/" = "~/.agents/skills"
+"/docs" = { source = "~/Documents", mode = "0700" }
+"/notes.txt" = "~/Documents/notes.txt"
+"/skills" = "~/.agents/skills"
+"/bin/bash" = { source = "/usr/bin/bash", mode = "0500" }
+"/empty" = { mode = "0755" }
+"/p2mcp" = "resource:/local/p2mcp"
 
-# Share an existing file or a directory from the publishing device.
-# "/files/notes.txt" = "file:~/Documents/notes.txt"
-# "/files/project" = "dir:~/Documents/project"
+[resources."/local/p2mcp"]
+type = "streamable-http"
+url = "http://127.0.0.1:15767/mcp"
+
+[hosts."your-name@mcp.example.com"]
+alias = "main"
+publisher_name = "laptop"
 ```
 
-Run `ssmcp your-name@mcp.example.com` with your chosen connection name and verify the server identity before approving publishing in your browser. SSMCP saves the authorization and starts publishing. Put environment variables for mounted resources in the publisher’s `ssmcp.env`.
+Use paths and ports that exist on your device. Local sources are identified as files or directories automatically. An executable remains executable. An omitted `source` creates an empty directory. `resource:` locates a configured connection; its mounted directory contains executable tool files and readable MCP resources. A skill package and its `SKILL.md` are ordinary directories and files.
 
-While publishing, add `https://mcp.example.com/mcp/notes` to your OAuth-capable MCP client and sign in using the same account.
+`mode` is an octal string or TOML octal integer, such as `"0750"` or `0o750`, restricting the mounted node. Directory bits govern enumeration, lookup and directory entries; directory `x` does not grant execution of every child. Source permissions, receiver authorization and workload scopes still apply. See the [filesystem model and upgrade guide](docs/filesystem.md).
 
-On connection, the publisher shows its hostname, the receiving endpoint and the mount counts by type.
+Existing MCP configurations can be imported explicitly:
 
-```text
-laptop -> https://mcp.example.com/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+```toml
+[[imports]]
+path = "~/.codex/config.toml"
+prefix = "/codex"
+mount = true
 ```
 
-Existing mount values such as `"/local/notes"` also work.
+`ssmcp config scan` reads known local configuration locations. `config generate` writes references with `mount = false` by default; add `--mount` to opt into publishing discovered sources. Conflicts report both declarations; the first declaration owns the path. Native directories do not follow internal symbolic links.
 
-Imports and definitions register resources. For example, a server called `notes` imported with the `/codex` prefix becomes `/codex/notes`. Reference a resource from `[mounts]` or a host's `mounts` to expose it.
+## Local filesystem (Linux)
 
-Imports read the TOML `mcp_servers` table or the JSON `mcpServers` and `servers` objects. Relative import paths resolve from the SSMCP config. Later imports replace resources with the same name, and explicitly defined resources take precedence. For the selected host, the first mount declared for a path owns it. Later collisions are logged with both sources and skipped. A trailing slash does not create a new path.
-
-Set `mount = true` to publish the imported server names below the chosen prefix. SSMCP reads the config at startup and prepares each imported transport on first access. Idle stdio sessions and their processes are reclaimed after five minutes without work, including when an event stream remains open. Loopback HTTP servers manage their own lifecycle.
-
-A mount value starting with `!` runs a CLI executable on the publishing host. Bare names are looked up on its `PATH` and relative paths such as `!./bin/formatter` resolve from the SSMCP config directory. Each CLI mount exposes one tool that takes an optional `args` array of strings and returns stdout, stderr, and the exit code. For example, call `zrun` with `{"args":["run","printf hello"]}`.
-
-A mount whose final path segment begins with `$` serves a local skill directory. Its value is an absolute path, a path relative to the config, or a `~/` path under the publishing account’s home. Use the `read` tool to open `SKILL.md` or pass a relative `path` to read another text file inside the directory.
-
-A path segment beginning with `$$` creates a Meta directory. At publisher startup, each visible immediate subdirectory containing a `SKILL.md` is mounted under its directory name. Discovered skills claim their paths at the point where the collection is declared.
-
-## Local MCP filesystem (Linux)
-
-Add `[mcpfs]` with `directory = "~/MCP"` to mount MCP tools, resources, and skills locally while HTTPS publishing continues. With multiple background destinations, set `target` to the intended host alias. The filesystem and tool helper are built into SSMCP; the host supplies FUSE 3 and Bash. See [configuration and examples](docs/mcpfs.md).
+`ssmcp mount ~/SSMCP` mounts the local configured tree without a login or server. `[mcpfs] directory = "~/SSMCP"` mounts the same tree while publishing. A remote tree can be mounted with `--remote URL --token-env NAME`. The filesystem reuses mcpfs's executable wrappers and ioctl protocol; paths are preserved. See [local and remote mounting](docs/mcpfs.md).
 
 ## Define resources and their environment
 
@@ -226,47 +170,44 @@ Both transports are prepared on first access. The publisher starts a stdio proce
 
 Use one `NAME=value` assignment per line and set the file to mode `0600`. Quotes preserve a value with spaces. Use `${NAME}` in TOML to look up a value and `${NAME:-default}` to provide a fallback when the variable is unset. Exported variables take precedence over the companion file when publishing from a terminal. Restart the publisher after editing the file.
 
-## Browse mounts with Meta MCP
+## One shell, one file tree
 
-Connect to `https://<receiver>/mcp` and authorize via OAuth. The root and any directories implied by nested mounts automatically serve the built-in Meta MCP. Use `"meta"` in a mount entry to create an empty directory. An explicit resource mount at any path takes precedence. To use your own Meta MCP implementation, mount it as a regular resource.
+The public MCP catalog contains one `shell` tool. Use the same paths for discovery, reads, writes and execution:
 
-```toml
-[mounts]
-# SSMCP serves /mcp, /mcp/dev and /mcp/dev/tools automatically.
-"/dev/tools/notes" = "resource:/local/notes"
-# Give an empty directory its own MCP endpoint at /mcp/dev/empty.
-"/dev/empty" = "meta"
+```text
+ls /_hosts
+ls /_hosts/laptop
+ls /_hosts/laptop/p2mcp
+read /_hosts/laptop/p2mcp/list_sessions
+exec /_hosts/laptop/p2mcp/list_sessions {"workspace":"/home/me/project"}
+exec /_hosts/laptop/bin/bash {"args":["-lc","pwd"]}
+read /_hosts/laptop/skills/example/SKILL.md
+stat /_hosts/laptop/docs/notes.txt
 ```
 
-The only MCP tool is `shell`. Pass one command as its `command` argument.
+Use actual names from listings. Nodes have only `kind: file|directory` and an octal `mode`. Reading an MCP executable gives its argument schema. Executing it needs one path and a JSON object; no provider selection is required.
 
-Start with `read /SKILLS.md` at the resource-tree root. This built-in, read-only guide covers device selection, tool calls, file operations, context recovery, and mounted skills. It is available without configuring a mount, including when no publisher is online; `/SKILLS.md` and its subtree are reserved.
-
-| Command | Action |
+| Operation | Required permission |
 | --- | --- |
-| `help` | Show command syntax. |
-| `ls [path]` | List immediate children or inspect a file. With no path, list the current directory. |
-| `read [path]` | Read a mounted UTF-8 text file. |
-| `edit {"path":"/files/notes.txt","old_text":"draft","new_text":"updated"}` | Change one matching fragment in a text file. |
-| `write {"path":"/files/notes.txt","text":"new contents"}` | Overwrite an existing file. |
-| `create {"path":"/files/project/new.txt","text":"hello"}` | Create a text file in a mounted directory without overwriting an existing entry. |
-| `cd [path]` | Change directory. Use `cd ..` for the parent or `cd` to return to the session root. |
-| `chroot <path>` | Use a directory as the new session root. Absolute paths start at that root. |
-| `exec [path]` | Select a mounted MCP and see its tool definitions. For a built-in Meta directory, enter the directory. Omit the path to clear the selection. |
-| `call <tool> [JSON object]` | Invoke a tool on the selected downstream MCP. |
-| `call /mount <tool> [JSON object]` | Invoke a mounted MCP directly and return its tool result unchanged. |
+| Read a file | File `r`, ancestor directory `x` |
+| Execute a file | File `x`, ancestor directory `x` |
+| List a directory | Directory `r+x` |
+| Enter or look up a known child | Directory `x` |
+| Modify a file | File `w`; atomic replacement also checks source parent `w+x` |
+| Create a file | Parent directory `w+x` |
 
-File and directory rows include modification time (Unix seconds) and permissions. Use a JSON path such as `read {"path":"/files/project/my notes.txt"}` when the filename contains spaces. File operations support up to 256 KiB per file. Use `"encoding":"base64"` when reading binary data, or provide a `base64` field instead of `text` with `write` or `create`. `edit` requires one exact match. Include surrounding text to make repeated text unique, or set `new_text` to an empty string to delete the match. A native mount owns its subtree, and the first configured mount wins on overlap. To disable writes, define a resource with `type = "file"` or `type = "directory"`, `path`, and `read_only = true`, then mount its `resource:/...` name. Meter's **Mounted resources** page can browse directories and preview text.
+`cd`, `pwd`, `chroot` and `resume` retain only cwd/root state. Use JSON paths for whitespace, for example `exec {"path":"/tool with spaces","args":{}}`. Each call performs one operation and preserves the provider's `content`, `structuredContent` and `isError`. Execution and append are never automatically replayed after a disconnect.
 
-For a known tool, run `call /dev/tools/notes read_note {"id":"42"}` in one command. The absolute mount path starts at the current shell root. Each direct call opens and closes its own downstream MCP session, leaves the current directory and selection unchanged, and creates no shell context. It works when the client starts a fresh MCP session for every call. For a stdio mount, this starts and stops the downstream process for each call.
+```sh
+ssmcp shell 'ls /'
+ssmcp shell 'read /docs/notes.txt'
+ssmcp shell --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN \
+  'exec /_hosts/laptop/bin/bash {"args":["-lc","pwd"]}'
+ssmcp mount ~/SSMCP
+ssmcp mount ~/Remote --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
+```
 
-Use `exec /dev/tools/notes` to discover tools or keep a downstream session for several calls, then `call read_note {"id":"42"}`. The root, working directory and selected MCP belong to the current session. The receiver authenticates and initializes `/mcp` even when the account has no publisher online. A session started in the empty receiver view can reconnect to browse newly published mounts.
-
-Use `enter /bash` to save the current directory and selection, then `exit` to return to them. `exec /bash` replaces the current selection in place.
-
-To continue a selection or directory state when the client opens a fresh MCP session per tool call, use the `context` returned by `exec`, `enter`, `cd`, or `chroot`. For example, after `enter /bash`, run `resume <context> call bash {"args":["-c","printf hello"]}`, and then `resume <context> exit`. The context keeps the original shell state for the same endpoint and expires after five minutes of inactivity.
-
-A direct `ssmcp user@host` works without a host profile. It uses HTTPS port 443 and the shared `[mounts]` table. Use a host profile for an alias, a custom port, or per-host mounts.
+Remote CLI access and FUSE currently require Linux. The remote token needs MCP consumer authorization for that instance; a publish credential is not substituted. See the [full filesystem guide](docs/filesystem.md) for write atomicity and native-versus-remote execution details.
 
 ## Server identity
 
@@ -295,10 +236,10 @@ You can also use a configured alias, such as `ssmcp work`. After server identity
 
 Use `ssmcp --device-code user@mcp.example.com` to require device-code login, or `ssmcp --browser user@mcp.example.com` for a local browser callback. Ordinary connections fall back to browser authorization on older relays. Device login requires an updated Meter. [Device-code login](docs/device-login.md)
 
-In a remote MCP client, add the HTTPS mount URL and sign in with the same GitHub account. In Codex:
+In a remote MCP client, add the root HTTPS MCP URL and authorize the consumer account. In Codex:
 
 ```sh
-codex mcp add notes --url https://mcp.example.com/mcp/notes
+codex mcp add notes --url https://mcp.example.com/mcp
 ```
 
 If Codex does not prompt for authorization, run `codex mcp login notes`.
@@ -324,7 +265,7 @@ Choose the service scope that fits the resources each publisher serves.
 - **User service.** Put the configuration in `$XDG_CONFIG_HOME/ssmcp/config.toml`, which defaults to `~/.config/ssmcp/config.toml`. Put resource environment variables in `ssmcp.env` in the same directory with mode `0600`. Run `systemctl --user enable --now ssmcp.service`. Use `loginctl enable-linger "$USER"` if it needs to run after logout.
 - **System service.** Put the configuration in `/etc/ssmcp/config.toml` and environment variables in `/etc/ssmcp/ssmcp.env`. Both files can be root-owned with mode `0600`. Relative paths resolve from `/etc/ssmcp`. The service account needs access to imported files, CA certificates and stdio programs. Its home is `/var/lib/ssmcp`. Run `sudo systemctl enable --now ssmcp.service`.
 
-Foreground publishers, user services, and the Android publisher reload mounts automatically after you save their TOML configuration. The publisher keeps its relay connection and lets requests already in progress finish. Unchanged mounts retain their active Meta MCP and stdio sessions; replaced resources need a new initialization. If the configuration cannot be loaded, the publisher logs the error and keeps serving the previous mounts.
+Foreground publishers, user services, and the Android publisher reload mounts automatically after you save their TOML configuration. The publisher keeps its relay connection and lets requests already in progress finish. Unchanged mounts retain their active shell and stdio sessions; replaced resources need a new initialization. If the configuration cannot be loaded, the publisher logs the error and keeps serving the previous mounts.
 
 Restart the publisher to change its destination, port, or CA. The system service reads protected systemd credentials at startup and needs a restart after configuration changes. Changes to imported files or `ssmcp.env` alone also need a restart. Use one `NAME=value` per line in `ssmcp.env`. Check published addresses and reload messages with `journalctl --user -u ssmcp.service -f` or `sudo journalctl -u ssmcp.service -f`.
 
@@ -339,9 +280,9 @@ For the system scope, use `sudo systemctl start "$unit"` with the alias or desti
 
 The Omarchy widget shows both service scopes, selects template instances, follows the selected unit’s journal, and edits TOML with completion and theme colors. Stop also disables an enabled unit. Copy the contents of `/usr/share/ssmcp/omarchy` into `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/` and run `omarchy plugin enable io.github.lightjunction.ssmcp`. Editing system configuration uses Polkit authorization. Use `systemctl cat ssmcp.service` to check paths selected by a custom unit or drop-in.
 
-Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to create an MCP, CLI, skill, collection, or directory mount. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
+Left-click the Omarchy widget to manage mounts. Right-click to open the publisher services. Drag a registered resource from a local folder such as `/codex/` to the receiver tree. An alias such as `/dev/` points to `/mcp.example.com:443/`. Right-click a receiver directory to mount a local file or folder using its source and mode. Registered MCP connections mount as ordinary directories. **Edit TOML** opens the text editor. The widget defaults to English and follows Omarchy’s language setting for Simplified Chinese. Right-click the local pane to register another resource without mounting it. The live log groups repeated messages and shows their count.
 
-Each account can publish multiple devices at once. Hosted traffic quotas apply to the account across its devices. In the root MCP shell, use `ls /_hosts` to find connected devices, then `ls /_hosts/DEVICE` to inspect their mounts. Invoke a known tool with `call /_hosts/DEVICE/MOUNT TOOL {}`. Both the receiver and publisher must support direct calls for this device-qualified form. To discover tools or keep a selection, use `exec /_hosts/DEVICE/MOUNT` and then `resume CONTEXT call TOOL {}`, using the context returned by `exec`. Devices can also be connected directly under `/mcp/_hosts/DEVICE`. To keep a device's path stable across restarts, set `publisher_name` in its `[hosts."user@server"]` entry.
+Each account can publish multiple devices at once. Hosted traffic quotas apply across its devices. Use the root shell’s `ls /_hosts` to find devices, `ls /_hosts/DEVICE` to list their paths, `read /_hosts/DEVICE/PROVIDER/TOOL` to inspect an executable file, and `exec /_hosts/DEVICE/PROVIDER/TOOL {}` to execute it. Connect MCP clients to the single `/mcp` endpoint. Set `publisher_name` in the device’s host entry to preserve its path across restarts.
 
 
 ### Connect several servers from one background process
@@ -481,7 +422,7 @@ url = "http://127.0.0.1:7330/mcp"
 "/p2mcp" = "resource:/local/p2mcp"
 ```
 
-Start the p2mcp service, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp/p2mcp` to the external AI as a Streamable HTTP MCP server and sign in with the publishing account. Call `list_models` to verify the connection. From the SSMCP root shell, `call /p2mcp list_models {}` reaches the same mount in one command. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
+Start p2mcp, then publish with `ssmcp your-name@mcp.example.com`. Add `https://mcp.example.com/mcp` to the external AI as a Streamable HTTP MCP server and authorize its consumer account. In the root shell, use `ls /_hosts` to locate the device, then `exec /_hosts/DEVICE/p2mcp/list_models {}` to check its harness connection. For Codex, start the local harness with `p2mcp wrap codex`. [Claude Code setup](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
 ## Open-source paper
 

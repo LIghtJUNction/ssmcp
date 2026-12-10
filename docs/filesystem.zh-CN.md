@@ -1,0 +1,163 @@
+# 文件、目录、权限：SSMCP 使用说明
+
+[English](filesystem.md) · [登录与配置](cli-management.zh-CN.md) · [本地挂载](mcpfs.zh-CN.md)
+
+SSMCP 把本地路径和 MCP 连接放进同一棵文件树。节点只有文件和目录，操作由 `rwx` 权限决定。技能就是包含说明文件的普通目录，MCP 连接就是包含可执行文件和资源文件的普通目录。在线入口只暴露一个 `shell` 工具。
+
+## 1. 配置路径
+
+```toml
+[mounts]
+"/docs" = { source = "~/Documents", mode = "0700" }
+"/skills" = "~/.agents/skills"
+"/bin/bash" = { source = "/usr/bin/bash", mode = "0500" }
+"/empty" = { mode = "0555" }
+"/notes" = "resource:/local/notes"
+
+[resources."/local/notes"]
+url = "http://127.0.0.1:3000/mcp"
+```
+
+把示例来源换成实际存在的路径；最后一项要求对应 MCP 服务已启动。只使用本地文件时，删去 `/notes` 与其资源定义。
+
+`source` 是本地路径或 `resource:` 引用。本地路径由系统识别成文件或目录，不填写类型。相对路径以配置文件所在目录为基准，`~/` 指当前运行账号的家目录。省略 `source` 得到空的虚拟目录，上级目录会按路径自动形成。HTTP 与 stdio 的连接参数留在资源定义中，不参与文件分类。
+
+`mode` 使用八进制字符串，为挂载节点设置权限上限，不修改源文件的系统权限。实际可用权限还受源文件和消费者授权限制。目录权限不递归复制给后代；需要收窄整棵树时，应配置来源本身及接收端对该树的授权。
+
+## 2. 先在本地检查
+
+```sh
+ssmcp -F ./config.toml config validate
+ssmcp -F ./config.toml shell 'ls /'
+ssmcp -F ./config.toml shell 'stat /docs'
+ssmcp -F ./config.toml shell 'ls /skills'
+ssmcp -F ./config.toml shell 'exec /bin/bash {"args":["-lc","pwd"]}'
+```
+
+本地 `shell` 不要求登录，也不启动发布连接。每次 CLI 调用执行一条命令后退出；跨调用使用完整路径即可。原生文件执行目前支持 Linux 和 Android；其他受支持平台仍可发布文件与 MCP 连接。
+
+## 3. 登录并发布
+
+```sh
+ssmcp login alice@receiver.example
+ssmcp auth list --json
+ssmcp -F ./config.toml alice@receiver.example
+```
+
+`login` 获取或复用授权，保存后退出。直接运行 `ssmcp user@server` 会在需要时登录，然后持续发布。`auth list` 枚举本机保存的身份与退出历史；它不查询其他设备或服务器在线状态。
+
+```sh
+ssmcp logout alice@receiver.example
+ssmcp auth forget alice@receiver.example
+```
+
+退出原子清除相应本地凭据并保留历史；本版本中正在使用同一凭据的发布进程会关闭相应连接。`auth forget` 删除已经退出的历史。退出不撤销其他设备的授权，也不删除挂载配置。目标选择、设备码登录、别名与批量操作见[登录与配置说明](cli-management.zh-CN.md)。
+
+## 4. 用一个 shell 操作在线目录
+
+在 MCP 客户端添加 `https://receiver.example/mcp` 并授权消费者连接。唯一工具为 `shell`，参数是 `command`，例如：
+
+```json
+{"command":"ls /"}
+```
+
+从根目录找到有权访问的设备或共享路径后，继续用完整路径操作。下面以当前树中存在 `/notes`、`/docs` 和 `/bin/bash` 为例；设备位于 `/_hosts/light` 下时，把此前缀加到对应路径前。
+
+| 命令 | 行为 |
+| --- | --- |
+| `ls /notes` | 列出目录中的文件与子目录。 |
+| `stat /notes/search` | 查看类型、权限与可用的属性。 |
+| `read /notes/search` | 读取可执行 MCP 文件的说明与参数定义。 |
+| `exec /notes/search {"query":"release plan"}` | 执行该文件，参数直接交给对应工具。 |
+| `read /docs/plan.txt` | 读取原生文件的内容。 |
+| `write {"path":"/docs/plan.txt","text":"Updated plan\n"}` | 原子替换已有文件。 |
+| `create {"path":"/docs/new.txt","text":"New plan\n","mode":"0600"}` | 创建新文件；文件已存在则失败。 |
+| `append {"path":"/docs/plan.txt","text":"One more line\n"}` | 追加内容。 |
+| `exec /bin/bash {"args":["-lc","pwd"]}` | 在发布这份文件的设备上运行程序。 |
+
+路径中有空格时，用结构化执行形式：
+
+```json
+{"command":"exec {\"path\":\"/notes service/search\",\"args\":{\"query\":\"release plan\"}}"}
+```
+
+读取文件不会执行它。MCP 可执行文件的内容包含其输入定义，原生文件则返回自己的字节。`stat`、`ls` 返回属性，不泄露可执行文件的参数定义或说明正文；读取这些内容需要 `r`。文件树没有额外的 `tools/`、`skills/` 分类层，也不需要选中或进入某个 MCP 才能执行。
+
+### 当前目录与根目录
+
+在同一个在线 shell 会话中，`cd /docs` 修改当前目录，`pwd` 显示位置，后续相对路径从该目录解析。`chroot /docs` 将会话根限制到该目录，之后 `/` 表示原来的 `/docs`。
+
+`cd`、`chroot` 返回的上下文可用于 `resume CONTEXT COMMAND`，让这一次命令使用保存的目录和根；当前连接后续的普通命令仍使用自己的位置。恢复只能保持或收窄当前根，不能借助较早的上下文扩大已经限制的根。需要更大的根时新建会话。没有进入 MCP、退出 MCP 或切换特殊挂载类型的状态。
+
+文件系统 shell 解释文件操作命令；操作系统的管道、变量和脚本由明确挂载的解释器处理，例如 `exec /bin/bash {"args":["-lc","your command"]}`。各命令的完整参数见 `help`。
+
+## 5. 按权限判断能做什么
+
+| 对象与操作 | 要求 |
+| --- | --- |
+| 读取文件 | 文件有 `r`。 |
+| 修改或追加文件 | 文件有 `w`，且后端支持对应操作。 |
+| 执行文件 | 文件有 `x`。在线执行本身不要求文件有 `r` 或 `w`。 |
+| 穿过目录访问已知路径 | 目录有 `x`。 |
+| 列举目录 | 目录有 `r+x`。 |
+| 创建或原子替换目录项 | 父目录有 `w+x`，并满足目标文件对应操作的检查。 |
+
+SSMCP 在接收端授权与发布端来源检查两个位置执行这些约束；界面是否展示节点不能替代权限检查。原生操作还受运行发布进程的系统账号权限约束。
+
+旧权限模型没有“执行文件”的含义。旧版显式分享或授权不能因为出现 `x` 就自动获得新执行能力，需要按新版含义重新授权。升级不会把旧的读取授权默认为允许执行。
+
+## 6. 通过 shell 与挂载使用同一路径
+
+| 使用方式 | 命令 | 执行位置 |
+| --- | --- | --- |
+| 本地 shell | `ssmcp -F ./config.toml shell 'ls /'` | 当前设备，读取本地配置。 |
+| 在线 shell | `ssmcp shell --remote https://receiver.example/mcp --token-env SSMCP_MCP_TOKEN 'ls /'` | 通过接收端访问已发布的树。 |
+| 本地树挂载 | `ssmcp -F ./config.toml mount "$HOME/MCP"` | Linux FUSE 展示本地配置的原树。 |
+| 远端树挂载 | `ssmcp mount "$HOME/RemoteMCP" --remote https://receiver.example/mcp --token-env SSMCP_MCP_TOKEN` | Linux FUSE 展示远端原树。 |
+
+远端 CLI 与 FUSE 目前要求 Linux。先把 `SSMCP_MCP_TOKEN` 设为允许消费该 MCP 入口的 access token；发布端登录凭据不会被复用为消费者令牌。CLI 不自动办理消费者 OAuth 或刷新该令牌。
+
+每次本地或远端 CLI 调用都建立独立的 shell 会话。一次调用中的 `cd` 不会修改下次调用的当前目录；跨调用使用完整路径，需要持续使用相对路径时则保持同一个 MCP 客户端会话。
+
+挂载保留目录结构：远端 `/notes/search` 对应本地挂载目录下的 `notes/search`。MCP 可执行文件通过集成的 mcpfs 参数解析器与 ioctl 通道调用同一执行后端，可直接运行并使用 `--help`。FUSE 仅在经过授权的 `read` 取得文件描述后生成包装脚本。
+
+原生可执行文件通过 FUSE 暴露原始字节，直接运行时由挂载电脑的内核执行，需要可读取的程序字节及兼容运行环境。纯执行授权可以通过在线 `exec` 运行文件而不暴露字节，但不能使用这条依赖读取的 FUSE 路径。需要在发布设备执行时，用在线 `shell` 的 `exec`。详细示例、平台要求、写入限制见[本地挂载说明](mcpfs.zh-CN.md)。
+
+## 7. 原子地维护配置
+
+```sh
+ssmcp config path
+ssmcp config add /mounts/~1docs \
+  '{ source = "~/Documents", mode = "0700" }' --fragment 20-docs.toml
+ssmcp config set /mounts/~1docs/mode 0500 --string
+ssmcp config validate
+ssmcp config unset /mounts/~1docs
+```
+
+配置键使用 JSON pointer，路径名中的 `/` 写为 `~1`。每次更改在锁内读取最新配置，校验主文件与 `.d` 片段的组合，再原子替换目标文件。失败不会把未通过校验的候选内容写进正式文件。数组与跨文件表的编辑约束见[配置命令说明](cli-management.zh-CN.md)。
+
+扫描已有 MCP 配置与生成候选配置各做一个动作：
+
+```sh
+ssmcp config scan
+ssmcp config generate --source codex --mount --output ./candidate.toml
+ssmcp -F ./candidate.toml config validate
+ssmcp -F ./candidate.toml shell 'ls /'
+```
+
+扫描不启动上游程序。生成器写入导入引用，只有后续明确运行或发布才会连接对应来源。原生文件替换与创建提交完整文件；追加、多个文件操作、多个账号退出不构成一个全局事务。执行失败也不会自动重放，因为上游可能已经完成操作。
+
+## 旧配置怎样改
+
+此版本直接采用新模型，普通配置解析器不保留旧类型语法。
+
+| 旧写法或概念 | 新写法 |
+| --- | --- |
+| `!bash` 或 CLI 挂载 | 本地可执行文件路径，例如 `{ source = "/usr/bin/bash", mode = "0500" }`。 |
+| `file:/path`、`dir:/path` | `source = "/path"`，文件类型由系统识别。 |
+| 技能、技能文件夹 | 普通文件或目录，例如 `source = "~/.agents/skills"`。 |
+| 空 Meta MCP | 不填写 `source` 的普通虚拟目录。 |
+| 先选 MCP 再调用工具 | `exec /完整路径/工具名 {参数}`。 |
+| `read_only` | 按目标文件和目录分别设置实际需要的权限，不机械替换成递归权限。 |
+
+例如把目录节点设为 `0555` 会限制目录项创建和替换，但不能据此推断其中每个文件都不可追加。迁移时检查来源文件的实际权限与接收端分享范围，再执行 `config validate`。

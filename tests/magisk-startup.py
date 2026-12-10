@@ -80,7 +80,7 @@ def main():
         assert fragments.is_dir()
         assert fragments.stat().st_mode & 0o777 == 0o700
         fragment = fragments / "20-tools.toml"
-        fragment.write_text('[mounts]\n"/tools" = "meta"\n')
+        fragment.write_text('[mounts]\n"/tools" = ""\n')
         fragment.chmod(0o600)
         fragment_bytes = fragment.read_bytes()
         fragments.chmod(0o755)
@@ -97,7 +97,10 @@ def main():
         assert trust.read_bytes() == trusted_bytes, "upgrading must preserve explicit server trust"
         start = state / "start.sh"
         config = state / "config.toml"
-        assert "background" not in tomllib.loads(config.read_text())
+        installed = tomllib.loads(config.read_text())
+        assert "background" not in installed
+        assert installed["mounts"]["/bin/sh"] == {"source":"/system/bin/sh", "mode":"0755"}
+        assert "/bin/!sh" not in installed["mounts"]
         start.write_text(
             "# Replace alice and the server hostname, then uncomment the set line.\n"
             "# Put any receiver-issued token in ssmcp.env and select it in config.toml.\n"

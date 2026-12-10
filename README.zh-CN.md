@@ -8,22 +8,37 @@
 
 [打开或下载 36 秒有声完整版](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [制作源码](docs/promo/config-to-infrastructure-v3/)
 
-SSMCP 用来挂载和转发 MCP 服务，提供两个独立命令。
+SSMCP 把已授权设备的资源放进一棵文件树，通过一个 shell 读写和执行。文件与目录使用 UNIX 权限位；本地文件、技能目录和 MCP 来源共用路径规则。
 
-- `ssmcp` 读取本机资源，并直接通过 HTTPS 发布到目标机器。
-- `ssmcpd` 在接收端独立运行，验证发布端和 MCP 客户端的令牌，接收挂载并转发请求。
+- `ssmcp` 在本机提供文件与已登记的 MCP 连接，也可以通过 HTTPS 发布到目标机器。
+- `ssmcpd` 在接收端独立运行，验证发布端和消费者的令牌，通过一个 MCP shell 提供已授权的文件树。
 
 独立项目 **Meter** 为本文的部署提供 GitHub 登录、账号和 OAuth 授权，商业部署还可使用它处理 Waffo 订单与流量额度。[接收端与 OAuth 部署指南](docs/commercial.md)
 
 [English](README.md) · 简体中文
 
-挂载支持只读参数；托管账号可以按 Linux 风格权限共享文件、目录和 MCP，并设置口令锁。需要人确认或输入口令时，服务器返回本站链接。参见[用户资源、访问权限与人工确认](docs/access.md)。
+挂载与共享使用 rwx 权限位；托管账号可以共享文件和目录，并设置口令锁。需要人确认或输入口令时，服务器返回本站链接。参见[用户资源、访问权限与人工确认](docs/access.md)。
 
 **想让你的 AI 控制你电脑上的 Codex 或 Claude Code 吗？** 使用 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 吧！通过 `p2mcp wrap codex` 或 `p2mcp wrap claude` 启动本地 harness，再通过 SSMCP 接入你的 AI。
 
 ## 本地 MCP 文件系统（Linux）
 
-添加 `[mcpfs]`，设置 `directory = "~/MCP"`，即可在继续 HTTPS 转发的同时，把 MCP 工具、资源和技能挂载到本地目录。多个后台目标通过 `target` 明确选择主机别名。文件系统与工具执行助手内置于 SSMCP，系统提供 FUSE 3 和 Bash。详见[配置与使用](docs/mcpfs.zh-CN.md)。
+使用 `ssmcp mount ~/SSMCP` 可离线挂载配置里的文件树；添加 `[mcpfs] directory = "~/SSMCP"` 可在发布时同时挂载。远端树可用 `--remote URL --token-env NAME` 挂到本地，保留原路径。多个后台目标通过 `target` 明确选择主机别名。文件系统与工具执行助手内置于 SSMCP，系统提供 FUSE 3 和 Bash。详见[配置与使用](docs/mcpfs.zh-CN.md)。
+
+## 原生网络资源 Network Fabric
+
+明确授权的设备可发布 `/network` 出口资源，AI 通过现有根 MCP shell 直接调度：
+
+```text
+net list
+net test --host light --via arch-dmit --target example.com:443
+net run --host light --via arch-dmit -- git pull
+net fetch --via arch-dmit --url https://example.com/ --output /transfers/example.html
+```
+
+原生 TCP 字节流复用已有 HTTPS/WSS 隧道；SOCKS5 CONNECT 仅在需要时创建带凭据的回环适配器。共享默认关闭，临时授权限制目标、端口、来源设备、期限、流量与并发，`net close` 和 `net revoke` 关闭对应资源。
+
+`net run` 配置支持代理的子进程；任意应用的操作系统级网络隔离不在该接口的能力范围内。参见[配置、安全边界和全部命令](docs/network-fabric.zh-CN.md)。
 
 ## 为 Agent 工作负载授权
 
@@ -33,7 +48,7 @@ Meter 与 SSMCP 支持 Workload Authorization Grant（WAG）互联网草案 -02�
 
 ## 传输大文件
 
-ChatGPT 也可通过独立的根 MCP 工具 `receive_file` 发送会话或 Library 中已选择的文件。SSMCP 接收端主动下载平台提供的 HTTPS 文件引用，再投递到已授权的设备挂载目录，无需模型沙箱直连或设备端口映射。此工具需要两端均升级到 v0.17.0。
+ChatGPT 可通过唯一 `shell` 的可选 `file` 参数配合 `receive_file` 命令发送选中的文件。SSMCP 接收端主动下载平台提供的 HTTPS 文件引用，再投递到已授权的设备挂载目录，无需模型沙箱直连或设备端口映射。两端均需使用新版文件系统协议。
 
 在根 MCP shell 中调用 `transfer 源路径 目标路径`，即可在自己已连接的设备之间复制已挂载的文件。接收端复用现有设备连接流式传输，并立即返回后台任务编号；用 `transfer status ID` 查看结果，中断后用 `transfer resume ID` 继续。目标文件通过长度和 SHA-256 校验后才会正式出现，默认保护已有文件。
 
@@ -103,111 +118,40 @@ ssmcp logout your-name@mcp.example.com
 
 ## 配置参考
 
-可将模块配置放入 `config.toml` 旁的 `config.d/*.toml`；`-F` 指定的文件使用同名 `.d` 目录。运行 `ssmcp --check-config` 检查组合配置。加载顺序、冲突规则和重载方式见[模块化配置](docs/configuration.d.md)，完整示例见 [modular.toml](examples/modular.toml)。
-
-Linux/macOS 的默认配置是 `~/.config/ssmcp/config.toml`，Windows 是 `%USERPROFILE%\.config\ssmcp\config.toml`。`XDG_CONFIG_HOME` 可覆盖配置根目录，`ssmcp -F FILE` 可明确指定文件。下面的 HTTP 示例使用本机 4100 端口上的 MCP 服务。
+配置位于 `~/.config/ssmcp/config.toml`；可用 `-F FILE` 指定另一份配置。`config.d/*.toml` 是同一配置的模块，加载顺序与冲突处理见[模块化配置](docs/configuration.d.md)。
 
 ```toml
-# 取消一整块注释即可按前缀挂载已有的服务器，路径和前缀都可以自行修改。
-#
-# Codex → /mcp/codex/…
-# [[imports]]
-# path = "~/.codex/config.toml"
-# prefix = "/codex"
-# mount = true
-#
-# Claude Code → /mcp/claude/…
-# [[imports]]
-# path = "~/.claude.json"
-# prefix = "/claude"
-# mount = true
-#
-# Pi → /mcp/pi/…
-# [[imports]]
-# path = "~/.pi/agent/mcp.json"
-# prefix = "/pi"
-# mount = true
-#
-# Pi MCP Adapter → /mcp/pi-adapter/…
-# [[imports]]
-# path = "~/.pi/agent/mcp-adapter.json"
-# prefix = "/pi-adapter"
-# mount = true
-#
-# Gemini CLI → /mcp/gemini/…
-# [[imports]]
-# path = "~/.gemini/settings.json"
-# prefix = "/gemini"
-# mount = true
-#
-# Cursor → /mcp/cursor/…
-# [[imports]]
-# path = "~/.cursor/mcp.json"
-# prefix = "/cursor"
-# mount = true
-#
-# Shared MCP → /mcp/shared/…
-# [[imports]]
-# path = "~/.config/mcp/mcp.json"
-# prefix = "/shared"
-# mount = true
-
-# 定义本机的 HTTP MCP 服务，资源名为 /local/notes。
-[resources."/local/notes"]
-url = "http://127.0.0.1:4100/mcp"
-
-# 也可以定义 stdio 服务，首次 MCP 初始化才会启动进程。
-# [resources."/local/tools"]
-# command = "python3"
-# args = ["notes_server.py"]
-# cwd = "./tools"
-
-# 左边是接收端账号 MCP 根下的路径，/notes 的访问地址是 /mcp/notes。
-# 右边引用发布机器的资源，格式为 resource:<资源名>。
-# 左边写 "/" 可以直接挂到 /mcp。
 [mounts]
-"/notes" = "resource:/local/notes"
-# "/codex-notes" = "resource:/codex/notes"
-# 取消注释即可把已安装的命令行工具发布到 /mcp/bin/!<名称>。
-# "/bin/!zrun" = "!zrun" # Execute shell commands efficiently.
-# "/bin/!bash" = "!bash"
-# "/bin/!zsh" = "!zsh"
-# "/bin/!ssh" = "!ssh"
-# "/bin/!python3" = "!python3"
-# "/bin/!system-python" = "!/usr/bin/python3"
-# 把本地技能目录发布到 /mcp/skills/$skill_a。
-# "/skills/$skill_a" = "~/.agents/skills/skill_a"
-# 把目录里的所有技能发布到 /mcp/skills/$$skills_a/<名称>。
-# "/skills/$$skills_a/" = "~/.agents/skills"
+"/docs" = { source = "~/Documents", mode = "0700" }
+"/notes.txt" = "~/Documents/notes.txt"
+"/skills" = "~/.agents/skills"
+"/bin/bash" = { source = "/usr/bin/bash", mode = "0500" }
+"/empty" = { mode = "0755" }
+"/p2mcp" = "resource:/local/p2mcp"
 
-# 原生挂载发布端的文件或文件夹。
-# "/files/notes.txt" = "file:~/Documents/notes.txt"
-# "/files/project" = "dir:~/Documents/project"
+[resources."/local/p2mcp"]
+type = "streamable-http"
+url = "http://127.0.0.1:15767/mcp"
+
+[hosts."your-name@mcp.example.com"]
+alias = "main"
+publisher_name = "laptop"
 ```
 
-直接运行 `ssmcp 连接名@mcp.example.com`，首次连接时先核实服务器身份，再在浏览器授权；命令会保存授权并自动继续发布。挂载资源所需的环境变量放在发布端的 `ssmcp.env`。
+请把来源路径和端口换成实际存在的值。来源是本机路径时，SSMCP 自动判断文件或目录；可执行文件保留执行能力。省略 `source` 表示空目录。`resource:` 引用配置中的连接来源，挂载后仍是普通目录，其中每个 MCP 工具是可执行文件，MCP 资源是普通可读文件。技能目录和 `SKILL.md` 无需特殊配置。
 
-发布会话在线时，在支持 OAuth 的 MCP 客户端添加 `https://mcp.example.com/mcp/notes`，并用同一个账号授权。
+`mode` 使用八进制字符串或 TOML 八进制整数，例如 `"0750"` 或 `0o750`，限制当前挂载节点的权限。目录权限控制列举、查找和修改目录项；不会把目录的 `x` 当成所有子文件的执行授权。已有本机权限、接收端授权和工作负载范围都仍然有效。详细语义与升级说明见[统一文件系统](docs/filesystem.zh-CN.md)。
 
-连接成功后会显示发布机器的主机名、接收地址和各类型的挂载数量。
+已有 MCP 配置可以显式导入；只登记来源时不会自动发布：
 
-```text
-laptop -> https://mcp.example.com/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill 0 · Skills 0 · CLI2MCP 0
+```toml
+[[imports]]
+path = "~/.codex/config.toml"
+prefix = "/codex"
+mount = true
 ```
 
-旧配置里的 `"/local/notes"` 也可以继续使用。
-
-导入和定义只登记资源。比如 Codex 中叫 `notes` 的服务，使用前缀 `/codex` 后，资源名是 `/codex/notes`。在 `[mounts]` 或主机的 `mounts` 里引用它，才会提供相应的 MCP 访问路径。
-
-导入支持 TOML 的 `mcp_servers` 表，以及 JSON 的 `mcpServers` 和 `servers` 对象。相对导入路径以 SSMCP 配置文件为基准。相同资源名按导入顺序取最后一份，手写资源优先。同一目标下，配置中首先声明的挂载占用路径。后续重复挂载会被跳过，日志会列出双方来源。路径末尾有无斜杠视为同一路径。
-
-设置 `mount = true` 后，导入的服务按名字挂到指定前缀下。SSMCP 启动时只读配置登记，首次访问时才加载传输。stdio 会话空闲五分钟后自动回收进程，即使事件流仍然打开。回环 HTTP 服务由上游自行管理。
-
-挂载值以 `!` 开头时，SSMCP 在发布端执行对应的命令行程序。程序名从发布端的 `PATH` 查找，`!./bin/formatter` 这类相对路径以 SSMCP 配置目录为基准。每个 CLI 挂载提供一个工具，接收可选的字符串数组 `args`，返回标准输出、标准错误和退出码。例如，调用 `zrun` 可传入 `{"args":["run","printf hello"]}`。
-
-挂载路径的最后一段以 `$` 开头时，右边填写发布端的技能目录。支持绝对路径、相对配置文件的路径，以及以发布账号家目录为基准的 `~/` 路径。`read` 工具默认读取 `SKILL.md`，也可以通过相对 `path` 读取目录中的其他文本文件。
-
-最后一段以 `$$` 开头时，挂载的是一个 Meta 目录。发布端启动时，自动将含有 `SKILL.md` 的非隐藏直属子目录按目录名挂载。发现的技能按批量挂载声明的位置占用各自路径。
+`ssmcp config scan` 只扫描本机已知配置。`config generate` 生成引用，默认 `mount = false`；明确添加 `--mount` 才会发布发现的来源。挂载冲突会指出双方来源；先声明的路径占用该位置。文件与目录来源的符号链接边界会被检查，原生目录内部不跟随符号链接。
 
 ## 定义资源和环境变量
 
@@ -226,47 +170,46 @@ laptop -> https://mcp.example.com/mcp (your-name) | MCP 1 · Meta MCP 1 · Skill
 
 每行写一个 `NAME=value`，文件权限设为 `0600`。值有空格时可用引号包起来。TOML 用 `${NAME}` 引用变量，用 `${NAME:-默认值}` 为未设置的变量提供回退值。从终端启动时，已导出的变量优先于文件值。修改后重启发布端。
 
-## 用 Meta MCP 浏览挂载
+## 一个 shell，一棵文件树
 
-通过 OAuth 授权连接 `https://<接收端>/mcp`。根目录和嵌套挂载形成的各级目录都会自动提供内置 Meta MCP。把挂载值写成 `"meta"` 可以创建空目录。路径上已有显式资源时，使用该资源。自定义 Meta MCP 也可以作为普通资源挂载。
+MCP 对外只公布 `shell`。同一条路径可以用于列举、读写或执行：
 
-```toml
-[mounts]
-# SSMCP 自动提供 /mcp、/mcp/dev 和 /mcp/dev/tools。
-"/dev/tools/notes" = "resource:/local/notes"
-# 这个空目录也能通过 /mcp/dev/empty 连接。
-"/dev/empty" = "meta"
+```text
+ls /_hosts
+ls /_hosts/laptop
+ls /_hosts/laptop/p2mcp
+read /_hosts/laptop/p2mcp/list_sessions
+exec /_hosts/laptop/p2mcp/list_sessions {"workspace":"/home/me/project"}
+exec /_hosts/laptop/bin/bash {"args":["-lc","pwd"]}
+read /_hosts/laptop/skills/example/SKILL.md
+stat /_hosts/laptop/docs/notes.txt
 ```
 
-Meta MCP 只提供 `shell` 一个工具。在 `command` 参数中传入一条命令。
+请使用列举结果里的实际名称。`ls` 和 `stat` 只返回 `file` 或 `directory`，并附四位八进制 `mode`。读取 MCP 工具文件可获得参数描述；执行时只需要文件路径和 JSON 参数，不存在“当前选中的 MCP”。
 
-先在资源树根目录执行 `read /SKILLS.md`，读取内置的只读使用说明。内容涵盖设备选择、工具调用、文件操作、上下文恢复和技能挂载，无需配置挂载，发布端离线时也可读取。`/SKILLS.md` 及其子路径保留给这份说明。
-
-| 命令 | 用途 |
+| 操作 | 所需权限 |
 | --- | --- |
-| `help` | 查看帮助。 |
-| `ls [路径]` | 列出目录当前层，或查看文件信息。省略路径时列出当前目录。 |
-| `read [路径]` | 读取挂载的 UTF-8 文本。 |
-| `edit {"path":"/files/notes.txt","old_text":"draft","new_text":"修改后"}` | 局部修改文件中唯一匹配的文本。 |
-| `write {"path":"/files/notes.txt","text":"新内容"}` | 覆盖现有文件。 |
-| `create {"path":"/files/project/new.txt","text":"你好"}` | 在挂载的文件夹中创建文件，遇到同名文件时报错。 |
-| `cd [路径]` | 切换目录，`cd ..` 回到上一级，`cd` 回到会话的根。 |
-| `chroot <路径>` | 把目录设为会话的新根，从此以该目录为绝对路径的起点。 |
-| `exec [路径]` | 选中挂载的 MCP 并返回工具定义。目标是内置 Meta 目录时直接进入，省略路径时清除选中的 MCP。 |
-| `call <工具名> [JSON 对象]` | 调用当前选中的 MCP 工具。 |
-| `call /挂载路径 <工具名> [JSON 对象]` | 直接调用挂载的 MCP，原样返回工具结果。 |
+| 读文件 | 文件 `r`，祖先目录 `x` |
+| 执行文件 | 文件 `x`，祖先目录 `x` |
+| 列目录 | 目录 `r+x` |
+| 进入目录、按已知名字查找 | 目录 `x` |
+| 修改文件 | 文件 `w`；原子替换还检查源目录 `w+x` |
+| 新建文件 | 父目录 `w+x` |
 
-文件和文件夹会显示修改时间（Unix 秒）和权限。文件名含空格时可以写成 `read {"path":"/files/project/my notes.txt"}`。单个文件读写上限为 256 KiB。二进制文件读取时加 `"encoding":"base64"`，使用 `write` 或 `create` 时可用 `base64` 字段代替 `text`。`edit` 要求原文在文件中恰好出现一次，重复时请带上上下文。将 `new_text` 设为空字符串可以删除该片段。原生挂载占用整个子树，与显式挂载路径重叠时先配置的生效。若只开放读取，可以定义资源的 `type = "file"` 或 `type = "directory"`，设置 `path` 和 `read_only = true`，再通过 `resource:/...` 挂载。Meter 登录后可在「挂载资源」浏览文件夹和预览文本。
+`cd`、`pwd`、`chroot` 和 `resume` 只管理工作目录与会话根。路径含空格时使用 JSON，例如 `exec {"path":"/tool with spaces","args":{}}`。一次调用执行一个操作，结果保留 `content`、`structuredContent` 和 `isError`。断线后不会自动重放执行或追加操作。
 
-已知工具名时，可以用 `call /dev/tools/notes read_note {"id":"42"}` 一次完成调用。绝对挂载路径以当前 shell 的根为起点。每次直接调用都会打开并关闭自己的下游 MCP 会话，保持当前目录和选择不变，也不会创建 shell 上下文；客户端每次新建 MCP 会话时仍可使用。对 stdio 挂载，每次调用都会启动并结束下游进程。
+本机离线访问和远端访问使用相同命令：
 
-需要查看工具定义或在多次调用之间保留下游会话时，先执行 `exec /dev/tools/notes`，再执行 `call read_note {"id":"42"}`。根目录、当前目录和选中的 MCP 按会话保存。账号没有发布端在线时，接收端照常验证令牌并初始化 `/mcp`，根目录仍提供内置的 `SKILLS.md`。在这个视图初始化的会话可以重新连接查看后来上线的挂载。
+```sh
+ssmcp shell 'ls /'
+ssmcp shell 'read /docs/notes.txt'
+ssmcp shell --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN \
+  'exec /_hosts/laptop/bin/bash {"args":["-lc","pwd"]}'
+ssmcp mount ~/SSMCP
+ssmcp mount ~/Remote --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
+```
 
-用 `enter /bash` 进入一层并保留当前目录与选择，再用 `exit` 返回。 `exec /bash` 会替换当前层的选择。
-
-如果客户端每次调用都创建一个新的 MCP 会话，而你需要续接先前的选择或目录状态，可用 `exec`、`enter`、`cd` 或 `chroot` 返回的 `context`。例如执行 `enter /bash` 后，运行 `resume <context> call bash {"args":["-c","printf hello"]}`，最后用 `resume <context> exit` 返回。上下文限同一端点使用，空闲五分钟后过期。
-
-可以直接运行 `ssmcp 用户名@服务器`，默认使用 HTTPS 443 端口，并发布全局 `[mounts]` 中的挂载。需要别名、自定义端口或主机专用挂载时，再添加主机配置。
+远端命令和 FUSE 挂载目前在 Linux 提供；令牌必须具有该站点的 MCP 消费权限，发布授权不被拿来替代消费权限。参数、原子写入范围、mcpfs 的本地执行边界见[完整说明](docs/filesystem.zh-CN.md)。
 
 ## 服务器身份
 
@@ -295,10 +238,10 @@ ssmcp user@mcp.example.com
 
 运行 `ssmcp --device-code 连接名@mcp.example.com` 可明确使用设备码登录；`--browser` 选择原有本机浏览器回调。普通连接在旧版服务端使用原有授权流程。设备码需要同时更新 Meter，详见[设备码登录](docs/device-login.md)。
 
-远端 MCP 客户端添加 HTTPS 挂载地址，再用同一个 GitHub 账号登录。以 Codex 为例：
+远端 MCP 客户端添加根 HTTPS MCP 地址，再授权消费者账号。以 Codex 为例：
 
 ```sh
-codex mcp add notes --url https://mcp.example.com/mcp/notes
+codex mcp add notes --url https://mcp.example.com/mcp
 ```
 
 如果 Codex 没有自动提示授权，执行 `codex mcp login notes`。
@@ -324,7 +267,7 @@ target = "dev"
 - **用户级**适合使用当前账号的本地 MCP 服务。配置在 `$XDG_CONFIG_HOME/ssmcp/config.toml`，默认是 `~/.config/ssmcp/config.toml`。把上游所需的环境变量写进同目录的 `ssmcp.env`，权限设为 `0600`。运行 `systemctl --user enable --now ssmcp.service`。如需退出登录后继续运行，可启用 `loginctl enable-linger "$USER"`。
 - **系统级**适合开机后独立运行。配置在 `/etc/ssmcp/config.toml`，环境文件在 `/etc/ssmcp/ssmcp.env`，两者可设为仅 root 可读的 `0600`。相对路径以 `/etc/ssmcp` 为基准，导入文件、CA 和 stdio 程序须允许服务账号读取或执行。服务的 HOME 为 `/var/lib/ssmcp`。运行 `sudo systemctl enable --now ssmcp.service`。
 
-前台发布端、用户级服务和 Android 发布端在保存 TOML 配置后会自动重载挂载。发布端保留中继连接，正在处理的请求可以继续完成。未改变的挂载会保留已有 Meta MCP 和 stdio 会话；替换的资源需要重新初始化。配置加载失败时会记录错误，并继续使用上一次的挂载。
+前台发布端、用户级服务和 Android 发布端在保存 TOML 配置后会自动重载挂载。发布端保留中继连接，正在处理的请求可以继续完成。未改变的挂载会保留已有 shell 和 stdio 会话；替换的资源需要重新初始化。配置加载失败时会记录错误，并继续使用上一次的挂载。
 
 修改发布目标、端口或 CA 后需要重启。系统级服务在启动时读取 systemd 提供的受保护凭据，修改配置后需要重启。单独修改导入文件或 `ssmcp.env` 后也需要重启。环境文件每行写一条 `NAME=value`。用 `journalctl --user -u ssmcp.service -f` 或 `sudo journalctl -u ssmcp.service -f` 查看发布地址和重载日志。
 
@@ -337,11 +280,11 @@ systemctl --user start "$unit"
 
 系统级对应 `sudo systemctl start "$unit"`，使用系统级配置里的别名或地址。切换同一个账号前，先停止原来的发布服务。
 
-同一账号可以同时发布多台设备，托管服务按账号合计流量。在根 MCP 的 shell 中运行 `ls /_hosts` 查看在线设备，运行 `ls /_hosts/DEVICE` 查看设备挂载。用 `call /_hosts/DEVICE/MOUNT TOOL {}` 一次调用已知工具；这种带设备路径的直接调用需要接收端和发布端都支持。需要查看工具定义或保留选择时，用 `exec /_hosts/DEVICE/MOUNT` 选择 MCP，再将返回的上下文填入 `resume CONTEXT call TOOL {}` 调用工具。也可通过 `/mcp/_hosts/DEVICE` 直接连接设备。在设备的 `[hosts."user@server"]` 配置中设置 `publisher_name`，重启后仍使用同一路径。
+同一账号可以同时发布多台设备，托管服务按账号合计流量。在根 shell 中用 `ls /_hosts` 查找设备，用 `ls /_hosts/DEVICE` 查看其路径，用 `read /_hosts/DEVICE/PROVIDER/TOOL` 读取可执行文件的说明，再用 `exec /_hosts/DEVICE/PROVIDER/TOOL {}` 执行。MCP 客户端统一连接 `/mcp`。在设备的 host 配置中设置 `publisher_name`，重启后仍使用同一路径。
 
 Omarchy 插件支持两种作用域的状态、启停、模板实例选择、实时日志和 TOML 配置编辑。停止时也会关闭该单元的自动启动。AUR 安装后可把 `/usr/share/ssmcp/omarchy` 的内容复制到 `~/.config/omarchy/plugins/io.github.lightjunction.ssmcp/`，然后运行 `omarchy plugin enable io.github.lightjunction.ssmcp`。系统级编辑通过 Polkit 授权。自定义 unit 或 drop-in 配置的路径以 `systemctl cat ssmcp.service` 为准。
 
-左键点击 Omarchy 的 SSMCP 图标打开挂载管理，右键打开发布服务列表。可以把 `/codex/` 等本机目录中的资源拖到接收端树上。`/dev/` 这样的别名指向 `/mcp.example.com:443/`。右键接收端目录可创建 MCP、CLI、Skill、Skills 或目录挂载。点击 **TOML** 可切换到文本编辑。 插件默认使用英文。把 Omarchy 界面语言设为简体中文后，插件也会切换。 右键左栏空白处可登记本机资源，拖到右栏后才会创建挂载。实时日志会合并重复消息并显示次数。
+左键点击 Omarchy 的 SSMCP 图标打开挂载管理，右键打开发布服务列表。可以把 `/codex/` 等本机目录中的资源拖到接收端树上。`/dev/` 这样的别名指向 `/mcp.example.com:443/`。右键接收端目录可挂载本地文件或文件夹，填写来源与权限位；MCP 连接登记后作为普通目录挂载。点击 **TOML** 可切换到文本编辑。 插件默认使用英文。把 Omarchy 界面语言设为简体中文后，插件也会切换。 右键左栏空白处可登记本机资源，拖到右栏后才会创建挂载。实时日志会合并重复消息并显示次数。
 
 ### 一个后台连接多个服务器
 
@@ -480,7 +423,7 @@ url = "http://127.0.0.1:7330/mcp"
 "/p2mcp" = "resource:/local/p2mcp"
 ```
 
-启动 p2mcp 服务，再运行 `ssmcp your-name@mcp.example.com` 发布。在外部 AI 中添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp/p2mcp`，用发布时的账号登录。调用 `list_models` 可确认接入。在 SSMCP 根 shell 中运行 `call /p2mcp list_models {}`，也能通过同一挂载一次完成调用。用 `p2mcp wrap codex` 启动本机的 Codex。[Claude Code 配置](https://github.com/LIghtJUNction/p2mcp#接入-harness)
+启动 p2mcp 服务，再运行 `ssmcp your-name@mcp.example.com` 发布。外部 AI 添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp` 并授权消费者账号。在根 shell 中用 `ls /_hosts` 找到设备，再用 `exec /_hosts/DEVICE/p2mcp/list_models {}` 检查连接。用 `p2mcp wrap codex` 启动本机 Codex。[Claude Code 配置](https://github.com/LIghtJUNction/p2mcp#接入-harness)
 
 ## 开源论文
 

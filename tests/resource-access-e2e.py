@@ -4,7 +4,8 @@
 Dependencies: Python standard library, openssl, and the three built binaries.
 All accounts, credentials, certificates, mounts, and state are synthetic and live
 under one TemporaryDirectory. Only loopback sockets are used. No user state is
-read, no external identity provider is contacted, and no access.json is edited.
+read and no external identity provider is contacted. Migration fixtures seed only
+their own temporary schema-1 access.json before Meter starts.
 
 MCP and publisher traffic use SSMCPD's real TLS listener. As in Meter's existing
 mount_browser/https-tunnel process fixtures, web requests go to Meter's loopback
@@ -266,9 +267,10 @@ class ShellMcp(http.server.BaseHTTPRequestHandler):
             result = {"protocolVersion": PROTOCOL, "capabilities": {"tools": {}},
                       "serverInfo": {"name": "isolated-third-party", "version": "1"}}
         elif method == "tools/list":
-            result = {"tools": [{"name": "shell", "inputSchema": {"type": "object",
-                       "properties": {"text": {"type": "string"}}, "required": ["text"]}}]}
-        elif method == "tools/call" and request.get("params", {}).get("name") == "shell":
+            result = {"tools": [{"name": name, "inputSchema": {"type": "object",
+                       "properties": {"text": {"type": "string"}}, "required": ["text"]}}
+                       for name in ("shell", "other")]}
+        elif method == "tools/call" and request.get("params", {}).get("name") in ("shell", "other"):
             self.server.shell_calls += 1
             result = self.shell_result(request.get("params", {}).get("arguments", {}))
         elif method == "ping":
@@ -311,7 +313,7 @@ class ForgedRootMcp(ShellMcp):
 
 
 class Site:
-    def __init__(self, label, root, processes, binaries, issuer_path=""):
+    def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None):
         self.label, self.root, self.processes = label, root, processes
         self.issuer_path = issuer_path
         root.mkdir(mode=0o700)
@@ -357,6 +359,12 @@ listen = "127.0.0.1:{self.meter_port}"
 key_env = "ACCESS_TEST_INTERNAL"
 public_url = "{self.origin}"
 ''')
+        if legacy_policies is not None:
+            state = root / "meter-state"
+            state.mkdir(mode=0o700)
+            private_text(state / "access.json", json.dumps({
+                "schema": 1, "revision": 1, "visible": [], "rules": legacy_policies,
+            }))
         self.meter_process = processes.start(label + "-meter", [binaries["meter"], meter], self.environment, root)
         processes.wait_listener(self.meter_process, self.meter_port)
         self.receiver_process = processes.start(label + "-receiver", [binaries["ssmcpd"], "-F", receiver], self.environment, root)
@@ -442,16 +450,22 @@ public_url = "{self.origin}"
         readonly = self.root / "native-ro"
         readonly.mkdir()
         (readonly / "safe.txt").write_text("source-read-only-content\n")
+        (readonly / "safe.txt").chmod(0o444)
         self.marker = self.root / "fixture-cli.calls"
         tool = self.root / "fixture-cli"
         private_text(tool, f'''#!{Path(sys.executable).resolve()}
 import json
+import os
 from pathlib import Path
 import sys
-with Path(__file__).with_suffix(".calls").open("a") as stream:
+with Path({str(self.marker)!r}).open("a") as stream:
     stream.write("called\\n")
-print(json.dumps({{"echo": sys.argv[1:]}}))
+print(json.dumps({{"echo": sys.argv[1:], "cwd": os.getcwd()}}))
 ''', executable=True)
+        tool.chmod(0o500)
+        legacy_tools = self.root / "legacy-tools"
+        legacy_tools.mkdir(mode=0o700)
+        os.link(tool, legacy_tools / "run")
         for device in ("default", "light"):
             directory = self.root / ("publisher-" + device)
             directory.mkdir(mode=0o700)
@@ -469,12 +483,15 @@ print(json.dumps({{"echo": sys.argv[1:]}}))
 url = "http://127.0.0.1:{self.shell_mcp.server_port}/mcp"
 [mounts]
 "/third-party" = "resource:/fixture/third-party"
-"/device-name" = {json.dumps('file:' + str(device_file))}
-"/docs" = {json.dumps('dir:' + str(docs))}
-"/native-ro" = {{ resource = {json.dumps('dir:' + str(readonly))}, read_only = true }}
-"/tool" = {json.dumps('!' + str(tool))}
-"/tool-ro" = {{ resource = {json.dumps('!' + str(tool))}, read_only = true }}
-"/empty/" = "meta"
+"/device-name" = {json.dumps(str(device_file))}
+"/docs" = {json.dumps(str(docs))}
+"/native-ro" = {{ source = {json.dumps(str(readonly))}, mode = "0555" }}
+"/tool" = {json.dumps(str(tool))}
+"/tool-ro" = {{ source = {json.dumps(str(tool))}, mode = "0400" }}
+"/fresh" = {json.dumps(str(tool))}
+"/legacy-ro" = {json.dumps(str(tool))}
+"/legacy-tools" = {json.dumps(str(legacy_tools))}
+"/empty/" = ""
 [hosts."{OWNER_NAME}@localhost"]
 alias = "fixture"
 {publisher_name.rstrip()}
@@ -509,7 +526,7 @@ ca_file = {json.dumps(str(self.cert))}
 url = "http://127.0.0.1:{self.forged_root.server_port}/mcp"
 [mounts]
 "/" = "resource:/fixture/forged-root"
-"/docs" = {json.dumps('dir:' + str(docs))}
+"/docs" = {json.dumps(str(docs))}
 [hosts."{OWNER_NAME}@localhost"]
 alias = "fixture"
 publisher_name = "forged"
@@ -565,7 +582,7 @@ class Mcp:
         require(result.get("protocolVersion") in (PROTOCOL, "2025-06-18", "2025-03-26"),
                 "MCP server did not negotiate a supported protocol")
         if shell:
-            require(result.get("serverInfo", {}).get("name") == "ssmcp-meta", "expected a receiver shell")
+            require(result.get("serverInfo", {}).get("name") == "ssmcp-filesystem", "expected a receiver filesystem shell")
         self.session = headers.get("Mcp-Session-Id")
         if shell:
             require(self.session is not None, "receiver shell did not supply a session")
@@ -589,7 +606,9 @@ class Mcp:
 
     def structured(self, command):
         result = self.command(command)
-        require(result.get("isError") is not True, "authorized shell command was rejected: " + command.split()[0])
+        require(result.get("isError") is not True,
+                "authorized shell command was rejected: " + repr(command) + ": " +
+                json.dumps(result, ensure_ascii=False))
         require(isinstance(result.get("structuredContent"), dict), "shell command omitted structured content")
         return result["structuredContent"]
 
@@ -701,10 +720,34 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     projected = owner.structured("ls /_users/" + OWNER_NAME)["entries"]
     require(any(entry["name"] == "docs" for entry in projected), "user root omitted ordinary mounts")
     require(not any(entry["name"].startswith("_") for entry in projected), "user projection exposed a reserved namespace")
-    scoped = Mcp(site, OWNER, "/mcp/_hosts/light")
+    broader_context = owner.structured("cd /_hosts/light")["context"]
+    scoped = Mcp(site, OWNER, token=owner.token)
     stack.callback(scoped.close)
-    require(scoped.read("/docs/shared/report.txt") == REPORT, "direct host-root MCP added a duplicate prefix")
-    require(scoped.read("/device-name") == "light\n", "direct device-root session selected another publisher")
+    scoped.structured("chroot /_hosts/light")
+    require(scoped.read("/docs/shared/report.txt") == REPORT, "filesystem chroot added a duplicate prefix")
+    require(scoped.read("/device-name") == "light\n", "filesystem root selected another publisher")
+    require(scoped.structured("pwd") == {"root": "/_hosts/light", "cwd": "/"},
+            "pwd did not report the cwd relative to its filesystem root")
+    denied(scoped.command("exit"), "removed root-expanding exit")
+    denied(scoped.command(f"resume {broader_context} read /_hosts/default/device-name"),
+           "resume of a larger filesystem root")
+    require(scoped.read("/../device-name") == "light\n", "dot-dot escaped the filesystem root")
+    denied(scoped.command("read /_hosts/default/device-name"), "absolute path outside chroot")
+
+    child = Mcp(site, OWNER, token=owner.token)
+    stack.callback(child.close)
+    child.structured("chroot /_hosts/light/docs")
+    narrower_context = child.structured("cd /shared")["context"]
+    require(scoped.structured(f"resume {narrower_context} read report.txt")["text"] == REPORT,
+            "resume did not preserve the saved relative cwd")
+    require(scoped.structured("pwd") == {"root": "/_hosts/light", "cwd": "/"},
+            "resume rebound the originating MCP session")
+    sibling = Mcp(site, OWNER, token=owner.token)
+    stack.callback(sibling.close)
+    sibling_context = sibling.structured("chroot /_hosts/default")["context"]
+    denied(scoped.command(f"resume {sibling_context} read /device-name"),
+           "resume of a sibling filesystem root")
+    require(owner.structured("pwd")["root"] == "/", "separate root session was narrowed")
     append_path = "/_hosts/light/docs/shared/report.txt"
     marker = "B: owner append\n"
     receipt = owner.structured("append " + json.dumps({"path": append_path, "text": marker}))
@@ -713,8 +756,8 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     page = owner.structured("read " + json.dumps({"path": append_path, "offset": len(REPORT.encode()), "limit": 64}))
     require(page["text"] == marker and page["eof"], "receiver lost the ranged-read parameters")
     owner.structured("write " + json.dumps({"path": append_path, "text": REPORT}))
-    # /_host belongs to the account root. A direct device endpoint deliberately
-    # confines absolute paths to that device's resource tree, like chroot.
+    # /_host belongs to the account root. chroot confines absolute paths to the
+    # selected device tree while preserving the ordinary root shell endpoint.
     owner.structured("cd /_hosts/light")
     require(owner.read("/_host/device-name") == "light\n", "own-host alias did not follow the selected light device")
     owner.structured("cd /_hosts/default")
@@ -725,7 +768,7 @@ def check_names_and_routes(site, owner, guest, stack, checks):
         denied(owner.command("read " + json.dumps({"path": path})), "reserved user-projection namespace")
     action = request_action(owner, "user", {"visible": False})
     approve(site, action, OWNER)
-    checks.append("private/public usernames, owner root/host/user projections and reserved namespace rejection")
+    checks.append("private/public usernames, path projections, monotonic chroot/resume and saved relative cwd")
 
 
 def check_action_paths(owner, checks):
@@ -838,9 +881,10 @@ def check_name_only_management(site, owner, guest, checks):
     resource_url = "/_/resource?" + query
     for mode, group in (("740", [GUEST_NAME]), ("704", [])):
         configure(owner, parent, mode=mode, group=group)
-        entries = guest.structured("ls " + shared_parent)["entries"]
-        require(len(entries) == 1 and entries[0]["name"] == "child.txt", "read-only directory names are missing")
-        require(not any(key in entries[0] for key in ("size", "modifiedAt", "mode", "access_url")),
+        denied(guest.command("ls " + shared_parent), "listing without directory search permission")
+        metadata = guest.structured("stat " + shared_parent + "/child.txt")
+        require(metadata["mode"] == "0000", "name-only metadata exposed file access")
+        require(not any(key in metadata for key in ("size", "modifiedAt", "access_url")),
                 "name-only directory entry exposed protected metadata")
         denied(guest.command("read " + shared_parent + "/child.txt"), "name-only directory access")
         require(site.web(resource_url, GUEST)[0] == 403, "name-only user could open the resource management page")
@@ -854,66 +898,106 @@ def check_name_only_management(site, owner, guest, checks):
     checks.append("group and other name-only access cannot read content or enter GET/POST management flows")
 
 
-def checked_raw_call(client, tool, argument):
-    response = client.rpc("tools/call", {"name": tool, "arguments": {"args": [argument]}})
-    status, _, value = response
-    require(status == 200 and isinstance(value, dict) and "result" in value
-            and value["result"].get("isError") is not True, "authorized raw CLI call failed")
-    require(argument in json.dumps(value["result"]), "raw CLI did not return the actual fixture output")
+def checked_exec(client, path, argument):
+    result = client.command("exec " + json.dumps({"path": path, "args": {"args": [argument]}}))
+    require(result.get("isError") is not True, "authorized executable file was rejected")
+    require(argument in json.dumps(result), "executable did not return its actual output")
 
 
-def check_raw_and_read_only(site, owner, guest, stack, checks):
-    third_party = Mcp(site, OWNER, "/mcp/_hosts/light/third-party", shell=False)
-    stack.callback(third_party.close)
-    require(third_party.session == ShellMcp.session_id, "third-party opaque session was not preserved")
-    status, _, tools = third_party.rpc("tools/list")
-    require(status == 200 and tools.get("result", {}).get("tools", [{}])[0].get("name") == "shell",
-            "an upstream access-* session was mistaken for a receiver-local session")
+def closed_endpoint(site, subject, endpoint, label):
+    token = site.token(subject, endpoint)
+    for method, params in (
+        ("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}}),
+        ("tools/list", {}),
+        ("tools/call", {"name": "shell", "arguments": {"command": "read /locked.txt"}}),
+    ):
+        raw_denied(site.request("POST", endpoint, token,
+            {"jsonrpc": "2.0", "id": 99, "method": method, "params": params},
+            session=ShellMcp.session_id if method != "initialize" else None), label + " " + method)
+
+
+def check_filesystem_execution(site, owner, guest, stack, checks):
+    status, _, response = owner.rpc("tools/list")
+    require(status == 200 and [tool["name"] for tool in response["result"]["tools"]] == ["shell"],
+            "public endpoint exposed a tool other than shell")
+    third_party = "/_hosts/light/third-party/shell"
+    metadata = owner.structured("stat " + third_party)
+    require(metadata["kind"] == "file" and int(metadata["mode"], 8) & 0o111,
+            "MCP tool was not projected as an executable file")
     before_shell = site.shell_mcp.shell_calls
-    status, _, response = third_party.rpc("tools/call", {"name": "shell", "arguments": {"text": "third-party-shell-executed"}})
-    require(status == 200 and response.get("result", {}).get("isError") is not True
-            and "third-party-shell-executed" in json.dumps(response),
-            "a legitimate third-party MCP shell tool was rejected")
-    require(site.shell_mcp.shell_calls == before_shell + 1, "third-party shell never reached its MCP")
-    status, _, _ = site.request("OPTIONS", third_party.endpoint, third_party.token,
-                                session=third_party.session)
-    require(status == 405, "public raw MCP request forwarded an internal catalog method")
-    native = Mcp(site, OWNER, "/mcp/_hosts/light/docs")
-    stack.callback(native.close)
-    denied(native.command("read /shared/report.txt"), "native directory shell bypassed its descendant password lock")
-    checks.append("upstream access-* sessions and legitimate third-party shell tools coexist with native per-path enforcement")
-    endpoint = "/mcp/_hosts/light/tool"
-    raw = Mcp(site, OWNER, endpoint, shell=False)
-    stack.callback(raw.close)
-    status, _, response = raw.rpc("tools/list")
-    require(status == 200 and response.get("result", {}).get("tools"), "stateless CLI tools/list failed")
-    tool_name = response["result"]["tools"][0]["name"]
+    result = owner.command("exec " + third_party + ' {"text":"third-party-file-executed"}')
+    require(result.get("isError") is not True and "third-party-file-executed" in json.dumps(result),
+            "MCP executable did not return its provider result")
+    require(site.shell_mcp.shell_calls == before_shell + 1, "MCP executable never reached the provider")
+    for endpoint in ("/mcp/_hosts/light/third-party", "/mcp/_hosts/light/docs", "/mcp/tool"):
+        closed_endpoint(site, OWNER, endpoint, "public raw MCP endpoint")
+    denied(owner.command("call /_hosts/light/third-party shell {}"), "removed call syntax")
+    denied(owner.command("enter /_hosts/light/third-party"), "removed MCP selection syntax")
+    checks.append("single public shell, MCP executable files and closed raw provider endpoints")
+
+    # Receiver x is checked on the exact file. No file w is required.
+    configure(owner, "/_hosts/light/tool", mode="0500")
     before = site.call_count()
-    checked_raw_call(raw, tool_name, "owner-stateless-call")
-    require(site.call_count() == before + 1, "raw owner CLI call never reached the publishing process")
-    approved = grant(owner, "/_hosts/light/tool", "rwx")
-    approve(site, approved, OWNER)
-    shared = Mcp(site, GUEST, f"/mcp/_users/{OWNER_NAME}/~light/tool", shell=False)
-    stack.callback(shared.close)
-    checked_raw_call(shared, tool_name, "shared-stateless-call")
-    selected = guest.structured(f"exec /_users/{OWNER_NAME}/~light/tool")
-    context = selected.get("context")
-    require(isinstance(context, str), "selected shared MCP omitted a resume context")
-    permitted = guest.command(f"resume {context} call {tool_name} " + json.dumps({"args": ["saved-context-call"]}))
-    require(permitted.get("isError") is not True, "shared selected MCP failed before revoke")
+    checked_exec(owner, "/_hosts/light/tool", "owner-x-without-w")
+    require(site.call_count() == before + 1, "non-writable executable never ran")
+    owner.structured("cd /_hosts/light/docs")
+    result = owner.structured('exec /_hosts/light/tool {"args":["same-device-cwd"]}')
+    require(json.loads(result["stdout"])["cwd"] == str(site.root / "docs"),
+            "receiver execution discarded its native working directory")
+    owner.structured("cd /_hosts/default/docs")
+    result = owner.structured('exec /_hosts/light/tool {"args":["cross-device-cwd"]}')
+    require(json.loads(result["stdout"])["cwd"] == str(site.root),
+            "cross-device execution reused a different device's cwd")
+    owner.structured("cd /")
+    approve(site, grant(owner, "/_hosts/light/tool", "--x"), OWNER)
+    context = guest.structured(f"cd /_users/{OWNER_NAME}/~light").get("context")
+    require(isinstance(context, str), "directory navigation omitted a resume context")
+    permitted = guest.command(f"resume {context} exec tool " + json.dumps({"args": ["saved-directory-exec"]}))
+    require(permitted.get("isError") is not True, "execute-only share did not run")
+    denied(guest.command(f"read /_users/{OWNER_NAME}/~light/tool"), "execute-only share reading source")
     revoke(owner, "/_hosts/light/tool")
     before = site.call_count()
-    raw_denied(shared.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-run"]}}),
-               "raw MCP call after sharing was revoked")
-    denied(guest.command(f"resume {context} call {tool_name} " + json.dumps({"args": ["must-not-run"]})),
-           "selected MCP context after sharing was revoked")
-    require(site.call_count() == before, "revoked raw/context call still executed on the publisher")
-    # A raw session opened through a default-device alias must remain bound to
-    # that device. Its next command cannot silently move onto light after default
-    # disconnects, even though the owner has access to both devices.
-    alias = Mcp(site, OWNER, "/mcp/tool", shell=False)
+    denied(guest.command(f"resume {context} exec tool " + json.dumps({"args": ["must-not-run"]})),
+           "saved directory session after execute grant revocation")
+    require(site.call_count() == before, "revoked execution reached the publisher")
+
+    # Execute-only MCP files must not expose read-protected descriptions via stat/ls.
+    approve(site, grant(owner, third_party, "--x"), OWNER)
+    projected_tool = f"/_users/{OWNER_NAME}/~light/third-party/shell"
+    metadata = guest.structured("stat " + projected_tool)
+    require(int(metadata["mode"], 8) & 0o100 and not int(metadata["mode"], 8) & 0o400,
+            "execute-only MCP metadata reported readable contents")
+    for entry in [metadata] + guest.structured(
+            f"ls /_users/{OWNER_NAME}/~light/third-party")["entries"]:
+        require(not any(field in entry for field in ("description", "inputSchema", "outputSchema")),
+                "metadata leaked an unreadable executable descriptor")
+    denied(guest.command("read " + projected_tool), "execute-only MCP descriptor read")
+    result = guest.command("exec " + projected_tool + ' {"text":"execute-without-descriptor"}')
+    require(result.get("isError") is not True, "x-only MCP file required read permission")
+    revoke(owner, third_party)
+
+    # A directory grant cannot bypass a child file's chmod mask.
+    provider_path = "/_hosts/light/third-party"
+    approve(site, grant(owner, provider_path, "r-x"), OWNER)
+    configure(owner, third_party, mode="0400")
+    before_shell = site.shell_mcp.shell_calls
+    denied(guest.command(f"exec /_users/{OWNER_NAME}/~light/third-party/shell " +
+                         json.dumps({"text": "must-not-run"})), "child chmod under inherited x grant")
+    require(site.shell_mcp.shell_calls == before_shell, "parent grant bypassed executable chmod")
+    configure(owner, third_party, mode="0550")
+    result = guest.command(f"exec /_users/{OWNER_NAME}/~light/third-party/shell " +
+                           json.dumps({"text": "leaf-permission-restored"}))
+    require(result.get("isError") is not True, "explicit leaf x did not restore execution")
+    revoke(owner, provider_path)
+    checks.append("execute-only files and shares, exact executable chmod, live directory-context revoke")
+
+    # Saved ordinary directory contexts keep their own device after a default
+    # publisher disconnects; absolute paths cannot silently retarget another host.
+    alias = Mcp(site, OWNER)
     stack.callback(alias.close)
-    checked_raw_call(alias, tool_name, "default-device-session")
+    selected = alias.structured("cd /_hosts/default")
+    context = selected["context"]
+    checked_exec(alias, "/tool", "default-device-context")
     site.named_publishers["default"].terminate()
     site.named_publishers["default"].wait(timeout=5)
     deadline = time.monotonic() + 10
@@ -922,22 +1006,18 @@ def check_raw_and_read_only(site, owner, guest, stack, checks):
         if "default" not in hosts:
             break
         time.sleep(0.05)
-    require("default" not in hosts and "light" in hosts, "default publisher did not disconnect in the fixture")
+    require("default" not in hosts and "light" in hosts, "default publisher did not disconnect")
     before = site.call_count()
-    raw_denied(alias.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-move-to-light"]}}),
-               "raw session after its resolved device changed")
-    require(site.call_count() == before, "an existing raw session silently executed on another device")
-    checks.append("raw sessions retain their resolved publisher when the primary-device alias changes")
-    configure(owner, "/_hosts/light/tool", read_only=True)
-    raw_denied(raw.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-run"]}}),
-               "owner raw call under receiver read-only policy")
-    denied(owner.command("call /_hosts/light/tool " + tool_name + " " + json.dumps({"args": ["must-not-run"]})),
-           "owner shell call under receiver read-only policy")
-    source_raw = Mcp(site, OWNER, "/mcp/_hosts/light/tool-ro", shell=False)
-    stack.callback(source_raw.close)
-    raw_denied(source_raw.rpc("tools/call", {"name": tool_name, "arguments": {"args": ["must-not-run"]}}),
-               "source-mounted read-only MCP execution")
-    require(site.call_count() == before, "a read-only MCP call executed the publisher program")
+    denied(alias.command(f"resume {context} exec /tool " + json.dumps({"args": ["must-not-retarget"]})),
+           "directory context after its device disconnected")
+    require(site.call_count() == before, "saved context silently changed its device")
+    checks.append("ordinary directory sessions remain bound to their resolved device")
+
+    configure(owner, "/_hosts/light/tool", mode="0400")
+    before = site.call_count()
+    denied(owner.command('exec /_hosts/light/tool {"args":["must-not-run"]}'), "receiver file missing x")
+    denied(owner.command('exec /_hosts/light/tool-ro {"args":["must-not-run"]}'), "publisher file missing x")
+    require(site.call_count() == before, "a non-executable file ran")
     directory = "/_hosts/light/native-ro"
     for verb, payload in (
         ("write", {"path": directory + "/safe.txt", "text": "changed"}),
@@ -945,15 +1025,18 @@ def check_raw_and_read_only(site, owner, guest, stack, checks):
         ("edit", {"path": directory + "/safe.txt", "old_text": "source", "new_text": "changed"}),
         ("create", {"path": directory + "/new.txt", "text": "changed"}),
     ):
-        denied(owner.command(verb + " " + json.dumps(payload)), "source read-only native " + verb)
+        denied(owner.command(verb + " " + json.dumps(payload)), "publisher mode denied " + verb)
     require((site.root / "native-ro" / "safe.txt").read_text() == "source-read-only-content\n",
-            "read-only native mutation changed the publisher file")
-    require(not (site.root / "native-ro" / "new.txt").exists(), "read-only native create reached the filesystem")
+            "denied native mutation changed its file")
+    require(not (site.root / "native-ro" / "new.txt").exists(), "denied create reached the filesystem")
     metadata = owner.structured("ls /_hosts/light")["entries"]
+    require(all(entry["kind"] in ("file", "directory") and len(entry["mode"]) == 4 for entry in metadata),
+            "filesystem listing retained an old resource kind or permission format")
     readonly_entry = next(entry for entry in metadata if entry["name"] == "native-ro")
-    require(readonly_entry.get("read_only") is True, "source read-only status was lost in browser metadata")
-    checks.append("real stateless raw MCP initialization/list/call and immediate raw/selected-context revoke")
-    checks.append("receiver and publisher read-only limits stop MCP execution and native write/edit/create/append")
+    require(int(readonly_entry["mode"], 8) & 0o222 == 0, "publisher directory write ceiling was lost")
+    require(not any(field in readonly_entry for field in ("read_only", "readOnly", "resourceType")),
+            "filesystem listing retained an old permission flag")
+    checks.append("publisher and receiver permission bits intersect for execution and native mutations")
 
 
 def check_forged_root_native_lock(site, owner, stack, checks):
@@ -969,17 +1052,13 @@ def check_forged_root_native_lock(site, owner, stack, checks):
     locked = owner.command("read " + path)
     denied(locked, "normal root read of the locked Native child")
     human_required(locked)
-    raw = Mcp(site, OWNER, "/mcp/_hosts/forged/docs", shell=False)
-    stack.callback(raw.close)
+    closed_endpoint(site, OWNER, "/mcp/_hosts/forged/docs",
+                    "forged root classification of a locked native child")
     require(getattr(site.forged_root, "native_probe_failures", 0) == 0,
-            "built-in directory navigation unexpectedly called the external root MCP")
-    require(raw.session is not None and raw.session.startswith("access-"),
-            "directory initialization did not create a receiver-managed session")
-    response = raw.rpc("tools/call", {"name": "shell", "arguments": {"command": "read /locked.txt"}})
-    raw_denied(response, "forged root MCP classification of a Native locked child")
-    require("native-child-lock-must-not-be-bypassed" not in json.dumps(response[2]),
-            "forged root metadata let raw Native shell reveal the locked child's contents")
-    checks.append("external root MCP cannot forge mount type to bypass a Native child lock through raw shell")
+            "filesystem navigation invoked the external root tool")
+    require(getattr(site.forged_root, "forged_listings", 0) == 0,
+            "provider tool output was treated as trusted filesystem metadata")
+    checks.append("external provider output cannot forge filesystem types or bypass a native child lock")
 
 
 def check_site_isolation(first, second, owner, stack, checks):
@@ -1032,6 +1111,64 @@ def binary(value, name):
     return str(path)
 
 
+def check_legacy_permission_migration(root, processes, binaries, stack, checks):
+    rules = []
+    for path, readonly in (("/tool", False), ("/legacy-ro", True), ("/legacy-tools", False)):
+        rules.append({
+            "resource": {"owner": OWNER, "device": "light", "path": path},
+            "policy": {"mode": 0o700, "group": [], "read_only": readonly,
+                       "grants": [{"subject": GUEST, "permissions": 5, "expires_at": 0}],
+                       "password": None, "version": 1},
+        })
+    site = Site("legacy", root / "legacy", processes, binaries, legacy_policies=rules)
+    owner, guest = Mcp(site, OWNER), Mcp(site, GUEST)
+    stack.callback(owner.close)
+    stack.callback(guest.close)
+    site.start_publishers(owner)
+    checked_exec(owner, "/_hosts/light/fresh", "default-owner-remains-usable")
+    before = site.call_count()
+    for path in ("/tool", "/legacy-ro", "/legacy-tools/run"):
+        denied(owner.command("exec /_hosts/light" + path + ' {"args":["must-not-run"]}'),
+               "legacy explicit owner rule does not grant file execution")
+        shared = f"/_users/{OWNER_NAME}/~light" + path
+        denied(guest.command("exec " + shared + ' {"args":["must-not-run"]}'),
+               "legacy r-x grant does not become file execution")
+        metadata = guest.structured("stat " + shared)
+        require(int(metadata["mode"], 8) & 0o111 == 0,
+                "legacy search permission appeared as executable file mode")
+    require(site.call_count() == before, "legacy permissions silently enabled executable files")
+    listing = guest.structured(f"ls /_users/{OWNER_NAME}/~light/legacy-tools")
+    require({entry["name"] for entry in listing["entries"]} == {"run"},
+            "legacy r-x grant lost directory listing/search access")
+    configure(owner, "/_hosts/light/tool", mode="0500")
+    checked_exec(owner, "/_hosts/light/tool", "explicit-chmod-restored-owner-x")
+    denied(guest.command(f"exec /_users/{OWNER_NAME}/~light/tool " +
+                         json.dumps({"args": ["old-grant-still-denied"]})),
+           "owner chmod cannot promote an old named grant")
+    approve(site, grant(owner, "/_hosts/light/tool", "--x"), OWNER)
+    checked_exec(guest, f"/_users/{OWNER_NAME}/~light/tool", "explicit-share-restored-guest-x")
+    configure(owner, "/_hosts/light/legacy-ro", mode="0500")
+    checked_exec(owner, "/_hosts/light/legacy-ro", "explicit-mode-replaces-legacy-readonly")
+    state = json.loads((site.root / "meter-state/access.json").read_text())
+    require(state["schema"] == 2, "new policy was not persisted using schema 2")
+    policies = {rule["resource"]["path"]: rule["policy"] for rule in state["rules"]}
+    require(set(policies) >= {"/tool", "/legacy-ro", "/legacy-tools"},
+            "migration removed an existing policy")
+    require(policies["/legacy-tools"]["permission_version"] == 1
+            and policies["/legacy-tools"]["grants"][0]["permission_version"] == 1,
+            "unmodified legacy rule was silently upgraded")
+    site.meter_process.terminate()
+    site.meter_process.wait(timeout=5)
+    site.meter_process = processes.start("legacy-meter-restarted",
+        [binaries["meter"], site.root / "meter.toml"], site.environment, site.root)
+    processes.wait_listener(site.meter_process, site.meter_port)
+    checked_exec(guest, f"/_users/{OWNER_NAME}/~light/tool", "new-share-survives-restart")
+    denied(guest.command(f"exec /_users/{OWNER_NAME}/~light/legacy-tools/run " +
+                         json.dumps({"args": ["legacy-after-restart"]})),
+           "restart must preserve the legacy execute restriction")
+    checks.append("schema-1 rules and r-x grants migrate without new execution; explicit chmod/share and schema-2 restart preserve intent")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ssmcp", default=os.environ.get("SSMCP_BIN"))
@@ -1060,10 +1197,11 @@ def main():
                 check_deep_share_and_locks(first, owner, guest, alternate, checks)
                 check_single_file_management(first, owner, checks)
                 check_name_only_management(first, owner, guest, checks)
-                check_raw_and_read_only(first, owner, guest, stack, checks)
+                check_filesystem_execution(first, owner, guest, stack, checks)
                 check_forged_root_native_lock(first, owner, stack, checks)
                 second = Site("independent", root / "independent", processes, binaries, issuer_path="/ssmcp")
                 check_site_isolation(first, second, owner, stack, checks)
+                check_legacy_permission_migration(root, processes, binaries, stack, checks)
         except Exception:
             processes.diagnostics()
             raise

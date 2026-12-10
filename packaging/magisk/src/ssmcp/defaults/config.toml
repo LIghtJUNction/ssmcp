@@ -28,8 +28,8 @@
 # env = { MODE = "local" }
 #
 [mounts]
-"/bin/!sh" = "!/system/bin/sh"
-# "/files/notes.txt" = "file:/sdcard/Documents/notes.txt"
-# "/files/project" = "dir:/sdcard/Documents/project"
+"/bin/sh" = { source = "/system/bin/sh", mode = "0755" }
+# "/files/notes.txt" = { source = "/sdcard/Documents/notes.txt", mode = "0644" }
+# "/files/project" = { source = "/sdcard/Documents/project", mode = "0755" }
 # "/notes" = "resource:/local/notes"
 # "/tools" = "resource:/local/tools"

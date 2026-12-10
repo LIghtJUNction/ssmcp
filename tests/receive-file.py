@@ -47,17 +47,16 @@ def command(meta, text):
 
 def catalog(meta):
     tools = rpc(meta, "tools/list")["tools"]
-    matches = [tool for tool in tools if tool["name"] == "receive_file"]
-    assert len(matches) == 1, tools
-    tool = matches[0]
+    assert [tool["name"] for tool in tools] == ["shell"], tools
+    tool = tools[0]
     assert tool["_meta"]["openai/fileParams"] == ["file"], tool
     schema = tool["inputSchema"]
-    assert {"file", "destination"} <= set(schema["required"]), schema
+    assert schema["required"] == ["command"], schema
     file = schema["properties"]["file"]
-    assert file["type"] == "object", file
-    assert set(file["required"]) == {"download_url", "file_id"}, file
+    assert file["type"] == "object"
+    assert set(file["required"]) == {"download_url", "file_id"}
     for field in ("download_url", "file_id", "mime_type", "file_name"):
-        assert file["properties"][field]["type"] == "string", file
+        assert file["properties"][field]["type"] == "string"
     return tool
 
 
@@ -67,8 +66,11 @@ def receive(meta, destination, *, url=SOURCE_URL, file=None, **options):
         "mime_type": "text/plain", "file_name": "LICENSE",
     }
     reply = rpc(meta, "tools/call", {
-        "name": "receive_file",
-        "arguments": {"file": file, "destination": destination, **options},
+        "name": "shell",
+        "arguments": {
+            "command": "receive_file " + json.dumps({"destination":destination, **options}),
+            "file": file,
+        },
     })
     encoded = json.dumps(reply)
     assert len(encoded) < 8192 and SECRET_MARKER not in encoded, reply
@@ -144,7 +146,7 @@ def verify(client, daemon, root):
     server = root / "server.toml"
     server.write_text(f'[server]\nlisten = "127.0.0.1:{port}"\ncert = {json.dumps(str(cert))}\nkey = {json.dumps(str(key))}\ntoken_key_env = "SSMCP_TOKEN_KEY"\npublic_url = {json.dumps(origin)}\n')
     config = root / "publisher.toml"
-    config.write_text(f'publisher_name = "{DEVICE}"\n[mounts]\n"/files" = {json.dumps("dir:" + str(files))}\n"/readonly" = {{ resource = {json.dumps("dir:" + str(readonly))}, read_only = true }}\n[hosts."github-1@localhost"]\nalias = "fixture"\nserver_port = {port}\nca_file = {json.dumps(str(cert))}\n')
+    config.write_text(f'publisher_name = "{DEVICE}"\n[mounts]\n"/files" = {json.dumps(str(files))}\n"/readonly" = {{ source = {json.dumps(str(readonly))}, mode = "0555" }}\n[hosts."github-1@localhost"]\nalias = "fixture"\nserver_port = {port}\nca_file = {json.dumps(str(cert))}\n')
 
     def control():
         connection = http.client.HTTPSConnection("localhost", port, timeout=20, context=tls)
@@ -160,7 +162,7 @@ def verify(client, daemon, root):
         FIXTURE["wait_for_publisher"](control, publisher, "fixture-oauth:1")
         meta = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")))
         catalog(meta)
-        checks.append("root catalog declares the exact OpenAI file schema and fileParams metadata")
+        checks.append("one shell preserves the exact optional OpenAI file schema and fileParams metadata")
         destination = PREFIX + "/files/"
         target = files / "猫猫 license.txt"
         first = complete(meta, receive(meta, destination + target.name,

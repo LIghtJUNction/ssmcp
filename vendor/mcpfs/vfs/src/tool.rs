@@ -66,7 +66,7 @@ fn option_table(fields: &BTreeMap<&str, String>, fallback: &str, limit: usize) -
     Some(table)
 }
 
-pub(crate) fn script(executable: &Path, name: &str, desc: &Value) -> Vec<u8> {
+pub fn script(executable: &Path, name: &str, desc: &Value) -> Vec<u8> {
     script_with_limits(executable, name, desc, HELP_LIMIT, OPTION_LIMIT)
 }
 

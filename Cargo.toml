@@ -1,9 +1,9 @@
 [package]
 name = "ssmcp"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Mount local MCP endpoints and forward them over HTTPS"
+description = "Share files, directories and executable MCP files over HTTPS"
 default-run = "ssmcp"
 license = "MIT"
 repository = "https://github.com/LIghtJUNction/ssmcp"
@@ -16,6 +16,9 @@ include = [
     "/tests/receive-file.py",
     "/tests/resource-access-e2e.py",
     "/tests/wag-e2e.py",
+    "/tests/network-fabric.py",
+    "/tests/network-access.py",
+    "/tests/network-compat.py",
     "/tests/mcpfs.py",
     "/tests/background-multi.py",
     "/tests/auth-cli.py",
@@ -23,6 +26,7 @@ include = [
     "/tests/lan-tunnel.py",
     "/tests/portable-smoke.py",
     "/examples/quickstart.toml",
+    "/examples/network.toml",
     "/examples/modular.toml",
     "/examples/modular.d/**",
     "/examples/wag-providers.example.toml",
@@ -37,6 +41,8 @@ include = [
     "/docs/access.md",
     "/docs/workload-authorization.md",
     "/docs/file-transfer.md",
+    "/docs/network-fabric.md",
+    "/docs/network-fabric.zh-CN.md",
     "/docs/configuration.d.md",
     "/docs/device-login.md",
     "/docs/cli-management.md",
@@ -44,6 +50,8 @@ include = [
     "/docs/getting-started.md",
     "/docs/getting-started.zh-CN.md",
     "/docs/platforms.md",
+    "/docs/filesystem.md",
+    "/docs/filesystem.zh-CN.md",
     "/docs/mcpfs.md",
     "/docs/mcpfs.zh-CN.md",
     "/packaging/systemd/**",

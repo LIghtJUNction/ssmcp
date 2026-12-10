@@ -140,14 +140,14 @@ pub(crate) struct Session {
 pub(crate) enum Browser {
     Terminal,
     DeviceCode,
-    LocalBrowser,
+    Local,
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     AndroidMenu,
 }
 
 impl Browser {
     fn is_terminal(self) -> bool {
-        matches!(self, Self::Terminal | Self::DeviceCode | Self::LocalBrowser)
+        matches!(self, Self::Terminal | Self::DeviceCode | Self::Local)
     }
 }
 
@@ -566,7 +566,7 @@ impl Session {
             );
         }
         let metadata = self.metadata().await?;
-        if !matches!(browser, Browser::LocalBrowser) {
+        if !matches!(browser, Browser::Local) {
             if let Some(endpoint) = metadata.device_authorization_endpoint.clone() {
                 return device::authorize(self, metadata, endpoint, browser).await;
             }

@@ -67,6 +67,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             "$python" tests/https-tunnel.py --bin-dir target/release
             "$python" tests/file-transfer.py --bin-dir target/release
+            "$python" tests/network-fabric.py --bin-dir target/release
             "$python" tests/device-transfer.py --bin-dir target/release
             "$python" tests/receive-file.py --bin-dir target/release
             "$python" tests/background-multi.py --bin-dir target/release

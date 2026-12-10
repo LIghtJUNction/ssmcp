@@ -34,6 +34,22 @@ fn slow_device(relay: &Relay) -> (Device, Arc<SlowCall>) {
                     move |request: hyper::Request<hyper::body::Incoming>| {
                         let control = control.clone();
                         async move {
+                            if request.method() == Method::OPTIONS {
+                                assert_eq!(request.uri().path(), "/");
+                                return Ok::<_, Infallible>((
+                                    [(header::CONTENT_TYPE, MOUNT_CATALOG_MEDIA_TYPE)],
+                                    json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT,
+                                        "entries":[{"path":"/tool/wait","kind":"file","mode":"0555"}]}).to_string(),
+                                ).into_response());
+                            }
+                            // A catalog session may expire after a device comes online.
+                            // Forwarding that unknown session to the public root must fail
+                            // as a real publisher would, without creating a new session.
+                            if request.uri().path() == "/" {
+                                assert!(request.headers().contains_key(MCP_SESSION_HEADER));
+                                return Ok::<_, Infallible>(StatusCode::NOT_FOUND.into_response());
+                            }
+                            assert_eq!(request.uri().path(), INTERNAL_FILESYSTEM_ENDPOINT);
                             let known_session = request
                                 .headers()
                                 .get(MCP_SESSION_HEADER)
@@ -67,7 +83,7 @@ fn slow_device(relay: &Relay) -> (Device, Arc<SlowCall>) {
                                 "tools/call" => {
                                     assert_eq!(
                                         rpc["params"]["arguments"]["command"],
-                                        "call /tool wait {}"
+                                        "exec /tool/wait {}"
                                     );
                                     control.calls.fetch_add(1, Ordering::SeqCst);
                                     control.started.notify_one();
@@ -117,7 +133,7 @@ async fn advance_while_call_is_pending(seconds: u64) {
 fn start_call(relay: &Arc<Relay>, id: &HeaderValue) -> JoinHandle<(StatusCode, Value)> {
     let relay = relay.clone();
     let id = id.clone();
-    tokio::spawn(async move { shell(&relay, "alice", &id, "call /_hosts/slow/tool wait {}").await })
+    tokio::spawn(async move { shell(&relay, "alice", &id, "exec /_hosts/slow/tool/wait {}").await })
 }
 
 #[tokio::test(start_paused = true)]
@@ -148,7 +164,7 @@ async fn bound_long_running_qualified_call_preserves_mapping_and_original_state(
     let _origin = Device::new(&relay, "alice", "default");
     let (_slow, control) = slow_device(&relay);
     let id = initialize(&relay, "alice", "/").await;
-    successful(shell(&relay, "alice", &id, "enter /work").await);
+    successful(shell(&relay, "alice", &id, "cd /work").await);
     let call = start_call(&relay, &id);
     control.started.notified().await;
     // Cross both the publisher's five-minute and receiver's one-hour limits.
@@ -157,9 +173,9 @@ async fn bound_long_running_qualified_call_preserves_mapping_and_original_state(
     control.release.notify_one();
     successful(call.await.unwrap());
     assert_eq!(control.calls.load(Ordering::SeqCst), 1);
-    let state = successful(shell(&relay, "alice", &id, "exec").await);
+    let state = successful(shell(&relay, "alice", &id, "pwd").await);
     assert_eq!(state["structuredContent"]["cwd"], "/work");
-    let state = successful(shell(&relay, "alice", &id, "exit").await);
+    let state = successful(shell(&relay, "alice", &id, "cd /").await);
     assert_eq!(state["structuredContent"]["cwd"], "/");
     elapse(301).await;
     assert_eq!(

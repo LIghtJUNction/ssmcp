@@ -1,5 +1,6 @@
 //! Capability-scoped access to one configured file or directory.
 
+mod execute;
 pub(crate) mod transfer;
 
 #[cfg(test)]
@@ -33,12 +34,12 @@ pub(crate) struct NativeMount {
     writes: Mutex<()>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Info {
     pub(crate) kind: &'static str,
     modified_at: Option<u64>,
-    permissions: String,
+    pub(crate) mode: String,
     size: Option<u64>,
 }
 
@@ -51,18 +52,21 @@ impl Info {
         } else {
             return Err(io::Error::other("not a regular file or directory"));
         };
+        let effective = effective_permissions(&meta)?;
         #[cfg(unix)]
-        let permissions = {
+        let raw = {
             use cap_std::fs::PermissionsExt as _;
-            format!("{:04o}", meta.permissions().mode() & 0o7777)
+            (meta.permissions().mode() & 0o777) as u16
         };
         #[cfg(not(unix))]
-        let permissions = if meta.permissions().readonly() {
-            "read-only"
-        } else {
-            "read-write"
+        let raw = effective * 0o111;
+        // Host UID/GID classes are not receiver identities. The owner column
+        // describes what the publishing process can actually do; all other
+        // columns are capped by that same capability.
+        let mut mode = ((raw & 0o077) | (effective << 6)) & (effective * 0o111);
+        if kind == "file" && !cfg!(any(target_os = "linux", target_os = "android")) {
+            mode &= !0o111;
         }
-        .into();
         Ok(Self {
             kind,
             modified_at: meta
@@ -70,9 +74,76 @@ impl Info {
                 .ok()
                 .and_then(|time| time.into_std().duration_since(UNIX_EPOCH).ok())
                 .map(|duration| duration.as_secs()),
-            permissions,
+            mode: format!("{mode:04o}"),
             size: meta.is_file().then(|| meta.len()),
         })
+    }
+
+    pub(crate) fn mode(&self) -> u16 {
+        u16::from_str_radix(&self.mode, 8).expect("generated mode")
+    }
+
+    fn restrict(mut self, read_only: bool) -> Self {
+        if read_only {
+            let cap = if self.kind == "directory" {
+                0o555
+            } else {
+                0o444
+            };
+            self.mode = format!("{:04o}", self.mode() & cap);
+        }
+        self
+    }
+}
+
+/// Match the publisher's real effective UID, GID and supplementary groups.
+/// Do not use root's DAC override to bypass explicitly missing exported bits.
+fn effective_permissions(meta: &Metadata) -> io::Result<u16> {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::{MetadataExt as _, PermissionsExt as _};
+        let mode = meta.permissions().mode() as u16;
+        // SAFETY: the identity getters have no preconditions.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        let shift = if uid == meta.uid() {
+            6
+        } else if gid == meta.gid() {
+            3
+        } else {
+            // SAFETY: a zero-sized query requires no writable group array.
+            let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+            if count < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut groups = vec![0 as libc::gid_t; count as usize];
+            // SAFETY: groups has capacity for exactly count group IDs.
+            let actual = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
+            if actual < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            groups.truncate(actual as usize);
+            if groups.contains(&meta.gid()) { 3 } else { 0 }
+        };
+        Ok((mode >> shift) & 0o7)
+    }
+    #[cfg(not(unix))]
+    {
+        Ok((if meta.permissions().readonly() {
+            0o4
+        } else {
+            0o6
+        }) | if meta.is_dir() { 0o1 } else { 0 })
+    }
+}
+
+fn require_permissions(meta: &Metadata, required: u16) -> io::Result<()> {
+    if effective_permissions(meta)? & required == required {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "permission denied",
+        ))
     }
 }
 
@@ -89,6 +160,17 @@ pub(crate) fn valid_segment(name: &str) -> bool {
 }
 
 impl NativeMount {
+    /// The owner explicitly selected this source. Resolve that source once;
+    /// accesses inside the resulting capability never follow symlinks.
+    pub(crate) fn open_auto(path: &Path) -> Result<Self> {
+        let path = path.canonicalize()?;
+        let metadata = std::fs::metadata(&path)?;
+        if !metadata.is_dir() && !metadata.is_file() {
+            return Err("source is not a regular file or directory".into());
+        }
+        Self::open(&path, metadata.is_dir(), false)
+    }
+
     pub(crate) fn open(path: &Path, directory: bool, read_only: bool) -> Result<Self> {
         let (root, file) = if directory {
             let path = path.canonicalize()?;
@@ -111,10 +193,6 @@ impl NativeMount {
         Ok(mount)
     }
 
-    pub(crate) fn read_only(&self) -> bool {
-        self.read_only
-    }
-
     pub(crate) fn is_directory(&self) -> bool {
         self.file.is_none()
     }
@@ -124,12 +202,14 @@ impl NativeMount {
             return Err(io::Error::other("directory not found"));
         }
         let mut dir = self.root.try_clone()?;
+        require_permissions(&dir.dir_metadata()?, 0o1)?;
         if !path.is_empty() {
             for part in path.split('/') {
                 if !valid_segment(part) {
                     return Err(io::Error::other("invalid file path"));
                 }
                 dir = dir.open_dir_nofollow(part)?;
+                require_permissions(&dir.dir_metadata()?, 0o1)?;
             }
         }
         Ok(dir)
@@ -138,6 +218,7 @@ impl NativeMount {
     fn file_location<'a>(&'a self, path: &'a str) -> io::Result<(Dir, &'a Path)> {
         if let Some(name) = &self.file {
             if path.is_empty() {
+                require_permissions(&self.root.dir_metadata()?, 0o1)?;
                 return Ok((self.root.try_clone()?, Path::new(name)));
             }
             return Err(io::Error::other("file not found"));
@@ -160,11 +241,12 @@ impl NativeMount {
             }
             meta
         };
-        Info::from_metadata(meta)
+        Info::from_metadata(meta).map(|info| info.restrict(self.read_only))
     }
 
     pub(crate) fn entries(&self, path: &str) -> io::Result<Vec<(String, Info)>> {
         let dir = self.directory(path)?;
+        require_permissions(&dir.dir_metadata()?, 0o5)?;
         let mut entries = Vec::new();
         for entry in dir.entries()? {
             let entry = entry?;
@@ -184,7 +266,7 @@ impl NativeMount {
                 if entries.len() >= ENTRY_LIMIT {
                     return Err(io::Error::other("directory has more than 4096 entries"));
                 }
-                entries.push((name, info));
+                entries.push((name, info.restrict(self.read_only)));
             }
         }
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -254,7 +336,27 @@ impl NativeMount {
         Ok((written, size))
     }
 
+    pub(crate) fn create_with_mode(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        mode: Option<u16>,
+    ) -> Result<()> {
+        self.write_inner(path, WriteAction::Create(bytes), mode)
+    }
+
     pub(crate) fn write(&self, path: &str, action: WriteAction<'_>) -> Result<()> {
+        self.write_inner(path, action, None)
+    }
+
+    fn write_inner(&self, path: &str, action: WriteAction<'_>, mode: Option<u16>) -> Result<()> {
+        if mode.is_some_and(|mode| mode > 0o777) {
+            return Err("mode must contain only rwx permission bits (0000..0777)".into());
+        }
+        #[cfg(not(unix))]
+        if mode.is_some() {
+            return Err("setting file mode requires a Unix filesystem".into());
+        }
         if self.read_only {
             return Err("mount is read-only".into());
         }
@@ -267,6 +369,7 @@ impl NativeMount {
             .lock()
             .map_err(|_| "file writer is unavailable")?;
         let (dir, name) = self.file_location(path)?;
+        require_permissions(&dir.dir_metadata()?, 0o3)?;
         let original = if create {
             None
         } else {
@@ -307,16 +410,19 @@ impl NativeMount {
                     cap_std::fs::Permissions::from_mode(permissions.mode() & 0o777)
                 };
                 temp.set_permissions(permissions)?;
+            } else if let Some(mode) = mode {
+                #[cfg(unix)]
+                {
+                    use cap_std::fs::PermissionsExt as _;
+                    temp.set_permissions(cap_std::fs::Permissions::from_mode(mode as u32))?;
+                }
+                #[cfg(not(unix))]
+                let _ = mode;
             }
             temp.sync_all()?;
             drop(temp);
             if create {
-                match dir.hard_link(&temp_name, &dir, name) {
-                    Ok(()) => Ok(()),
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-                    // Some filesystems, including Android shared storage, reject hard links.
-                    Err(_) => create_exclusive(&dir, name, bytes),
-                }
+                transfer::rename_new(&dir, &temp_name, name)
             } else {
                 dir.rename(&temp_name, &dir, name)
             }
@@ -407,44 +513,58 @@ fn new_file(dir: &Dir, name: &Path) -> io::Result<File> {
     dir.open_with(name, &options)
 }
 
-fn create_exclusive(dir: &Dir, name: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = new_file(dir, name)?;
-    let status = file.write_all(bytes).and_then(|()| file.sync_all());
-    if status.is_err() {
-        drop(file);
-        let _ = dir.remove_file(name);
-    }
-    status
-}
-
 enum Access {
     Read,
     Write,
     Update,
     Append,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    Execute,
 }
 
 fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
     let error = || io::Error::other("expected a regular file");
-    if !dir.symlink_metadata(name)?.is_file() {
+    let metadata = dir.symlink_metadata(name)?;
+    if !metadata.is_file() {
         return Err(error());
     }
+    let required = match access {
+        Access::Read => 0o4,
+        Access::Write | Access::Append => 0o2,
+        Access::Update => 0o6,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        Access::Execute => 0o1,
+    };
+    require_permissions(&metadata, required)?;
     let mut options = OpenOptions::new();
     match access {
         Access::Read => options.read(true),
         Access::Write => options.write(true),
         Access::Update => options.read(true).write(true),
         Access::Append => options.append(true),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        Access::Execute => {
+            use cap_std::fs::OpenOptionsExt as _;
+            // O_PATH pins the executable even when it is execute-only.
+            options.read(true).custom_flags(libc::O_PATH)
+        }
     };
     options.follow(FollowSymlinks::No);
     #[cfg(unix)]
     {
         use cap_std::fs::OpenOptionsExt as _;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if !matches!(access, Access::Execute) {
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         options.custom_flags(libc::O_NONBLOCK);
     }
     let file = dir.open_with(name, &options)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(error());
     }
+    require_permissions(&metadata, required)?;
     Ok(file)
 }

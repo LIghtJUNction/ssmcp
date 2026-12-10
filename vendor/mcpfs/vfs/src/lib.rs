@@ -1,6 +1,7 @@
 mod cache;
 mod catalog_budget;
 mod catalog_result;
+mod filesystem;
 mod http;
 mod mcp;
 mod search;
@@ -24,9 +25,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::cache::{Cache, FetchTime};
 use crate::tree::{Kind, MIME, Node, Tree};
 
+pub use filesystem::ShellSession;
 pub use search::run as search_script;
 pub use session::{Server, Sessions, parse_mount};
 pub use tool::input as tool_input;
+pub use tool::script as tool_script;
 
 pub const ROOT: u64 = tree::ROOT;
 pub const MAX_TOOL_INPUT: usize = 8 * 1024 * 1024;
@@ -40,6 +43,7 @@ pub enum FsError {
     BadHandle,
     NoAttribute,
     NotTool,
+    PermissionDenied,
     TooManyOpenFiles,
     SnapshotBudget,
     Io,

@@ -91,8 +91,8 @@ public_url = "{origin}"
 publisher_name = "{DEVICE}"
 
 [mounts]
-"/files" = "dir:{files}"
-"/readonly" = {{ resource = "dir:{readonly}", read_only = true }}
+"/files" = "{files}"
+"/readonly" = {{ source = "{readonly}", mode = "0555" }}
 
 [hosts."github-1@localhost"]
 alias = "fixture"
@@ -361,18 +361,18 @@ ca_file = "{cert}"
                 item = upload(meta, "reload-denied.bin", b"blocked")
                 original = config.read_text()
                 config.write_text(original.replace(
-                    '"/files" = "dir:' + str(files) + '"',
-                    '"/files" = { resource = "dir:' + str(files) + '", read_only = true }',
+                    '"/files" = "' + str(files) + '"',
+                    '"/files" = { source = "' + str(files) + '", mode = "0555" }',
                 ))
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     rows = meta.structured("ls " + PREFIX)["entries"]
                     row = next(entry for entry in rows if entry["name"] == "files")
-                    if row.get("read_only") or row.get("readOnly"):
+                    if int(row["mode"], 8) & 0o200 == 0:
                         break
                     time.sleep(0.05)
                 else:
-                    raise AssertionError("publisher did not apply read-only mount reload")
+                    raise AssertionError("publisher did not apply directory mode reload")
                 assert 400 <= request("PUT", item["url"], b"blocked")[0] < 500
                 assert not (files / "reload-denied.bin").exists()
                 checks.append("mount reload revokes pending write capability")

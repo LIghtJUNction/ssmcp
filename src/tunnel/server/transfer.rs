@@ -3,6 +3,41 @@ mod jobs;
 pub(super) fn receive_descriptor() -> Value {
     jobs::receive_descriptor()
 }
+
+pub(super) fn decorate_shell(tool: &mut Value) {
+    let descriptor = receive_descriptor();
+    tool["inputSchema"]["properties"]["file"] =
+        descriptor["inputSchema"]["properties"]["file"].clone();
+    tool["_meta"]["openai/fileParams"] = serde_json::json!(["file"]);
+}
+
+pub(super) fn shell_command(arguments: &Value) -> Result<String, Value> {
+    let command = arguments["command"]
+        .as_str()
+        .ok_or_else(|| tool_error("command must be a string"))?;
+    let Some(file) = arguments.get("file") else {
+        return Ok(command.to_owned());
+    };
+    let (verb, rest) = command
+        .trim()
+        .split_once(char::is_whitespace)
+        .unwrap_or((command.trim(), ""));
+    if verb != "receive_file" {
+        return Err(tool_error("a file input requires a receive_file command"));
+    }
+    let mut input: Value = serde_json::from_str(rest.trim())
+        .map_err(|_| tool_error("receive_file needs a JSON destination"))?;
+    let object = input
+        .as_object_mut()
+        .ok_or_else(|| tool_error("receive_file needs a JSON object"))?;
+    if object.insert("file".into(), file.clone()).is_some() {
+        return Err(tool_error(
+            "provide file either as a tool input or inside the command, not both",
+        ));
+    }
+    Ok(format!("receive_file {input}"))
+}
+
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use axum::{
@@ -631,9 +666,11 @@ mod tests {
             accounts: Mutex::new(std::collections::BTreeMap::new()),
             publishers_changed: tokio::sync::Notify::new(),
             root_sessions: Mutex::new(HashMap::new()),
+            root_scopes: Default::default(),
             empty_meta: crate::proxy::Proxy::empty_meta(),
             access_sessions: super::super::access::AccessSessions::default(),
             transfers: Transfers::default(),
+            networks: crate::tunnel::server::network::Networks::default(),
         }
     }
 

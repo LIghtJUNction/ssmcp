@@ -327,8 +327,8 @@ ca_file = "ca.pem"
     #[test]
     fn duplicate_dropin_settings_report_both_sources() {
         let fixture = Fixture::new();
-        let fragment = fixture.fragment("10-duplicate.toml", "[mounts]\n\"/data\" = \"meta\"\n");
-        let error = Config::parse_with_dropins(&fixture.path(), "[mounts]\n\"/data\" = \"meta\"\n")
+        let fragment = fixture.fragment("10-duplicate.toml", "[mounts]\n\"/data\" = \"\"\n");
+        let error = Config::parse_with_dropins(&fixture.path(), "[mounts]\n\"/data\" = \"\"\n")
             .err()
             .unwrap()
             .to_string();
@@ -355,8 +355,8 @@ ca_file = "ca.pem"
         let path = fixture.path();
         let empty = Snapshot::read(&path).unwrap();
         assert!(empty.contents.is_empty() && empty.fragments.is_empty());
-        fixture.fragment("20-b.toml", "[mounts]\n\"/b\" = \"meta\"\n");
-        let first = fixture.fragment("10-a.toml", "[mounts]\n\"/a\" = \"meta\"\n");
+        fixture.fragment("20-b.toml", "[mounts]\n\"/b\" = \"\"\n");
+        let first = fixture.fragment("10-a.toml", "[mounts]\n\"/a\" = \"\"\n");
         fixture.fragment(".hidden.toml", "invalid");
         fixture.fragment("30-off.toml.disabled", "invalid");
         fs::create_dir(directory(&path).join("nested")).unwrap();
@@ -369,7 +369,7 @@ ca_file = "ca.pem"
         assert_ne!(snapshot, Snapshot::read(&path).unwrap());
         fs::remove_file(directory(&path).join("11-a.toml")).unwrap();
         assert_ne!(snapshot, Snapshot::read(&path).unwrap());
-        assert_eq!(snapshot.fragments[0].1, "[mounts]\n\"/a\" = \"meta\"\n");
+        assert_eq!(snapshot.fragments[0].1, "[mounts]\n\"/a\" = \"\"\n");
         // A parsed snapshot never picks up a later filesystem mutation.
         fs::write(directory(&path).join("20-b.toml"), "invalid").unwrap();
         assert!(Config::parse_snapshot(&path, &snapshot).is_ok());
@@ -385,7 +385,7 @@ ca_file = "ca.pem"
         fs::create_dir(fixture.0.join("files")).unwrap();
         fs::write(
             fixture.0.join("work.d/10-module.toml"),
-            "[mounts]\n\"/files\" = \"dir:files\"\n",
+            "[mounts]\n\"/files\" = \"files\"\n",
         )
         .unwrap();
         let snapshot = Snapshot::with_main(&path, "").unwrap();
@@ -408,7 +408,7 @@ ca_file = "ca.pem"
         )
         .unwrap();
         let main = "[[imports]]\npath = \"mcp.json\"\nprefix = \"/plugins\"\nmount = true\n";
-        fixture.fragment("10-tools.toml", "[mounts]\n\"/plugins/echo\" = \"meta\"\n");
+        fixture.fragment("10-tools.toml", "[mounts]\n\"/plugins/echo\" = \"\"\n");
         let snapshot = Snapshot::with_main(&fixture.path(), main).unwrap();
         let config =
             Config::load_snapshot(&fixture.path(), &snapshot, Environment::default()).unwrap();
@@ -429,7 +429,7 @@ ca_file = "ca.pem"
         let (destination, host) = config.host("alice@example.test").unwrap();
         assert!(matches!(
             config.mounts_for(destination, host).unwrap().routes["/plugins/echo"],
-            Mount::Meta
+            Mount::Directory
         ));
     }
 }

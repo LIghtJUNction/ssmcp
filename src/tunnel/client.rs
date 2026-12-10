@@ -127,6 +127,13 @@ pub(crate) struct Client {
     status: Option<crate::client::android::PublisherStatus>,
 }
 
+struct NetworkLifetime(Arc<PublisherProxy>);
+impl Drop for NetworkLifetime {
+    fn drop(&mut self) {
+        self.0.invalidate_network();
+    }
+}
+
 impl Client {
     pub(crate) async fn new(
         destination: &str,
@@ -162,6 +169,10 @@ impl Client {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         let url = authorization.tunnel_url();
+        proxy.configure_network(crate::proxy::network::RelayConnection {
+            authorization: authorization.clone(),
+            connection: config.tunnel_connect.clone(),
+        });
         Ok(Self {
             url: url.as_str().into(),
             authorization,
@@ -248,7 +259,6 @@ impl Client {
         {
             return Err("the relay did not acknowledge publisher_name".into());
         }
-        self.proxy.set_publisher(assigned);
         Ok(Channel {
             socket: channel,
             publisher_name: assigned.map(str::to_owned),
@@ -262,6 +272,7 @@ impl Client {
         browser: Option<Browser>,
         ready: impl FnOnce(Option<&str>),
     ) -> Result<()> {
+        let _network_lifetime = NetworkLifetime(self.proxy.clone());
         let first = self.dial(browser).await?;
         ready(first.publisher_name.as_deref());
 

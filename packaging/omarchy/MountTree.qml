@@ -29,8 +29,7 @@ FocusScope {
   property var remoteCollapsed: ({})
   readonly property Item focusItem: creating ? nameField : receiver
   readonly property var host: snapshot.hosts.find(item => item.target === target)
-  readonly property var kinds: creatingLocal ? ["http", "stdio", "cli", "skill", "skills", "file", "directory"]
-    : ["resource", "http", "stdio", "cli", "skill", "skills", "folder", "file", "directory"]
+  readonly property var kinds: ["http", "stdio"]
   readonly property var leftRows: treeRows(snapshot.resources, localCollapsed)
   readonly property var rightRows: treeRows(effective(), remoteCollapsed)
 
@@ -61,10 +60,6 @@ FocusScope {
     const claimed = Object.create(null)
     return entries.sort((a, b) => a.order - b.order || Number(b.editable) - Number(a.editable)).filter(row => {
       if (claimed[row.path]) return false
-      if (!row.editable && row.kind === "skill") {
-        const parent = claimed[row.key.replace(/\/$/, "")]
-        if (!parent || parent.order !== row.order || parent.host !== row.host) return false
-      }
       claimed[row.path] = row
       return true
     })
@@ -89,9 +84,9 @@ FocusScope {
     const rows = []
     function walk(parent, depth) {
       for (const path of (children[parent] || []).sort()) {
-        const row = nodes[path] || {path: path, kind: "folder"}
+        const row = nodes[path] || {path: path, kind: "directory"}
         rows.push(Object.assign({}, row, {name: path.slice(path.lastIndexOf("/") + 1), depth: depth,
-          folder: Boolean(children[path]) || ["folder", "skills"].includes(row.kind),
+          folder: Boolean(children[path]) || row.kind === "directory",
           children: Boolean(children[path])}))
         if (!collapsed[path]) walk(path, depth + 1)
       }
@@ -126,17 +121,16 @@ FocusScope {
     nameField.forceActiveFocus()
   }
 
-  function createAt(parent, kind) {
+  function createAt(parent) {
     creatingLocal = false
     editorEntry = null
     creating = true
-    kindBox.currentIndex = kinds.indexOf(kind)
-    nameField.text = join(parent, kind === "skill" ? "$" : kind === "skills" ? "$$" : "")
-    sourceField.text = kind === "resource" && selected ? selected.path : ""
-    if (sourceField.text) nameField.text += sourceField.text.split("/").pop()
+    nameField.text = join(parent, "")
+    sourceField.text = selected ? (selected.registered ? "resource:" + selected.path : selected.source || "") : ""
+    if (selected) nameField.text += selected.path.split("/").pop()
     argsField.text = ""
     sharedBox.checked = !target
-    readOnlyBox.checked = false
+    modeField.text = "0777"
     nameField.forceActiveFocus()
   }
 
@@ -144,37 +138,30 @@ FocusScope {
     creatingLocal = false
     editorEntry = row
     creating = true
-    const kind = row.source.startsWith("resource:") || ["http", "stdio", "resource"].includes(row.kind) ? "resource" : row.kind
-    kindBox.currentIndex = kinds.indexOf(kind)
     nameField.text = row.path
-    sourceField.text = kind === "resource" ? row.source.replace(/^resource:/, "")
-      : kind === "cli" ? row.source.slice(1) : row.source.replace(/^(file|dir):/, "")
+    sourceField.text = row.source || ""
     argsField.text = ""
     sharedBox.checked = row.host === null
-    readOnlyBox.checked = Boolean(row.read_only)
+    modeField.text = row.mode || "0777"
     nameField.forceActiveFocus()
   }
 
-  function mount(path, kind, source, hostName, previous, args, readOnly) {
+  function mount(path, source, hostName, previous, mode) {
     request("mount", {
       revision: snapshot.revision, host: hostName || null, previous: previous || null,
-      path: path, kind: kind, source: source, args: args || [], read_only: Boolean(readOnly)
+      path: path, source: source || "", mode: mode || "0777"
     })
   }
 
   function dropAt(parent) {
     if (!root.selected || root.operation || root.snapshot.revision === undefined) return
     const source = root.selected
-    const kind = ["cli", "skill", "skills", "file", "directory"].includes(source.kind) ? source.kind : "resource"
-    const prefix = kind === "skill" ? "$" : kind === "skills" ? "$$" : ""
-    const name = source.path.split("/").pop().replace(/^\$+/, "")
-    const path = join(parent, prefix + name)
+    const path = join(parent, source.path.split("/").pop())
     if (effective().some(row => row.path === path)) {
       message = strings.t("mountExists").arg(path)
       return
     }
-    mount(path, source.registered ? "resource" : kind,
-      source.registered || kind === "resource" ? source.path : source.source, target)
+    mount(path, source.registered ? "resource:" + source.path : source.source, target)
   }
 
   Commons.Translations {
@@ -230,7 +217,7 @@ FocusScope {
     MenuItem {
       text: strings.t("mountNew")
       onTriggered: root.createAt(root.contextEntry.folder ? root.contextEntry.path
-        : root.parentOf(root.contextEntry.path), "resource")
+        : root.parentOf(root.contextEntry.path))
     }
     MenuItem {
       text: strings.t("mountRename")
@@ -265,12 +252,12 @@ FocusScope {
         DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
       }
     }
-    onAccepted: root.mount(null, null, null, entry.host, entry.key)
+    onAccepted: root.mount(null, null, entry.host, entry.key)
   }
 
   FolderDialog {
     id: folderPicker
-    title: strings.t(root.kinds[kindBox.currentIndex] === "directory" ? "mountChooseNativeFolder" : "mountChooseFolder")
+    title: strings.t("mountChooseNativeFolder")
     acceptLabel: strings.t("mountChoose")
     rejectLabel: strings.t("mountCancel")
     onAccepted: sourceField.text = localPath(selectedFolder)
@@ -278,7 +265,7 @@ FocusScope {
 
   FileDialog {
     id: programPicker
-    title: strings.t(root.kinds[kindBox.currentIndex] === "file" ? "mountChooseFile" : "mountChooseProgram")
+    title: strings.t(root.creatingLocal ? "mountChooseProgram" : "mountChooseFile")
     acceptLabel: strings.t("mountChoose")
     rejectLabel: strings.t("mountCancel")
     onAccepted: sourceField.text = localPath(selectedFile)
@@ -336,7 +323,7 @@ FocusScope {
         text: strings.t("mountNew")
         focusable: true
         enabled: !root.operation && root.snapshot.revision !== undefined
-        onClicked: root.createAt("/", "resource")
+        onClicked: root.createAt("/")
       }
     }
 
@@ -360,7 +347,7 @@ FocusScope {
         Layout.fillHeight: true
         Layout.preferredWidth: 1
         title: strings.t("mountRemote")
-        model: [Object.assign({kind: "folder"}, root.effective().find(row => row.path === "/") || {}, {
+        model: [Object.assign({kind: "directory"}, root.effective().find(row => row.path === "/") || {}, {
           path: "/", name: root.host ? "/" + root.host.address + "/"
             : root.target ? "/" + root.target.split("@")[1] + ":443/" : strings.t("mountShared"),
           depth: 0, folder: true, children: root.rightRows.length > 0
@@ -375,14 +362,8 @@ FocusScope {
         Layout.fillWidth: true
         TreeCombo {
           id: kindBox
+          visible: root.creatingLocal
           model: root.kinds.map(kind => strings.t("mountKind." + kind))
-          onActivated: {
-            if (root.creatingLocal) return
-            const kind = root.kinds[currentIndex]
-            const prefix = kind === "skill" ? "$" : kind === "skills" ? "$$" : ""
-            const name = nameField.text.split("/").pop().replace(/^\$+/, "")
-            nameField.text = root.join(root.parentOf(nameField.text), prefix + name)
-          }
         }
         TreeField {
           id: nameField
@@ -396,36 +377,41 @@ FocusScope {
           text: strings.t("mountShared")
           enabled: !root.editorEntry && !!root.target
         }
-        CheckBox {
-          id: readOnlyBox
+        TreeField {
+          id: modeField
           visible: !root.creatingLocal
-          text: strings.t("mountReadOnly")
+          Layout.preferredWidth: Commons.Style.space(90)
+          placeholderText: strings.t("mountMode")
+          text: "0777"
+          validator: RegularExpressionValidator { regularExpression: /0?[0-7]{3}/ }
         }
       }
       RowLayout {
         Layout.fillWidth: true
-        visible: root.kinds[kindBox.currentIndex] !== "folder"
         TreeField {
           id: sourceField
           Layout.fillWidth: true
           selectByMouse: true
-          placeholderText: strings.t("mountSource." + (root.kinds[kindBox.currentIndex] || "resource"))
+          placeholderText: strings.t(root.creatingLocal ? "mountSource." + root.kinds[kindBox.currentIndex] : "mountSource")
         }
         Ui.Button {
           text: strings.t("mountBrowse")
           focusable: true
-          visible: ["cli", "stdio", "skill", "skills", "file", "directory"].includes(root.kinds[kindBox.currentIndex])
-          onClicked: {
-            if (["skill", "skills", "directory"].includes(root.kinds[kindBox.currentIndex])) folderPicker.open()
-            else programPicker.open()
-          }
+          visible: !root.creatingLocal || root.kinds[kindBox.currentIndex] === "stdio"
+          onClicked: programPicker.open()
+        }
+        Ui.Button {
+          text: strings.t("mountKind.directory")
+          visible: !root.creatingLocal
+          focusable: true
+          onClicked: folderPicker.open()
         }
       }
       TextArea {
         id: argsField
         Layout.fillWidth: true
         Layout.preferredHeight: Commons.Style.space(55)
-        visible: root.kinds[kindBox.currentIndex] === "stdio"
+        visible: root.creatingLocal && root.kinds[kindBox.currentIndex] === "stdio"
         placeholderText: strings.t("mountArgs")
       }
       RowLayout {
@@ -440,7 +426,7 @@ FocusScope {
             const path = nameField.text.trim().replace(/\/$/, "") || "/"
             if (root.creatingLocal) {
               root.request("resource", {revision: root.snapshot.revision, path: path,
-                kind: root.kinds[kindBox.currentIndex], source: sourceField.text.trim(),
+                transport: root.kinds[kindBox.currentIndex], source: sourceField.text.trim(),
                 args: argsField.text === "" ? [] : argsField.text.split("\n")})
               return
             }
@@ -450,9 +436,8 @@ FocusScope {
               root.message = strings.t("mountExists").arg(path)
               return
             }
-            root.mount(path, root.kinds[kindBox.currentIndex], sourceField.text.trim(),
-              sharedBox.checked ? null : root.target, previous,
-              argsField.text === "" ? [] : argsField.text.split("\n"), readOnlyBox.checked)
+            root.mount(path, sourceField.text.trim(),
+              sharedBox.checked ? null : root.target, previous, modeField.text.trim())
           }
         }
       }
@@ -576,8 +561,8 @@ FocusScope {
               font.pixelSize: Commons.Style.font.body
             }
             Text {
-              visible: !pane.local && Boolean(row.modelData.read_only)
-              text: strings.t("mountReadOnly")
+              visible: !pane.local && Boolean(row.modelData.mode)
+              text: row.modelData.mode || ""
               color: Commons.Color.muted
               font.pixelSize: Commons.Style.font.bodySmall
             }
@@ -607,10 +592,10 @@ FocusScope {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             drag.target: pane.local && Boolean(row.modelData.source) ? ghost : null
             onPressed: function(event) {
-              if (pane.local && row.modelData.source && event.button === Qt.LeftButton) {
+              if (pane.local && (row.modelData.source || row.modelData.registered) && event.button === Qt.LeftButton) {
                 root.selected = row.modelData
-                if (root.creating && root.kinds[kindBox.currentIndex] === "resource"
-                    && row.modelData.registered) sourceField.text = row.modelData.path
+                if (root.creating && !root.creatingLocal
+                    && row.modelData.registered) sourceField.text = "resource:" + row.modelData.path
                 ghost.x = event.x
                 ghost.y = event.y
               }

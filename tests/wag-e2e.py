@@ -69,7 +69,7 @@ class Provider:
 id = {json.dumps(registration)}
 issuer = {json.dumps(ISSUER)}
 owner = {json.dumps(fx.OWNER)}
-resources = [{json.dumps(self.site.origin + '/mcp')}, {json.dumps(self.site.origin + '/mcp/_hosts/light/docs')}, {json.dumps(self.site.origin + '/mcp/_hosts/light/third-party')}]
+resources = [{json.dumps(self.site.origin + '/mcp')}]
 jwks_file = {json.dumps(str(self.jwks))}
 allowed_algorithms = ["ES256"]
 required_claims = {{ tenant = {json.dumps(tenant)}, workspace = "support" }}
@@ -85,8 +85,8 @@ operations = {json.dumps(operations)}
             if tools:
                 sections.append('''[[providers.permissions]]
 device = "light"
-path = "/third-party"
-operations = ["read", "call", "inspect", "traverse"]
+path = "/third-party/shell"
+operations = ["exec"]
 ''')
         temporary = self.config.with_suffix(".new")
         fx.private_text(temporary, "\n".join(sections))
@@ -167,7 +167,7 @@ def main():
             fx.denied(a.command("read /_hosts/default/docs/shared/report.txt"), "other device")
             fx.denied(a.command("read /_users/" + fx.GUEST_NAME + "/docs/shared/report.txt"), "other account")
             fx.denied(a.command('write {"path":"/_hosts/light/docs/shared/report.txt","text":"changed"}'), "workload write")
-            fx.denied(a.command('call /_hosts/light/tool fixture-cli {"args":[]}'), "ungranted tool")
+            fx.denied(a.command('exec /_hosts/light/tool {"args":[]}'), "ungranted tool")
             fx.denied(a.command('chmod {"path":"/_hosts/light/docs","mode":"777"}'), "workload permission management")
             fx.require(site.call_count() == 0, "denied workload invoked a native tool")
             checks.append("real MCP enforces device/path/operation allowlists and blocks human administration")
@@ -181,10 +181,8 @@ def main():
             fx.require(wrong_audience[0] == 401, "access token escaped its resource audience")
             scoped_endpoint = "/mcp/_hosts/light/docs"
             status, _, scoped_reply = provider.exchange(provider.assertion("agent/scoped"), resource=site.origin + scoped_endpoint)
-            fx.require(status == 200, "explicitly allowed native resource could not exchange")
-            scoped = fx.Mcp(site, fx.OWNER, endpoint=scoped_endpoint, token=scoped_reply["access_token"])
-            fx.require(scoped.read("/shared/report.txt") == fx.REPORT, "exact native resource token did not preserve path permissions")
-            checks.append("workloads cannot reuse another agent's MCP session/context or change token resource; exact scoped native access succeeds")
+            fx.require(status in (400, 403), "removed sub-MCP resource unexpectedly exchanged")
+            checks.append("workload identity/session binding and root audience remain strict; sub-MCP resources are closed")
             renewed, _ = provider.token("agent/first")
             fx.require(renewed != a.token, "renewal did not issue a fresh token")
             a.token = renewed
@@ -234,38 +232,38 @@ def main():
             checks.append("replay rejection and active grants survive authorization-server restart")
             # The same owner ACL remains authoritative for workload access.
             resource = "/_hosts/light/docs/shared/report.txt"
-            fx.configure(owner, resource, read_only=True)
+            fx.configure(owner, resource, mode="0400")
             provider.policy(operations=["read","list","inspect","traverse","write"])
             writer_token, _ = provider.token("agent/writer")
             writer = fx.Mcp(site, fx.OWNER, token=writer_token)
-            fx.denied(writer.command('write {"path":"/_hosts/light/docs/shared/report.txt","text":"changed"}'), "owner read-only ceiling")
+            fx.denied(writer.command('append {"path":"/_hosts/light/docs/shared/report.txt","text":"changed"}'), "owner file without write permission")
             provider.policy()
-            checks.append("existing resource read-only policy intersects workload permission grants")
+            checks.append("file mode 0400 intersects workload write grants")
             provider.policy(tools=True)
             caller_token, _ = provider.token("agent/caller")
             caller = fx.Mcp(site, fx.OWNER, token=caller_token)
-            result = caller.command('call /_hosts/light/third-party shell {"text":"workload-tool-success"}')
-            fx.require(result.get("isError") is not True and "workload-tool-success" in json.dumps(result), "explicitly allowed real MCP call failed")
-            provider.policy()
-            checks.append("an explicitly granted MCP tool executes under workload identity")
-            provider.policy(tools=True)
+            result = caller.command('exec /_hosts/light/third-party/shell {"text":"workload-tool-success"}')
+            fx.require(result.get("isError") is not True and "workload-tool-success" in json.dumps(result),
+                       "execute-only grant did not invoke the actual MCP file")
+            fx.denied(caller.command('exec /_hosts/light/third-party/other {"text":"must-not-run"}'),
+                      "ungranted sibling executable")
+            fx.denied(caller.command('read /_hosts/light/third-party/shell'),
+                      "execute-only workload reading the descriptor")
+            another_token, _ = provider.token("agent/caller-other")
+            cross = site.request("POST", "/mcp", another_token,
+                {"jsonrpc":"2.0","id":92,"method":"tools/list"}, caller.session)
+            fx.require(cross[0] == 404, "another workload reused the execution session")
+            renewed_token, _ = provider.token("agent/caller")
+            caller.token = renewed_token
+            fx.require(caller.rpc("tools/list")[0] == 200, "execution session did not survive same-workload renewal")
+            result = caller.command('exec /_hosts/light/third-party/shell {"text":"renewed-workload-success"}')
+            fx.require(result.get("isError") is not True, "renewed workload lost its executable grant")
             raw_endpoint = "/mcp/_hosts/light/third-party"
-            status, _, raw_reply = provider.exchange(provider.assertion("agent/raw"), resource=site.origin + raw_endpoint)
-            fx.require(status == 200, "explicit raw MCP resource could not exchange")
-            raw = fx.Mcp(site, fx.OWNER, endpoint=raw_endpoint, token=raw_reply["access_token"], shell=False)
-            status, _, raw_result = raw.rpc("tools/call", {"name":"shell","arguments":{"text":"workload-raw-success"}})
-            fx.require(status == 200 and "workload-raw-success" in json.dumps(raw_result), "raw workload MCP tool did not execute")
-            status, _, another_reply = provider.exchange(provider.assertion("agent/raw-other"), resource=site.origin + raw_endpoint)
-            fx.require(status == 200, "second raw workload could not exchange")
-            cross = site.request("POST", raw_endpoint, another_reply["access_token"], {"jsonrpc":"2.0","id":92,"method":"tools/list"}, raw.session)
-            fx.require(cross[0] == 404, "another workload reused an opaque upstream MCP session")
-            status, _, renewed_reply = provider.exchange(provider.assertion("agent/raw"), resource=site.origin + raw_endpoint)
-            fx.require(status == 200, "raw workload could not renew its token")
-            raw.token = renewed_reply["access_token"]
-            fx.require(raw.rpc("tools/list")[0] == 200, "raw workload session did not survive token renewal")
+            status, _, _ = provider.exchange(provider.assertion("agent/raw"), resource=site.origin + raw_endpoint)
+            fx.require(status in (400,403), "raw MCP audience was still authorized")
             provider.policy()
-            fx.require(raw.rpc("tools/list")[0] in (401,403), "raw session survived a changed authorization policy")
-            checks.append("raw upstream MCP sessions support exact resources and same-workload renewal, reject cross-workload reuse and stop after policy change")
+            fx.require(caller.rpc("tools/list")[0] in (401,403), "execution session survived a changed policy")
+            checks.append("exact executable x grants need no read/write; sibling/raw bypass, cross-workload reuse and revoked policy are denied")
             first, _ = provider.token("agent/first")
             second, _ = provider.token("agent/second")
             a, b = fx.Mcp(site, fx.OWNER, token=first), fx.Mcp(site, fx.OWNER, token=second)

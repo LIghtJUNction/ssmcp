@@ -21,6 +21,8 @@ Use login to save authorization without publishing; auth list shows saved identi
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate config.toml and sorted config.d/*.toml without connecting.
+Network Fabric: publish an explicit network resource; use net help in the root MCP shell.
+Network sharing defaults off. net run sets a child-process proxy; it does not isolate arbitrary applications.
 On first connection, verify and accept the displayed TLS public-key fingerprint.
 Device-code login uses a signed-in phone or computer; no callback port is required.
 Use --device-code to require it, or --browser for a local browser callback.
@@ -29,7 +31,10 @@ Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Mounts reload automatically when the main TOML file or its .d fragments change.
-On Linux, [mcpfs] directory mounts the same MCP routes as local files and executable tools.
+Use shell COMMAND to operate the local file tree without logging in or publishing.
+On Linux, mount DIRECTORY exposes the same file tree through mcpfs/FUSE.
+Use --remote URL --token-env NAME for a remote consumer connection.
+[mcpfs] directory mounts the publishing file tree automatically.
 With multiple background destinations, set [mcpfs] target to select their route set.
 Environment: ssmcp.env beside config.toml, or /etc/ssmcp/ssmcp.env for the system service.
 --background requires an already trusted server and saved authorization; it never asks for trust.
@@ -126,6 +131,14 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     if let [command, rest @ ..] = args {
+        if command == "shell" || command == "mount" {
+            return filesystem_command(
+                command.to_str().expect("known command"),
+                rest,
+                path.as_deref(),
+            )
+            .await;
+        }
         if command == "config" {
             return config::commands::command(rest, path.as_deref());
         }
@@ -188,9 +201,9 @@ pub async fn run() -> Result<ExitCode> {
         [flag] if flag == "--background" => (None, None),
         [flag, target] if flag == "--background" => (Some(target), None),
         [flag, target] if flag == "--device-code" => (Some(target), Some(Browser::DeviceCode)),
-        [flag, target] if flag == "--browser" => (Some(target), Some(Browser::LocalBrowser)),
+        [flag, target] if flag == "--browser" => (Some(target), Some(Browser::Local)),
         [target, flag] if flag == "--device-code" => (Some(target), Some(Browser::DeviceCode)),
-        [target, flag] if flag == "--browser" => (Some(target), Some(Browser::LocalBrowser)),
+        [target, flag] if flag == "--browser" => (Some(target), Some(Browser::Local)),
         [target] => (Some(target), Some(Browser::Terminal)),
         _ => return Ok(usage()),
     };
@@ -350,18 +363,11 @@ async fn publish(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "local".into());
     let source = source.to_string_lossy();
-    let (mut mcp, mut meta, mut skill, mut skills, mut cli) = (0, 0, 0, 0, 0);
     let (mut files, mut directories) = (0, 0);
     for mount in mounts.values() {
         match mount.unrestricted() {
-            Mount::Http { .. } | Mount::Stdio(_) | Mount::Imported(_) => mcp += 1,
-            Mount::Meta => meta += 1,
-            Mount::Skill(_) => skill += 1,
-            Mount::Skills => skills += 1,
-            Mount::Cli { .. } => cli += 1,
-            Mount::Native(mount) if mount.is_directory() => directories += 1,
-            Mount::Native(_) => files += 1,
-            Mount::ReadOnly(_) => unreachable!("unwrapped mount options"),
+            Mount::Native(mount) if !mount.is_directory() => files += 1,
+            _ => directories += 1,
         }
     }
     let proxy = PublisherProxy::new(mounts);
@@ -383,7 +389,7 @@ async fn publish(
             };
             eprintln!(
                 "{source} -> https://{authority}{endpoint} ({username}) | \
-                 MCP {mcp} · Meta MCP {meta} · Skill {skill} · Skills {skills} · CLI2MCP {cli} · File {files} · Directory {directories}"
+                 Files {files} · Directories {directories}"
             );
         }) => result,
         result = async {
@@ -415,5 +421,166 @@ async fn publish(
 fn report_mount_diagnostics(plan: &MountPlan) {
     for message in plan.notices.iter().chain(&plan.conflicts) {
         eprintln!("ssmcp: {message}");
+    }
+}
+
+/// Offline and online access use the same file operations as the MCP shell.
+async fn filesystem_command(
+    command: &str,
+    args: &[std::ffi::OsString],
+    explicit: Option<&std::path::Path>,
+) -> Result<ExitCode> {
+    let values: Vec<&str> = args
+        .iter()
+        .map(|arg| arg.to_str().ok_or("arguments must be UTF-8"))
+        .collect::<std::result::Result<_, _>>()?;
+    let mut index = 0;
+    let directory = if command == "mount" {
+        let value = *values.first().ok_or(
+            "usage: ssmcp mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME]",
+        )?;
+        index = 1;
+        Some(PathBuf::from(value))
+    } else {
+        None
+    };
+    let mut target = None;
+    let mut remote = None;
+    let mut token_env = None;
+    while let Some(option) = values.get(index) {
+        let slot = match *option {
+            "--target" => &mut target,
+            "--remote" => &mut remote,
+            "--token-env" => &mut token_env,
+            "--" => {
+                index += 1;
+                break;
+            }
+            _ => break,
+        };
+        if slot.is_some() {
+            return Err(format!("duplicate option {option}").into());
+        }
+        *slot = Some(*values.get(index + 1).ok_or("option needs a value")?);
+        index += 2;
+    }
+    if remote.is_some() && target.is_some() {
+        return Err("--target and --remote are mutually exclusive".into());
+    }
+    if remote.is_none() && token_env.is_some() {
+        return Err("--token-env requires --remote".into());
+    }
+    let operation = values[index..].join(" ");
+    if directory.is_some() && !operation.is_empty() {
+        return Err("unexpected mount arguments".into());
+    }
+    if directory.is_none() && operation.is_empty() {
+        return Err(
+            "usage: ssmcp shell [--target ALIAS | --remote URL --token-env NAME] COMMAND".into(),
+        );
+    }
+    if let Some(endpoint) = remote {
+        let token_env =
+            token_env.ok_or("--remote requires --token-env NAME for a consumer credential")?;
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(directory) = directory {
+                let mounted = mcpfs::mount_remote(&directory, endpoint, token_env).await?;
+                eprintln!(
+                    "ssmcp: mounted {endpoint} at {}",
+                    mounted.directory().display()
+                );
+                shutdown().await?;
+                mounted.shutdown().await;
+                return Ok(ExitCode::SUCCESS);
+            }
+            return print_filesystem_result(
+                mcpfs::remote_command(endpoint, token_env, &operation).await?,
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (endpoint, token_env);
+            return Err("remote shell and FUSE mounting currently require Linux".into());
+        }
+    }
+    let (path, contents) = config::read_config(explicit)?;
+    let snapshot = config::sources::Snapshot::with_main(&path, &contents)?;
+    let config = config::Config::load_file_snapshot(&path, &snapshot)?;
+    let plan = config.local_mounts(target)?;
+    report_mount_diagnostics(&plan);
+    if !plan.conflicts.is_empty() {
+        return Err("mount conflicts must be corrected before opening the filesystem".into());
+    }
+    let proxy = PublisherProxy::new(plan.routes);
+    if let Some(directory) = directory {
+        #[cfg(target_os = "linux")]
+        {
+            let mounted = mcpfs::mount_local(&directory, proxy.clone()).await?;
+            eprintln!(
+                "ssmcp: mounted local files at {}",
+                mounted.directory().display()
+            );
+            let result = tokio::select! {
+                result=shutdown()=>result,
+                result=watch_local_files(path,snapshot,target.map(str::to_owned),proxy)=>result,
+            };
+            mounted.shutdown().await;
+            result?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = directory;
+            return Err("FUSE mounting currently requires Linux".into());
+        }
+    }
+    print_filesystem_result(proxy.filesystem(&operation).await?)
+}
+
+fn print_filesystem_result(result: serde_json::Value) -> Result<ExitCode> {
+    let failed = result["isError"] == true;
+    println!("{}", result.get("structuredContent").unwrap_or(&result));
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+#[cfg(target_os = "linux")]
+async fn watch_local_files(
+    path: PathBuf,
+    mut snapshot: config::sources::Snapshot,
+    target: Option<String>,
+    proxy: std::sync::Arc<PublisherProxy>,
+) -> Result<()> {
+    let mut poll = tokio::time::interval(std::time::Duration::from_secs(2));
+    loop {
+        poll.tick().await;
+        let path_for_read = path.clone();
+        let candidate =
+            tokio::task::spawn_blocking(move || config::sources::Snapshot::read(&path_for_read))
+                .await?;
+        let candidate = match candidate {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("ssmcp: configuration reload: {error}");
+                continue;
+            }
+        };
+        if candidate == snapshot {
+            continue;
+        }
+        let updated = config::Config::load_file_snapshot(&path, &candidate)
+            .and_then(|config| config.local_mounts(target.as_deref()));
+        match updated {
+            Ok(plan) if plan.conflicts.is_empty() => {
+                proxy.replace_mounts(plan.routes);
+                snapshot = candidate;
+            }
+            Ok(plan) => report_mount_diagnostics(&plan),
+            Err(error) => eprintln!("ssmcp: configuration reload: {error}"),
+        }
     }
 }

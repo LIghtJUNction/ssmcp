@@ -8,22 +8,22 @@ WAG workload sessions return `requires_authorization: true`. Every request to th
 
 ## Mount a directory explicitly
 
-Transfers use configured native file or directory mounts. They do not expose arbitrary filesystem paths and do not work through a CLI mount such as `/bash`.
+Transfers use configured native file or directory mounts. They do not expose arbitrary filesystem paths. An executable such as `/bash` does not grant file-transfer access to the rest of its host.
 
 Create the directory on the publisher and add it to that publisher's configuration:
 
 ```toml
 [mounts]
-"/files" = "dir:~/Transfers"
+"/files" = { source = "~/Transfers", mode = "0700" }
 ```
 
 The directory must already exist. Use `ls /_hosts/DEVICE` to find the device and its actual mount name. The current transfer commands require an absolute path under your own `/_hosts/DEVICE/...` namespace and must be called from the root shell. Relative paths, root-context `resume CONTEXT ...` wrappers, shared `/_users` paths, and sub-root MCP endpoints are not supported.
 
-Read-only mounts permit downloads and reject uploads. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
+Source files need read permission. Uploads require the corresponding file permission and parent directory write/search permission. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
 
 ## Receive a ChatGPT file
 
-The root MCP catalog also exposes `receive_file`. ChatGPT supplies a file reference and temporary HTTPS download URL through the tool's `openai/fileParams` declaration. The receiver fetches the bytes itself and delivers them through the existing publisher connection. The model sandbox does not need network access to SSMCP, and the destination device does not need an inbound port.
+The root MCP catalog exposes one shell tool. Its optional file parameter uses the openai/fileParams declaration; pair it with a receive_file JSON command containing the destination. ChatGPT expands the selected file into a reference and temporary HTTPS download URL. The receiver fetches the bytes itself and delivers them through the existing publisher connection. The model sandbox does not need network access to SSMCP, and the destination device does not need an inbound port.
 
 Use the file input type advertised by the connected client. When the tool asks for an absolute local path, first materialize the selected conversation or Library file if necessary, then pass the existing filesystem path. A client that exposes a file picker or file-reference input supplies that selected reference instead. ChatGPT expands the client input into the object below before sending it to SSMCP.
 
@@ -33,22 +33,19 @@ The following example shows the **raw MCP request received by SSMCP**, after cli
 
 ```json
 {
+  "command": "receive_file {\"destination\":\"/_hosts/PHONE/files/video.mp4\",\"expected_size\":7875209,\"expected_sha256\":\"<known SHA-256 when available>\",\"overwrite\":false}",
   "file": {
     "download_url": "<platform-provided temporary HTTPS URL>",
     "file_id": "<platform-provided file ID>"
-  },
-  "destination": "/_hosts/PHONE/files/video.mp4",
-  "expected_size": 7875209,
-  "expected_sha256": "<known SHA-256 when available>",
-  "overwrite": false
+  }
 }
 ```
 
 `file.mime_type` and `file.file_name` are optional metadata. The destination is always an explicit mounted file path; a supplied file name cannot select or escape it. `expected_size` and `expected_sha256` are optional independent checks, not values the caller should guess. Omit unknown fields. The example contains placeholders and is not an executable request.
 
-A client that already holds an actual HTTPS file reference may use the equivalent root shell command `receive_file JSON`. It accepts the same expanded argument object and executes the same authorization and transfer code. The shell does not perform client-side file expansion.
+A client that already holds an actual HTTPS file reference may use the equivalent root shell command `receive_file JSON`. It accepts the same expanded argument object and executes the same authorization and transfer code. Client-side file expansion applies to the optional top-level file argument, not to JSON embedded inside the command string.
 
-If `file` arrives as a bare string or lacks the required string fields, the receiver reports that the client did not expand the input. Use the dedicated tool with the client-advertised file input. Platform identifiers are opaque provenance metadata, not authorization or paths. Since v0.18.4, identifiers of up to 4096 UTF-8 bytes (including empty strings) are accepted; ordinary file IDs remain recognizable in job receipts, while other values are replaced with a SHA-256 fingerprint. Missing or non-string required fields still require a fresh client reference. Errors never echo the file input or signed source URL. Reuse the existing source file when correcting the call.
+If `file` arrives as a bare string or lacks the required string fields, the receiver reports that the client did not expand the input. Use the shell tool with its client-advertised optional file input. Platform identifiers are opaque provenance metadata, not authorization or paths. Since v0.18.4, identifiers of up to 4096 UTF-8 bytes (including empty strings) are accepted; ordinary file IDs remain recognizable in job receipts, while other values are replaced with a SHA-256 fingerprint. Missing or non-string required fields still require a fresh client reference. Errors never echo the file input or signed source URL. Reuse the existing source file when correcting the call.
 
 The initial result is a background job receipt. Use the existing root shell:
 
@@ -66,7 +63,7 @@ The receiver checks destination permissions and the native mount before download
 
 Expired source URLs require a fresh platform-provided reference and a new job. A failed source download is not resumed from an unverified partial file. If delivery pauses after a successful download, `transfer resume ID` can reuse the private temporary source within the same 15-minute job lifetime. Cancellation, terminal failures and normal expiry release temporary storage. Unix staging bodies are unlinked immediately; Windows staging bodies use delete-on-close. The receiver reserves at most two import slots globally and one per account, including paused deliveries; at the 8 GiB file limit, these slots bound receiver staging bodies to 16 GiB. Receiver restart loses in-memory jobs and publisher restart invalidates transfer tickets.
 
-This tool requires the receiver and destination publisher to support v0.17.0's upload preflight. An older destination is rejected before the external fetch; upgrade it instead of bypassing the check. Existing `upload`, `download` and device `transfer` remain available. This release implements OpenAI's file parameter adapter; it does not advertise the draft `io.modelcontextprotocol/files` capability.
+This command requires the receiver and destination publisher to support this filesystem protocol and upload preflight. An incompatible destination is rejected before the external fetch. Existing `upload`, `download` and device `transfer` remain available. This release implements OpenAI's file parameter adapter; it does not advertise the draft `io.modelcontextprotocol/files` capability.
 
 Official interface: [OpenAI file APIs](https://developers.openai.com/plugins/reference#file-apis). Protocol status: [MCP files extension draft](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/main/specification/draft/file-uploads.md).
 

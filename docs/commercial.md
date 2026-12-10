@@ -108,7 +108,7 @@ sudo systemctl reload nginx
 
 免费和付费账号都可以同时发布多台设备。同一账号下的设备共用当月流量额度。
 
-在 Codex 中添加账号的 MCP 根目录，再用同一个 GitHub 账号授权。发布端离线时，仍可登录并打开空的 Meta MCP。也可以用某一个挂载地址，例如 `https://mcp.example.com/mcp/notes`。
+在 Codex 中添加账号的 MCP 根入口，再授权消费者账号。发布端离线时，仍可登录并浏览接收端目录；上线后，用唯一 shell 工具里的 ls /_hosts 找到设备，再按文件路径读取或执行。客户端统一连接 /mcp，不直接连接子挂载端点。
 
 ```sh
 codex mcp add hosted --url https://mcp.example.com/mcp

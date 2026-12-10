@@ -1,7 +1,5 @@
 //! The mount browser and its single, session-scoped shell tool.
 
-mod downstream;
-
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
@@ -28,38 +26,17 @@ use crate::{
     Result,
     config::{
         Mount, Mounts,
-        native::{self, NativeMount, WriteAction},
+        native::{self, WriteAction},
     },
 };
-use downstream::Downstream;
 
 const SESSION_LIMIT: usize = 64;
 const TOTAL_SESSION_LIMIT: usize = 4096;
-const FRAME_LIMIT: usize = 8;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
-const SKILLS_PATH: &str = "/SKILLS.md";
+pub(super) const SKILLS_PATH: &str = "/SKILLS.md";
 pub(crate) const SKILLS: &str = include_str!("../../SKILLS.md");
-const HELP: &str = "help                         Show this help
-read /SKILLS.md              Read the built-in usage guide at the resource-tree root
-ls [path]                    List immediate children or show file metadata
-read [path]                  Read a mounted UTF-8 file; JSON offset/limit reads a byte range
-edit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"}  Change one exact match in a UTF-8 file
-write {\"path\":\"…\",\"text\":\"…\"}     Overwrite an existing mounted file
-create {\"path\":\"…\",\"text\":\"…\"}    Create a file inside a mounted directory
-append {\"path\":\"…\",\"text\":\"…\"}    Append to an existing mounted file
-Use {\"path\":\"…\"} with ls, cd, chroot, exec, enter or read to preserve whitespace in filenames.
-For edit, include surrounding text if there are multiple matches. Set new_text to an empty string to delete the match.
-Add \"encoding\":\"base64\" for binary reads, or give \"base64\" instead of \"text\" with write, create or append.
-For ranged reads, use next_offset for the next call; each limit is 1..262144 bytes.
-cd [path]                    Change directory; omit path to return to the root
-chroot <path>                Set the session root to a directory and enter it
-exec [path]                  Replace the current MCP and list its tools; omit path to deselect it
-enter <path>                 Enter a mounted MCP and keep the current shell for exit
-exit                         Return to the previous shell
-call <tool> [JSON object]    Call a tool on the selected MCP
-call /mount <tool> [JSON object]  Call a mounted MCP without selecting it
-resume <context> <command>   Continue a shell in a new MCP session using the context returned by exec";
+const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread PATH                    Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session\nread /SKILLS.md               Read the usage guide";
 
 pub(super) struct Sessions {
     entries: Mutex<HashMap<String, Entry>>,
@@ -85,7 +62,7 @@ impl Sessions {
         session_id(headers).ok().flatten().is_some_and(|id| {
             self.entries
                 .lock()
-                .expect("meta registry poisoned")
+                .expect("shell registry poisoned")
                 .get(&id)
                 .is_some_and(|entry| entry.owner == owner)
         })
@@ -95,7 +72,7 @@ impl Sessions {
         let Ok(Some(id)) = session_id(headers) else {
             return false;
         };
-        let mut entries = self.entries.lock().expect("meta registry poisoned");
+        let mut entries = self.entries.lock().expect("shell registry poisoned");
         let Some(entry) = entries
             .get_mut(&id)
             .filter(|entry| entry.owner == owner && entry.endpoint == endpoint && live(entry))
@@ -118,7 +95,7 @@ impl Sessions {
     }
 
     pub(super) async fn forward_internal(&self, proxy: &Arc<Proxy>, request: Request) -> Response {
-        self.forward_with_root(proxy, "ssmcp-internal-meta", request, None, Some("/"))
+        self.forward_with_root(proxy, "ssmcp-internal-filesystem", request, None, Some("/"))
             .await
     }
 
@@ -140,7 +117,7 @@ impl Sessions {
         let path = request.uri().path().to_owned();
         let method = request.method().clone();
         let shell = if let Some(id) = &id {
-            let mut entries = self.entries.lock().expect("meta registry poisoned");
+            let mut entries = self.entries.lock().expect("shell registry poisoned");
             let Some(entry) = entries
                 .get_mut(id)
                 .filter(|entry| entry.owner == owner && entry.endpoint == path && live(entry))
@@ -189,7 +166,7 @@ impl Sessions {
             let Ok(session) = new_id() else {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             };
-            let mut entries = self.entries.lock().expect("meta registry poisoned");
+            let mut entries = self.entries.lock().expect("shell registry poisoned");
             self.reap(&mut entries);
             if entries.len() >= TOTAL_SESSION_LIMIT
                 || entries
@@ -215,7 +192,7 @@ impl Sessions {
                     "result": {
                         "protocolVersion": version,
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "ssmcp-meta", "version": env!("CARGO_PKG_VERSION")}
+                        "serverInfo": {"name": "ssmcp-filesystem", "version": env!("CARGO_PKG_VERSION")}
                     }
                 }))),
                 Some(session),
@@ -229,7 +206,7 @@ impl Sessions {
             "ping" => json!({}),
             "tools/list" => json!({"tools": [{
                 "name": "shell",
-                    "description": "Run one SSMCP shell command. Read /SKILLS.md once for the fast path. For a known device, list /_hosts/DEVICE directly. Prefer a listed p2mcp mount to control Codex or another harness. Reuse discovered schemas and returned contexts; use help for syntax.",
+                    "description": "Operate one file tree with ls, stat, read, write and exec. Directories contain files; x on a file permits execution. Read an executable MCP file for its argument schema, then exec its path with JSON. Local and online paths use the same rules. Use help for syntax.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {"command": {"type": "string", "description": "One shell command"}},
@@ -273,13 +250,13 @@ impl Sessions {
         proxy: &Arc<Proxy>,
         owner: &str,
         endpoint: &str,
-        mut shared: Arc<AsyncMutex<Shell>>,
+        shared: Arc<AsyncMutex<Shell>>,
         command: &str,
         catalog: Option<&Arc<Mounts>>,
     ) -> Result<Value> {
         let command = command.trim();
         let (verb, rest) = split(command);
-        let command = if verb == "resume" {
+        let (selected, command) = if verb == "resume" {
             let (context, command) = split(rest);
             if context.is_empty() || command.is_empty() {
                 return Err("usage: resume <context> <command>".into());
@@ -291,21 +268,38 @@ impl Sessions {
             let entry = contexts
                 .get_mut(context)
                 .filter(|entry| entry.owner == owner && entry.endpoint == endpoint && live(entry))
-                .ok_or("shell context is unavailable or expired; run exec again")?;
+                .ok_or("shell context is unavailable or expired; use an absolute path")?;
             entry.activity = Instant::now();
-            shared = entry.shell.clone();
-            command
+            (entry.shell.clone(), command)
         } else {
-            command
+            (shared.clone(), command)
         };
-        let mut shell = shared.lock().await;
+        // A saved context may narrow this caller's root, but cannot undo chroot.
+        // Lock both shells in address order so two sessions can resume one
+        // another without deadlocking, and keep the caller confined throughout
+        // the operation.
+        let current;
+        let mut shell;
+        if Arc::ptr_eq(&shared, &selected) {
+            current = None;
+            shell = selected.lock().await;
+        } else if (Arc::as_ptr(&shared) as usize) < (Arc::as_ptr(&selected) as usize) {
+            current = Some(shared.lock().await);
+            shell = selected.lock().await;
+        } else {
+            shell = selected.lock().await;
+            current = Some(shared.lock().await);
+        }
+        if current
+            .as_ref()
+            .is_some_and(|current| !within_root(&current.root, &shell.root))
+            || !within_root(&shell.root, &shell.cwd)
+        {
+            return Err("saved context is outside the current root; start a new session".into());
+        }
         let mut result = shell.run(proxy, command, catalog).await?;
-        if matches!(split(command).0, "exec" | "enter" | "cd" | "chroot")
-            && (shell.active.is_some()
-                || !shell.frames.is_empty()
-                || shell.cwd != endpoint
-                || shell.root != endpoint
-                || shell.context.is_some())
+        if matches!(split(command).0, "cd" | "chroot")
+            && (shell.cwd != endpoint || shell.root != endpoint || shell.context.is_some())
         {
             let mut contexts = self
                 .contexts
@@ -331,7 +325,7 @@ impl Sessions {
                         owner: owner.to_owned(),
                         endpoint: endpoint.to_owned(),
                         activity: Instant::now(),
-                        shell: shared.clone(),
+                        shell: selected.clone(),
                     },
                 );
                 result["structuredContent"]["context"] = json!(context);
@@ -339,11 +333,19 @@ impl Sessions {
             } else {
                 return Err("too many shell contexts; retry after an idle context expires".into());
             }
-            // Meta returns both structured output and its text representation.
+            // Return both structured output and its text representation.
             return Ok(output(result["structuredContent"].take()));
         }
         Ok(result)
     }
+}
+
+fn within_root(root: &str, path: &str) -> bool {
+    root == "/"
+        || path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn live(entry: &Entry) -> bool {
@@ -358,7 +360,7 @@ pub(super) fn expire_sessions(sessions: Weak<Sessions>) {
             let Some(sessions) = sessions.upgrade() else {
                 break;
             };
-            let mut entries = sessions.entries.lock().expect("meta registry poisoned");
+            let mut entries = sessions.entries.lock().expect("shell registry poisoned");
             sessions.reap(&mut entries);
             drop(entries);
             let mut contexts = sessions
@@ -370,32 +372,24 @@ pub(super) fn expire_sessions(sessions: Weak<Sessions>) {
     });
 }
 
-struct Shell {
+pub(super) struct Shell {
     root: String,
     cwd: String,
-    active: Option<Downstream>,
     context: Option<String>,
-    frames: Vec<Frame>,
-}
-
-struct Frame {
-    root: String,
-    cwd: String,
-    active: Option<Downstream>,
+    filesystem: super::filesystem::Filesystem,
 }
 
 impl Shell {
-    fn new(root: String) -> Self {
+    pub(super) fn new(root: String) -> Self {
         Self {
             cwd: root.clone(),
             root,
-            active: None,
             context: None,
-            frames: Vec::new(),
+            filesystem: super::filesystem::Filesystem::default(),
         }
     }
 
-    async fn run(
+    pub(super) async fn run(
         &mut self,
         proxy: &Arc<Proxy>,
         command: &str,
@@ -404,17 +398,22 @@ impl Shell {
         let mounts = catalog.map_or(&proxy.mounts, Arc::as_ref);
         let (verb, arg) = split(command.trim());
         match (verb, arg) {
-            ("help", "") => Ok(json!({"content": [{"type": "text", "text": HELP}]})),
-            ("ls", input) => {
+            ("help", "") => Ok(json!({"content":[{"type":"text","text":HELP}]})),
+            ("pwd", "") => Ok(output(self.location())),
+            ("ls" | "stat", input) => {
                 let path = self.resolve(&path_arg(input)?)?;
-                let proxy = proxy.clone();
-                let root = self.root.clone();
-                let catalog = catalog.cloned();
-                tokio::task::spawn_blocking(move || {
-                    let mounts = catalog.as_deref().unwrap_or(&proxy.mounts);
-                    list(&proxy, mounts, &root, &path)
-                })
-                .await?
+                let mut result = if verb == "ls" {
+                    self.filesystem.list(proxy, mounts, &path).await?
+                } else {
+                    self.filesystem.stat(proxy, mounts, &path).await?
+                };
+                self.relative_metadata(&mut result);
+                if let Some(entries) = result["entries"].as_array_mut() {
+                    for entry in entries {
+                        self.relative_metadata(entry);
+                    }
+                }
+                Ok(output(result))
             }
             ("read", input) => {
                 let query = if input.starts_with('{') {
@@ -423,31 +422,23 @@ impl Shell {
                     ReadFile::plain(input)
                 };
                 let path = self.resolve(&query.path)?;
-                let range = query.range();
-                let chunk = if path == SKILLS_PATH {
-                    query.slice(SKILLS.as_bytes())?
-                } else {
-                    let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
-                    let mount = mount.clone();
-                    let relative = relative.to_owned();
-                    tokio::task::spawn_blocking(move || match range {
-                        Some((offset, limit)) => mount.read_range(&relative, offset, limit),
-                        None => mount.read(&relative).map(whole_chunk),
-                    })
-                    .await??
-                };
+                let chunk = self
+                    .filesystem
+                    .read(proxy, mounts, &path, query.range())
+                    .await?;
                 render_read(self.relative(&path), query, chunk)
             }
             ("edit", input) => {
                 let arguments: EditFile = serde_json::from_str(input)?;
                 let path = self.resolve(&arguments.path)?;
-                if is_guide_path(&path) {
-                    return Err("the built-in usage guide is read-only".into());
+                self.filesystem.check(proxy, mounts, &path, 0o200).await?;
+                if !direct_file(mounts, &path) {
+                    self.filesystem
+                        .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
+                        .await?;
                 }
-                if proxy.read_only(&path) {
-                    return Err("mount is read-only".into());
-                }
-                let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
+                let (mount, relative) =
+                    native_target(proxy, &path).ok_or("file is not writable")?;
                 let mount = mount.clone();
                 let relative = relative.to_owned();
                 tokio::task::spawn_blocking(move || {
@@ -461,175 +452,122 @@ impl Shell {
                 })
                 .await??;
                 Ok(output(
-                    json!({"path": self.relative(&path), "status": "edited"}),
+                    json!({"path":self.relative(&path),"status":"edited"}),
                 ))
             }
             (verb @ ("write" | "create" | "append"), input) => {
                 let arguments: WriteFile = serde_json::from_str(input)?;
+                let mode = arguments
+                    .mode
+                    .as_deref()
+                    .map(|mode| -> Result<u16> {
+                        if !(3..=4).contains(&mode.len())
+                            || !mode.bytes().all(|byte| (b'0'..=b'7').contains(&byte))
+                        {
+                            return Err("mode must be an octal string such as 0644".into());
+                        }
+                        let value = u16::from_str_radix(mode, 8)?;
+                        if value > 0o777 {
+                            return Err("mode may contain only rwx bits".into());
+                        }
+                        Ok(value)
+                    })
+                    .transpose()?;
+                if mode.is_some() && verb != "create" {
+                    return Err("mode is only accepted by create".into());
+                }
                 let bytes = match (arguments.text, arguments.base64) {
                     (Some(text), None) => text.into_bytes(),
                     (None, Some(base64)) => data_encoding::BASE64.decode(base64.as_bytes())?,
                     _ => return Err("provide exactly one of text or base64".into()),
                 };
                 let path = self.resolve(&arguments.path)?;
-                if is_guide_path(&path) {
-                    return Err("the built-in usage guide is read-only".into());
-                }
-                if proxy.read_only(&path) {
-                    return Err("mount is read-only".into());
-                }
-                let (mount, relative) = native_target(proxy, &path).ok_or("file not found")?;
-                let mount = mount.clone();
-                let relative = relative.to_owned();
                 let create = verb == "create";
                 let append = verb == "append";
-                let status = if create {
-                    "created"
-                } else if append {
-                    "appended"
-                } else {
-                    "written"
-                };
+                if !create {
+                    self.filesystem.check(proxy, mounts, &path, 0o200).await?;
+                }
+                if !append && !direct_file(mounts, &path) {
+                    self.filesystem
+                        .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
+                        .await?;
+                }
+                let (mount, relative) =
+                    native_target(proxy, &path).ok_or("file is not writable")?;
+                let mount = mount.clone();
+                let relative = relative.to_owned();
                 let appended = tokio::task::spawn_blocking(move || -> Result<_> {
                     if append {
                         return mount.append(&relative, &bytes).map(Some);
                     }
-                    let action = if create {
-                        WriteAction::Create(&bytes)
+                    if create {
+                        mount.create_with_mode(&relative, &bytes, mode)?;
                     } else {
-                        WriteAction::Replace(&bytes)
-                    };
-                    mount.write(&relative, action)?;
+                        mount.write(&relative, WriteAction::Replace(&bytes))?;
+                    }
                     Ok(None)
                 })
                 .await??;
-                let mut result = json!({"path": self.relative(&path), "status": status});
+                let mut result = json!({"path":self.relative(&path),"status":match verb {
+                    "create"=>"created","append"=>"appended",_=>"written"
+                }});
                 if let Some((written, size)) = appended {
                     result["bytes_written"] = json!(written);
                     result["size"] = json!(size);
                 }
                 Ok(output(result))
             }
-            ("cd", path) => {
-                let directory = if path.is_empty() {
+            ("cd" | "chroot", input) => {
+                let directory = if input.is_empty() {
                     self.root.clone()
                 } else {
-                    self.resolve(&path_arg(path)?)?
+                    self.resolve(&path_arg(input)?)?
                 };
-                require_directory(proxy, mounts, &directory).await?;
-                self.cwd = directory;
-                Ok(output(self.location()))
-            }
-            ("chroot", path) if !path.is_empty() => {
-                let directory = self.resolve(&path_arg(path)?)?;
-                require_directory(proxy, mounts, &directory).await?;
+                let info = self
+                    .filesystem
+                    .check(proxy, mounts, &directory, 0o100)
+                    .await?;
+                if info["kind"] != "directory" {
+                    return Err("not a directory".into());
+                }
                 self.cwd = directory.clone();
-                self.root = directory;
-                self.active = None;
+                if verb == "chroot" {
+                    self.root = directory;
+                }
                 Ok(output(self.location()))
             }
-            ("exec", "") => {
-                self.active = None;
-                Ok(output(self.location()))
-            }
-            ("enter", "") => Err("usage: enter <path>".into()),
-            ("exec" | "enter", target) => {
-                if verb == "enter" && self.frames.len() >= FRAME_LIMIT {
-                    return Err("shell nesting limit reached; use exit to return one level".into());
-                }
-                let path = self.resolve(&path_arg(target)?)?;
-                let mount = mounts.get(&path).ok_or("mount not found")?;
-                if matches!(mount.unrestricted(), Mount::Native(native) if !native.is_directory()) {
-                    return Err("use read for a mounted file".into());
-                }
-                let (cwd, active, tools) = if mount.is_meta() {
-                    (path, None, None)
+            ("exec", input) if !input.is_empty() => {
+                let (path, arguments) = if input.starts_with('{') {
+                    let arguments: ExecuteFile = serde_json::from_str(input)?;
+                    (arguments.path, arguments.args)
                 } else {
-                    let mut selected = Downstream::connect(proxy, path).await?;
-                    let tools = selected.tools().await?;
-                    (self.cwd.clone(), Some(selected), Some(tools))
+                    let (path, args) = split(input);
+                    (
+                        path.to_owned(),
+                        if args.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(args)?
+                        },
+                    )
                 };
-                if verb == "enter" {
-                    self.frames.push(Frame {
-                        root: self.root.clone(),
-                        cwd: self.cwd.clone(),
-                        active: self.active.take(),
-                    });
-                }
-                self.cwd = cwd;
-                self.active = active;
-                let mut location = self.location();
-                if let Some(tools) = tools {
-                    location["tools"] = tools;
-                }
-                Ok(output(location))
-            }
-            ("exit", "") => {
-                let frame = self.frames.pop().ok_or("already at the outermost shell")?;
-                self.root = frame.root;
-                self.cwd = frame.cwd;
-                self.active = frame.active;
-                self.validate_active(proxy)?;
-                Ok(output(self.location()))
-            }
-            ("call", arg) => {
-                let (mount, call) =
-                    split_direct_call(arg).map_or((None, arg), |(path, call)| (Some(path), call));
-                let (tool, data) = split(call);
-                if tool.is_empty() {
-                    return Err(
-                        "usage: call <tool> [JSON object] or call /mount <tool> [JSON object]"
-                            .into(),
-                    );
-                }
-                let arguments = if data.is_empty() {
-                    json!({})
-                } else {
-                    serde_json::from_str(data)?
-                };
-                if !arguments.is_object() {
-                    return Err("tool arguments must be a JSON object".into());
-                }
-                if let Some(target) = mount {
-                    let path = self.resolve(target)?;
-                    let mount = mounts.get(&path).ok_or("mount not found")?;
-                    if matches!(mount.unrestricted(), Mount::Native(native) if !native.is_directory())
-                    {
-                        return Err("use read for a mounted file".into());
-                    }
-                    if mount.is_meta() {
-                        return Err("direct call requires a mounted MCP, not a directory".into());
-                    }
-                    let mut downstream = Downstream::connect(proxy, path).await?;
-                    return downstream.call(tool, arguments).await;
-                }
-                self.validate_active(proxy)?;
-                self.active
-                    .as_mut()
-                    .ok_or("select a mounted MCP with exec first, or use resume <context> call <tool> from a new session")?
-                    .call(tool, arguments)
+                let path = self.resolve(&path)?;
+                self.filesystem
+                    .execute(proxy, mounts, &path, &self.cwd, arguments)
                     .await
             }
             _ => Err("unknown command or invalid arguments; run help".into()),
         }
     }
 
-    fn validate_active(&mut self, proxy: &Proxy) -> Result<()> {
-        if let Some(active) = &self.active
-            && let Err(error) = active.validate_mount(proxy)
-        {
-            self.active = None;
-            return Err(error);
-        }
-        Ok(())
+    fn location(&self) -> Value {
+        json!({"root":self.root,"cwd":self.relative(&self.cwd)})
     }
 
-    fn location(&self) -> Value {
-        json!({
-            "root": self.root,
-            "cwd": self.relative(&self.cwd),
-            "active": self.active.as_ref().map(|active| self.relative(&active.path))
-        })
+    fn relative_metadata(&self, value: &mut Value) {
+        if let Some(path) = value["path"].as_str() {
+            value["path"] = json!(self.relative(path).to_owned());
+        }
     }
 
     fn relative<'a>(&self, path: &'a str) -> &'a str {
@@ -654,7 +592,7 @@ impl Shell {
             match segment {
                 "" | "." => {}
                 ".." if result.len() > self.root.len() => {
-                    let end = result.rfind('/').expect("absolute mount path");
+                    let end = result.rfind('/').expect("absolute file path");
                     result.truncate(end.max(1));
                 }
                 ".." => {}
@@ -664,11 +602,26 @@ impl Shell {
                     }
                     result.push_str(segment);
                 }
-                _ => return Err("invalid mount path".into()),
+                _ => return Err("invalid file path".into()),
             }
         }
         Ok(result)
     }
+}
+
+fn direct_file(mounts: &Mounts, path: &str) -> bool {
+    matches!(mounts.get(path).map(Mount::unrestricted),Some(Mount::Native(native)) if !native.is_directory())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecuteFile {
+    path: String,
+    #[serde(default = "empty_arguments")]
+    args: Value,
+}
+fn empty_arguments() -> Value {
+    json!({})
 }
 
 #[derive(Deserialize)]
@@ -683,6 +636,7 @@ struct WriteFile {
     path: String,
     text: Option<String>,
     base64: Option<String>,
+    mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -807,129 +761,7 @@ fn path_arg(input: &str) -> Result<String> {
     Ok(input.to_owned())
 }
 
-pub(super) fn native_target<'a, 'p>(
-    proxy: &'a Proxy,
-    path: &'p str,
-) -> Option<(&'a Arc<NativeMount>, &'p str)> {
-    if is_guide_path(path) {
-        return None;
-    }
-    let mut parent = path;
-    loop {
-        match proxy.mounts.get(parent).map(Mount::unrestricted) {
-            Some(Mount::Native(mount)) => {
-                return Some((mount, path[parent.len()..].trim_start_matches('/')));
-            }
-            Some(_) => return None,
-            None => {}
-        }
-        if parent == "/" {
-            return None;
-        }
-        parent = &parent[..parent.rfind('/')?.max(1)];
-    }
-}
-
-async fn require_directory(proxy: &Proxy, mounts: &Mounts, path: &str) -> Result<()> {
-    let directory = if let Some((mount, tail)) = native_target(proxy, path) {
-        let mount = mount.clone();
-        let tail = tail.to_owned();
-        tokio::task::spawn_blocking(move || {
-            mount.info(&tail).is_ok_and(|info| info.kind == "directory")
-        })
-        .await?
-    } else {
-        is_virtual_directory(mounts, path)
-    };
-    if directory {
-        Ok(())
-    } else {
-        Err("directory not found".into())
-    }
-}
-
-fn list(proxy: &Proxy, mounts: &Mounts, root: &str, path: &str) -> Result<Value> {
-    if path == SKILLS_PATH {
-        return Ok(output(json!({"path": path, "entries": [guide_entry()]})));
-    }
-    let relative = |path: &str| {
-        let local = &path[if root == "/" { 0 } else { root.len() }..];
-        if local.is_empty() {
-            "/".to_owned()
-        } else {
-            local.to_owned()
-        }
-    };
-    let make_native = |entry: &str, name: &str, info: native::Info| {
-        let mut data = json!(info);
-        data["name"] = json!(name);
-        data["path"] = json!(relative(entry));
-        data["resourceType"] = data["kind"].clone();
-        data["readOnly"] = json!(proxy.read_only(entry));
-        if proxy.read_only(entry) {
-            data["nativePermissions"] = data["permissions"].clone();
-            data["permissions"] = json!("read-only");
-        }
-        data
-    };
-    let mut entries: Vec<Value> = if let Some((mount, tail)) = native_target(proxy, path) {
-        let info = mount.info(tail).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                "directory not found".into()
-            } else {
-                crate::Error::from(error)
-            }
-        })?;
-        if info.kind == "file" {
-            vec![make_native(
-                path,
-                path.rsplit('/').next().unwrap_or(path),
-                info,
-            )]
-        } else {
-            let prefix = prefix(path);
-            mount
-                .entries(tail)?
-                .into_iter()
-                .map(|(name, info)| make_native(&format!("{prefix}{name}"), &name, info))
-                .collect()
-        }
-    } else {
-        if !is_virtual_directory(mounts, path) {
-            return Err("directory not found".into());
-        }
-        let prefix = prefix(path);
-        mounts.range(prefix.clone()..)
-            .map_while(|(path, mount)| path.strip_prefix(&prefix).map(|name| (path, name, mount)))
-            .filter(|(_, name, _)| !name.is_empty() && !name.contains('/'))
-            .map(|(path, name, mount)| {
-                if let Mount::Native(native) = mount.unrestricted() {
-                    return match native.info("") {
-                        Ok(info) => make_native(path, name, info),
-                        Err(_) => {
-                            let kind = if native.is_directory() { "directory" } else { "file" };
-                            json!({"name": name, "kind": kind, "resourceType": kind, "path": relative(path), "readOnly": proxy.read_only(path)})
-                        }
-                    };
-                }
-                let kind = if is_virtual_directory(mounts, path) { "directory" } else { "mcp" };
-                let resource_type = match mount.unrestricted() {
-                    Mount::Meta => "meta",
-                    Mount::Skills => "skills",
-                    Mount::Skill(_) => "skill",
-                    Mount::Cli { .. } => "cli2mcp",
-                    _ => "mcp",
-                };
-                json!({"name": name, "kind": kind, "resourceType": resource_type, "path": relative(path), "endpoint": proxy.published_endpoint(path), "readOnly": proxy.read_only(path), "permissions": if proxy.read_only(path) { "read-only" } else { "read-write" }})
-            }).collect()
-    };
-    if path == "/" {
-        entries.retain(|entry| entry["name"] != "SKILLS.md");
-        entries.push(guide_entry());
-        entries.sort_unstable_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
-    }
-    Ok(output(json!({"path": relative(path), "entries": entries})))
-}
+pub(super) use super::filesystem::native_target;
 
 pub(crate) fn is_guide_path(path: &str) -> bool {
     path == SKILLS_PATH
@@ -938,43 +770,10 @@ pub(crate) fn is_guide_path(path: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 
-fn guide_entry() -> Value {
-    json!({
-        "name": "SKILLS.md", "kind": "file", "resourceType": "file",
-        "path": SKILLS_PATH, "permissions": "read-only",
-        "size": SKILLS.len(), "modifiedAt": null
-    })
-}
-
-pub(crate) fn split_direct_call(argument: &str) -> Option<(&str, &str)> {
-    let (path, call) = split(argument);
-    // Keep slash-prefixed tool names valid in the existing call <tool> [JSON] form.
-    (path.starts_with('/') && !call.is_empty() && !call.starts_with('{')).then_some((path, call))
-}
-
 fn split(value: &str) -> (&str, &str) {
     value
         .split_once(char::is_whitespace)
         .map_or((value, ""), |(head, tail)| (head, tail.trim_start()))
-}
-
-fn prefix(path: &str) -> String {
-    if path == "/" {
-        path.to_owned()
-    } else {
-        format!("{path}/")
-    }
-}
-
-fn is_virtual_directory(mounts: &Mounts, path: &str) -> bool {
-    if path == "/" || mounts.get(path).is_some_and(Mount::is_meta) {
-        return true;
-    }
-    let prefix = prefix(path);
-    mounts
-        .range(prefix.clone()..)
-        .next()
-        .is_some_and(|(mount, _)| mount.starts_with(&prefix))
 }
 
 fn output(value: Value) -> Value {
@@ -982,89 +781,240 @@ fn output(value: Value) -> Value {
 }
 
 #[cfg(test)]
-mod read_only_tests {
+mod filesystem_tests {
     use super::*;
+    use crate::config::native::NativeMount;
 
     #[tokio::test]
-    async fn readonly_native_mount_lists_and_reads_but_blocks_all_writes() {
-        let directory =
-            std::env::temp_dir().join(format!("ssmcp-mount-readonly-{}", new_id().unwrap()));
+    async fn directory_modes_control_lookup_and_atomic_replacement() {
+        let directory = std::env::temp_dir().join(format!("ssmcp-files-{}", new_id().unwrap()));
         std::fs::create_dir(&directory).unwrap();
         std::fs::write(directory.join("note.txt"), "original").unwrap();
-        let native = NativeMount::open(&directory, true, false).unwrap();
-        let proxy = Proxy::new(
-            Mounts::from([
-                ("/".into(), Mount::Meta),
+        let make = |mode| {
+            Proxy::new(Mounts::from([
+                ("/".into(), Mount::Directory),
                 (
                     "/docs".into(),
-                    Mount::ReadOnly(Arc::new(Mount::Native(Arc::new(native)))),
+                    Mount::Native(Arc::new(
+                        NativeMount::open(&directory, true, false).unwrap(),
+                    ))
+                    .with_mode(mode),
                 ),
-            ]),
-            Arc::default(),
-        );
+            ]))
+        };
+        let proxy = make(0o500);
         let mut shell = Shell::new("/".into());
         let listing = shell.run(&proxy, "ls /docs", None).await.unwrap();
-        assert_eq!(
-            listing["structuredContent"]["entries"][0]["permissions"],
-            "read-only"
+        assert_eq!(listing["structuredContent"]["kind"], "directory");
+        assert_eq!(listing["structuredContent"]["mode"], "0500");
+        assert_eq!(listing["structuredContent"]["entries"][0]["kind"], "file");
+        assert!(
+            listing["structuredContent"]["entries"][0]
+                .get("resourceType")
+                .is_none()
         );
-        assert_eq!(listing["structuredContent"]["entries"][0]["readOnly"], true);
-        let read = shell
-            .run(&proxy, "read /docs/note.txt", None)
-            .await
-            .unwrap();
-        assert_eq!(read["structuredContent"]["text"], "original");
+        assert_eq!(
+            shell
+                .run(&proxy, "read /docs/note.txt", None)
+                .await
+                .unwrap()["structuredContent"]["text"],
+            "original"
+        );
         for command in [
             r#"write {"path":"/docs/note.txt","text":"changed"}"#,
-            r#"append {"path":"/docs/note.txt","text":"changed"}"#,
             r#"edit {"path":"/docs/note.txt","old_text":"original","new_text":"changed"}"#,
             r#"create {"path":"/docs/new.txt","text":"changed"}"#,
         ] {
-            let error = shell.run(&proxy, command, None).await.unwrap_err();
-            assert!(error.to_string().contains("read-only"), "{error}");
+            assert!(
+                shell
+                    .run(&proxy, command, None)
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("permission denied")
+            );
         }
+        let blocked = make(0o400);
+        assert!(
+            shell
+                .run(&blocked, "read /docs/note.txt", None)
+                .await
+                .is_err()
+        );
+        assert!(shell.run(&blocked, "ls /docs", None).await.is_err());
+        let lookup = make(0o100);
+        assert!(shell.run(&lookup, "ls /docs", None).await.is_err());
         assert_eq!(
-            std::fs::read_to_string(directory.join("note.txt")).unwrap(),
+            shell
+                .run(&lookup, "read /docs/note.txt", None)
+                .await
+                .unwrap()["structuredContent"]["text"],
             "original"
         );
-        assert!(!directory.join("new.txt").exists());
-        // Release capability directory handles before deleting the Windows fixture.
         drop(shell);
         drop(proxy);
+        drop(blocked);
+        drop(lookup);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[tokio::test]
-    async fn shell_cannot_execute_a_readonly_mcp_directly_or_after_selection() {
-        let proxy = Proxy::new(
-            Mounts::from([
-                ("/".into(), Mount::Meta),
+    async fn execution_uses_a_file_path_and_requires_x_without_w() {
+        let scratch = crate::config::native::tests::Scratch::new();
+        let file = scratch.0.join("tool");
+        std::fs::write(&file, "ordinary file contents").unwrap();
+        let proxy = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            (
+                "/tool".into(),
+                Mount::Native(Arc::new(NativeMount::open_auto(&file).unwrap())).with_mode(0o400),
+            ),
+        ]));
+        let mut shell = Shell::new("/".into());
+        let metadata = shell.run(&proxy, "stat /tool", None).await.unwrap();
+        assert_eq!(metadata["structuredContent"]["kind"], "file");
+        assert_eq!(metadata["structuredContent"]["mode"], "0400");
+        assert!(
+            shell
+                .run(&proxy, "exec /tool {}", None)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("permission denied")
+        );
+        assert!(
+            shell
+                .run(&proxy, "exec / {}", None)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("directory")
+        );
+        assert!(shell.run(&proxy, "call /tool tool {}", None).await.is_err());
+        assert!(shell.run(&proxy, "enter /tool", None).await.is_err());
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let executable = Proxy::new(Mounts::from([
+                ("/".into(), Mount::Directory),
                 (
                     "/tool".into(),
-                    Mount::ReadOnly(Arc::new(Mount::Cli {
-                        program: "ssmcp-program-that-must-not-run".into(),
-                        cwd: std::env::temp_dir(),
-                    })),
+                    Mount::Native(Arc::new(
+                        NativeMount::open_auto(std::path::Path::new("/bin/sh")).unwrap(),
+                    ))
+                    .with_mode(0o500),
                 ),
-            ]),
-            Arc::default(),
-        );
-        let mut shell = Shell::new("/".into());
-        let error = shell
-            .run(
+            ]));
+            let result = shell
+                .run(
+                    &executable,
+                    r#"exec {"path":"/tool","args":{"args":["-c","printf done"]}}"#,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(result["structuredContent"]["stdout"], "done");
+            assert_eq!(result["structuredContent"]["exitCode"], 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn resume_preserves_chroot_and_reuses_the_saved_context() {
+        let proxy = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            ("/work".into(), Mount::Directory),
+            ("/work/sub".into(), Mount::Directory),
+            ("/worker".into(), Mount::Directory),
+        ]));
+        let sessions = Sessions::new();
+        let broad = Arc::new(AsyncMutex::new(Shell::new("/".into())));
+        let saved = sessions
+            .run_shell(&proxy, "owner", "/", broad.clone(), "cd /work", None)
+            .await
+            .unwrap();
+        let broad_context = saved["structuredContent"]["context"].as_str().unwrap();
+        let confined = Arc::new(AsyncMutex::new(Shell::new("/".into())));
+        let saved = sessions
+            .run_shell(&proxy, "owner", "/", confined.clone(), "chroot /work", None)
+            .await
+            .unwrap();
+        let confined_context = saved["structuredContent"]["context"].as_str().unwrap();
+        let denied = sessions
+            .run_shell(
                 &proxy,
-                "call /tool ssmcp-program-that-must-not-run {}",
+                "owner",
+                "/",
+                confined.clone(),
+                &format!("resume {broad_context} pwd"),
                 None,
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("read-only"), "{error}");
-        shell.run(&proxy, "exec /tool", None).await.unwrap();
-        let error = shell
-            .run(&proxy, "call ssmcp-program-that-must-not-run {}", None)
+        assert!(denied.to_string().contains("outside the current root"));
+        let resumed = sessions
+            .run_shell(
+                &proxy,
+                "owner",
+                "/",
+                broad.clone(),
+                &format!("resume {confined_context} pwd"),
+                None,
+            )
             .await
-            .unwrap_err();
-        assert!(error.to_string().contains("read-only"), "{error}");
+            .unwrap();
+        assert_eq!(resumed["structuredContent"]["root"], "/work");
+        assert_eq!(resumed["structuredContent"]["cwd"], "/");
+        let own_context = sessions
+            .run_shell(
+                &proxy,
+                "owner",
+                "/",
+                confined.clone(),
+                &format!("resume {confined_context} cd /sub"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(own_context["structuredContent"]["cwd"], "/sub");
+
+        let sibling = Arc::new(AsyncMutex::new(Shell::new("/".into())));
+        let sibling_saved = sessions
+            .run_shell(&proxy, "owner", "/", sibling, "chroot /worker", None)
+            .await
+            .unwrap();
+        let sibling_context = sibling_saved["structuredContent"]["context"]
+            .as_str()
+            .unwrap();
+        assert!(
+            sessions
+                .run_shell(
+                    &proxy,
+                    "owner",
+                    "/",
+                    confined.clone(),
+                    &format!("resume {sibling_context} pwd"),
+                    None,
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            sessions
+                .run_shell(
+                    &proxy,
+                    "other-owner",
+                    "/",
+                    broad,
+                    &format!("resume {confined_context} pwd"),
+                    None,
+                )
+                .await
+                .is_err()
+        );
     }
 }
 

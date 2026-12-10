@@ -5,13 +5,13 @@ use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use super::{
-    ASSIGN_TIMEOUT, DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, PUBLISHERS_DIR, Publisher,
-    ROOT_SESSION_IDLE, Relay, public_response, send_to_publisher, valid_publisher,
+    ASSIGN_TIMEOUT, DEFAULT_PUBLISHER, MAX_ROOT_SESSIONS, MCP_SESSION_HEADER, Meter,
+    PUBLISHERS_DIR, Publisher, ROOT_SESSION_IDLE, Relay, RootSession, public_response,
+    send_to_publisher, valid_publisher,
 };
 use crate::proxy::{
-    INTERNAL_META_ENDPOINT, MOUNT_CATALOG_MEDIA_TYPE,
+    INTERNAL_FILESYSTEM_ENDPOINT, MOUNT_CATALOG_MEDIA_TYPE,
     mcp::{PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header},
-    split_direct_call,
 };
 use axum::{
     body::Body,
@@ -19,7 +19,14 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     sync::oneshot,
     time::{Instant, timeout},
@@ -29,6 +36,35 @@ const SHELL_LIMIT: usize = 1024 * 1024;
 const RESULT_LIMIT: usize = 8 * 1024 * 1024;
 const ROOT_KEEPALIVE_RESPONSE_LIMIT: usize = 4096;
 const ACTIVE_SESSION_RENEWAL: Duration = Duration::from_secs(60);
+
+/// Each publisher Shell Arc has one receiver scope, including after resume.
+/// Requests serialize independently of background origin keepalive pings.
+#[derive(Default)]
+pub(super) struct RootScope {
+    gate: Arc<tokio::sync::Mutex<()>>,
+    restricted: AtomicBool,
+}
+
+#[derive(Default)]
+pub(super) struct RootScopes {
+    contexts: Mutex<HashMap<(String, HeaderValue, String), SavedScope>>,
+}
+
+struct SavedScope {
+    activity: Instant,
+    scope: Arc<RootScope>,
+}
+
+pub(super) struct RootRequestGuard {
+    _held: Vec<tokio::sync::OwnedMutexGuard<()>>,
+    pub(super) active: Arc<RootScope>,
+}
+
+impl RootScope {
+    pub(super) fn restricted(&self) -> bool {
+        self.restricted.load(Ordering::Acquire)
+    }
+}
 
 pub(super) enum ShellDispatch {
     Forward(Option<Decoration>),
@@ -43,7 +79,7 @@ pub(super) enum Decoration {
 }
 
 impl Decoration {
-    pub(super) async fn apply(self, response: Response, device: Option<&str>) -> Response {
+    pub(super) async fn apply(self, response: Response, _device: Option<&str>) -> Response {
         if !response.status().is_success() {
             return response;
         }
@@ -54,10 +90,11 @@ impl Decoration {
         let body = if let Ok(mut rpc) = serde_json::from_slice::<Value>(&bytes) {
             match self {
                 Self::Tools => {
-                    if let Some(tools) = rpc["result"]["tools"].as_array_mut()
-                        && !tools.iter().any(|tool| tool["name"] == "receive_file")
-                    {
-                        tools.push(super::transfer::receive_descriptor());
+                    if let Some(tools) = rpc["result"]["tools"].as_array_mut() {
+                        tools.retain(|tool| tool["name"] == "shell");
+                        for tool in tools {
+                            super::transfer::decorate_shell(tool);
+                        }
                     }
                 }
                 Self::RootListing if rpc["result"]["structuredContent"]["path"] == "/" => {
@@ -70,15 +107,14 @@ impl Decoration {
                 Self::Help => {
                     if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
                         rpc["result"]["content"][0]["text"] = json!(format!(
-                            "{text}\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's mounts\nexec /_hosts/DEVICE/MOUNT    Select a device's mounted MCP; use the returned context with resume\ncall /_hosts/DEVICE/MOUNT TOOL [JSON object]  Call a device's mounted MCP directly\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount"
+                            "{text}\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's files\nstat /_hosts/DEVICE/PATH      Show type and permissions\nexec /_hosts/DEVICE/FILE [JSON]  Execute a file\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount"
                         ));
                     }
                 }
-                Self::Context => {
-                    if let Some(device) = device {
-                        qualify_context(&mut rpc["result"], device);
-                    }
-                }
+                // Public-root context IDs must stay in their original session namespace.
+                // Adding a device prefix would route resume through /_/fs and change its
+                // owner/endpoint binding. Only private qualified navigation adds a prefix.
+                Self::Context => {}
                 Self::RootListing => {}
             }
             parts.headers.remove(header::CONTENT_LENGTH);
@@ -91,11 +127,127 @@ impl Decoration {
 }
 
 impl Relay {
+    pub(super) async fn guard_root_request(
+        &self,
+        key: &str,
+        session: &RootSession,
+        request: &mut Request,
+    ) -> Result<RootRequestGuard, Box<Response>> {
+        let mut active = session.scope.clone();
+        if let Some(bytes) = peek_shell_body(request)
+            .await
+            .map_err(|status| Box::new(status.into_response()))?
+            && let Ok(rpc) = serde_json::from_slice::<Value>(&bytes)
+            && rpc["method"] == "tools/call"
+            && rpc["params"]["name"] == "shell"
+            && let Some(command) = rpc["params"]["arguments"]["command"].as_str()
+        {
+            let (verb, tail) = split(command.trim());
+            let (context, _) = split(tail);
+            if verb == "resume" && valid_context(context) {
+                let mut contexts = self.root_scopes.contexts.lock().expect("root scopes");
+                contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
+                let Some(saved) = contexts.get_mut(&(
+                    key.to_owned(),
+                    session.publisher.clone(),
+                    context.to_owned(),
+                )) else {
+                    return Err(Box::new(reply(
+                        Ok(Some(json!({
+                            "jsonrpc":"2.0","id":rpc["id"],
+                            "result":tool_error("Directory context unavailable or expired; navigate again")
+                        }))),
+                        None,
+                    )));
+                };
+                saved.activity = Instant::now();
+                active = saved.scope.clone();
+            }
+        }
+        let current = &session.scope;
+        let held = if Arc::ptr_eq(current, &active) {
+            vec![current.gate.clone().lock_owned().await]
+        } else if Arc::as_ptr(current) < Arc::as_ptr(&active) {
+            let current = current.gate.clone().lock_owned().await;
+            let active = active.gate.clone().lock_owned().await;
+            vec![current, active]
+        } else {
+            let active = active.gate.clone().lock_owned().await;
+            let current = current.gate.clone().lock_owned().await;
+            vec![active, current]
+        };
+        Ok(RootRequestGuard {
+            _held: held,
+            active,
+        })
+    }
+
+    pub(super) async fn record_root_context(
+        &self,
+        key: &str,
+        session: &RootSession,
+        active: &Arc<RootScope>,
+        response: Response,
+    ) -> Response {
+        if !response.status().is_success() {
+            // A lost navigation response must not open a private root later.
+            active.restricted.store(true, Ordering::Release);
+            return response;
+        }
+        let (mut parts, body) = response.into_parts();
+        let bytes = match to_bytes(body, RESULT_LIMIT).await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                active.restricted.store(true, Ordering::Release);
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+        };
+        let mut rpc: Value = match serde_json::from_slice(&bytes) {
+            Ok(rpc) => rpc,
+            Err(_) => {
+                active.restricted.store(true, Ordering::Release);
+                return Response::from_parts(parts, Body::from(bytes));
+            }
+        };
+        if rpc.get("error").is_none() && rpc["result"]["isError"] != true {
+            // chroot is monotonic; scope cannot be widened in an existing shell.
+            if rpc["result"]["structuredContent"]["root"] != "/" {
+                active.restricted.store(true, Ordering::Release);
+            }
+            if let Some(context) = rpc["result"]["structuredContent"]["context"]
+                .as_str()
+                .filter(|value| valid_context(value))
+            {
+                let mut contexts = self.root_scopes.contexts.lock().expect("root scopes");
+                contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
+                if contexts.len() < MAX_ROOT_SESSIONS {
+                    contexts.insert(
+                        (
+                            key.to_owned(),
+                            session.publisher.clone(),
+                            context.to_owned(),
+                        ),
+                        SavedScope {
+                            activity: Instant::now(),
+                            scope: active.clone(),
+                        },
+                    );
+                } else {
+                    rpc["result"] =
+                        tool_error("Directory context capacity reached; retry after expiry");
+                }
+            }
+        }
+        parts.headers.remove(header::CONTENT_LENGTH);
+        Response::from_parts(parts, Body::from(rpc.to_string()))
+    }
+
     pub(super) async fn host_shell(
         self: &Arc<Self>,
         key: &str,
         request: &mut Request,
         bound: bool,
+        restricted: bool,
         billing: &Option<(&Meter, HeaderValue)>,
     ) -> ShellDispatch {
         let existing_catalog = self.empty_meta.has_meta_session(key, request.headers());
@@ -120,18 +272,39 @@ impl Relay {
         if rpc["method"] == "tools/list" {
             return ShellDispatch::Forward(Some(Decoration::Tools));
         }
-        if rpc["method"] == "tools/call" && rpc["params"]["name"] == "receive_file" {
+        if rpc["method"] != "tools/call" || rpc["params"]["name"] != "shell" {
+            return ShellDispatch::Forward(None);
+        }
+        let command = match super::transfer::shell_command(&rpc["params"]["arguments"]) {
+            Ok(command) => command,
+            Err(error) => {
+                let response = reply(
+                    Ok(Some(json!({"jsonrpc":"2.0","id":rpc["id"],"result":error}))),
+                    None,
+                );
+                return ShellDispatch::Respond(public_response(response, billing.clone()).await);
+            }
+        };
+        let command = command.as_str();
+        // Once chroot narrows the original session, all paths and commands
+        // must be resolved by that same shell. In particular, do not intercept
+        // /_hosts, qualified resume, network, or transfer into a fresh root.
+        if restricted {
+            return ShellDispatch::Forward(context_command(command).then_some(Decoration::Context));
+        }
+        let (verb, argument) = split(command.trim());
+        if let Some(network_input) = super::network::command(command) {
             let result = if let (Some(audience), Some(bearer)) = (
-                request
-                    .extensions()
-                    .get::<super::transfer::Audience>()
-                    .map(|value| value.0.clone()),
-                request.headers().get(header::AUTHORIZATION).cloned(),
+                request.extensions().get::<super::transfer::Audience>(),
+                request.headers().get(header::AUTHORIZATION),
             ) {
-                self.receive_file(key, &bearer, &audience, rpc["params"]["arguments"].clone())
+                let client = data_encoding::HEXLOWER.encode(
+                    ring::digest::digest(&ring::digest::SHA256, bearer.as_bytes()).as_ref(),
+                );
+                self.network_command(key, bearer, &audience.0, &client, network_input)
                     .await
             } else {
-                tool_error("File receive authentication context unavailable")
+                tool_error("Network authorization context unavailable")
             };
             let response = reply(
                 Ok(Some(
@@ -141,13 +314,6 @@ impl Relay {
             );
             return ShellDispatch::Respond(public_response(response, billing.clone()).await);
         }
-        if rpc["method"] != "tools/call" || rpc["params"]["name"] != "shell" {
-            return ShellDispatch::Forward(None);
-        }
-        let Some(command) = rpc["params"]["arguments"]["command"].as_str() else {
-            return ShellDispatch::Forward(None);
-        };
-        let (verb, argument) = split(command.trim());
         let transfer_command = super::transfer::command(command);
         let resumed_transfer =
             verb == "resume" && super::transfer::command(split(argument).1).is_some();
@@ -199,16 +365,11 @@ impl Relay {
                 (valid_device(host) && valid_context(context) && !tail.is_empty())
                     .then(|| (host.to_owned(), format!("resume {context} {tail}")))
             })
-        } else if verb == "call" {
-            split_direct_call(argument).and_then(|(path, call)| {
-                path.strip_prefix("/_hosts/").and_then(|path| {
-                    let (host, mount) = path.split_once('/').unwrap_or((path, ""));
-                    valid_device(host).then(|| (host.to_owned(), format!("call /{mount} {call}")))
-                })
-            })
         } else if matches!(
             verb,
-            "ls" | "read"
+            "stat"
+                | "ls"
+                | "read"
                 | "edit"
                 | "write"
                 | "create"
@@ -216,7 +377,6 @@ impl Relay {
                 | "cd"
                 | "chroot"
                 | "exec"
-                | "enter"
         ) {
             path.strip_prefix("/_hosts/").and_then(|path| {
                 let (host, mount) = path.split_once('/').unwrap_or((path, ""));
@@ -272,13 +432,13 @@ impl Relay {
                     };
                     rpc["params"]["arguments"]["command"] = json!(command);
                     let mut result = match publisher {
-                        Some(peer) => match send_legacy_shell(&peer, &rpc).await {
+                        Some(peer) => match send_shell(&peer, &rpc).await {
                             Ok(result) => result,
                             Err(message) => tool_error(message),
                         },
                         None => tool_error("Device is offline or unavailable"),
                     };
-                    if verb != "call"
+                    if verb != "exec"
                         && let Some(data) = result.get_mut("structuredContent")
                     {
                         if let Some(context) = data["context"]
@@ -309,7 +469,9 @@ impl Relay {
                         .connected_devices(key)
                         .map(|(name, _)| device_entry(&format!("{PUBLISHERS_DIR}/{name}"), &name))
                         .collect();
-                    output(json!({"path": PUBLISHERS_DIR, "entries": entries}))
+                    output(
+                        json!({"path": PUBLISHERS_DIR, "kind":"directory", "mode":"0555", "entries": entries}),
+                    )
                 }
             };
             let response = reply(
@@ -442,14 +604,6 @@ impl Relay {
         let _ = timeout(ASSIGN_TIMEOUT, keepalive).await;
     }
 
-    pub(super) fn publisher_name(&self, key: &str, publisher: &Arc<Publisher>) -> Option<String> {
-        let accounts = self.accounts.lock().expect("accounts poisoned");
-        accounts.get(key)?.iter().find_map(|(name, candidate)| {
-            let candidate = candidate.upgrade()?;
-            Arc::ptr_eq(&candidate, publisher).then(|| name.clone())
-        })
-    }
-
     pub(super) async fn wait_for_named_publisher(
         &self,
         key: &str,
@@ -525,29 +679,23 @@ fn device_path(host: &str, path: &str) -> String {
     format!("{PUBLISHERS_DIR}/{host}{}", path.trim_end_matches('/'))
 }
 
-fn catalog_meta_endpoint(
+fn catalog_filesystem_endpoint(
     content_type: &HeaderValue,
     bytes: &[u8],
 ) -> Result<&'static str, &'static str> {
-    const UNAVAILABLE: &str = "Device directory catalog is unavailable; upgrade its publisher";
-    if content_type == MOUNT_CATALOG_MEDIA_TYPE {
-        let catalog: Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
-        if catalog["version"] == 1 && catalog["meta_endpoint"] == INTERNAL_META_ENDPOINT {
-            return Ok(INTERNAL_META_ENDPOINT);
-        }
+    const UNAVAILABLE: &str = "Device filesystem catalog is unavailable; upgrade its publisher";
+    if content_type != MOUNT_CATALOG_MEDIA_TYPE {
         return Err(UNAVAILABLE);
     }
-    // Older publishers generate this text response before consulting any mount.
-    // They retain their existing root shell behavior; raw shell verification
-    // independently requires the newer typed catalog.
-    let mime = content_type.to_str().map_err(|_| UNAVAILABLE)?;
-    if mime == "text/plain" || mime.starts_with("text/plain;") {
-        return Ok("/");
+    let catalog: Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
+    if catalog["version"] == 2 && catalog["filesystem_endpoint"] == INTERNAL_FILESYSTEM_ENDPOINT {
+        Ok(INTERNAL_FILESYSTEM_ENDPOINT)
+    } else {
+        Err(UNAVAILABLE)
     }
-    Err(UNAVAILABLE)
 }
 
-async fn device_meta_endpoint(publisher: &Publisher) -> Result<&'static str, &'static str> {
+async fn device_filesystem_endpoint(publisher: &Publisher) -> Result<&'static str, &'static str> {
     let request = Request::builder()
         .method(Method::OPTIONS)
         .uri("/")
@@ -568,23 +716,29 @@ async fn device_meta_endpoint(publisher: &Publisher) -> Result<&'static str, &'s
     let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
         .await
         .map_err(|_| "Device directory catalog exceeded its limit")?;
-    catalog_meta_endpoint(&content_type, &bytes)
+    catalog_filesystem_endpoint(&content_type, &bytes)
 }
 
 pub(super) async fn send_shell(publisher: &Publisher, rpc: &Value) -> Result<Value, &'static str> {
-    let endpoint = device_meta_endpoint(publisher).await?;
-    send_shell_at(endpoint, publisher, rpc).await
+    send_shell_in(publisher, rpc, None).await
 }
 
-// Non-Meter host contexts retain the public endpoint that created them.
-async fn send_legacy_shell(publisher: &Publisher, rpc: &Value) -> Result<Value, &'static str> {
-    send_shell_at("/", publisher, rpc).await
+/// The receiver has already resolved and authorized cwd on this exact device.
+/// cd and execution share one private filesystem session; execution is never retried.
+pub(super) async fn send_shell_in(
+    publisher: &Publisher,
+    rpc: &Value,
+    cwd: Option<&str>,
+) -> Result<Value, &'static str> {
+    let endpoint = device_filesystem_endpoint(publisher).await?;
+    send_shell_at(endpoint, publisher, rpc, cwd).await
 }
 
 async fn send_shell_at(
     endpoint: &str,
     publisher: &Publisher,
     rpc: &Value,
+    cwd: Option<&str>,
 ) -> std::result::Result<Value, &'static str> {
     let initial = send_to_publisher(
         publisher,
@@ -607,6 +761,21 @@ async fn send_shell_at(
         .cloned()
         .filter(|_| initial.status().is_success())
         .ok_or("Device did not open an MCP session")?;
+    // Consume the handshake before sending another request, so its existing
+    // publisher HTTP/WSS connection returns to the bounded keepalive pool.
+    // Dropping an unread initialization body discards one tunnel per command.
+    let bytes = to_bytes(initial.into_body(), ROOT_KEEPALIVE_RESPONSE_LIMIT)
+        .await
+        .map_err(|_| "Device initialization response exceeded its limit")?;
+    let initialized_result: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid device initialization response")?;
+    if initialized_result["id"] != 1
+        || !initialized_result["result"]["protocolVersion"]
+            .as_str()
+            .is_some_and(|version| PROTOCOLS.contains(&version))
+    {
+        return Err("Device did not negotiate a supported MCP protocol");
+    }
     let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
     let result = async {
         let notification = send_to_publisher(
@@ -617,6 +786,28 @@ async fn send_shell_at(
         .map_err(|_| "Device initialization failed")?;
         if !notification.status().is_success() {
             return Err("Device initialization failed");
+        }
+        to_bytes(notification.into_body(), ROOT_KEEPALIVE_RESPONSE_LIMIT)
+            .await.map_err(|_| "Device initialization notification exceeded its limit")?;
+        if let Some(cwd) = cwd {
+            let change = json!({"jsonrpc":"2.0","id":"ssmcp-cwd","method":"tools/call",
+                "params":{"name":"shell","arguments":{"command":format!("cd {}", json!({"path":cwd}))}}});
+            let response = send_to_publisher(
+                publisher,
+                device_request(endpoint, Method::POST, Some(&session), Some(&change)),
+            ).await.map_err(|_| "Device working directory unavailable")?;
+            if !response.status().is_success() {
+                return Err("Device rejected the working directory");
+            }
+            let bytes = to_bytes(response.into_body(), RESULT_LIMIT).await
+                .map_err(|_| "Device working directory response exceeded its limit")?;
+            let result: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Invalid device working directory response")?;
+            if result["id"] != "ssmcp-cwd" || result["result"]["isError"] == true
+                || result["result"]["structuredContent"]["cwd"] != cwd
+            {
+                return Err("Device rejected the working directory; file was not executed");
+            }
         }
         let response = send_to_publisher(
             publisher,
@@ -635,11 +826,14 @@ async fn send_shell_at(
         Ok(message["result"].take())
     }
     .await;
-    let _ = send_to_publisher(
+    if let Ok(response) = send_to_publisher(
         publisher,
         device_request(endpoint, Method::DELETE, Some(&session), None),
     )
-    .await;
+    .await
+    {
+        let _ = to_bytes(response.into_body(), ROOT_KEEPALIVE_RESPONSE_LIMIT).await;
+    }
     result
 }
 
@@ -689,40 +883,11 @@ fn context_command(command: &str) -> bool {
     } else {
         verb
     };
-    matches!(verb, "exec" | "enter" | "cd" | "chroot")
-}
-
-fn qualify_context(result: &mut Value, device: &str) {
-    if result["isError"] == true {
-        return;
-    }
-    let Some(context) = result["structuredContent"]["context"]
-        .as_str()
-        .filter(|context| valid_context(context))
-    else {
-        return;
-    };
-    let qualified = format!("{device}:{context}");
-    let original = result["structuredContent"].clone();
-    result["structuredContent"]["context"] = json!(qualified);
-    let text = result["structuredContent"].to_string();
-    if let Some(content) = result["content"].as_array_mut() {
-        for item in content {
-            if item["type"] == "text"
-                && item["text"]
-                    .as_str()
-                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                    .is_some_and(|value| value == original)
-            {
-                item["text"] = json!(text);
-            }
-        }
-    }
+    matches!(verb, "cd" | "chroot")
 }
 
 fn device_entry(path: &str, name: &str) -> Value {
-    json!({"endpoint": super::super::endpoint(path), "kind": "directory", "name": name,
-        "path": path, "resourceType": "meta"})
+    json!({"kind": "directory", "name": name, "path": path, "mode":"0555"})
 }
 
 pub(super) fn output(value: Value) -> Value {
@@ -739,46 +904,45 @@ mod tests {
     #[test]
     fn catalog_negotiation_uses_only_the_reserved_internal_endpoint() {
         let vendor = HeaderValue::from_static(MOUNT_CATALOG_MEDIA_TYPE);
-        let current = json!({"version":1,"meta_endpoint":INTERNAL_META_ENDPOINT});
+        let current = json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT});
         assert_eq!(
-            catalog_meta_endpoint(&vendor, current.to_string().as_bytes()).unwrap(),
-            INTERNAL_META_ENDPOINT
+            catalog_filesystem_endpoint(&vendor, current.to_string().as_bytes()).unwrap(),
+            INTERNAL_FILESYSTEM_ENDPOINT
         );
         for value in [
-            json!({"version":2,"meta_endpoint":INTERNAL_META_ENDPOINT}),
-            json!({"version":1,"meta_endpoint":"/docs"}),
+            json!({"version":1,"meta_endpoint":INTERNAL_FILESYSTEM_ENDPOINT}),
+            json!({"version":2,"filesystem_endpoint":"/docs"}),
             json!({"version":1}),
         ] {
-            assert!(catalog_meta_endpoint(&vendor, value.to_string().as_bytes()).is_err());
+            assert!(catalog_filesystem_endpoint(&vendor, value.to_string().as_bytes()).is_err());
         }
-        assert_eq!(
-            catalog_meta_endpoint(
+        assert!(
+            catalog_filesystem_endpoint(
                 &HeaderValue::from_static("text/plain; charset=utf-8"),
                 b"/\n/docs"
             )
-            .unwrap(),
-            "/"
+            .is_err()
         );
         assert!(
-            catalog_meta_endpoint(
+            catalog_filesystem_endpoint(
                 &HeaderValue::from_static("application/json"),
                 current.to_string().as_bytes()
             )
             .is_err()
         );
-        assert!(catalog_meta_endpoint(&vendor, b"invalid json").is_err());
+        assert!(catalog_filesystem_endpoint(&vendor, b"invalid json").is_err());
     }
 
     #[test]
     fn device_requests_preserve_the_negotiated_internal_endpoint() {
         let session = HeaderValue::from_static("fixture-session");
         let request = device_request(
-            INTERNAL_META_ENDPOINT,
+            INTERNAL_FILESYSTEM_ENDPOINT,
             Method::POST,
             Some(&session),
             Some(&json!({"method":"ping"})),
         );
-        assert_eq!(request.uri().path(), INTERNAL_META_ENDPOINT);
+        assert_eq!(request.uri().path(), INTERNAL_FILESYSTEM_ENDPOINT);
         assert_eq!(request.headers()[MCP_SESSION_HEADER], session);
         let legacy = device_request("/", Method::DELETE, Some(&session), None);
         assert_eq!(legacy.uri().path(), "/");
@@ -800,9 +964,11 @@ mod tests {
             accounts: Default::default(),
             publishers_changed: Default::default(),
             root_sessions: Default::default(),
+            root_scopes: Default::default(),
             empty_meta: crate::proxy::Proxy::empty_meta(),
             access_sessions: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
+            networks: crate::tunnel::server::network::Networks::default(),
         })
     }
 
@@ -890,8 +1056,9 @@ mod tests {
             .header(MCP_SESSION_HEADER, "test-session")
             .body(Body::from(rpc.to_string()))
             .unwrap();
-        let ShellDispatch::Respond(response) =
-            relay.host_shell("alice", &mut request, true, &None).await
+        let ShellDispatch::Respond(response) = relay
+            .host_shell("alice", &mut request, true, false, &None)
+            .await
         else {
             panic!("qualified resume must be handled by the receiver");
         };
@@ -908,7 +1075,7 @@ mod tests {
     #[tokio::test]
     async fn root_context_preserves_response_fields_and_other_content() {
         let data = json!({"context": "a".repeat(32), "cwd": "/native", "root": "/"});
-        let mut expected = json!({"jsonrpc": "2.0", "id": 7, "result": {
+        let expected = json!({"jsonrpc": "2.0", "id": 7, "result": {
             "content": [
                 {"type": "text", "text": data.to_string(), "annotations": {"priority": 0.8}},
                 {"type": "text", "text": "unrelated output"},
@@ -922,10 +1089,6 @@ mod tests {
         let response = Decoration::Context.apply(response, Some("secondary")).await;
         let bytes = to_bytes(response.into_body(), RESULT_LIMIT).await.unwrap();
         let actual: Value = serde_json::from_slice(&bytes).unwrap();
-        expected["result"]["structuredContent"]["context"] =
-            json!(format!("secondary:{}", "a".repeat(32)));
-        expected["result"]["content"][0]["text"] =
-            json!(expected["result"]["structuredContent"].to_string());
         assert_eq!(actual, expected);
     }
 }

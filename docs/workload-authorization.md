@@ -1,6 +1,6 @@
 # WAG 工作负载授权
 
-SSMCP 通过 Meter 接收 Workload Authorization Grant（WAG），让已受信任平台上的工作负载用自己的身份换取短期 MCP 访问令牌。管理员配置平台信任和本地权限，工作负载不需要逐个注册 OAuth 客户端，也不获得资源所有者的管理身份。
+SSMCP 通过 Meter 接收 Workload Authorization Grant（WAG）。已受信任平台上的工作负载用自己的身份换取短期 MCP 访问令牌。管理员配置平台信任和本地权限，工作负载不需要逐个注册 OAuth 客户端，也不获得资源所有者的管理身份。
 
 本实现针对 **draft-carleton-workload-authz-grant-02**。该版本发布于 2026 年 11 月 2 日，是个人提交的 Internet-Draft，尚未成为 RFC，也不是已采纳的 OAuth 工作组规范。Anthropic 于 2026 年 12 月 8 日宣布产品支持；这些日期分别代表草案版本和产品公告。[草案状态](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/) · [Anthropic 公告](https://claude.com/resources/articles/workload-authorization-grant)
 
@@ -44,7 +44,7 @@ WAG 证明工作负载的身份，不代表某位真人的同意。这里不把 
 
 owner 是现有资源和流量账户。GitHub 账号 subject 使用已有的正整数标识；OIDC 账号使用 Meter 已生成的 oidc- 标识。不要根据用户名自行生成一个新值，也不要把上游 sub 直接写入 owner。
 
-部署还需要保持现有 Meter 与 ssmcpd 的签名、计量密钥配置一致，并让 ssmcpd 使用 Meter。WAG 令牌在没有 Meter 的接收端上会被拒绝。Meter 继续监听回环地址，由部署中的 HTTPS 反向代理提供公开端点。
+部署还需要保持现有 Meter 与 ssmcpd 的签名、计量密钥配置一致，并配置 ssmcpd 使用 Meter。WAG 令牌在没有 Meter 的接收端上会被拒绝。Meter 继续监听回环地址，由部署中的 HTTPS 反向代理提供公开端点。
 
 ### 安装私有配置
 
@@ -75,7 +75,7 @@ wag_file = "/etc/meter/wag-providers.toml"
 | id | 此部署中唯一且稳定的注册名称 |
 | issuer | 完整 HTTPS URL，无 query 或 fragment；与 iss 精确匹配 |
 | owner | 已有本地账号 subject，决定资源所属账号和流量归属 |
-| resources | 允许访问的完整 MCP URL 列表；必须属于部署的 public_url，没有通配符 |
+| resources | 允许访问的完整 MCP 根入口 URL 列表；必须属于部署的 public_url，没有通配符。文件路径不作为独立 MCP URL |
 | jwks_uri / jwks_file | 可信 HTTPS 公钥地址或本地公开 JWK Set；二选一 |
 | allowed_algorithms | 默认 ES256；可显式允许 RS256，必须与可信密钥类型匹配 |
 | required_claims | 声明名到字符串值的映射；每一项都必须存在且完全相等 |
@@ -96,23 +96,44 @@ required_claims 用于额外声明，不接受 iss、sub、aud、exp、iat、nbf
 
 ### 设备与路径权限
 
-permissions 中的 device 是 owner 名下的确切发布设备名；path 是该设备上的虚拟资源路径。例如，对 /_hosts/docs-host/docs/reference 的授权写成 device = "docs-host"、path = "/docs/reference"。
+SSMCP 对外只提供一个 `shell`。文件树的节点只有文件和目录，权限用四位八进制 `mode` 表示；MCP 工具是可执行文件，技能是普通目录。工作负载在根 MCP 入口中发送文件路径，例如 `exec /_hosts/build-host/tools/build {"target":"test"}`。底层 MCP 连接由发布端内部处理，没有公开的原始子 MCP 透传入口。
 
-路径授权覆盖该路径及其后代，并按完整路径段匹配。/docs 不会匹配 /docs-private。路径不允许 ..、空路径段或反斜杠。祖先目录仅提供 list、inspect、traverse 导航能力，目录结果继续按子项权限过滤，不因此授予祖先的读取或调用权限。
+`permissions` 中的 `device` 是 owner 名下的确切发布设备名；`path` 是该设备上的虚拟文件路径。例如，对 `/_hosts/docs-host/docs/reference` 的授权写成 `device = "docs-host"`、`path = "/docs/reference"`。`resources` 使用受保护资源元数据提供的根入口 URL，例如 `https://mcp.example.test/mcp`。
 
-| 操作 | 授予的能力 |
+路径授权覆盖该路径及其后代，并按完整路径段匹配。`/docs` 不会匹配 `/docs-private`。路径不允许 `..`、空路径段或反斜杠。祖先目录仅提供 `list`、`inspect`、`traverse` 导航能力，目录结果继续按子项权限过滤，不因此授予祖先文件的读取或执行权限。
+
+| 操作 | 授予的能力及文件系统约束 |
 | --- | --- |
-| list | 枚举获准目录中的可见项目 |
-| inspect | 查看获准项目的元信息 |
-| traverse | 进入或穿过虚拟路径 |
-| read | 读取文件或获准 MCP 端点的读取类接口 |
-| write | 修改既有资源 |
-| create | 创建资源；既有父目录规则仍然适用 |
-| call | 调用获准 MCP 端点中的工具 |
+| `list` | 列举获准目录中的可见项目；目录需要 `r+x`。 |
+| `inspect` | 查看获准节点的元数据。没有文件 `r` 时不返回其描述和输入输出 schema。 |
+| `traverse` | 进入或穿过目录；路径中的目录需要 `x`。 |
+| `read` | 读取文件内容，包括 MCP 可执行文件的 JSON 参数说明；文件需要 `r`。 |
+| `write` | 修改已有文件内容；文件需要 `w`。原子替换还检查实际参与替换的父目录。 |
+| `create` | 在已获准的父目录中创建条目；父目录需要 `w+x`。 |
+| `exec` | 执行指定文件；文件需要 `x`，不要求文件 `w` 或 `r`。 |
 
-**最终允许的操作是 WAG 权限与现有资源 ACL 的交集。** 资源的只读、口令锁和目录穿越约束继续生效；WAG 不会自动创建人工解锁动作，也不能管理 owner 的资源授权。
+**实际访问是发布端模式、接收端账号 ACL 和 WAG 路径/操作范围的交集。** 每一级祖先的查找权限与口令锁仍生效。WAG 不会自动创建人工解锁动作，也不能管理 owner 的资源授权；确需人工批准的操作继续走独立的用户流程。
 
-call 的粒度是 MCP 端点。给通用 shell 或任意执行端点授予 call，意味着允许使用该端点本身暴露的能力。这里不解析 shell 命令、工具参数或被调用程序的行为来建立更细的隔离；需要精细限制时，发布本身能力受限的端点。
+下面只给一个可执行文件授予执行操作：
+
+```toml
+[[providers.permissions]]
+device = "build-host"
+path = "/tools/build"
+operations = ["exec"]
+```
+
+该授权不包含读取参数说明或执行 `/tools/clean` 等兄弟文件的能力。请求时使用 `exec /_hosts/build-host/tools/build {"target":"test"}`，不需要先选择 MCP。目录导航不会扩大授权；`resume` 恢复保存的 cwd/root 后，实际文件路径仍重新检查。
+
+`exec` 的边界是可执行文件本身。向通用 shell 程序授予执行权限，会授予该程序根据自身权限能够提供的能力。SSMCP 不解析命令参数或程序行为来建立额外的操作系统沙箱；需要更小的执行范围时，应发布职责明确、能力有限的程序。
+
+### 旧授权迁移
+
+旧 WAG 配置中的 `call` 不再是有效操作。管理员应先确认原端点实际需要开放的工具，再把策略写成具体可执行文件的 `exec` 授权；不要把旧端点的授权自动扩展为整个目录的执行权限。修改权限会改变策略指纹，工作负载需要以新断言换票。
+
+接收端账号权限也采用新的文件 `x` 语义。旧显式策略和共享记录保留目录查找能力，但不会自动增加文件执行权限；所有者需要通过明确的 `chmod` 或 `share` 恢复相应授权。无显式策略的默认所有者权限保持可用。旧 `read_only` 仅作为存储迁移限制保留，不再是新配置参数；详细步骤见 [权限迁移](access.md#旧权限的安全迁移)。
+
+升级应配套更新 Meter、接收端与发布端。先部署能识别 `exec` 和 schema 2 的 Meter，再启用新文件系统协议；不要删除原有策略或重放记录来处理版本切换。
 
 ## 发现与换票
 
@@ -157,9 +178,9 @@ curl --fail-with-body --silent --show-error \
 
 ## 续期、会话与撤销
 
-**续期使用新的 WAG 断言，不使用 refresh token。** 同一工作负载在相同 resource 和相同授权策略下换取新访问令牌后，可以继续使用原 MCP session、原始 MCP session 和保存的上下文。接收端使用 Meter 验证后提供的稳定会话身份；请求方不能通过自报头部选择其他工作负载的身份。
+**续期使用新的 WAG 断言，不使用 refresh token。** 同一工作负载在相同 resource 和相同授权策略下换取新访问令牌后，可以继续使用原 MCP session，以及保存的目录 cwd/root 上下文。接收端使用 Meter 验证后提供的稳定会话身份；请求方不能通过自报头部选择其他工作负载的身份。
 
-稳定会话身份同时受 principal、resource 和策略指纹约束。不同主体、租户、资源或授权策略不能共享会话；新请求仍必须携带未过期且未被禁用的访问令牌。没有有效凭证时，已知 session ID 也不能继续访问。
+稳定会话身份同时受 principal、resource 和策略指纹约束。不同主体、租户、资源或授权策略不能共享会话；新请求仍必须携带未过期且未被禁用的访问令牌。没有有效凭证时，已知 session ID 也不能继续访问。 `chroot` 只能收窄当前会话；`resume` 只能借用相同根或其子根的上下文，不能扩大范围或进入另一分支。恢复操作不重新绑定原 MCP 会话。
 
 身份粒度由上游 sub 决定。同一个 Agent 的多个线程、运行实例或平台会话可能使用相同 sub，因此不应把它们宣传为不同的身份。需要按实例独立授权时，由身份提供方为各实例分配不同且不可复用的 sub。
 
@@ -169,7 +190,7 @@ curl --fail-with-body --silent --show-error \
 
 禁用和 denylist 是当前策略条件；解除禁用后，尚未到期且仍匹配当前策略的旧令牌可能再次有效。不要把短暂切换 disabled 当作不可逆的凭证销毁。永久停用的主体应继续保留在拒绝列表中。
 
-ssmcpd 在后续请求和后续计量流分块重新检查授权。撤销不杀死已经启动的进程，也不撤销已经完成的工具效果。若工具已启动而输出因过期或撤销中断，应先确认执行结果，再决定是否重试。
+ssmcpd 在后续请求和后续计量流分块重新检查授权。撤销不杀死已经启动的进程，也不撤销已经完成的程序效果。若执行已开始而输出因过期或撤销中断，应先确认实际结果，再决定是否重试；SSMCP 不自动重放 exec。
 
 ### 文件传输票
 
@@ -202,12 +223,12 @@ python3 tests/wag-e2e.py \
   --meter /path/to/meter
 ```
 
-现有账号与人工授权回归可使用相同的三个参数运行 `tests/resource-access-e2e.py`。已执行结果记录于 [WAG 验证记录](validation/wag-2026-12-09.json)。
+账号权限、人工确认和旧授权迁移回归可使用相同的三个参数运行 [resource-access-e2e.py](../tests/resource-access-e2e.py)。[WAG 验证记录](validation/wag-2026-12-09.json) 是此前协议的历史运行记录，不能代替本次文件系统与 `exec` 迁移的验收。当前测试源码覆盖精确文件执行、执行与读取分离、关闭原始 MCP 入口、会话续期和实时撤销；部署时应记录当前版本的实际运行结果。
 
 使用隔离的测试资源验证以下边界，再接入正式业务：
 
 1. 两个未预注册 sub 都能按相同平台策略换票，并分别留下身份关联；不需要创建 OAuth 客户端。
-2. 已授权设备和文件可读，其他设备、相邻路径和未授权操作被拒绝；目录不暴露未经允许的子项。
+2. 已授权文件按范围可读或可执行；仅有 `exec` 时可执行但不能读取描述，兄弟工具、其他设备和未授权操作被拒绝；目录不暴露未经允许的子项。
 3. 错误 issuer、tenant、workspace、受众、过期时间、签名和重复 jti 被拒绝；JWT 中的外来公钥 URL 不产生可信来源。
 4. A 的 token 不能使用 B 的 session/context；同一主体的新合法 token 在相同 resource 和策略下可继续原会话。
 5. WAG 传输票要求创建票的原 bearer；无头和另一主体的 bearer 被拒绝。
@@ -221,11 +242,18 @@ python3 tests/wag-e2e.py \
 | invalid_scope | 请求 scope 是否为 mcp；JWT 中的 scope 是否包含 mcp |
 | 配置更新后暂时不可用 | 文件所有者、0600、单硬链接、TOML 结构和互斥匹配条件 |
 | 未知 kid 兑换失败 | 公钥是否已发布、可信 URL 是否可达、是否刚触发刷新限速 |
-| 换票成功但工具访问失败 | owner 是否为已有可用账号，设备名、路径、操作及原有 ACL 是否允许 |
-| 会话恢复被拒绝 | 主体、resource 或策略是否变化；新 token 是否有效 |
+| 换票成功但文件执行失败 | owner 是否为已有可用账号，是否授权确切文件的 exec，发布端模式与原有 ACL 是否允许 x |
+| 会话恢复被拒绝 | 主体、resource 或策略是否变化；新 token 是否有效；保存 root 是否超出当前 root |
 | 传输 URL 拒绝新 token | 重新申请传输票；原票不随 MCP 会话续期 |
 
 诊断时记录注册、工作负载主体、资源、操作和授权结果，不记录 WAG 原文、访问令牌或 Authorization 头。错误信息和测试记录应区分协议校验失败、权限拒绝、设备离线与真实业务执行失败。
+
+## 实现与验证依据
+
+- [接收端文件授权](../src/tunnel/server/access.rs)：规范化叶路径、当前目录与根约束、公开 shell 和每次操作的权限检查。
+- [发布端文件系统](../src/proxy/filesystem.rs)：节点类型、模式上限、文件读写与执行。
+- [WAG TLS 回归](../tests/wag-e2e.py)：签名换票、资源绑定、精确文件操作、会话、传输票及撤销边界。
+- [权限 TLS 回归](../tests/resource-access-e2e.py)：旧显式权限安全迁移、人工确认、目录上下文和重启后的授权状态。
 
 ## 规范与官方资料
 

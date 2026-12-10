@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::{Result, config::sources::Snapshot};
 
+mod upgrade;
+
 const STATUS_FILE: &str = "status.json";
 
 pub(super) fn rotate_log(path: &Path, mut input: impl Read, limit: u64) -> Result<()> {
@@ -228,62 +230,7 @@ fn without_publisher(document: &mut toml_edit::DocumentMut) {
 }
 
 pub(super) fn upgrade_config(path: &Path, defaults: &Path) -> Result<()> {
-    use toml_edit::DocumentMut;
-
-    let original = fs::read_to_string(path)?;
-    let cleaned = original
-        .lines()
-        .filter(|line| {
-            !line.trim_start().starts_with("# token_env")
-                && !line.trim_start().starts_with("# publisher")
-                && !line.starts_with("# For a token issued by your receiver")
-                && !line.starts_with("# and uncomment the matching host profile.")
-                && *line != "# SSMCP uses OAuth. Run ssmcp login with the configured connection before starting."
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut config = cleaned.parse::<DocumentMut>()?;
-    without_publisher(&mut config);
-    remove_stock_background(&original, &mut config);
-    let stock = original
-        .contains("# SSMCP Android publisher. Edit the receiving account in start.sh.")
-        && config.as_table().iter().all(|(key, item)| {
-            key == "mounts"
-                && item.as_table_like().is_some_and(|mounts| {
-                    mounts.iter().all(|(path, value)| {
-                        path == "/bin/!sh" && value.as_str() == Some("!/system/bin/sh")
-                    })
-                })
-        });
-    let updated = if stock {
-        fs::read_to_string(defaults)?
-    } else {
-        if let Some(hosts) = config
-            .get_mut("hosts")
-            .and_then(|item| item.as_table_like_mut())
-        {
-            for (_, host) in hosts.iter_mut() {
-                if let Some(profile) = host.as_table_like_mut() {
-                    profile.remove("token_env");
-                }
-            }
-        }
-        let mut updated = config.to_string();
-        if !updated.contains(CONFIG_NOTE) {
-            updated.insert(0, '\n');
-            updated.insert_str(0, CONFIG_NOTE);
-        }
-        if !updated.ends_with('\n') {
-            updated.push('\n');
-        }
-        updated
-    };
-    if updated != original {
-        atomic_write(path, updated.as_bytes(), 0o600)?;
-    }
-    #[cfg(target_os = "android")]
-    ensure_device_name(path)?;
-    Ok(())
+    upgrade::run(path, defaults)
 }
 
 #[derive(Clone, Copy)]
@@ -1200,7 +1147,7 @@ mod tests {
             "# SSMCP Android publisher. Edit the receiving account in start.sh.\n[mounts]\n",
         )
         .unwrap();
-        let bundled = "# Starting the service opens browser authorization when needed.\n[mounts]\n\"/bin/!sh\" = \"!/system/bin/sh\"\n";
+        let bundled = "# Starting the service opens browser authorization when needed.\n[mounts]\n\"/bin/sh\" = { source = \"/system/bin/sh\", mode = \"0755\" }\n";
         fs::write(&defaults, bundled).unwrap();
         upgrade_config(&config, &defaults).unwrap();
         assert_eq!(fs::read_to_string(&config).unwrap(), bundled);
@@ -1217,6 +1164,8 @@ token_env = "SSMCP_TOKEN"
         upgrade_config(&config, &defaults).unwrap();
         let updated = fs::read_to_string(&config).unwrap();
         assert!(updated.contains("alias = \"phone\"") && updated.contains(" # keep"));
+        let migrated = updated.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(migrated["mounts"]["/custom"].as_str(), Some(""));
         assert!(
             updated.contains(CONFIG_NOTE)
                 && !updated.contains("token_env")
@@ -1264,12 +1213,12 @@ ca_file = "receiver.pem"
         let header =
             "# Set a connection name and server, then select Start service in the Action menu.";
         let stock = format!(
-            "{header}\n[background]\ntarget = \"your-name@relay.example\"\n[mounts]\n\"/custom\" = \"meta\""
+            "{header}\n[background]\ntarget = \"your-name@relay.example\"\n[mounts]\n\"/custom\" = \"\""
         );
         let mut document = stock.parse().unwrap();
         remove_stock_background(&stock, &mut document);
         assert!(document.get("background").is_none());
-        assert_eq!(document["mounts"]["/custom"].as_str(), Some("meta"));
+        assert_eq!(document["mounts"]["/custom"].as_str(), Some(""));
 
         let configured =
             format!("{stock}\n[hosts.\"your-name@relay.example\"]\nserver_port = 8443");
@@ -1358,12 +1307,12 @@ ca_file = "receiver.pem"
         let directory = std::env::temp_dir().join(format!("ssmcp-name-{}", nonce().unwrap()));
         fs::create_dir(&directory).unwrap();
         let path = directory.join("config.toml");
-        fs::write(&path, "# keep my setup\n[background]\ntargets = ['alice@one.example', 'bob@two.example']\n[mounts]\n'/custom' = 'meta' # keep this mount\n").unwrap();
+        fs::write(&path, "# keep my setup\n[background]\ntargets = ['alice@one.example', 'bob@two.example']\n[mounts]\n'/custom' = '' # keep this mount\n").unwrap();
         ensure_named_config(&path, || model_name("Pixel 9 Pro").unwrap()).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         let document = saved.parse::<toml_edit::DocumentMut>().unwrap();
         assert_eq!(document["publisher_name"].as_str(), Some("pixel-9-pro"));
-        assert_eq!(document["mounts"]["/custom"].as_str(), Some("meta"));
+        assert_eq!(document["mounts"]["/custom"].as_str(), Some(""));
         assert!(saved.contains("# keep my setup") && saved.contains("# keep this mount"));
         let publishers = configured_publishers(&path, &saved).unwrap();
         assert_eq!(publishers.len(), 2);
