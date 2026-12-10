@@ -31,6 +31,7 @@ use super::{
 };
 
 struct Channel {
+    desktop: Option<crate::client::desktop::Connection>,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     publisher_name: Option<String>,
     #[cfg(target_os = "android")]
@@ -123,6 +124,7 @@ pub(crate) struct Client {
     session: HeaderValue,
     publisher_name: Option<HeaderValue>,
     tunnel_connect: Option<TunnelConnect>,
+    desktop: Option<Arc<crate::client::desktop::Publisher>>,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
 }
@@ -181,6 +183,7 @@ impl Client {
             session: HeaderValue::from_str(&session)?,
             publisher_name,
             tunnel_connect: config.tunnel_connect.clone(),
+            desktop: crate::client::desktop::Publisher::new(destination),
             #[cfg(target_os = "android")]
             status: None,
         })
@@ -262,6 +265,7 @@ impl Client {
         Ok(Channel {
             socket: channel,
             publisher_name: assigned.map(str::to_owned),
+            desktop: self.desktop.as_ref().map(|status| status.connected()),
             #[cfg(target_os = "android")]
             _status: self.status.as_ref().map(|status| status.connected()),
         })
@@ -302,7 +306,7 @@ impl Client {
                     if active.len() < MAX_CONNECTIONS {
                         let proxy = self.proxy.clone();
                         active.spawn(async move {
-                            let Channel { socket, .. } = channel;
+                            let Channel { socket, desktop: _desktop, .. } = channel;
                             #[cfg(target_os = "android")]
                             let _status = channel._status;
                             let (local, tunnel) = duplex(CHUNK_SIZE);

@@ -134,6 +134,14 @@ pub(super) async fn authorize(
         )
         .await?;
     authorization.validate(&session.issuer)?;
+    crate::client::desktop::event(|| {
+        serde_json::json!({
+            "type": "device_code",
+            "code": authorization.user_code,
+            "url": authorization.verification_uri,
+            "expires_in": authorization.expires_in,
+        })
+    });
     eprintln!(
         "Device code: {}\nOn a signed-in phone or computer, open:\n{}\nConfirm the code and device there. This code expires in {} seconds.",
         authorization.user_code, authorization.verification_uri, authorization.expires_in

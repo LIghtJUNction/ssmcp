@@ -145,6 +145,7 @@ def main():
         cleanup.callback(other.close)
         state = root / "state"
         env = dict(os.environ, XDG_STATE_HOME=str(state))
+        env.pop("SSMCP_DESKTOP_EVENTS", None)
         config = root / "publisher.toml"
         base_config = f'[hosts."tester@localhost"]\nserver_port = {server.server_port}\nca_file = {json.dumps(str(ca))}\n'
         config.write_text(base_config)
@@ -169,6 +170,17 @@ def main():
         assert "trust add" in result.stderr and "fixture-access-secret" not in result.stderr
         _, received = connect(background=False, message="cannot ask for trust")
         assert received == 0, "piping yes must not silently trust an unknown endpoint"
+
+        prefix = "ssmcp-event-v1 "
+        assert prefix not in result.stderr
+        desktop = subprocess.run(argv + ["tester@localhost"], input="yes\n",
+                                 env=dict(env, SSMCP_DESKTOP_EVENTS="1"),
+                                 capture_output=True, text=True, timeout=8)
+        assert desktop.returncode != 0 and not server.received
+        events = [json.loads(line[len(prefix):]) for line in desktop.stderr.splitlines()
+                  if line.startswith(prefix)]
+        assert len(events) == 1 and events[0]["type"] == "trust", events
+        assert events[0]["authority"] == server.authority and events[0]["fingerprint"] == expected
 
         def terminal(*, background=False, answer=None, pause=0):
             import pty
