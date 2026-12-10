@@ -30,7 +30,7 @@ use tokio::{
 };
 
 pub(super) const ENDPOINT: &str = "/_/transfer";
-const MAX_SIZE: u64 = 8 * 1024 * 1024 * 1024;
+pub(super) const MAX_SIZE: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_RESERVED: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 const TTL: Duration = Duration::from_secs(900);
@@ -140,7 +140,7 @@ fn failure(status: StatusCode, message: impl AsRef<str>) -> Response {
     )
         .into_response()
 }
-fn json_response(value: serde_json::Value) -> Response {
+pub(super) fn json_response(value: serde_json::Value) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         value.to_string(),
@@ -808,7 +808,7 @@ async fn upload(
     }
 }
 
-fn byte_range(value: &str, size: u64) -> Option<(u64, u64)> {
+pub(super) fn byte_range(value: &str, size: u64) -> Option<(u64, u64)> {
     let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
     let parse = |s: &str| -> Option<u64> {
         (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
@@ -886,19 +886,37 @@ async fn download(entry: &Arc<Entry>, stamp: Stamp, request: Request) -> Respons
                 );
             }
         };
-    let (start, count) = range.map_or((0, entry.size), |(start, end)| (start, end - start + 1));
+    let entry = Arc::clone(entry);
+    let mut response = stream_download(file, stamp, range, move || {
+        entry.lifecycle.load(Ordering::Acquire) != CANCELLED && Instant::now() < entry.expires
+    })
+    .await;
+    if response.status().is_success() {
+        response.headers_mut().insert(
+            header::ETAG,
+            HeaderValue::from_str(&etag).expect("hex hash"),
+        );
+    }
+    response
+}
+
+/// Stream the same open, checked descriptor for private transfers and read-only exports.
+pub(super) async fn stream_download(
+    file: std::fs::File,
+    stamp: Stamp,
+    range: Option<(u64, u64)>,
+    live: impl Fn() -> bool + Send + 'static,
+) -> Response {
+    let size = stamp.size;
+    let (start, count) = range.map_or((0, size), |(start, end)| (start, end - start + 1));
     let mut file = File::from_std(file);
     if let Err(error) = file.seek(io::SeekFrom::Start(start)).await {
         return failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
-    let entry = Arc::clone(entry);
-    let size = entry.size;
     let body = futures_util::stream::try_unfold(
-        (file, count, stamp, entry),
-        |(mut file, remaining, stamp, entry)| async move {
-            if entry.lifecycle.load(Ordering::Acquire) == CANCELLED
-                || Instant::now() >= entry.expires
-            {
+        (file, count, stamp, live),
+        |(mut file, remaining, stamp, live)| async move {
+            if !live() {
                 return Err(io::Error::other("download expired or cancelled"));
             }
             if remaining == 0 {
@@ -915,7 +933,7 @@ async fn download(entry: &Arc<Entry>, stamp: Stamp, request: Request) -> Respons
             bytes.truncate(read);
             Ok(Some((
                 Bytes::from(bytes),
-                (file, remaining - read as u64, stamp, entry),
+                (file, remaining - read as u64, stamp, live),
             )))
         },
     );
@@ -936,10 +954,6 @@ async fn download(entry: &Arc<Entry>, stamp: Stamp, request: Request) -> Respons
     );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(count));
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(
-        header::ETAG,
-        HeaderValue::from_str(&etag).expect("hex hash"),
-    );
     if let Some((start, end)) = range {
         headers.insert(
             header::CONTENT_RANGE,
