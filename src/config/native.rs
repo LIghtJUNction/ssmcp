@@ -14,11 +14,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt as _};
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, File, Metadata, OpenOptions},
-};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt as _};
+use cap_std::fs::{Dir, File, Metadata, OpenOptions};
 use serde::Serialize;
 
 use crate::Result;
@@ -159,6 +156,40 @@ pub(crate) fn valid_segment(name: &str) -> bool {
         )
 }
 
+// Darwin's ordinary directory open requires read permission. A search handle
+// preserves Unix x-only traversal without granting directory listing rights.
+fn open_mount_dir(path: &Path) -> io::Result<Dir> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_SEARCH | libc::O_CLOEXEC)
+            .open(path)?;
+        Ok(Dir::from_std_file(file))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Dir::open_ambient_dir(path, cap_std::ambient_authority())
+}
+
+fn open_child_dir(dir: &Dir, name: &str) -> io::Result<Dir> {
+    #[cfg(target_os = "macos")]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .custom_flags(libc::O_SEARCH)
+            .follow(FollowSymlinks::No);
+        Ok(Dir::from_std_file(dir.open_with(name, &options)?.into_std()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use cap_fs_ext::DirExt as _;
+        dir.open_dir_nofollow(name)
+    }
+}
+
 impl NativeMount {
     /// The owner explicitly selected this source. Resolve that source once;
     /// accesses inside the resulting capability never follow symlinks.
@@ -174,12 +205,12 @@ impl NativeMount {
     pub(crate) fn open(path: &Path, directory: bool, read_only: bool) -> Result<Self> {
         let (root, file) = if directory {
             let path = path.canonicalize()?;
-            (Dir::open_ambient_dir(path, ambient_authority())?, None)
+            (open_mount_dir(&path)?, None)
         } else {
             let parent = path.parent().ok_or("file mount needs a parent directory")?;
             let name = path.file_name().ok_or("file mount needs a filename")?;
             (
-                Dir::open_ambient_dir(parent, ambient_authority())?,
+                open_mount_dir(parent)?,
                 Some(name.to_owned()),
             )
         };
@@ -208,7 +239,7 @@ impl NativeMount {
                 if !valid_segment(part) {
                     return Err(io::Error::other("invalid file path"));
                 }
-                dir = dir.open_dir_nofollow(part)?;
+                dir = open_child_dir(&dir, part)?;
                 require_permissions(&dir.dir_metadata()?, 0o1)?;
             }
         }
@@ -248,7 +279,13 @@ impl NativeMount {
         let dir = self.directory(path)?;
         require_permissions(&dir.dir_metadata()?, 0o5)?;
         let mut entries = Vec::new();
-        for entry in dir.entries()? {
+        // Reopen a readable descriptor for enumeration on Darwin; O_SEARCH
+        // is intentionally insufficient for reading directory entries.
+        #[cfg(target_os = "macos")]
+        let iterator = dir.read_dir(".")?;
+        #[cfg(not(target_os = "macos"))]
+        let iterator = dir.entries()?;
+        for entry in iterator {
             let entry = entry?;
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
