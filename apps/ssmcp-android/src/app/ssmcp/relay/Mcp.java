@@ -1,0 +1,381 @@
+package app.ssmcp.relay;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
+/** One authenticated, read-only MCP session per relay. All calls block. */
+final class Mcp implements AutoCloseable {
+    static final class Unauthorized extends IOException {
+        Unauthorized() { super("登录已失效，请重新登录"); }
+    }
+
+    static final class HumanAction extends IOException {
+        final String url;
+        HumanAction(String url) {
+            super("需要在中继上确认访问权限");
+            this.url = url;
+        }
+    }
+
+    private static final class Expired extends IOException {
+        Expired() { super("会话已失效，请刷新"); }
+    }
+    private static final String VERSION = "2025-11-25";
+    private static final int PREVIEW = 65536;
+    private static final int MAX_REPLY = 2 * 1024 * 1024;
+    private static final int MAX_ITEMS = 8192;
+    private final URI endpoint;
+    private final String bearer;
+    private String session;
+    private String version;
+    private JSONObject info;
+    private JSONArray toolList;
+    private int serial;
+    private boolean closed;
+
+    Mcp(String endpoint, String bearer) {
+        this.endpoint = URI.create(endpoint);
+        String host = this.endpoint.getHost();
+        String scheme = this.endpoint.getScheme();
+        boolean loopback = "http".equalsIgnoreCase(scheme) && "127.0.0.1".equals(host);
+        if (host == null || (!loopback && !"https".equalsIgnoreCase(scheme))
+                || this.endpoint.getRawUserInfo() != null || this.endpoint.getRawFragment() != null
+                || this.endpoint.getRawQuery() != null || this.endpoint.getPort() == 0
+                || this.endpoint.getPort() > 65535 || !this.endpoint.equals(this.endpoint.normalize())) {
+            throw new IllegalArgumentException("请输入中继的 HTTPS 地址");
+        }
+        if (bearer == null || !bearer.matches("[!-~]+")) {
+            throw new IllegalArgumentException("请输入有效的 MCP 访问令牌");
+        }
+        this.bearer = bearer;
+    }
+
+    synchronized JSONObject initialize() throws Exception {
+        if (closed) throw new IOException("已断开中继");
+        if (info != null) return info;
+        JSONObject client = new JSONObject().put("name", "ssmcp-android").put("version", "1.0");
+        JSONObject params = new JSONObject().put("protocolVersion", VERSION)
+                .put("capabilities", new JSONObject()).put("clientInfo", client);
+        try {
+            JSONObject result = post("initialize", params);
+            version = result.optString("protocolVersion");
+            if (!VERSION.equals(version) && !"2025-06-18".equals(version) && !"2025-03-26".equals(version)) {
+                version = null;
+                throw new IOException("中继使用的 MCP 版本暂不受支持");
+            }
+            result.getJSONObject("capabilities");
+            post("notifications/initialized", new JSONObject());
+            info = result;
+            return result;
+        } catch (Exception error) {
+            release();
+            throw error;
+        }
+    }
+
+    synchronized JSONArray tools() throws Exception {
+        if (toolList == null) toolList = pages("tools");
+        return toolList;
+    }
+
+    synchronized JSONArray resources() throws Exception {
+        return pages("resources");
+    }
+
+    private boolean supports(String feature) throws Exception {
+        return initialize().getJSONObject("capabilities").optJSONObject(feature) != null;
+    }
+
+    private JSONArray pages(String feature) throws Exception {
+        JSONArray all = new JSONArray();
+        if (!supports(feature)) return all;
+        Set<String> seen = new HashSet<>();
+        JSONObject params = new JSONObject();
+        int total = 0;
+        for (int i = 0; i < 32; i++) {
+            JSONObject page = call(feature + "/list", params);
+            JSONArray items = page.getJSONArray(feature);
+            total += items.toString().length();
+            if (total > MAX_REPLY || all.length() + items.length() > MAX_ITEMS) {
+                throw new IOException("资源列表过大");
+            }
+            for (int j = 0; j < items.length(); j++) all.put(items.getJSONObject(j));
+            String cursor = page.optString("nextCursor", "");
+            if (page.isNull("nextCursor") || cursor.isEmpty()) return all;
+            if (!seen.add(cursor)) break;
+            params.put("cursor", cursor);
+        }
+        throw new IOException("中继返回的分页过多或重复");
+    }
+
+    // MCP resource URIs are opaque identifiers. Never open them as network URLs.
+    synchronized String resource(String uri) throws Exception {
+        if (!supports("resources")) throw new IOException("请从设备目录浏览挂载资源");
+        JSONArray parts = call("resources/read", new JSONObject().put("uri", uri)).getJSONArray("contents");
+        StringBuilder preview = new StringBuilder();
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.getJSONObject(i);
+            if (i > 0) preview.append('\n');
+            if (part.opt("text") instanceof String) preview.append(part.getString("text"));
+            else preview.append("无法预览二进制资源");
+            if (preview.length() > PREVIEW) break;
+        }
+        return preview(preview.toString(), false);
+    }
+
+    synchronized JSONArray list(String path) throws Exception {
+        JSONObject data = browse(path, false);
+        JSONArray entries = data.getJSONArray("entries");
+        if (entries.length() > MAX_ITEMS) throw new IOException("目录过大");
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            String name = entry.getString("name");
+            String child = ("/".equals(path) ? "/" : path + "/") + name;
+            if (!segment(name) || !child.equals(entry.optString("path", child))) {
+                throw new IOException("中继返回了无效的目录项");
+            }
+            entry.put("path", child);
+            if (entry.has("access_url") && !managementLink(entry.optString("access_url"), false)) {
+                entry.remove("access_url");
+            }
+        }
+        return entries;
+    }
+
+    synchronized String read(String path) throws Exception {
+        JSONObject data = browse(path, true);
+        if (!(data.opt("text") instanceof String)) throw new IOException("无法预览二进制文件");
+        return preview(data.getString("text"), !data.optBoolean("eof", true));
+    }
+
+    private static String preview(String text, boolean more) {
+        if (text.length() <= PREVIEW && !more) return text;
+        int end = Math.min(PREVIEW, text.length());
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        return text.substring(0, end) + "\n\n… 仅显示开头部分";
+    }
+
+    private static boolean segment(String name) {
+        return !name.isEmpty() && !name.equals(".") && !name.equals("..")
+                && name.indexOf('/') < 0 && name.indexOf(0) < 0;
+    }
+
+    private void requireFilesystem() throws Exception {
+        JSONArray tools = tools();
+        boolean shell = false;
+        for (int i = 0; i < tools.length(); i++) {
+            if ("shell".equals(tools.getJSONObject(i).optString("name"))) shell = true;
+        }
+        String server = initialize().getJSONObject("serverInfo").optString("name");
+        if (!shell || !("ssmcp-filesystem".equals(server) || "ssmcpd".equals(server)
+                || "ssmcp".equals(server))) throw new IOException("此中继未提供 SSMCP 文件浏览");
+    }
+
+    private JSONObject browse(String path, boolean read) throws Exception {
+        if (path == null || !path.startsWith("/") || path.length() > 4096) throw new IOException("无效路径");
+        if (!path.equals("/")) {
+            for (String part : path.substring(1).split("/", -1)) {
+                if (!segment(part)) throw new IOException("无效路径");
+            }
+        }
+        requireFilesystem();
+
+        // SSMCP treats a JSON object as a single argument even for operator-bearing filenames.
+        // Reading an executable shows its descriptor. There is deliberately no exec path.
+        JSONObject file = new JSONObject().put("path", path);
+        if (read) file.put("offset", 0).put("limit", PREVIEW).put("encoding", "text");
+        String command = (read ? "read " : "ls ") + file;
+        JSONObject args = new JSONObject().put("command", command);
+        JSONObject result = call("tools/call", new JSONObject().put("name", "shell").put("arguments", args));
+        JSONObject data = result.optJSONObject("structuredContent");
+        JSONArray content = result.optJSONArray("content");
+        JSONObject first = content == null ? null : content.optJSONObject(0);
+        String text = first == null ? "" : first.optString("text");
+        if (result.optBoolean("isError")) {
+            if (data != null && "human_action_required".equals(data.optString("status"))
+                    && managementLink(data.optString("url"), true)) throw new HumanAction(data.getString("url"));
+            if (text.contains("UTF-8")) throw new IOException("无法预览非 UTF-8 文件");
+            if (text.contains("offline")) throw new IOException("设备已离线，请刷新设备列表");
+            throw new IOException("无法访问，请检查设备状态和资源权限");
+        }
+        if (data == null) {
+            if (first == null || !(first.opt("text") instanceof String)) throw new IOException("资源响应无效");
+            data = read ? new JSONObject().put("text", text).put("path", path) : parse(text);
+        }
+        if (!path.equals(data.optString("path"))) throw new IOException("中继返回的路径不一致");
+        return data;
+    }
+
+    private boolean managementLink(String url, boolean action) {
+        try {
+            URI link = URI.create(url);
+            return endpoint.getScheme().equalsIgnoreCase(link.getScheme())
+                    && endpoint.getHost().equalsIgnoreCase(link.getHost())
+                    && endpoint.getPort() == link.getPort()
+                    && link.getRawUserInfo() == null && link.getRawFragment() == null
+                    && link.getRawPath().matches(action
+                        ? "/(?:ssmcp/)?_/actions/[A-Za-z0-9_-]+" : "/(?:ssmcp/)?_/resource");
+        } catch (IllegalArgumentException bad) {
+            return false;
+        }
+    }
+
+    private JSONObject call(String method, JSONObject params) throws Exception {
+        try {
+            return post(method, params);
+        } catch (Expired expired) {
+            // Only read-only methods reach this point. Retry once after a lost transport session.
+            clear();
+            initialize();
+            String feature = method.substring(0, method.indexOf('/'));
+            if (!supports(feature)) throw new IOException("中继功能已变更，请刷新");
+            if (method.equals("tools/call")) requireFilesystem();
+            return post(method, params);
+        }
+    }
+
+    private HttpURLConnection open(boolean delete) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) endpoint.toURL().openConnection();
+        c.setInstanceFollowRedirects(false);
+        c.setUseCaches(false);
+        c.setConnectTimeout(delete ? 2000 : 8000);
+        c.setReadTimeout(delete ? 2000 : 16000);
+        c.setRequestMethod(delete ? "DELETE" : "POST");
+        c.setRequestProperty("Accept", "application/json, text/event-stream");
+        c.setRequestProperty("Authorization", "Bearer " + bearer);
+        if (session != null) c.setRequestProperty("Mcp-Session-Id", session);
+        if (version != null) c.setRequestProperty("MCP-Protocol-Version", version);
+        return c;
+    }
+
+    private JSONObject post(String method, JSONObject params) throws Exception {
+        boolean notify = method.equals("notifications/initialized");
+        int id = ++serial;
+        JSONObject rpc = new JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params);
+        if (!notify) rpc.put("id", id);
+        byte[] body = rpc.toString().getBytes(StandardCharsets.UTF_8);
+        if (body.length > 1024 * 1024) throw new IOException("请求过大");
+        HttpURLConnection c = open(false);
+        try {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setFixedLengthStreamingMode(body.length);
+            try (OutputStream stream = c.getOutputStream()) { stream.write(body); }
+            int status = c.getResponseCode();
+            if (status == 401) throw new Unauthorized();
+            if (status == 402) throw new IOException("中继流量额度不足");
+            if (status == 403) throw new IOException("当前账户无权访问此资源");
+            if (status == 404 && session != null) throw new Expired();
+            if (status == 503) throw new IOException("中继或设备暂时不可用");
+            if (status < 200 || status >= 300) throw new IOException("中继请求失败 · HTTP " + status);
+            if (notify) return null;
+            if (method.equals("initialize")) {
+                String value = c.getHeaderField("Mcp-Session-Id");
+                if (value != null && !value.matches("[!-~]{1,4096}")) throw new IOException("会话标识无效");
+                session = value;
+            }
+            String type = c.getContentType();
+            boolean sse = type != null && type.toLowerCase(Locale.ROOT).startsWith("text/event-stream");
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(new Limited(c.getInputStream()), StandardCharsets.UTF_8))) {
+                JSONObject reply = receive(reader, sse, id);
+                if (!"2.0".equals(reply.optString("jsonrpc")) || reply.optLong("id", -1) != id) {
+                    throw new IOException("MCP 响应与请求不匹配");
+                }
+                if (reply.has("error")) throw new IOException("中继未能完成 " + method);
+                return reply.getJSONObject("result");
+            }
+        } catch (JSONException bad) {
+            throw new IOException("MCP 响应格式无效");
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static JSONObject parse(String body) throws IOException {
+        try {
+            return new JSONObject(body);
+        } catch (JSONException bad) {
+            throw new IOException("中继未返回有效的 MCP 数据");
+        }
+    }
+
+    private static JSONObject receive(BufferedReader reader, boolean sse, int id) throws IOException {
+        StringBuilder data = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (!sse) {
+                data.append(line).append('\n');
+            } else if (line.startsWith("data:")) {
+                data.append(line.substring(line.startsWith("data: ") ? 6 : 5)).append('\n');
+            } else if (line.isEmpty() && data.length() > 0) {
+                JSONObject event = parse(data.toString());
+                if (!event.has("method") && event.optLong("id", -1) == id) return event;
+                data.setLength(0);
+            }
+        }
+        return parse(data.toString());
+    }
+
+    // Bound decompressed bytes before readLine allocates a potentially large line.
+    private static final class Limited extends FilterInputStream {
+        private int remaining = MAX_REPLY;
+        private final long start = System.nanoTime();
+        Limited(InputStream in) { super(in); }
+        private void check(int count) throws IOException {
+            if (System.nanoTime() - start > 30000000000L) throw new IOException("中继响应超时");
+            if (count > 0 && (remaining -= count) < 0) throw new IOException("中继返回的数据过大");
+        }
+        @Override public int read() throws IOException {
+            int value = super.read();
+            check(value < 0 ? 0 : 1);
+            return value;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            int count = super.read(b, off, Math.min(len, remaining + 1));
+            check(count);
+            return count;
+        }
+    }
+
+    private void clear() {
+        session = null;
+        version = null;
+        info = null;
+        toolList = null;
+    }
+
+    private void release() {
+        if (session != null) {
+            HttpURLConnection c = null;
+            try {
+                c = open(true);
+                c.getResponseCode();
+            } catch (IOException ignored) {
+                // Servers also expire idle sessions.
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        clear();
+    }
+
+    @Override public synchronized void close() {
+        closed = true;
+        release();
+    }
+}
