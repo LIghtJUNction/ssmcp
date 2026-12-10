@@ -172,6 +172,10 @@ fn unix_read_write_and_directory_traversal_are_independent() {
     fs::set_permissions(directory.join("note"), fs::Permissions::from_mode(0o600)).unwrap();
     let mount = scratch.mount(false);
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o100)).unwrap();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let can_list = fs::read_dir(&directory).is_ok();
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let can_list = false;
     let known = mount.read("private/note");
     let directory_mount = NativeMount::open(&directory, true, false)
         .and_then(|mount| Ok(mount.read("note")?));
@@ -179,13 +183,23 @@ fn unix_read_write_and_directory_traversal_are_independent() {
         .and_then(|mount| Ok(mount.read("")?));
     let listing = mount.entries("private");
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let can_traverse = fs::read(directory.join("note")).is_ok();
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let can_traverse = false;
     let blocked = mount.read("private/note");
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(known.unwrap(), b"known");
     assert_eq!(directory_mount.unwrap(), b"known");
     assert_eq!(file_mount.unwrap(), b"known");
-    assert_eq!(listing.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-    assert_eq!(blocked.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(listing.is_ok(), can_list);
+    assert_eq!(blocked.is_ok(), can_traverse);
+    if let Err(error) = listing {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+    if let Err(error) = blocked {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 }
 
 #[cfg(unix)]
@@ -199,15 +213,38 @@ fn atomic_replace_requires_parent_write_but_append_only_needs_file_write() {
     fs::set_permissions(directory.join("note"), fs::Permissions::from_mode(0o600)).unwrap();
     let mount = scratch.mount(false);
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let can_create = {
+        let probe = directory.join("os-access-probe");
+        let opened = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe);
+        let allowed = opened.is_ok();
+        drop(opened);
+        if allowed {
+            fs::remove_file(probe).unwrap();
+        }
+        allowed
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let can_create = false;
     let replace = mount.write("readable/note", WriteAction::Replace(b"replacement"));
     let create = mount.write("readable/new", WriteAction::Create(b"new"));
     let append = mount.append("readable/note", b"+append");
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(replace.is_err());
-    assert!(create.is_err());
+    assert_eq!(replace.is_ok(), can_create);
+    assert_eq!(create.is_ok(), can_create);
     assert!(append.is_ok());
-    assert_eq!(fs::read(directory.join("note")).unwrap(), b"old+append");
-    assert!(!directory.join("new").exists());
+    assert_eq!(
+        fs::read(directory.join("note")).unwrap(),
+        if can_create {
+            b"replacement+append".as_slice()
+        } else {
+            b"old+append".as_slice()
+        }
+    );
+    assert_eq!(directory.join("new").exists(), can_create);
 }
 
 #[cfg(unix)]
@@ -218,11 +255,22 @@ fn native_mode_reports_publisher_capabilities_and_uses_only_permission_bits() {
     fs::write(scratch.0.join("note"), b"private").unwrap();
     fs::set_permissions(scratch.0.join("note"), fs::Permissions::from_mode(0o400)).unwrap();
     let mount = scratch.mount(false);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let can_write = fs::OpenOptions::new()
+        .write(true)
+        .open(scratch.0.join("note"))
+        .is_ok();
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let can_write = false;
+    let expected_mode = if can_write { 0o600 } else { 0o400 };
     let info = mount.info("note").unwrap();
-    assert_eq!(info.mode(), 0o400);
-    assert_eq!(serde_json::to_value(info).unwrap()["mode"], "0400");
+    assert_eq!(info.mode(), expected_mode);
+    assert_eq!(
+        serde_json::to_value(info).unwrap()["mode"],
+        format!("{expected_mode:04o}")
+    );
     assert!(mount.read("note").is_ok());
-    assert!(mount.append("note", b"no").is_err());
+    assert_eq!(mount.append("note", b"+").is_ok(), can_write);
     fs::set_permissions(scratch.0.join("note"), fs::Permissions::from_mode(0o600)).unwrap();
 }
 

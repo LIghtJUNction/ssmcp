@@ -8,6 +8,8 @@ This release adds Network Fabric and the unified filesystem interface. It also s
 
 The v0.20.0 candidate was not published: native macOS tests found that search-only directories incorrectly required read permission. This version uses Darwin search descriptors for traversal and separately opens readable handles for listing. The permission regression also covers directly mounted directories and files inside search-only parents. The original candidate tag remains unchanged.
 
+Linux checks access through `faccessat2` on the selected file descriptor, accounting for POSIX ACLs and the publisher's effective capabilities. Android uses its supported `faccessat` interface through the current thread's descriptor path, after confirming equivalent credentials and capabilities; it never probes the syscall blocked by Android app filters. This corrects shared-storage access without changing exported mode limits. Linux requires kernel 5.8 or newer; macOS search descriptors require macOS 12 or newer.
+
 ### Network Fabric
 
 The existing authenticated MCP shell can discover and use explicitly authorized device exits with `net list`, `info`, `dns`, `test`, `open`, `run`, `fetch`, `status`, `close` and `revoke`. TCP streams travel through the existing HTTPS/WSS receiver and publisher channels. SOCKS5 CONNECT is an authenticated, temporary adapter bound to source-device loopback.
@@ -66,6 +68,8 @@ The release manifest identifies the immutable source commit, Rust toolchain, six
 ### 发布修正
 
 v0.20.0 候选版本未发布：macOS 原生测试发现，仅有搜索权限的目录被错误要求具备读取权限。本版以 Darwin 搜索句柄处理路径遍历，列目录时单独打开可读句柄，并补充直接挂载目录及搜索目录内文件的回归覆盖。原候选标签保持不变。
+
+Linux 和 Android 改为通过固定文件描述符向内核查询实际访问权限，计入 POSIX ACL 和能力，修正 Android 共享存储被错误显示为 `0000` 的问题。Android 先核实身份与能力一致，再使用系统支持的权限接口，避免触发应用环境对新系统调用的拦截。导出 mode 的限制继续生效。Linux 要求 5.8 或更新内核，macOS 目录搜索要求 macOS 12 或更新版本。
 
 ### 网络资源
 

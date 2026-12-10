@@ -1,6 +1,7 @@
 //! Capability-scoped access to one configured file or directory.
 
 mod execute;
+mod permissions;
 pub(crate) mod transfer;
 
 #[cfg(test)]
@@ -19,6 +20,9 @@ use cap_std::fs::{Dir, File, Metadata, OpenOptions};
 use serde::Serialize;
 
 use crate::Result;
+use permissions::{
+    directory as directory_permissions, file as file_permissions, require as require_permissions,
+};
 
 pub(crate) const FILE_LIMIT: usize = 256 * 1024;
 const ENTRY_LIMIT: usize = 4096;
@@ -41,7 +45,7 @@ pub(crate) struct Info {
 }
 
 impl Info {
-    fn from_metadata(meta: Metadata) -> io::Result<Self> {
+    fn from_metadata(meta: Metadata, effective: u16) -> io::Result<Self> {
         let kind = if meta.is_dir() {
             "directory"
         } else if meta.is_file() {
@@ -49,7 +53,6 @@ impl Info {
         } else {
             return Err(io::Error::other("not a regular file or directory"));
         };
-        let effective = effective_permissions(&meta)?;
         #[cfg(unix)]
         let raw = {
             use cap_std::fs::PermissionsExt as _;
@@ -90,57 +93,6 @@ impl Info {
             self.mode = format!("{:04o}", self.mode() & cap);
         }
         self
-    }
-}
-
-/// Match the publisher's real effective UID, GID and supplementary groups.
-/// Do not use root's DAC override to bypass explicitly missing exported bits.
-fn effective_permissions(meta: &Metadata) -> io::Result<u16> {
-    #[cfg(unix)]
-    {
-        use cap_std::fs::{MetadataExt as _, PermissionsExt as _};
-        let mode = meta.permissions().mode() as u16;
-        // SAFETY: the identity getters have no preconditions.
-        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-        let shift = if uid == meta.uid() {
-            6
-        } else if gid == meta.gid() {
-            3
-        } else {
-            // SAFETY: a zero-sized query requires no writable group array.
-            let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
-            if count < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut groups = vec![0 as libc::gid_t; count as usize];
-            // SAFETY: groups has capacity for exactly count group IDs.
-            let actual = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
-            if actual < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            groups.truncate(actual as usize);
-            if groups.contains(&meta.gid()) { 3 } else { 0 }
-        };
-        Ok((mode >> shift) & 0o7)
-    }
-    #[cfg(not(unix))]
-    {
-        Ok((if meta.permissions().readonly() {
-            0o4
-        } else {
-            0o6
-        }) | if meta.is_dir() { 0o1 } else { 0 })
-    }
-}
-
-fn require_permissions(meta: &Metadata, required: u16) -> io::Result<()> {
-    if effective_permissions(meta)? & required == required {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "permission denied",
-        ))
     }
 }
 
@@ -233,14 +185,14 @@ impl NativeMount {
             return Err(io::Error::other("directory not found"));
         }
         let mut dir = self.root.try_clone()?;
-        require_permissions(&dir.dir_metadata()?, 0o1)?;
+        require_permissions(directory_permissions(&dir)?, 0o1)?;
         if !path.is_empty() {
             for part in path.split('/') {
                 if !valid_segment(part) {
                     return Err(io::Error::other("invalid file path"));
                 }
                 dir = open_child_dir(&dir, part)?;
-                require_permissions(&dir.dir_metadata()?, 0o1)?;
+                require_permissions(directory_permissions(&dir)?, 0o1)?;
             }
         }
         Ok(dir)
@@ -249,7 +201,7 @@ impl NativeMount {
     fn file_location<'a>(&'a self, path: &'a str) -> io::Result<(Dir, &'a Path)> {
         if let Some(name) = &self.file {
             if path.is_empty() {
-                require_permissions(&self.root.dir_metadata()?, 0o1)?;
+                require_permissions(directory_permissions(&self.root)?, 0o1)?;
                 return Ok((self.root.try_clone()?, Path::new(name)));
             }
             return Err(io::Error::other("file not found"));
@@ -262,22 +214,22 @@ impl NativeMount {
     }
 
     pub(crate) fn info(&self, path: &str) -> io::Result<Info> {
-        let meta = if path.is_empty() && self.is_directory() {
-            self.root.dir_metadata()?
+        let (meta, effective) = if path.is_empty() && self.is_directory() {
+            (self.root.dir_metadata()?, directory_permissions(&self.root)?)
         } else {
             let (dir, name) = self.file_location(path)?;
-            let meta = dir.symlink_metadata(name)?;
+            let (meta, effective) = permissions::entry(&dir, name)?;
             if !self.is_directory() && !meta.is_file() {
                 return Err(io::Error::other("expected a regular file"));
             }
-            meta
+            (meta, effective)
         };
-        Info::from_metadata(meta).map(|info| info.restrict(self.read_only))
+        Info::from_metadata(meta, effective).map(|info| info.restrict(self.read_only))
     }
 
     pub(crate) fn entries(&self, path: &str) -> io::Result<Vec<(String, Info)>> {
         let dir = self.directory(path)?;
-        require_permissions(&dir.dir_metadata()?, 0o5)?;
+        require_permissions(directory_permissions(&dir)?, 0o5)?;
         let mut entries = Vec::new();
         // Reopen a readable descriptor for enumeration on Darwin; O_SEARCH
         // is intentionally insufficient for reading directory entries.
@@ -294,12 +246,12 @@ impl NativeMount {
                 continue;
             }
             // Query without following links. An entry may also disappear while a directory is listed.
-            let meta = match dir.symlink_metadata(&name) {
+            let (meta, effective) = match permissions::entry(&dir, Path::new(&name)) {
                 Ok(meta) => meta,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            if let Ok(info) = Info::from_metadata(meta) {
+            if let Ok(info) = Info::from_metadata(meta, effective) {
                 if entries.len() >= ENTRY_LIMIT {
                     return Err(io::Error::other("directory has more than 4096 entries"));
                 }
@@ -406,7 +358,7 @@ impl NativeMount {
             .lock()
             .map_err(|_| "file writer is unavailable")?;
         let (dir, name) = self.file_location(path)?;
-        require_permissions(&dir.dir_metadata()?, 0o3)?;
+        require_permissions(directory_permissions(&dir)?, 0o3)?;
         let original = if create {
             None
         } else {
@@ -572,7 +524,6 @@ fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         Access::Execute => 0o1,
     };
-    require_permissions(&metadata, required)?;
     let mut options = OpenOptions::new();
     match access {
         Access::Read => options.read(true),
@@ -602,6 +553,6 @@ fn open_regular(dir: &Dir, name: &Path, access: Access) -> io::Result<File> {
     if !metadata.is_file() {
         return Err(error());
     }
-    require_permissions(&metadata, required)?;
+    require_permissions(file_permissions(&file)?, required)?;
     Ok(file)
 }
