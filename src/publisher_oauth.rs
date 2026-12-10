@@ -1,9 +1,10 @@
 //! OAuth authorization for the publisher. Account sign-in is provided by Meter.
+pub(crate) mod accounts;
 mod device;
 use std::{
     env,
-    fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Read, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -86,10 +87,28 @@ impl std::error::Error for CredentialsRejected {}
 
 #[derive(Deserialize, Serialize)]
 struct Saved {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     client_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     access_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     refresh_token: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
     expires: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<accounts::Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logged_out_at: Option<u64>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+impl Saved {
+    fn active(&self) -> bool {
+        self.logged_out_at.is_none()
+    }
 }
 
 #[derive(Deserialize)]
@@ -114,6 +133,7 @@ pub(crate) struct Session {
     path: PathBuf,
     lan_token_file: Option<PathBuf>,
     device_name: Option<String>,
+    generation: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,6 +164,8 @@ fn saved(client_id: String, token: Token) -> Result<Saved> {
         access_token: token.access_token,
         refresh_token: token.refresh_token,
         expires: now()? + token.expires_in,
+        account: None,
+        logged_out_at: None,
     })
 }
 
@@ -433,13 +455,7 @@ impl Session {
                     ).into()
                 })?
         };
-        let mut key = ring::digest::Context::new(&ring::digest::SHA256);
-        key.update(resource.as_str().as_bytes());
-        if issuer.origin() != resource.origin() {
-            key.update(b"\0");
-            key.update(issuer.as_str().as_bytes());
-        }
-        let key = key.finish();
+        let key = accounts::credential_key(&resource, &issuer);
         Ok(Self {
             tls,
             trust,
@@ -447,9 +463,10 @@ impl Session {
             resource,
             requested,
             name,
-            path: directory.join(format!("{}.json", BASE64URL_NOPAD.encode(key.as_ref()))),
+            path: directory.join(format!("{key}.json")),
             lan_token_file: host.lan_token_file.clone(),
             device_name: host.publisher_name.clone(),
+            generation: Mutex::new(None),
         })
     }
 
@@ -681,22 +698,27 @@ impl Session {
         saved(client_id, token)
     }
 
-    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) async fn ensure_authorized(&self, browser: Browser) -> Result<()> {
         self.header(Some(browser)).await?;
         Ok(())
     }
 
     async fn credentials(&self, browser: Option<Browser>) -> Result<Saved> {
-        if let Some(saved) = self.load()?
+        if let Some(saved) = self.load(browser)?
             && saved.expires > now()? + 30
+            && saved
+                .account
+                .as_ref()
+                .is_some_and(|account| account.requests.contains(&self.requested))
         {
+            self.bind(&saved)?;
             return Ok(saved);
         }
         let lock_budget = if browser.is_some() { 660 } else { 15 };
-        let _lock = self.lock(Duration::from_secs(lock_budget)).await?;
-        if let Some(previous) = self.load()? {
+        let _lock = accounts::lock(&self.path, Duration::from_secs(lock_budget)).await?;
+        if let Some(mut previous) = self.load(browser)? {
             if previous.expires > now()? + 30 {
+                self.save(&mut previous, false)?;
                 return Ok(previous);
             }
             let endpoint = self
@@ -716,8 +738,8 @@ impl Session {
                 )
                 .await;
             match refreshed {
-                Ok(saved) => {
-                    self.save(&saved)?;
+                Ok(mut saved) => {
+                    self.save(&mut saved, false)?;
                     return Ok(saved);
                 }
                 Err(error) if error.is::<CredentialsRejected>() => (),
@@ -729,10 +751,10 @@ impl Session {
             }
         }
         let browser = browser.ok_or(
-            "publishing authorization required; run ssmcp with this address or alias in a terminal",
+            "publishing authorization required; run ssmcp login with this address or alias",
         )?;
-        let saved = self.authorize(browser).await?;
-        self.save(&saved)?;
+        let mut saved = self.authorize(browser).await?;
+        self.save(&mut saved, true)?;
         Ok(saved)
     }
 
@@ -748,57 +770,68 @@ impl Session {
         Ok(header)
     }
 
-    fn load(&self) -> Result<Option<Saved>> {
-        let file = match open_private(&self.path, false) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let mut bytes = Vec::new();
-        file.take(16 * 1024 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > 16 * 1024 {
-            return Err("OAuth credential file exceeds its size limit".into());
+    fn load(&self, browser: Option<Browser>) -> Result<Option<Saved>> {
+        let record = accounts::read(&self.path)?;
+        self.check_generation(record.as_ref())?;
+        if browser.is_none() && record.as_ref().is_some_and(|saved| !saved.active()) {
+            return Err(accounts::LoggedOut.into());
         }
-        Ok(Some(serde_json::from_slice(&bytes)?))
+        Ok(record.filter(Saved::active))
     }
 
-    fn save(&self, saved: &Saved) -> Result<()> {
-        let temp = self.path.with_extension(format!("{}.tmp", random()?));
-        let result = (|| -> Result<()> {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
+    fn bind(&self, saved: &Saved) -> Result<()> {
+        let generation = &saved
+            .account
+            .as_ref()
+            .ok_or("missing saved login metadata")?
+            .generation;
+        let mut bound = self
+            .generation
+            .lock()
+            .map_err(|_| "saved login state lock failed")?;
+        match bound.as_ref() {
+            Some(previous) if previous != generation => Err(accounts::LoggedOut.into()),
+            Some(_) => Ok(()),
+            None => {
+                *bound = Some(generation.clone());
+                Ok(())
             }
-            let mut file = options.open(&temp)?;
-            file.write_all(&serde_json::to_vec(saved)?)?;
-            file.sync_all()?;
-            fs::rename(&temp, &self.path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
         }
-        result
     }
 
-    async fn lock(&self, budget: Duration) -> Result<File> {
-        let file = open_private(&self.path.with_extension("lock"), true)?;
-        timeout(budget, async {
-            loop {
-                match file.try_lock() {
-                    Ok(()) => return Ok(file),
-                    Err(TryLockError::WouldBlock) => {
-                        tokio::time::sleep(Duration::from_millis(80)).await;
-                    }
-                    Err(TryLockError::Error(error)) => return Err(error),
-                }
-            }
-        })
-        .await?
-        .map_err(Into::into)
+    fn check_generation(&self, saved: Option<&Saved>) -> Result<()> {
+        let bound = self
+            .generation
+            .lock()
+            .map_err(|_| "saved login state lock failed")?;
+        if let Some(generation) = bound.as_ref()
+            && !saved.is_some_and(|saved| {
+                saved.active()
+                    && saved
+                        .account
+                        .as_ref()
+                        .is_some_and(|account| &account.generation == generation)
+            })
+        {
+            return Err(accounts::LoggedOut.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_active(&self) -> Result<()> {
+        if self.lan_token_file.is_some() {
+            return Ok(());
+        }
+        // Readers never take the refresh lock. Atomic replacement ensures they
+        // see a complete record while a network refresh or logout is in flight.
+        self.check_generation(accounts::read(&self.path)?.as_ref())
+    }
+
+    fn save(&self, saved: &mut Saved, authorized: bool) -> Result<()> {
+        accounts::annotate(self, saved, authorized)?;
+        self.check_generation(Some(saved))?;
+        accounts::write(&self.path, saved)?;
+        self.bind(saved)
     }
 }
 
@@ -862,7 +895,7 @@ fn open_browser(url: &Url) -> io::Result<tokio::process::Child> {
         .spawn()
 }
 
-fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {
+fn state_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
     let dir = explicit
         .or_else(|| {
             env::var_os("XDG_STATE_HOME")
@@ -880,7 +913,11 @@ fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {
         })
         .filter(|path| path.is_absolute())
         .ok_or("cannot determine the SSMCP state directory")?;
-    let parent = dir.join("ssmcp");
+    Ok(dir.join("ssmcp"))
+}
+
+fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {
+    let parent = state_root(explicit)?;
     fs::create_dir_all(&parent)?;
     let directory = parent.join("oauth");
     if !oauth {

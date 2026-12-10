@@ -1,0 +1,230 @@
+# 登录、退出与原子化配置命令
+
+每条命令完成一个明确动作：登录保存授权，发布建立连接，退出清除本地凭据，扫描列出来源，生成写出候选配置。配置、服务器信任和登录记录分别管理。
+
+[English](cli-management.md) · [返回 README](../README.zh-CN.md)
+
+## 最短使用流程
+
+把 `alice@receiver.example` 换成你的连接名与接收端地址。首次登录仍需核对服务器公钥指纹，并在浏览器或另一台已登录设备上完成授权。
+
+```sh
+# 只登录，成功后返回终端
+ssmcp login alice@receiver.example
+
+# 查看本机保存的登录和退出历史
+ssmcp auth list
+
+# 使用已保存的授权发布资源；Ctrl-C 结束本次前台发布
+ssmcp alice@receiver.example
+```
+
+需要退出这份本地授权时执行：
+
+```sh
+ssmcp logout alice@receiver.example
+ssmcp auth list
+```
+
+直接运行 `ssmcp alice@receiver.example` 保留原有行为：需要时登录，然后持续发布。`ssmcp login` 在授权保存后退出，适合先登录、后启动后台服务。Ctrl-C 结束前台发布会保留登录凭据。
+
+## 登录与记录管理
+
+| 命令 | 动作 |
+| --- | --- |
+| `ssmcp login alice@receiver.example` | 获取或复用授权，保存后退出。 |
+| `ssmcp login alice@receiver.example --device-code` | 需要新授权时，明确使用设备码流程；已有有效凭据仍会复用。 |
+| `ssmcp login alice@receiver.example --browser` | 需要新授权时，使用本机浏览器回调。 |
+| `ssmcp auth list` | 离线显示本机的登录记录与退出历史。 |
+| `ssmcp auth list --json` | 输出同一组记录的 JSON。 |
+| `ssmcp logout alice@receiver.example` | 清除匹配记录的本地 OAuth 凭据，保留历史。 |
+| `ssmcp logout --id ID` | 按列表中的完整记录 ID 退出。 |
+| `ssmcp logout --all` | 逐条退出本机所有 OAuth 记录。 |
+| `ssmcp auth forget alice@receiver.example` | 删除已退出的历史；仍有凭据时拒绝删除。 |
+| `ssmcp auth forget --id ID` | 按完整 ID 删除已退出的历史。 |
+| `ssmcp auth forget --all` | 删除全部已退出历史；仍保存凭据的记录需先执行退出。 |
+
+`auth login` 和 `auth logout` 分别是 `login`、`logout` 的分组形式。登录、退出和删除历史都支持 `--json`；退出和删除历史必须明确指定目标、`--id ID` 或 `--all`。
+
+### 看懂列表
+
+`auth list` 读取本地状态，不连接接收端。一个记录可以列出多个入口；这些入口共用同一份授权。
+
+| 字段或状态 | 含义 |
+| --- | --- |
+| `saved` | 本地存在凭据，访问令牌尚未到刷新时间。 |
+| `refresh_required` | 访问令牌已到或接近刷新时间；后续登录或发布会尝试刷新。 |
+| `logged_out` | 本地凭据已清除，只保留历史。 |
+| `unreadable` | 此记录无法读取或解析；该项附带错误，其余记录仍会列出，命令返回非零。 |
+| `credential_present` | 是否保存着本地凭据。 |
+| `legacy: true` | 旧记录尚未补齐可读的目标信息。 |
+| `targets` | 已识别的连接入口及各自的 `server_port`。 |
+| `id` | 可用于 `--id` 的完整本地记录标识。 |
+| `first_seen_at` | 新版首次识别该记录的时间，Unix 秒。 |
+| `last_login_at` | 已知的最近一次新授权时间；未知时为 `null`。 |
+| `last_used_at` | 建立或更新记录时的使用时间，不统计每次 MCP 请求。 |
+| `logged_out_at` | 最近一次本地退出时间，Unix 秒。 |
+
+`refresh_required` 不表示刷新令牌失效；列表也不报告设备是否在线。实际发布会检查服务器状态和授权。
+
+旧版凭据文件只有哈希文件名。使用新版成功登录或连接后，客户端会补上入口信息；此前的登录时间保持未知。尚未识别的记录显示为 `legacy: target unknown`，仍可按完整 ID 或 `--all` 退出。
+
+### 退出的作用范围
+
+退出会在同一个凭据记录中原子移除访问令牌、刷新令牌和客户端凭据字段，保留不含这些秘密的历史。重复退出已退出的记录成功返回，JSON 中的 `changed` 为 `false`。
+
+支持本机制的运行中发布端每 500 ms 检查本地授权状态。发现退出后，它关闭使用这份凭据的连接；多目标发布中的其他凭据继续工作。多个入口共用同一 `resource` 和授权服务器时，它们共用记录，退出会一并影响这些入口。随后重新登录生成新授权代次，旧发布进程不会因此恢复。
+
+升级前已经启动的旧版进程需要升级并重启，才会识别这套退出机制。退出命令管理本机凭据，不调用服务端撤销接口；浏览器账号、其他设备的授权、配置文件和已信任服务器保持原状态。使用 `lan_token_file` 的局域网目标不使用这组 OAuth 命令，退出不会删除该文件。
+
+登录记录属于执行命令的系统账号与状态目录。`-F FILE` 选择配置、别名和端口，不改变凭据目录；系统服务若使用独立的 HOME 或 `XDG_STATE_HOME`，应在相同运行环境下管理它的记录。
+
+## 从命令行维护配置
+
+先查看实际配置路径，再选择默认配置、明确文件或系统配置：
+
+```sh
+ssmcp config path
+ssmcp config list
+ssmcp -F ./work.toml config list
+ssmcp config list --system
+```
+
+`-F FILE` 放在 `config` 前；`--system` 选择 `/etc/ssmcp/config.toml`，需要当前系统账号有相应文件权限。两者不能同时使用。
+
+| 命令 | 输出和行为 |
+| --- | --- |
+| `config path` | 输出选中的主配置路径。 |
+| `config list` | JSON，包含合并后的显式配置值、来源文件和字段来源。 |
+| `config get KEY` | 输出一个 JSON 值；不存在时报错。 |
+| `config add KEY VALUE` | 新增字段；已存在时报错。 |
+| `config set KEY VALUE` | 新增或替换一个字段。 |
+| `config unset KEY` | 删除字段；不存在时成功返回 `changed: false`。 |
+| `config remove KEY` | 与 `unset` 相同。 |
+| `config validate` | 校验主配置及 `.d` 片段，输出 JSON 校验结果。 |
+| `--check-config` | 保留原有校验入口，输出可读的来源文件列表。 |
+
+`list` 展示用户明确配置的值，不补写默认字段。`list` 和 `get` 会返回配置中的实际值，包括用户自行写入的敏感值；不要把完整输出直接粘贴到公开问题中。
+
+### 添加账号别名和修改字段
+
+```sh
+ssmcp config add /hosts/alice@receiver.example/alias work --string
+ssmcp config set publisher_name laptop --string
+ssmcp config set /background/target work --string
+ssmcp config get /hosts/alice@receiver.example
+ssmcp config validate
+
+ssmcp login work
+ssmcp work
+```
+
+`--string` 把参数当作字符串。省略它时，值按 TOML 字面量解析，例如整数、布尔值、数组或内联表：
+
+```sh
+ssmcp config set /hosts/alice@receiver.example/server_port 8443
+ssmcp config set /background/target work --string
+ssmcp config unset /background/target
+ssmcp config set /background/targets '["work", "bob@other.example"]'
+```
+
+上例从单目标改成多目标时，先删除 `target`，再设置 `targets`；每一步都满足配置约束。数组整体替换，不支持按数组下标编辑。
+
+`KEY` 可以是顶层字段名，也可以是 JSON pointer。斜杠分隔层级；字段名内部的 `/` 写为 `~1`，`~` 写为 `~0`。例如挂载路径 `/notes` 对应键 `/mounts/~1notes`：
+
+```sh
+ssmcp config add /mounts/~1notes dir:/srv/notes --string \
+  --fragment 20-notes.toml
+ssmcp config set /mounts/~1notes dir:/srv/shared-notes --string
+ssmcp config unset /mounts/~1notes
+```
+
+路径示例需要换成你的实际目录。新字段默认写入主文件；`--fragment 20-notes.toml` 明确把它放到主文件旁的 `.d` 目录。已有字段会写回其唯一来源文件，保留其他片段和已有注释。字段已在其他文件时，显式选择错误片段会报出来源；删除或替换跨多个文件的整张表时，需要改为逐个叶子字段操作。
+
+配置更改经过组合校验后才落盘。挂载更改遵循现有重载规则；目标、端口、CA 或设备名等连接设置需要重启发布端。参见[模块化配置](configuration.d.md)。
+
+## 扫描已有 MCP 配置
+
+扫描只读取已知的本地配置文件，输出来源名、路径、服务数量及错误。它不扫描网络、不启动 MCP 程序，也不写入 SSMCP 配置。
+
+```sh
+ssmcp config scan
+ssmcp config scan ~/.codex/config.toml /path/to/mcp.json
+```
+
+不传路径时，检查当前系统账号的以下位置；不存在的文件跳过：
+
+| 来源名 | 默认路径 |
+| --- | --- |
+| `codex` | `~/.codex/config.toml` |
+| `claude` | `~/.claude.json` |
+| `pi` | `~/.pi/agent/mcp.json` |
+| `pi-adapter` | `~/.pi/agent/mcp-adapter.json` |
+| `gemini` | `~/.gemini/settings.json` |
+| `cursor` | `~/.cursor/mcp.json` |
+| `shared` | `~/.config/mcp/mcp.json` |
+
+解析沿用现有导入格式：TOML 的 `mcp_servers`，以及 JSON 的 `mcpServers` 或 `servers`。结果只含数量和来源信息，不输出服务配置、令牌或环境变量内容。扫描单个文件失败时，结果中会包含该项的 `error`；脚本应检查这些逐项结果，不能只检查扫描命令的退出码。
+
+## 生成候选配置，再选择它运行
+
+先扫描并选择来源，然后生成独立文件。下面明确选择 Codex，并用 `--mount` 把导入服务按名字挂到 `/codex` 前缀下：
+
+```sh
+ssmcp config scan
+ssmcp config generate --source codex --mount \
+  --target alice@receiver.example --output ./candidate.toml
+ssmcp -F ./candidate.toml config validate
+ssmcp -F ./candidate.toml config list
+
+ssmcp -F ./candidate.toml login alice@receiver.example
+ssmcp -F ./candidate.toml --background
+```
+
+`generate` 生成 `[[imports]]` 文件引用，使用源文件的绝对路径，不复制其中的密钥。省略 `--mount` 时，导入项写为 `mount = false`；这些服务会登记为可引用的资源，需另配挂载或显式启用自动挂载后才会发布。`--target` 只写入后台目标，不执行登录或启动服务。
+
+重复传入 `--source` 可以选择多个来源，也可以指定实际文件路径：
+
+```sh
+ssmcp config generate --source codex --source claude
+ssmcp config generate --source /path/to/mcp.json --output ./candidate.toml
+```
+
+不传 `--source` 时，生成器检查全部已知位置，跳过无效来源并在 stderr 说明。显式指定无效来源时会报错。没有 `--output` 时，TOML 写到 stdout；有 `--output` 时，候选配置校验后原子创建。文件已存在时，需要明确加 `--force` 才会替换：
+
+```sh
+ssmcp config generate --source codex --mount \
+  --target alice@receiver.example --output ./candidate.toml --force
+```
+
+`--force` 替换选定文件的全部内容，适合明确重建候选文件。维护现有配置时使用 `add`、`set`、`unset`，保留模块结构。直接使用 shell 的 `>` 写入正在使用的配置会先截断文件；保存候选配置优先使用 `--output`。
+
+## 脚本输出与原子性
+
+认证命令添加 `--json` 后输出结构化结果。配置查询、增删改、校验和扫描默认输出 JSON，也接受 `--json`；`config path` 输出路径，`config generate` 输出 TOML。诊断写到 stderr。原有 `config read/save/tree/mount/resource` 编辑器接口继续可用，其中 `save` 接收 JSON 请求，成功时没有 stdout 输出。
+
+```sh
+ssmcp auth list --json
+ssmcp logout work --json
+ssmcp config get publisher_name
+ssmcp config set publisher_name laptop --string --json
+```
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 操作完成，包括幂等的无变化结果。 |
+| `1` | 配置、文件、授权或运行失败。 |
+| `2` | 命令用法错误，例如缺参数或未知选项。 |
+| `130` | 独立登录等待期间被中断。 |
+
+单次配置修改在锁内读取最新状态、修改一个目标文件并校验完整组合，随后写入同目录临时文件、同步并原子替换。并发 CLI 修改会按锁串行执行；校验失败不会把候选内容写入正式文件。
+
+单个凭据记录也使用稳定锁和原子替换。`logout --all` 逐记录处理并汇总结果，坏记录会单独报错并继续处理其余记录，有失败时返回非零；各记录的成功结果已经生效，命令不提供跨全部记录的整体回滚。退出与删除历史分别执行，避免把“保留已登录过什么”和“清除凭据”混成一个动作。
+
+更多帮助：
+
+```sh
+ssmcp --help
+ssmcp auth --help
+ssmcp config --help
+```

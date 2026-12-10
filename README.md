@@ -79,7 +79,23 @@ ssmcp -F path/to/config.toml --version
 | `2` | Invalid command-line usage, such as an unknown option or missing argument. |
 | `1` | Configuration, input, or runtime failure. |
 
-Command-line syntax is checked before loading configuration. Usage errors and runtime diagnostics go to stderr. On Linux, `ssmcp config` commands that return data emit JSON on stdout; a successful `config save` has no stdout output. See [configuration JSON input](docs/getting-started.md#configuration-commands-on-linux) for scripts and editors.
+Command-line syntax is checked before loading configuration. Usage errors and runtime diagnostics go to stderr. Configuration queries, edits, scans, and validation return JSON; `config path` prints a path and `config generate` prints TOML. A successful `config save` retains its empty stdout output. See [configuration JSON input](docs/getting-started.md#configuration-commands-on-linux) for the existing editor interface.
+
+## Login and configuration quick reference
+
+`login` saves authorization and returns to the terminal. The existing `ssmcp user@host` command authorizes and publishes. `auth list` shows saved identities and logout history on this machine; `logout` clears the selected local credentials.
+
+```sh
+ssmcp login your-name@mcp.example.com
+ssmcp auth list
+ssmcp config set publisher_name laptop --string
+ssmcp config scan
+ssmcp config generate --source codex --output ./candidate.toml
+ssmcp -F ./candidate.toml config validate
+ssmcp logout your-name@mcp.example.com
+```
+
+See [login, logout, and atomic configuration commands](docs/cli-management.md) for configuration edits, `.d` source selection, logout by ID, JSON output, and running with a candidate file. Scanning reads local sources. Generation writes file references with `mount = false` by default; add `--mount` explicitly for automatic mounting.
 
 ## Configuration reference
 

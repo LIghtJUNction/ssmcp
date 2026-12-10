@@ -4,17 +4,16 @@ use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
     io::{self, BufRead, Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::Path,
     process::ExitCode,
 };
 
 use serde::Deserialize;
 
-use super::{Config, SYSTEM_PATH, default_path};
+use super::Config;
 use crate::Result;
 
-const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_REQUEST_BYTES: u64 = 14 * MAX_CONFIG_BYTES + 1024;
 const USAGE: &str = "Usage: ssmcp config <read | save | tree | mount | resource> [--system]";
 
@@ -29,41 +28,26 @@ pub(crate) fn usage() -> ExitCode {
     ExitCode::from(2)
 }
 
-pub(crate) fn run(action: &OsString, scope: &[OsString]) -> Result<ExitCode> {
-    if (action == "-h" || action == "--help") && scope.is_empty() {
-        println!("{USAGE}");
-        return Ok(ExitCode::SUCCESS);
-    }
-    if !matches!(
-        action.to_str(),
-        Some("read" | "save" | "tree" | "mount" | "resource")
-    ) {
-        return Ok(usage());
-    }
-    let path = match scope {
-        [] => default_path()?,
-        [flag] if flag == "--system" => Path::new(SYSTEM_PATH).to_owned(),
-        _ => return Ok(usage()),
-    };
+pub(super) fn run_at(action: &OsString, path: &Path) -> Result<ExitCode> {
     if action == "read" {
-        println!("{}", serde_json::to_string(&read(&path)?)?);
+        println!("{}", serde_json::to_string(&read(path)?)?);
     } else if action == "tree" {
-        println!("{}", mounts::inspect(&path)?);
+        println!("{}", mounts::inspect(path)?);
     } else if action == "resource" {
-        mounts::add_resource(&path, request()?)?;
-        println!("{}", mounts::inspect(&path)?);
+        mounts::add_resource(path, request()?)?;
+        println!("{}", mounts::inspect(path)?);
     } else if action == "mount" {
-        let operation = request()?;
-        mounts::edit(&path, operation)?;
-        println!("{}", mounts::inspect(&path)?);
+        mounts::edit(path, request()?)?;
+        println!("{}", mounts::inspect(path)?);
     } else if action == "save" {
         let update: Update = request()?;
         if update.contents.len() as u64 > MAX_CONFIG_BYTES {
             return Err("configuration exceeds 1 MiB".into());
         }
-        // Validate the document without evaluating imports or environment values.
-        Config::parse_with_dropins(&path, &update.contents)?;
-        save(&path, update)?;
+        Config::parse_with_dropins(path, &update.contents)?;
+        save(path, update)?;
+    } else {
+        return Ok(usage());
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -88,7 +72,7 @@ fn request_from<T: serde::de::DeserializeOwned>(reader: impl BufRead) -> Result<
     }
 }
 
-fn read(path: &Path) -> Result<Option<String>> {
+pub(super) fn read(path: &Path) -> Result<Option<String>> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
@@ -106,6 +90,7 @@ fn read(path: &Path) -> Result<Option<String>> {
 }
 
 fn save(path: &Path, update: Update) -> Result<()> {
+    let selected = path;
     let resolved;
     let path = if path.is_symlink() {
         resolved = path.canonicalize()?;
@@ -118,17 +103,34 @@ fn save(path: &Path, update: Update) -> Result<()> {
         .ok_or("configuration has no parent directory")?;
     fs::create_dir_all(directory)?;
 
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path.with_extension("toml.lock"))?;
-    lock.lock()?;
+    let _lock = lock(path)?;
     if read(path)? != update.original {
         return Err("configuration changed on disk; reload before saving".into());
     }
+    // Revalidate current fragments while holding the same lock as CLI mutations.
+    Config::parse_with_dropins(selected, &update.contents)?;
+    replace(path, &update.contents)
+}
 
+pub(super) fn lock(path: &Path) -> Result<fs::File> {
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(directory)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(path.with_extension("toml.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+// Caller holds the file lock and has validated the complete candidate snapshot.
+pub(super) fn replace(path: &Path, contents: &str) -> Result<()> {
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(directory)?;
     let mut nonce = [0; 16];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
         .map_err(|_| "cannot create a temporary file name")?;
@@ -136,15 +138,22 @@ fn save(path: &Path, update: Update) -> Result<()> {
         ".ssmcp-{}.tmp",
         data_encoding::HEXLOWER.encode(&nonce)
     ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
     let result = (|| {
-        file.write_all(update.contents.as_bytes())?;
+        file.write_all(contents.as_bytes())?;
         file.sync_all()?;
-        fs::rename(&temp, path)
+        drop(file);
+        fs::rename(&temp, path)?;
+        #[cfg(unix)]
+        fs::File::open(directory)?.sync_all()?;
+        Ok::<_, io::Error>(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);

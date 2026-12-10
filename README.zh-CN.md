@@ -83,7 +83,23 @@ ssmcp -F path/to/config.toml --version
 | `2` | 命令行用法错误，例如未知选项或缺少参数。 |
 | `1` | 配置、输入数据或运行时失败。 |
 
-SSMCP 先检查命令行格式，再加载配置。用法错误和运行诊断写到标准错误。Linux 的 `ssmcp config` 命令需要返回数据时，将 JSON 写到标准输出；`config save` 成功时没有标准输出。脚本和编辑器的输入约定见[配置 JSON 输入](docs/getting-started.zh-CN.md#用-json-更新配置)。
+SSMCP 先检查命令行格式，再加载配置。用法错误和运行诊断写到标准错误。`ssmcp config` 的查询、增删改、扫描和校验结果使用 JSON；`config path` 输出路径，`config generate` 输出 TOML。原有 `config save` 成功时没有标准输出，编辑器输入约定见[配置 JSON 输入](docs/getting-started.zh-CN.md#用-json-更新配置)。
+
+## 登录与配置速查
+
+`login` 保存授权后返回终端；原有 `ssmcp 用户名@服务器` 继续负责登录并发布。`auth list` 查看本机的登录记录与退出历史，`logout` 清除指定记录的本地凭据。
+
+```sh
+ssmcp login your-name@mcp.example.com
+ssmcp auth list
+ssmcp config set publisher_name laptop --string
+ssmcp config scan
+ssmcp config generate --source codex --output ./candidate.toml
+ssmcp -F ./candidate.toml config validate
+ssmcp logout your-name@mcp.example.com
+```
+
+配置增删改、`.d` 来源定位、按 ID 退出、JSON 输出和候选配置的启用方式见[登录、退出与原子化配置命令](docs/cli-management.zh-CN.md)。扫描只读本地来源；生成只写文件引用，默认 `mount = false`，需要自动挂载时明确添加 `--mount`。
 
 ## 配置参考
 

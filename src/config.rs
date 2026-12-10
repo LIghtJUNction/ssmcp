@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+pub(crate) mod commands;
 pub(crate) mod editor;
 pub(crate) mod environment;
 mod imports;
@@ -449,7 +449,6 @@ fn valid_upstream(uri: &Uri) -> bool {
 }
 
 impl Config {
-    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(crate) fn resolve_publisher(mut self, path: &Path, target: &str) -> Result<(String, Host)> {
         let destination = self.host(target)?.0.to_owned();
         let mut host = self.hosts.remove(&destination).unwrap_or(self.default_host);
@@ -494,7 +493,6 @@ impl Config {
         snapshot.parse(path)
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "android"))]
     pub(crate) fn parse_with_dropins(path: &Path, contents: &str) -> Result<Self> {
         Self::parse_snapshot(path, &sources::Snapshot::with_main(path, contents)?)
     }
@@ -937,7 +935,6 @@ impl Config {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) const SYSTEM_PATH: &str = "/etc/ssmcp/config.toml";
 
 pub(crate) fn read_config(file: Option<&Path>) -> Result<(PathBuf, String)> {

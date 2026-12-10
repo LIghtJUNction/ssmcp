@@ -1,6 +1,6 @@
 # 设备码登录
 
-SSMCP v0.19.0 可以在已登录的手机或电脑上确认新设备。新设备只需要联网和显示终端文本，不需要安装浏览器或开放本机回调端口。
+SSMCP 从 v0.19.0 起支持在已登录的手机或电脑上确认新设备。新设备只需要联网和显示终端文本，不需要安装浏览器或开放本机回调端口。
 
 ## 连接新设备
 
@@ -19,6 +19,20 @@ ssmcp --browser your-name@mcp.example.com
 ```
 
 Android 模块的 Action 菜单使用相同协议，并尝试打开设备确认页。终端模式始终打印短码；自动打开浏览器失败时仍可在其他设备确认。
+
+## 只登录，稍后发布
+
+使用独立 `login` 命令可以先完成设备授权并返回终端，再由另一条命令启动发布：
+
+```sh
+ssmcp login your-name@mcp.example.com --device-code
+ssmcp auth list
+ssmcp your-name@mcp.example.com
+```
+
+已有有效凭据时，`login` 会复用它；`--device-code` 选择需要新授权时使用的流程。需要本机浏览器回调时，使用 `ssmcp login your-name@mcp.example.com --browser`。原有 `ssmcp --device-code your-name@mcp.example.com` 仍会在授权后直接持续发布。
+
+退出本机保存的授权可以执行 `ssmcp logout your-name@mcp.example.com`。退出保留非敏感历史；`ssmcp auth forget your-name@mcp.example.com` 单独删除已退出的历史。完整的记录状态、运行中连接的退出范围、旧记录处理与配置命令见[登录、退出与原子化配置命令](cli-management.zh-CN.md)。
 
 ## 后续连接
 

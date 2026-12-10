@@ -271,8 +271,21 @@ impl Client {
         for _ in 1..IDLE_CONNECTIONS {
             waiting.spawn(self.clone().connect_and_wait(None));
         }
+        let mut authorization_check = interval_at(
+            Instant::now() + Duration::from_millis(500),
+            Duration::from_millis(500),
+        );
         loop {
             tokio::select! {
+                _ = authorization_check.tick() => {
+                    if let Err(error) = self.authorization.check_active() {
+                        waiting.abort_all();
+                        active.abort_all();
+                        while waiting.join_next().await.is_some() {}
+                        while active.join_next().await.is_some() {}
+                        return Err(error);
+                    }
+                }
                 Some(result) = waiting.join_next() => {
                     let channel = result?;
                     if active.len() < MAX_CONNECTIONS {
