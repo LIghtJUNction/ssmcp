@@ -77,7 +77,6 @@ impl Resource {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl Resource {
     pub(super) fn declaration(&self) -> &Value {
         &self.declaration
@@ -131,12 +130,12 @@ pub(super) fn resolve(catalog: &Catalog, resource: &str) -> Result<Mount> {
     Ok(Mount::Imported(server.clone()))
 }
 
-fn enabled(server: &Value) -> bool {
+pub(super) fn enabled(server: &Value) -> bool {
     server.get("enabled").and_then(Value::as_bool) != Some(false)
         && server.get("disabled").and_then(Value::as_bool) != Some(true)
 }
 
-fn read_servers(path: &Path, input: &str) -> Result<serde_json::Map<String, Value>> {
+pub(super) fn read_servers(path: &Path, input: &str) -> Result<serde_json::Map<String, Value>> {
     let servers = match path.extension().and_then(|extension| extension.to_str()) {
         Some("toml") => {
             let document: toml::Value =

@@ -17,6 +17,9 @@ use crate::{
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
+Use login to save authorization without publishing; auth list shows saved identities and history.
+Use logout to clear one identity, or logout --all for every local OAuth record.
+Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate config.toml and sorted config.d/*.toml without connecting.
 On first connection, verify and accept the displayed TLS public-key fingerprint.
 Device-code login uses a signed-in phone or computer; no callback port is required.
@@ -105,15 +108,6 @@ pub async fn run() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    #[cfg(target_os = "linux")]
-    if let [command, rest @ ..] = args.as_slice()
-        && command == "config"
-    {
-        return match rest {
-            [action, scope @ ..] => config::editor::run(action, scope),
-            [] => Ok(config::editor::usage()),
-        };
-    }
     let (path, args) = match args.as_slice() {
         [flag, file, rest @ ..] if flag == "-F" => (Some(PathBuf::from(file)), rest),
         args => (None, args),
@@ -129,6 +123,18 @@ pub async fn run() -> Result<ExitCode> {
         }
         [] => return Ok(usage()),
         _ => {}
+    }
+
+    if let [command, rest @ ..] = args {
+        if command == "config" {
+            return config::commands::command(rest, path.as_deref());
+        }
+        if command == "auth" {
+            return crate::publisher_oauth::accounts::command(rest, path.as_deref()).await;
+        }
+        if command == "login" || command == "logout" {
+            return crate::publisher_oauth::accounts::command(args, path.as_deref()).await;
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -395,6 +401,12 @@ async fn publish(
         && error.is::<tunnel::PublisherConflict>()
     {
         return Err(systemd::explain_conflict(destination, error.as_ref()).await);
+    }
+    if let Err(error) = &result
+        && error.is::<crate::publisher_oauth::accounts::LoggedOut>()
+    {
+        eprintln!("ssmcp {destination}: {error}");
+        return Ok(ExitCode::SUCCESS);
     }
     result?;
     Ok(ExitCode::SUCCESS)
