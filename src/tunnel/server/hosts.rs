@@ -93,6 +93,9 @@ impl Decoration {
                     if let Some(tools) = rpc["result"]["tools"].as_array_mut() {
                         tools.retain(|tool| tool["name"] == "shell");
                         for tool in tools {
+                            // The receiver can translate interpreter to exec for older publishers.
+                            tool["inputSchema"]["properties"]["interpreter"] =
+                                crate::shell_program::tool()["inputSchema"]["properties"]["interpreter"].take();
                             super::transfer::decorate_shell(tool);
                         }
                     }
@@ -140,6 +143,7 @@ impl Relay {
             && let Ok(rpc) = serde_json::from_slice::<Value>(&bytes)
             && rpc["method"] == "tools/call"
             && rpc["params"]["name"] == "shell"
+            && rpc["params"]["arguments"].get("interpreter").is_none()
             && let Some(command) = rpc["params"]["arguments"]["command"].as_str()
         {
             let (verb, tail) = split(command.trim());
@@ -285,6 +289,15 @@ impl Relay {
                 return ShellDispatch::Respond(public_response(response, billing.clone()).await);
             }
         };
+        if rpc["params"]["arguments"].get("interpreter").is_some()
+            || rpc["params"]["arguments"]["command"] != command
+        {
+            // A forwarded call must use exactly the same exec as a qualified
+            // one, even on an older publisher that only understands JSON.
+            rpc["params"]["arguments"] = json!({"command":command});
+            request.headers_mut().remove(header::CONTENT_LENGTH);
+            *request.body_mut() = Body::from(rpc.to_string());
+        }
         let command = command.as_str();
         // Once chroot narrows the original session, all paths and commands
         // must be resolved by that same shell. In particular, do not intercept
@@ -439,7 +452,9 @@ impl Relay {
                         None => tool_error("Device is offline or unavailable"),
                     };
                     if verb != "exec"
+                        && result["isError"] != true
                         && let Some(data) = result.get_mut("structuredContent")
+                        && (data["context"].is_string() || data["path"].is_string())
                     {
                         if let Some(context) = data["context"]
                             .as_str()
@@ -872,18 +887,52 @@ fn valid_context(context: &str) -> bool {
     context.len() == 32 && context.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+// Ordinary lists run on their publisher. The relay handles /_hosts itself,
+// since each stage can refer to a different publisher or the virtual catalog.
+pub(super) fn device_program(
+    headers: &HeaderMap,
+    rpc: &Value,
+    size: usize,
+) -> Option<crate::shell_program::Program> {
+    let args = &rpc["params"]["arguments"];
+    if size > SHELL_LIMIT
+        || rpc["method"] != "tools/call"
+        || !valid_protocol_header(headers)
+        || !request_id(rpc).is_ok_and(|id| id.is_some())
+        || args.get("interpreter").is_some()
+        || args.get("file").is_some()
+    {
+        return None;
+    }
+    let command = args["command"].as_str()?;
+    let program = crate::shell_program::Program::parse(command).ok()??;
+    program.needs_relay().then_some(program)
+}
+
+pub(super) async fn stage_result(response: Response, id: &Value) -> Result<Value, ()> {
+    let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
+        .await
+        .map_err(|_| ())?;
+    let mut message: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if message["id"] != *id || !message["result"].is_object() {
+        return Err(());
+    }
+    Ok(message["result"].take())
+}
+
 fn context_command(command: &str) -> bool {
     let (verb, argument) = split(command.trim());
-    let verb = if verb == "resume" {
+    let command = if verb == "resume" {
         let (context, command) = split(argument);
         if !valid_context(context) {
             return false;
         }
-        split(command).0
+        command
     } else {
-        verb
+        command.trim()
     };
-    matches!(verb, "cd" | "chroot")
+    matches!(split(command).0, "cd" | "chroot")
+        && !matches!(crate::shell_program::Program::parse(command), Ok(Some(_)))
 }
 
 fn device_entry(path: &str, name: &str) -> Value {

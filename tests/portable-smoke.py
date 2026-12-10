@@ -137,6 +137,48 @@ def verify_cli(client, scratch):
     print("PASS stdin, inline TOML and temporary overrides preserve original files")
 
 
+def verify_shell_scripts(connect, token, shell):
+    script = """for word in one two; do
+    if [ "$word" = two ]; then printf '%s' "$word"; fi
+done | tr a-z A-Z"""
+    for path in ("/sh", "/_hosts/default/sh"):
+        result = shell.structured(f"exec {path} -- {script}")
+        assert result == {"stdout": "TWO", "stderr": "", "exitCode": 0}, result
+
+    status, _, response = shell.request("tools/call", {
+        "name": "shell",
+        "arguments": {"interpreter": "/sh", "command": "printf 'a | b' && printf err >&2; exit 7"},
+    })
+    assert status == 200 and response["result"]["isError"], response
+    assert response["result"]["structuredContent"] == {"stdout": "a | b", "stderr": "err", "exitCode": 7}
+
+    piped = shell.structured("read /note | exec /sh -- tr a-z A-Z")
+    assert piped["stdout"] == "NATIVE NOTE\n" and piped["exitCode"] == 0, piped
+    qualified = shell.structured("read /_hosts/default/note | exec /_hosts/default/sh -- tr a-z A-Z")
+    assert qualified == piped, qualified
+    assert shell.structured("ls /_hosts | exec /sh -- grep -c default")["stdout"] == "1\n"
+    assert shell.structured("ls / | exec /sh -- grep -c _hosts")["stdout"] == "1\n"
+    fallback = shell.shell("stat /missing || read /note")
+    assert not fallback.get("isError") and fallback["structuredContent"]["stdout"] == "native note\n", fallback
+
+    before = shell.structured("pwd")
+    assert shell.structured("cd /files && read note.txt")["stdout"] == "native note\n"
+    assert shell.structured("pwd") == before
+    # A simple filter may stop reading before the entire producer buffer is written.
+    source = "exec /sh " + json.dumps({"args": ["-c", "printf '%0196608d' 1"]})
+    assert shell.structured(source + " | exec /sh -- head -c 1")["stdout"] == "0"
+    with contextlib.closing(Meta(connect, token)) as other:
+        saved = other.structured("cd /_hosts/default/files")["context"]
+        failed = shell.shell(f"resume {saved} stat missing && read note.txt")
+        assert failed["isError"] and failed["structuredContent"]["exitCode"] != 0, failed
+        context = other.structured("cd /files")["context"]
+    with contextlib.closing(Meta(connect, token, "/mcp/files")) as confined:
+        assert confined.shell("read note.txt | exec /sh -- cat")["isError"]
+        assert confined.shell("read note.txt | exec /_hosts/default/sh -- cat")["isError"]
+    resumed = shell.structured(f"resume {context} exec /sh -- cat note.txt")
+    assert resumed["stdout"] == "native note\n" and resumed["exitCode"] == 0, resumed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", required=True, type=Path)
@@ -237,7 +279,10 @@ for line in sys.stdin:
         config = home / ".config/ssmcp/config.toml"
         write(config.with_name("demo-hello.txt"), "Hello from SSMCP\n")
         write(config.parent / "demo-shared/note.txt", "A shared note\n")
-        contents = (ROOT / "examples/quickstart.toml").read_text(encoding="utf-8") + f"""
+        contents = (ROOT / "examples/quickstart.toml").read_text(encoding="utf-8")
+        if sys.platform.startswith("linux"):
+            contents += f'\n"/sh" = {{ source = {json.dumps(str(Path("/bin/sh").resolve()))}, mode = "0500" }}\n'
+        contents += f"""
 "/http" = "resource:/local/http"
 "/stdio" = "resource:/local/stdio"
 "/cli" = {json.dumps(str(Path(sys.executable).resolve()))}
@@ -321,6 +366,7 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
 
             native = resumed.structured("stat /cli")
             if sys.platform.startswith("linux"):
+                verify_shell_scripts(connect, token, resumed)
                 script = "import json,sys; print(json.dumps(sys.argv[1:])); sys.stderr.write('native stderr\\n')"
                 arguments = {"args": ["-c", script, literal, ""]}
                 result = resumed.shell(f"exec /cli {json.dumps(arguments)}")["structuredContent"]

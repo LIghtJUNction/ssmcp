@@ -115,7 +115,7 @@ if (-not (Get-Variable ssmcpExe -ErrorAction SilentlyContinue)) {
 
 `UTF8Encoding($false)` 在 Windows PowerShell 和 PowerShell 7 中都写入不带 BOM 的 UTF-8 文件。示例保留安装步骤选定的程序；在新终端中则从 `PATH` 查找 `ssmcp`。
 
-本地 `shell` 每次完成一条操作后退出，不登录、不建立发布连接，也不要求接收端在线。操作有结构化数据时，CLI 直接输出该 JSON 对象；否则输出原始结果。
+本地 `shell` 执行完[单条操作、命令链或脚本](filesystem.zh-CN.md)后退出，不登录、不建立发布连接，也不要求接收端在线。操作有结构化数据时，CLI 直接输出该 JSON 对象；否则输出原始结果。
 
 | 路径 | 来源 | 操作 |
 | --- | --- | --- |

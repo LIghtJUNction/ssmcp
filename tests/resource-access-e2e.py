@@ -479,6 +479,8 @@ print(json.dumps({{"echo": sys.argv[1:], "cwd": os.getcwd()}}))
             # "default" is assigned to an unnamed first publisher; it is not a
             # permitted explicit publisher_name in the production configuration.
             publisher_name = f'publisher_name = "{device}"\n' if device != "default" else ""
+            shell_mount = ('"/sh" = { source = ' + json.dumps(str(Path("/bin/sh").resolve())) +
+                           ', mode = "0500" }') if device == "light" else ""
             private_text(config, f'''[resources."/fixture/third-party"]
 url = "http://127.0.0.1:{self.shell_mcp.server_port}/mcp"
 [mounts]
@@ -488,6 +490,7 @@ url = "http://127.0.0.1:{self.shell_mcp.server_port}/mcp"
 "/native-ro" = {{ source = {json.dumps(str(readonly))}, mode = "0555" }}
 "/tool" = {json.dumps(str(tool))}
 "/tool-ro" = {{ source = {json.dumps(str(tool))}, mode = "0400" }}
+{shell_mount}
 "/fresh" = {json.dumps(str(tool))}
 "/legacy-ro" = {json.dumps(str(tool))}
 "/legacy-tools" = {json.dumps(str(legacy_tools))}
@@ -598,14 +601,14 @@ class Mcp:
             value["params"] = params
         return self.site.request("POST", self.endpoint, self.token, value, self.session)
 
-    def command(self, command):
-        status, _, reply = self.rpc("tools/call", {"name": "shell", "arguments": {"command": command}})
+    def command(self, command, **options):
+        status, _, reply = self.rpc("tools/call", {"name": "shell", "arguments": {"command": command, **options}})
         require(status == 200 and isinstance(reply, dict) and "result" in reply,
                 "receiver shell did not return a JSON-RPC tool result")
         return reply["result"]
 
-    def structured(self, command):
-        result = self.command(command)
+    def structured(self, command, **options):
+        result = self.command(command, **options)
         require(result.get("isError") is not True,
                 "authorized shell command was rejected: " + repr(command) + ": " +
                 json.dumps(result, ensure_ascii=False))
@@ -916,10 +919,41 @@ def closed_endpoint(site, subject, endpoint, label):
             session=ShellMcp.session_id if method != "initialize" else None), label + " " + method)
 
 
+def check_shell_scripts(site, owner, guest, checks):
+    shell = "/_hosts/light/sh"
+    script = "for name in one two; do printf '%s\\n' \"$name\"; done | tr a-z A-Z"
+    result = owner.structured(f"exec {shell} -- {script}")
+    require(result["stdout"] == "ONE\nTWO\n" and result["exitCode"] == 0,
+            "mounted interpreter lost the loop or pipeline")
+    script = "value='a | b && c; d'\nif [ -n \"$value\" ]; then printf '%s' \"$value\"; fi"
+    result = owner.structured(script, interpreter=shell)
+    require(result["stdout"] == "a | b && c; d", "interpreter input was split or re-quoted")
+    legacy = owner.structured(f"exec {shell} " + json.dumps({"args": ["-c", script]}))
+    require(legacy == result, "legacy JSON execution changed the script or its result")
+
+    before_dir = owner.structured("pwd")
+    require(owner.structured("cd /_hosts/light && read device-name")["stdout"] == "light\n"
+            and owner.structured("pwd") == before_dir, "list navigation escaped its call")
+    result = owner.structured(f"read /_hosts/default/device-name | exec {shell} -- cat")
+    require(result["stdout"] == "default\n" and result["stderr"] == "" and result["exitCode"] == 0,
+            "cross-device pipe did not pass the exact file text on stdin")
+    before = site.call_count()
+    result = owner.structured(f'exec {shell} {{"args":["-c","exit 7"]}} && exec /_hosts/light/tool {{}} '
+                              f'|| exec {shell} -- printf recovered')
+    require(result["stdout"] == "recovered" and result["exitCode"] == 0 and site.call_count() == before,
+            "failed command did not skip && and select the || fallback")
+    denied(guest.command("printf forbidden", interpreter=f"/_users/{OWNER_NAME}/~light/sh"),
+           "interpreter without an execution grant")
+    checks.append("mounted shell scripts, literal JSON arguments, cross-device stdin and short-circuit execution")
+
+
 def check_filesystem_execution(site, owner, guest, stack, checks):
     status, _, response = owner.rpc("tools/list")
     require(status == 200 and [tool["name"] for tool in response["result"]["tools"]] == ["shell"],
             "public endpoint exposed a tool other than shell")
+    require("interpreter" in response["result"]["tools"][0]["inputSchema"]["properties"],
+            "shell tool omitted the interpreter argument")
+    check_shell_scripts(site, owner, guest, checks)
     third_party = "/_hosts/light/third-party/shell"
     metadata = owner.structured("stat " + third_party)
     require(metadata["kind"] == "file" and int(metadata["mode"], 8) & 0o111,
@@ -1017,6 +1051,9 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     before = site.call_count()
     denied(owner.command('exec /_hosts/light/tool {"args":["must-not-run"]}'), "receiver file missing x")
     denied(owner.command('exec /_hosts/light/tool-ro {"args":["must-not-run"]}'), "publisher file missing x")
+    denied(owner.command("printf forbidden", interpreter="/_hosts/light/tool"), "interpreter missing receiver x")
+    denied(owner.command("read /_hosts/light/device-name | exec /_hosts/light/tool-ro -- cat"),
+           "pipeline target missing publisher x")
     require(site.call_count() == before, "a non-executable file ran")
     directory = "/_hosts/light/native-ro"
     for verb, payload in (

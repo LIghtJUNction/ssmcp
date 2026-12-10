@@ -204,26 +204,18 @@ impl Sessions {
         }
         let result = match method {
             "ping" => json!({}),
-            "tools/list" => json!({"tools": [{
-                "name": "shell",
-                    "description": "Operate one file tree with ls, stat, read, write and exec. Directories contain files; x on a file permits execution. Read an executable MCP file for its argument schema, then exec its path with JSON. Local and online paths use the same rules. Use help for syntax.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"command": {"type": "string", "description": "One shell command"}},
-                    "required": ["command"],
-                    "additionalProperties": false
-                }
-            }]}),
+            "tools/list" => json!({"tools": [crate::shell_program::tool()]}),
             "tools/call" => {
                 let params = &message["params"];
                 if params["name"] != "shell" {
                     return rpc_error(id, -32602, "unknown tool");
                 }
-                let Some(command) = params["arguments"]["command"].as_str() else {
-                    return rpc_error(id, -32602, "command must be a string");
+                let command = match crate::shell_program::tool_command(&params["arguments"]) {
+                    Ok(command) => command,
+                    Err(error) => return rpc_error(id, -32602, error),
                 };
                 match self
-                    .run_shell(proxy, owner, &path, shell, command, catalog)
+                    .run_shell(proxy, owner, &path, shell, &command, catalog)
                     .await
                 {
                     Ok(result) => result,
@@ -254,7 +246,7 @@ impl Sessions {
         command: &str,
         catalog: Option<&Arc<Mounts>>,
     ) -> Result<Value> {
-        let command = command.trim();
+        let command = command.trim_start();
         let (verb, rest) = split(command);
         let (selected, command) = if verb == "resume" {
             let (context, command) = split(rest);
@@ -299,6 +291,7 @@ impl Sessions {
         }
         let mut result = shell.run(proxy, command, catalog).await?;
         if matches!(split(command).0, "cd" | "chroot")
+            && result["structuredContent"]["cwd"].is_string()
             && (shell.cwd != endpoint || shell.root != endpoint || shell.context.is_some())
         {
             let mut contexts = self
@@ -395,10 +388,35 @@ impl Shell {
         command: &str,
         catalog: Option<&Arc<Mounts>>,
     ) -> Result<Value> {
+        let command = crate::shell_program::expand(command);
+        if let Some(mut program) = crate::shell_program::Program::parse(&command)? {
+            // Navigation inside a list is local to this call, including on cancellation.
+            let mut scoped = Self::new(self.root.clone());
+            scoped.cwd.clone_from(&self.cwd);
+            while let Some(cmd) = program.next_command()? {
+                let result = scoped
+                    .run_one(proxy, &cmd, catalog)
+                    .await
+                    .unwrap_or_else(|error| super::local::tool_error(error.to_string()));
+                program.record(&cmd, result)?;
+            }
+            return Ok(program.finish());
+        }
+        self.run_one(proxy, &command, catalog).await
+    }
+
+    async fn run_one(
+        &mut self,
+        proxy: &Arc<Proxy>,
+        command: &str,
+        catalog: Option<&Arc<Mounts>>,
+    ) -> Result<Value> {
         let mounts = catalog.map_or(&proxy.mounts, Arc::as_ref);
         let (verb, arg) = split(command.trim());
         match (verb, arg) {
-            ("help", "") => Ok(json!({"content":[{"type":"text","text":HELP}]})),
+            ("help", "") => Ok(
+                json!({"content":[{"type":"text","text":format!("{HELP}\n{}",crate::shell_program::HELP)}]}),
+            ),
             ("pwd", "") => Ok(output(self.location())),
             ("ls" | "stat", input) => {
                 let path = self.resolve(&path_arg(input)?)?;
@@ -537,20 +555,7 @@ impl Shell {
                 Ok(output(self.location()))
             }
             ("exec", input) if !input.is_empty() => {
-                let (path, arguments) = if input.starts_with('{') {
-                    let arguments: ExecuteFile = serde_json::from_str(input)?;
-                    (arguments.path, arguments.args)
-                } else {
-                    let (path, args) = split(input);
-                    (
-                        path.to_owned(),
-                        if args.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(args)?
-                        },
-                    )
-                };
+                let (path, arguments) = crate::shell_program::execution_arguments(input)?;
                 let path = self.resolve(&path)?;
                 self.filesystem
                     .execute(proxy, mounts, &path, &self.cwd, arguments)
@@ -611,17 +616,6 @@ impl Shell {
 
 fn direct_file(mounts: &Mounts, path: &str) -> bool {
     matches!(mounts.get(path).map(Mount::unrestricted),Some(Mount::Native(native)) if !native.is_directory())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExecuteFile {
-    path: String,
-    #[serde(default = "empty_arguments")]
-    args: Value,
-}
-fn empty_arguments() -> Value {
-    json!({})
 }
 
 #[derive(Deserialize)]

@@ -34,7 +34,7 @@ ssmcp -F ./config.toml shell 'ls /skills'
 ssmcp -F ./config.toml shell 'exec /bin/bash {"args":["-lc","pwd"]}'
 ```
 
-Local `shell` requires no login and starts no publisher connection. Each CLI invocation performs one command and exits; use full paths between invocations. Native file execution currently supports Linux and Android. Other supported platforms can still publish files and MCP connections.
+Local `shell` requires no login and starts no publisher connection. Each CLI invocation runs a command, list or script and exits. Use full paths between invocations. Native file execution currently supports Linux and Android. Other supported platforms can still publish files and MCP connections.
 
 ## 3. Log in and publish
 
@@ -55,7 +55,7 @@ Logout atomically clears the matching local credential and preserves history. Pu
 
 ## 4. Operate the online tree through one shell
 
-Add `https://receiver.example/mcp` to an MCP client and authorize its consumer connection. The only tool is `shell`, whose `command` argument contains one operation:
+Add `https://receiver.example/mcp` to an MCP client and authorize its consumer connection. The `shell` tool accepts a `command` string. Start by listing the root directory.
 
 ```json
 {"command":"ls /"}
@@ -89,7 +89,25 @@ Within one online shell session, `cd /docs` changes the working directory, `pwd`
 
 Use `resume CONTEXT COMMAND` with a context returned by `cd` or `chroot` to run that command at the saved directory and root. Subsequent ordinary commands on the current connection retain its own location. Resuming can preserve or narrow the current root, but cannot restore a broader root after confinement. Start a new session when a broader root is required. No separate enter-MCP or exit-MCP state exists.
 
-The filesystem shell interprets file operations. Operating system pipelines, variables, and scripts belong to an explicitly mounted interpreter, such as `exec /bin/bash {"args":["-lc","your command"]}`. Run `help` for the complete command parameters.
+### Run scripts or chain mounted operations in one call
+
+Set `interpreter` to a mounted Bash or sh executable and put the entire script in `command`. The device runs the script with `-c`. The interpreter handles pipes, variables, redirection, loops and exit status. Paths inside the script refer to the device OS. The usual `exec` checks apply. Granting execution of an interpreter allows commands to run as the publisher account.
+
+```json
+{"interpreter":"/bin/bash","command":"set -o pipefail; for n in 1 2 3; do echo $n; done | grep 2 && echo found"}
+```
+
+For the CLI or clients that accept only `command`, use `exec PATH -- SCRIPT`. The first whitespace after `--` separates the script. All remaining text belongs to the interpreter. To follow a script with another mounted operation, use the existing `exec PATH {"args":["-c","..."]}` form.
+
+```text
+exec /bin/bash -- if test -f README.md; then head README.md; fi
+read /docs/plan.txt || read /docs/backup.txt
+read /docs/plan.txt | exec /bin/bash -- grep -i todo | sort -u
+```
+
+Chain `ls`, `stat`, `read`, `pwd`, `cd`, `create`, `write`, `edit`, `append` and `exec`. Use `&&` after success, `||` after failure, and a semicolon or newline to continue unconditionally. Each step checks permissions independently. Prior writes stay committed. Quote paths containing operators with JSON, e.g. `read {"path":"/docs/a;b"}`. A list's `cd` lasts for that call only. Use full paths across devices. Run `chroot` separately. Prefix the entire list with `resume CONTEXT` to reuse a saved directory.
+
+`| exec` passes successful text output to the next step. Native executables receive standard input. MCP tools must accept a string argument named `stdin`. A failed source skips the downstream pipe stages and can trigger `||`. A list has at most 32 steps. Each pipe, cumulative stdout and cumulative stderr are limited to 256 KiB each. Lists return `stdout`, `stderr` and the last executed step's `exitCode`. For streaming or large intermediate data, put the whole pipeline inside the device script.
 
 ## 5. Interpret permissions
 
