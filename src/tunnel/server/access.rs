@@ -23,11 +23,14 @@ use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, publ
 use crate::proxy::mcp::{PROTOCOLS, reply, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
 
-const GUIDE_PATH: &str = "/SKILLS.md";
+#[path = "cloud.rs"]
+mod cloud;
 const MAX_GUIDE: u64 = 64 * 1024;
 
 fn site_guide() -> std::io::Result<String> {
-    let Some(path) = std::env::var_os("SSMCP_SKILLS_FILE") else {
+    let Some(path) =
+        std::env::var_os("SSMCP_AGENTS_FILE").or_else(|| std::env::var_os("SSMCP_SKILLS_FILE"))
+    else {
         return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
     };
     let file = match std::fs::File::open(path) {
@@ -42,19 +45,10 @@ fn site_guide() -> std::io::Result<String> {
     if text.len() as u64 > MAX_GUIDE || text.trim().is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "invalid SKILLS.md",
+            "invalid AGENTS.md",
         ));
     }
     Ok(text)
-}
-
-fn read_guide(path: &str, args: Option<&Value>) -> Result<Value, Value> {
-    let text = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
-    crate::proxy::read_text_file(path, args, &text).map_err(|error| tool_error(&error.to_string()))
-}
-
-fn guide_entry(path: &str, size: usize) -> Value {
-    json!({"name":"SKILLS.md","kind":"file","path":path,"mode":"0444","size":size,"modifiedAt":null})
 }
 
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -62,7 +56,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "help                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -274,6 +268,11 @@ fn redact_unreadable_descriptors(node: &mut Value) {
 fn shell_tools() -> Value {
     let mut tool = crate::shell_program::tool();
     super::transfer::decorate_shell(&mut tool);
+    tool["description"] = json!(format!(
+        "{} {}",
+        cloud::INSTRUCTIONS,
+        tool["description"].as_str().unwrap_or_default()
+    ));
     json!({"tools":[tool]})
 }
 
@@ -564,11 +563,7 @@ impl Relay {
             .ok_or_else(|| tool_error("File metadata unavailable or permission denied"))?;
         redact_unreadable_descriptors(&mut node);
         node["path"] = json!(target.display);
-        if target.path == GUIDE_PATH
-            && let Ok(guide) = site_guide()
-        {
-            node["size"] = json!(guide.len());
-        }
+
         Ok(node)
     }
 
@@ -665,13 +660,13 @@ impl Relay {
             redact_unreadable_descriptors(entry);
             let name = entry["name"].as_str().unwrap_or("");
             let path = child(&target.display, name);
-            if name == "SKILLS.md"
-                && target.path == "/"
-                && let Ok(guide) = site_guide()
-            {
-                entry["size"] = json!(guide.len());
-            }
+
             entry["path"] = json!(path);
+        }
+        if target.path == "/" && !target.projection {
+            let device = (target.display != "/").then_some(target.device.as_str());
+            self.context_listing(bearer, client, &target.display, device, &mut entries)
+                .await;
         }
         if target.display == "/" {
             entries.extend([
@@ -940,7 +935,7 @@ impl Relay {
                     .unwrap_or(PROTOCOLS[0]);
                 return rpc_result(
                     &rpc,
-                    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")}}),
+                    json!({"protocolVersion":version,"instructions":cloud::INSTRUCTIONS,"capabilities":{"tools":{}},"serverInfo":{"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")}}),
                     Some(id),
                 );
             }
@@ -1096,18 +1091,16 @@ impl Relay {
         } else {
             normalized(&shell.root, &shell.cwd, &raw).map_err(tool_error)?
         };
-        if path == GUIDE_PATH && shell.root == "/" {
-            let guide = site_guide().map_err(|_| tool_error("SKILLS.md is unavailable"))?;
-            let mut node = guide_entry(&path, guide.len());
-            return match verb {
-                "read" => read_guide(&path, json_args.as_ref()),
-                "stat" => Ok(output(node)),
-                "ls" => {
-                    node["entries"] = json!([node.clone()]);
-                    Ok(output(node))
-                }
-                _ => Err(tool_error("Permission denied: SKILLS.md mode is 0444")),
-            };
+        if cloud::virtual_path(&path) {
+            return self
+                .context_command(
+                    key,
+                    bearer,
+                    client,
+                    shell,
+                    (verb, &path, json_args.as_ref()),
+                )
+                .await;
         }
         let virtual_directory = matches!(path.as_str(), "/_hosts" | "/_users")
             || (path == "/" && self.primary_device(key).is_none());
@@ -1122,9 +1115,8 @@ impl Relay {
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
             ];
-            if let Ok(guide) = site_guide() {
-                entries.insert(0, guide_entry(GUIDE_PATH, guide.len()));
-            }
+            self.context_listing(bearer, client, "/", None, &mut entries)
+                .await;
             return Ok(output(
                 json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
             ));
@@ -1153,6 +1145,14 @@ impl Relay {
                 .access_query(bearer, json!({"op":"users"}), client)
                 .await
                 .map_err(|_| tool_error("User directory unavailable"))?;
+            if let Some(entries) = result["entries"].as_array_mut()
+                && self
+                    .context_data(bearer, client, "/_users/me")
+                    .await
+                    .is_ok()
+            {
+                entries.insert(0, directory_entry("me", "/_users/me"));
+            }
             result["kind"] = json!("directory");
             result["mode"] = json!("0555");
             return Ok(output(result));
@@ -1240,7 +1240,8 @@ impl Relay {
         }
         if verb == "exec" {
             let args = json_args.take().unwrap_or_else(|| json!({}));
-            let cwd = if matches!(shell.cwd.as_str(), "/_hosts" | "/_users")
+            let cwd = if cloud::virtual_path(&shell.cwd)
+                || matches!(shell.cwd.as_str(), "/_hosts" | "/_users")
                 || (shell.cwd == "/" && self.primary_device(key).is_none())
             {
                 None
@@ -1272,9 +1273,7 @@ impl Relay {
             .await
             .map_err(tool_error);
         }
-        if verb == "read" && target.path == GUIDE_PATH {
-            return read_guide(&path, json_args.as_ref());
-        }
+
         let mut params = json_args
             .take()
             .unwrap_or_else(|| json!({"path":target.path}));

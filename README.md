@@ -19,6 +19,8 @@ SSMCP places authorized device resources in one file tree, operated through one 
 
 **Cloudflare Workers:** Self-host a private SSMCP receiver without a VPS. The existing SSMCP client publishes with device-code authorization. [SSMCP Worker and deployment guide](https://github.com/LIghtJUNction/ssmcp-worker)
 
+[Cloud instructions and skills](docs/cloud-agents.md) · Read `/AGENTS.md`, then `/_users/me/AGENTS.md` and the selected device's guide. Load individual `_skills/NAME/SKILL.md` files on demand.
+
 English · [简体中文](README.zh-CN.md)
 
 **Windows GUI:** [SSMCP for Windows (ssmcp-win)](https://github.com/LIghtJUNction/ssmcp-win) — a desktop client with a bundled CLI for managing publishing, resources, configuration, and saved accounts.

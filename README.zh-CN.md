@@ -19,6 +19,8 @@ SSMCP 把已授权设备的资源放进一棵文件树，通过一个 shell 读�
 
 **Cloudflare Workers 自部署**：用原版 SSMCP 客户端和设备码授权搭建私有接收端，无需 VPS。[SSMCP Worker 仓库与部署教程](https://github.com/LIghtJUNction/ssmcp-worker)
 
+[云端规则与技能](docs/cloud-agents.md) · 登录后先读 `/AGENTS.md` 和 `/_users/me/AGENTS.md`，选择设备后再读设备规则。需要时按路径读取单项技能。
+
 [English](README.md) · 简体中文
 
 **Windows 图形客户端：**[SSMCP for Windows（ssmcp-win）](https://github.com/LIghtJUNction/ssmcp-win) — 内置 SSMCP CLI，可通过图形界面管理资源发布、挂载、配置和已保存的账号。

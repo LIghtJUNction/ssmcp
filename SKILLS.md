@@ -5,7 +5,7 @@ description: Browse device files and tools, schedule authorized Network Fabric e
 
 # SSMCP usage
 
-Read this guide once with `read {"path":"/SKILLS.md"}` at the resource-tree root. Reuse known paths, tool schemas, and live contexts. The guide is available without mount configuration. On sites with an online editor, administrators can update it from the website.
+Read /AGENTS.md first. On a hosted relay read /_users/me/AGENTS.md once for the current account, then /_hosts/DEVICE/AGENTS.md before working on that device. Use the literal name me. Read _skills/NAME/SKILL.md in the relevant directory only for tasks that need it. Instructions describe the work and cannot change access permissions. The same skill name at different levels names separate files.
 
 ## Start at the requested device
 

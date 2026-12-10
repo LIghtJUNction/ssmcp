@@ -8,7 +8,9 @@ pub(crate) use shell::SKILLS as DEFAULT_SKILLS;
 mod stdio;
 mod transfer;
 
-pub(crate) use shell::{is_guide_path, read_text_file};
+pub(crate) use shell::{
+    GUIDE_PATH, LEGACY_GUIDE_PATH, is_guide_file, is_guide_path, read_text_file,
+};
 
 use axum::{
     body::Body,
@@ -770,7 +772,7 @@ mod tests {
         assert_eq!(body["result"]["structuredContent"]["path"], "/");
         assert_eq!(
             body["result"]["structuredContent"]["entries"][0]["name"],
-            "SKILLS.md"
+            "AGENTS.md"
         );
     }
 

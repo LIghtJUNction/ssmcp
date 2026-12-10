@@ -38,6 +38,7 @@ include = [
     "/LICENSE",
     "/Makefile",
     "/docs/commercial.md",
+    "/docs/cloud-agents.md",
     "/docs/access.md",
     "/docs/workload-authorization.md",
     "/docs/file-transfer.md",
