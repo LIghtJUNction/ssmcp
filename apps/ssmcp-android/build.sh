@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Android SDK only. No Gradle downloads or third-party runtime.
+set -euo pipefail
+cd "$(dirname "$0")"
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+tools="$sdk/build-tools/${BUILD_TOOLS:-36.0.0}"
+jar="$sdk/platforms/android-36/android.jar"
+[[ -r "$jar" && -x "$tools/aapt2" ]] || { echo 'Set ANDROID_HOME to SDK 36 with build-tools 36.0.0' >&2; exit 1; }
+mkdir -p build
+work=$(mktemp -d "$PWD/build/intermediate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work"/{java,dex,classes}
+manifest=AndroidManifest.xml
+extra=()
+out=build/ssmcp-android.apk
+if [[ ${1:-} == --fixture ]]; then
+  # Isolated emulator build permits loopback HTTP. No cleartext in deliverables.
+  manifest="$work/AndroidManifest.xml"
+  sed 's/usesCleartextTraffic="false"/usesCleartextTraffic="true"/;s/<application /<application android:debuggable="true" /' AndroidManifest.xml > "$manifest"
+  extra+=(--rename-manifest-package app.ssmcp.relay.fixture)
+  out=build/fixture.apk
+fi
+"$tools/aapt2" compile --dir res -o "$work/res.zip"
+"$tools/aapt2" link -I "$jar" --manifest "$manifest" --java "$work/java" "${extra[@]}" -o "$work/base.apk" "$work/res.zip"
+find src "$work/java" -name '*.java' > "$work/files"
+if [[ ${1:-} == --fixture ]]; then
+  sed -i '/\/Main.java$/d' "$work/files"
+  sed 's@return new JSONObject().put("access_token",token);@return testsGrant(r,token);@' src/app/ssmcp/relay/Main.java | sed '/^public final class Main extends Surface {/r tests/fixture.java.inc' > "$work/Main.java"
+  echo "$work/Main.java" >> "$work/files"
+fi
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath "$jar" -d "$work/classes" @"$work/files"
+jar cf "$work/classes.jar" -C "$work/classes" .
+"$tools/d8" --release --min-api 28 --lib "$jar" --output "$work/dex" "$work/classes.jar"
+(cd "$work/dex" && zip -q ../base.apk classes*.dex)
+"$tools/zipalign" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
+key=${SSMCP_KEYSTORE:-$HOME/.android/debug.keystore}
+if [[ -z ${SSMCP_KEYSTORE:-} ]]; then
+  export SSMCP_STORE_PASS=android
+  if [[ ! -e "$key" ]]; then
+    mkdir -p "$(dirname "$key")"
+    keytool -genkeypair -keystore "$key" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
+  fi
+fi
+"$tools/apksigner" sign --ks "$key" --ks-pass env:SSMCP_STORE_PASS --out "$out" "$work/aligned.apk"
+"$tools/apksigner" verify "$out"
+sha256sum "$out"

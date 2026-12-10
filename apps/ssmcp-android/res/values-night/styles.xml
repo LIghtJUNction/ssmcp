@@ -1,0 +1,10 @@
+<resources>
+    <color name="paper">#101114</color>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">#99B9FF</item>
+    </style>
+</resources>
