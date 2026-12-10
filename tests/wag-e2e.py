@@ -168,6 +168,12 @@ def main():
             fx.denied(a.command("read /_users/" + fx.GUEST_NAME + "/docs/shared/report.txt"), "other account")
             fx.denied(a.command('write {"path":"/_hosts/light/docs/shared/report.txt","text":"changed"}'), "workload write")
             fx.denied(a.command('exec /_hosts/light/tool {"args":[]}'), "ungranted tool")
+            for command in ("ls /_teams", "ls /_users/@demo", "inbox",
+                            'request {"path":"/_users/@demo/hello.txt","permissions":"r--"}',
+                            'invite {"path":"/_hosts/light/docs/shared/report.txt","user":"@demo"}',
+                            'team {"kind":"create","team":"hidden"}'):
+                fx.denied(a.command(command), "human collaboration with a workload grant")
+            checks.append("workload credentials cannot manage collaboration or open team and demo paths")
             fx.denied(a.command('chmod {"path":"/_hosts/light/docs","mode":"777"}'), "workload permission management")
             fx.require(site.call_count() == 0, "denied workload invoked a native tool")
             checks.append("real MCP enforces device/path/operation allowlists and blocks human administration")

@@ -355,7 +355,7 @@ fn open_native(base: &Path, path: &str) -> Result<Mount> {
 }
 
 fn reserved_mount(path: &str) -> bool {
-    ["/_hosts", "/_host", "/_users", "/_skills", "/_"]
+    ["/_hosts", "/_host", "/_users", "/_skills", "/_teams", "/_"]
         .iter()
         .any(|reserved| {
             path == *reserved

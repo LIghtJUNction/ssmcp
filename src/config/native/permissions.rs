@@ -180,10 +180,8 @@ fn require_matching_access_credentials(status: &str) -> io::Result<()> {
     };
     let uid = ids("Uid:")?[0];
     ids("Gid:")?;
-    let effective = u64::from_str_radix(field("CapEff:")?.trim(), 16)
-        .map_err(|_| unsupported())?;
-    let permitted = u64::from_str_radix(field("CapPrm:")?.trim(), 16)
-        .map_err(|_| unsupported())?;
+    let effective = u64::from_str_radix(field("CapEff:")?.trim(), 16).map_err(|_| unsupported())?;
+    let permitted = u64::from_str_radix(field("CapPrm:")?.trim(), 16).map_err(|_| unsupported())?;
     // access() uses permitted capabilities for root and clears capabilities
     // for ordinary users. These conditions make that match the caller's
     // effective set. Supplementary groups are unchanged by faccessat.
@@ -330,7 +328,11 @@ mod tests {
             let path = scratch.0.join(name);
             fs::write(
                 &path,
-                if name == "grant" { b"ACL grant" } else { b"ACL deny!" },
+                if name == "grant" {
+                    b"ACL grant"
+                } else {
+                    b"ACL deny!"
+                },
             )
             .unwrap();
             // Linux POSIX ACL xattr v2: owner, named user, group, mask, other.
