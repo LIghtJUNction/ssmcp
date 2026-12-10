@@ -1,0 +1,449 @@
+diff --git a/src/client-oauth.js b/src/client-oauth.js
+index b8941d6..02887b3 100644
+--- a/src/client-oauth.js
++++ b/src/client-oauth.js
+@@ -1,10 +1,17 @@
+ import { escape as esc, githubCode, page as renderPage } from "./site.js";
+-import { json, nonce, now, readLimited, sign, verify } from "./auth.js";
++import { bearer, deny, json, nonce, now, readLimited, sign, verify } from "./auth.js";
+ 
+ export const oauthPrefix = "/client-oauth";
+ export const resourcePrefix = "/.well-known/oauth-protected-resource";
+ const chatgptRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+ const scope = "mcp";
++const management = "ssmcp.manage";
++const combined = scope + " " + management;
++
++function nativeRedirect(value) {
++  const match = typeof value === "string" && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/callback$/.exec(value);
++  return !!match && Number(match[1]) <= 65535;
++}
+ const cookie = "__Host-ssmcp-flow";
+ const accessTtl = 900;
+ const refreshTtl = 30 * 86400;
+@@ -29,7 +36,8 @@ export function metadata(url) {
+       registration_endpoint: issuer + "/register",
+       response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
+       token_endpoint_auth_methods_supported: ["none"], code_challenge_methods_supported: ["S256"],
+-      scopes_supported: [scope], authorization_response_iss_parameter_supported: true,
++      scopes_supported: [scope, management], authorization_response_iss_parameter_supported: true,
++      ssmcp_management_endpoint: issuer + "/mobile",
+     });
+   }
+   if (url.pathname === resourcePrefix || url.pathname.startsWith(resourcePrefix + "/mcp")) {
+@@ -53,9 +61,9 @@ export async function allowMcp(env, url, token) {
+   return !!grant && grant.exp > now() && grant.resource === url.origin + url.pathname && grant.scope === scope;
+ }
+ 
+-function page(form, browser, status = 200) {
++function page(form, browser, status = 200, redirect = chatgptRedirect) {
+   const setCookie = browser ? cookie + "=" + browser + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600" : null;
+-  return renderPage("连接 ChatGPT", form, status, setCookie, chatgptRedirect);
++  return renderPage(nativeRedirect(redirect) ? "连接本机应用" : "连接 ChatGPT", form, status, setCookie, redirect);
+ }
+ 
+ function button(phase, ticket, label) {
+@@ -87,6 +95,12 @@ export class ClientOAuth {
+ 
+   async handle(request, url) {
+     const path = url.pathname.slice(oauthPrefix.length);
++    if (path === "/mobile") {
++      if (request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) return error("invalid_request", 403);
++      const grant = await this.verify("management", bearer(request));
++      if (!grant || grant.audience !== this.devices.publisher.audience(url) || grant.exp <= now()) return deny();
++      return this.devices.publisher.mobile(request, grant);
++    }
+     if (path === "/authorize" && request.method === "GET") return this.authorize(url);
+     if (request.method !== "POST") return error("invalid_request", 405);
+     const payload = await readLimited(request, 8192);
+@@ -95,10 +109,11 @@ export class ClientOAuth {
+     if (path === "/register") {
+       let data;
+       try { data = JSON.parse(body); } catch { return error("invalid_client_metadata"); }
+-      if (JSON.stringify(data?.redirect_uris) !== JSON.stringify([chatgptRedirect]) ||
+-          (data.token_endpoint_auth_method && data.token_endpoint_auth_method !== "none")) return error("invalid_redirect_uri");
+-      const client_id = await this.sign("registration", { id: nonce(), issuer: url.origin });
+-      return json({ client_id, redirect_uris: [chatgptRedirect], token_endpoint_auth_method: "none",
++      const uris = data?.redirect_uris;
++      if (!Array.isArray(uris) || uris.length !== 1 || (uris[0] !== chatgptRedirect && !nativeRedirect(uris[0])) ||
++          (data.token_endpoint_auth_method != null && data.token_endpoint_auth_method !== "none")) return error("invalid_redirect_uri");
++      const client_id = await this.sign("registration", { id: nonce(), issuer: url.origin, redirect: uris[0] });
++      return json({ client_id, redirect_uris: uris, token_endpoint_auth_method: "none",
+         response_types: ["code"], grant_types: ["authorization_code", "refresh_token"] }, 201);
+     }
+     const form = new URLSearchParams(body);
+@@ -108,25 +123,30 @@ export class ClientOAuth {
+     const browser = new RegExp("(?:^|;\\s*)" + cookie + "=([\\w-]{43})(?:;|$)").exec(request.headers.get("Cookie") ?? "")?.[1];
+     const ticket = form.get("ticket");
+     const flow = await this.verify(path === "/start" ? "consent" : "device", ticket);
+-    if (!flow || !browser || flow.browser !== browser || flow.exp <= now() || flow.issuer !== url.origin) return page("<p>授权已过期，请从 ChatGPT 重新发起连接。</p>", null, 400);
++    if (!flow || !browser || flow.browser !== browser || flow.exp <= now() || flow.issuer !== url.origin ||
++        (flow.audience && flow.audience !== this.devices.publisher.audience(url))) {
++      return renderPage("授权已过期", "<p>请重新发起连接。</p>", 400);
++    }
++    const problem = (message, status) => page("<p>" + message + "</p>", null, status, flow.redirect);
+     if (path === "/start") {
+-      if (!this.use(flow.browser, flow.exp)) return page("<p>已经发起过这次授权，请从 ChatGPT 重新连接。</p>", null, 400);
++      if (!this.use(flow.browser, flow.exp)) return problem("已经发起过这次授权，请重新连接。", 400);
+       const result = await this.devices.start(flow.browser, url, now());
+       const started = await result.json();
+-      if (!result.ok) return page("<p>暂时无法连接 GitHub，请从 ChatGPT 重新发起授权。</p>", null, result.status);
++      if (!result.ok) return problem("暂时无法连接 GitHub，请重新发起授权。", result.status);
+       const next = await this.sign("device", { ...flow, device: started.device_code, userCode: started.user_code });
+-      return this.approvalPage(started.user_code, next);
++      return this.approvalPage(started.user_code, next, false, flow.redirect);
+     }
+     const approved = await this.devices.poll(flow.device, flow.browser, now(), async () => json({ approved: true }));
+     const result = await approved.json();
+     if (!result.approved) {
+-      if (["authorization_pending", "slow_down"].includes(result.error)) return this.approvalPage(flow.userCode, ticket, true);
+-      return page("<p>管理员身份验证未通过，请从 ChatGPT 重新发起授权。</p>", null, 403);
++      if (["authorization_pending", "slow_down"].includes(result.error)) return this.approvalPage(flow.userCode, ticket, true, flow.redirect);
++      return problem("管理员身份验证未通过，请重新发起授权。", 403);
+     }
+     const code = await this.sign("code", {
+       id: nonce(), client: flow.client, challenge: flow.challenge, resource: flow.resource, exp: now() + 90,
++      redirect: flow.redirect, audience: flow.audience,
+     });
+-    const redirect = new URL(chatgptRedirect);
++    const redirect = new URL(flow.redirect ?? chatgptRedirect);
+     redirect.search = new URLSearchParams({ code, state: flow.state, iss: url.origin + oauthPrefix }).toString();
+     return new Response(null, { status: 303, headers: {
+       Location: redirect.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+@@ -134,8 +154,8 @@ export class ClientOAuth {
+     } });
+   }
+ 
+-  approvalPage(userCode, ticket, pending = false) {
+-    return page(githubCode(userCode, pending) + button("finish", ticket, "手动检查验证结果"), null);
++  approvalPage(userCode, ticket, pending, redirect) {
++    return page(githubCode(userCode, pending) + button("finish", ticket, "手动检查验证结果"), null, 200, redirect);
+   }
+ 
+   async authorize(url) {
+@@ -146,12 +166,26 @@ export class ClientOAuth {
+     const state = p.get("state");
+     const resource = p.get("resource");
+     const challenge = p.get("code_challenge");
+-    if (p.get("response_type") !== "code" || p.get("redirect_uri") !== chatgptRedirect ||
++    // Only a loopback client may request management, explicitly, for the root MCP resource.
++    const redirect = registration.redirect ?? chatgptRedirect;
++    const native = nativeRedirect(redirect);
++    const manage = native && p.get("scope") === combined && resource === url.origin + "/mcp";
++    if (p.get("response_type") !== "code" || p.get("redirect_uri") !== redirect ||
+         !state || state.length > 512 || p.get("code_challenge_method") !== "S256" ||
+         !challengePattern.test(challenge ?? "") || !validResource(resource, url.origin) ||
+-        (p.has("scope") && p.get("scope") !== scope)) return error("invalid_request");
++        (p.has("scope") && p.get("scope") !== scope && !manage)) return error("invalid_request");
+     const browser = nonce(32);
+-    const signed = await this.sign("consent", { browser, state, resource, challenge, client, issuer: url.origin, exp: now() + 600 });
++    const audience = manage ? this.devices.publisher.audience(url) : undefined;
++    const signed = await this.sign("consent", { browser, state, resource, challenge, client, issuer: url.origin,
++      redirect, audience, exp: now() + 600 });
++    if (native) {
++      const notice = "<p>本机应用将能调用 <code>" + esc(new URL(resource).pathname) +
++        "</code> 下的工具，包括设备允许的写入操作。</p>" +
++        (manage ? "<p>应用还将能查看、批准和拒绝新设备的发布请求。请仅授权你刚刚打开并信任的应用。</p>" : "") +
++        "<p>授权结果将返回 <code>" + esc(redirect) + "</code>。</p>";
++      return page(notice + button("start", signed, manage ? "同意管理设备并验证 GitHub 账号" : "同意并验证 GitHub 账号"),
++        browser, 200, redirect);
++    }
+     return page("<p>授权后，ChatGPT 可以调用 <code>" + esc(new URL(resource).pathname) +
+       "</code> 下挂载的工具。若设备允许写入，工具也可以修改资源。</p>" + button("start", signed, "验证 GitHub 账号"), browser);
+   }
+@@ -166,19 +200,24 @@ export class ClientOAuth {
+     if (kind === "authorization_code") {
+       const verifier = form.get("code_verifier");
+       grant = await this.verify("code", form.get("code"));
+-      if (!grant || form.get("redirect_uri") !== chatgptRedirect ||
++      const redirect = registration.redirect ?? chatgptRedirect;
++      if (!grant || form.get("redirect_uri") !== redirect || (grant.redirect ?? chatgptRedirect) !== redirect ||
+           !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier ?? "") || await digest(verifier) !== grant.challenge) return error("invalid_grant");
+     } else if (kind === "refresh_token") {
+       grant = await this.verify("refresh", form.get("refresh_token"));
+       resource ??= grant?.resource;
+-      if (form.has("scope") && form.get("scope") !== scope) return error("invalid_scope");
++      if (form.has("scope") && form.get("scope") !== (grant?.audience ? combined : scope)) return error("invalid_scope");
+     } else return error("unsupported_grant_type");
+     if (!validResource(resource, url.origin)) return error("invalid_target");
++    const audience = grant?.audience;
+     if (!grant || grant.client !== client || grant.resource !== resource || grant.exp <= now() ||
++        (audience && (!nativeRedirect(registration.redirect) || audience !== this.devices.publisher.audience(url))) ||
+         !this.use(grant.id, grant.exp)) return error("invalid_grant");
+-    return json({ token_type: "Bearer", scope, expires_in: accessTtl,
+-      access_token: await this.sign("access", { resource, scope, exp: now() + accessTtl }),
+-      refresh_token: await this.sign("refresh", { id: nonce(), client, resource, exp: now() + refreshTtl }),
++    const exp = now() + accessTtl;
++    return json({ token_type: "Bearer", scope: audience ? combined : scope, expires_in: accessTtl,
++      access_token: await this.sign("access", { resource, scope, exp }),
++      management_token: audience ? await this.sign("management", { id: nonce(), audience, exp }) : undefined,
++      refresh_token: await this.sign("refresh", { id: nonce(), client, resource, audience, exp: now() + refreshTtl }),
+     });
+   }
+ }
+diff --git a/src/publisher.js b/src/publisher.js
+index 7c3fd6f..e110738 100644
+--- a/src/publisher.js
++++ b/src/publisher.js
+@@ -11,8 +11,9 @@ const readCookie = (request, name) => (request.headers.get("Cookie") || "").spli
+ 
+ function userCode() {
+   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+-  const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => alphabet[n & 31]).join("");
+-  return code.slice(0, 4) + "-" + code.slice(4);
++  // Both alphabets are powers of two, so each character is sampled uniformly.
++  const chars = (set) => Array.from(crypto.getRandomValues(new Uint8Array(4)), n => set[n & (set.length - 1)]).join("");
++  return chars(alphabet) + "-" + chars("23456789");
+ }
+ 
+ const form = (code, ticket, actions) => `<form action="/oauth/verify" method="post">
+@@ -38,6 +39,7 @@ export class Publisher {
+       id TEXT PRIMARY KEY, code TEXT UNIQUE, device TEXT UNIQUE, client TEXT UNIQUE,
+       name TEXT, audience TEXT, expires INTEGER, next_poll INTEGER, state TEXT DEFAULT 'pending'
+     )`);
++    sql.exec("CREATE TABLE IF NOT EXISTS mobile_attempts (id TEXT PRIMARY KEY, failures INTEGER, expires INTEGER)");
+     sql.exec("CREATE TABLE IF NOT EXISTS publisher_logins (id TEXT PRIMARY KEY, request TEXT, expires INTEGER)");
+   }
+ 
+@@ -53,17 +55,65 @@ export class Publisher {
+     if (this.sql.exec("SELECT COUNT(*) AS n FROM publisher_requests").one().n >= 128) {
+       return failure("temporarily_unavailable", 503);
+     }
+-    const code = userCode();
++    const audience = this.audience(url);
++    // Avoid ambiguous matches between two pending devices on the same relay.
++    const used = new Set(this.sql.exec(`SELECT substr(code,-4) AS suffix FROM publisher_requests
++      WHERE audience=? AND state='pending'`, audience).toArray().map(row => row.suffix));
++    let code = userCode();
++    for (let i = 0; i < 8 && used.has(code.slice(-4)); i++) code = userCode();
++    if (used.has(code.slice(-4))) return failure("temporarily_unavailable", 503);
+     const device = nonce(32);
+     const rows = this.sql.exec(`INSERT OR IGNORE INTO publisher_requests
+       (id, code, device, client, name, audience, expires, next_poll) VALUES (?,?,?,?,?,?,?,?) RETURNING id`,
+-      nonce(), code, device, client, name, this.audience(url), time + ttl, time + 5).toArray();
++      nonce(), code, device, client, name, audience, time + ttl, time + 5).toArray();
+     if (!rows.length) return failure("invalid_request");
+     const uri = url.origin + "/oauth/verify";
+     return json({ device_code: device, user_code: code, verification_uri: uri,
+       verification_uri_complete: uri + "?user_code=" + code, expires_in: ttl, interval: 5 });
+   }
+ 
++  async mobile(request, grant) {
++    if (request.method === "GET") {
++      const rows = this.sql.exec(`SELECT id, name, expires FROM publisher_requests WHERE audience=?
++        AND state='pending' AND expires>? AND code GLOB '????-[2-9][2-9][2-9][2-9]' ORDER BY expires`,
++        grant.audience, now()).toArray();
++      return json({ account: this.env.SSMCP_USER, requests: rows.map(row => ({
++        id: row.id, title: "允许新设备发布资源？", detail: "设备名称「" + row.name + "」。请核对设备码的后四位。",
++        expires_at: row.expires, mode: "number", digits: 4,
++      })) });
++    }
++    if (request.method !== "POST") return failure("invalid_request", 405);
++    if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
++      return failure("invalid_request", 415);
++    }
++    const payload = await readLimited(request, 1024);
++    if (!payload) return failure("invalid_request", 413);
++    let data;
++    try { data = JSON.parse(new TextDecoder().decode(payload)); } catch { return failure("invalid_request"); }
++    const { id, decision, number } = data ?? {};
++    if (typeof id !== "string" || !/^[\w-]{32}$/.test(id) || !["approve", "deny"].includes(decision)) {
++      return failure("invalid_request");
++    }
++    // All SQL below runs synchronously on the same Durable Object as web decisions.
++    const time = now();
++    if (grant.exp <= time) return failure("invalid_token", 401);
++    const row = this.sql.exec(`SELECT code, expires FROM publisher_requests WHERE id=? AND audience=?
++      AND state='pending' AND expires>? AND code GLOB '????-[2-9][2-9][2-9][2-9]'`, id, grant.audience, time).toArray()[0];
++    if (!row) return failure("expired_request", 410);
++    if (decision === "approve") {
++      this.sql.exec("DELETE FROM mobile_attempts WHERE expires<=?", time);
++      const attempts = this.sql.exec("SELECT failures FROM mobile_attempts WHERE id=?", id).toArray()[0]?.failures ?? 0;
++      if (attempts >= 5) return failure("too_many_attempts", 429);
++      if (typeof number !== "string" || row.code.slice(-4) !== number) {
++        this.sql.exec("INSERT OR REPLACE INTO mobile_attempts VALUES (?,?,?)", id, attempts + 1, row.expires);
++        return attempts === 4 ? failure("too_many_attempts", 429) : failure("invalid_number");
++      }
++    }
++    const changed = this.sql.exec(`UPDATE publisher_requests SET state=? WHERE id=? AND audience=?
++      AND state='pending' AND expires>? RETURNING id`, decision, id, grant.audience, time).toArray();
++    return changed.length ? json({ ok: true }) : failure("expired_request", 410);
++  }
++
+   poll(client, device, url, issue) {
+     if (!/^[\w-]{43}$/.test(device ?? "")) return failure("invalid_grant");
+     const time = now();
+diff --git a/test/mobile.test.js b/test/mobile.test.js
+new file mode 100644
+index 0000000..8e3a4ad
+--- /dev/null
++++ b/test/mobile.test.js
+@@ -0,0 +1,168 @@
++import assert from "node:assert/strict";
++import { createHash } from "node:crypto";
++import { DatabaseSync } from "node:sqlite";
++import test from "node:test";
++import { allowMcp, ClientOAuth, metadata } from "../src/client-oauth.js";
++import { Devices } from "../src/device.js";
++
++const origin = "https://ssmcp.example.com";
++const resource = origin + "/mcp";
++const redirect = "http://127.0.0.1:45931/callback";
++const scope = "mcp ssmcp.manage";
++const env = { SSMCP_USER: "owner", GITHUB_CLIENT_ID: "public-client-id", GITHUB_OWNER_ID: "42", SSMCP_SIGNING_KEY: "a".repeat(64) };
++
++function fixture(t) {
++  const db = new DatabaseSync(":memory:");
++  t.after(() => db.close());
++  const sql = { exec(statement, ...values) {
++    const rows = db.prepare(statement).all(...values);
++    return { toArray: () => rows, one: () => rows[0] };
++  } };
++  t.mock.method(globalThis, "fetch", async (url) => {
++    if (url === "https://github.com/login/device/code") {
++      return Response.json({ device_code: "z".repeat(40), user_code: "ABCD-EFGH", interval: 5, expires_in: 600 });
++    }
++    if (url === "https://github.com/login/oauth/access_token") {
++      return Response.json({ access_token: "synthetic", token_type: "bearer" });
++    }
++    if (url === "https://api.github.com/user") return Response.json({ id: 42 });
++    throw Error("Unexpected network request");
++  });
++  const devices = new Devices(sql, env);
++  const oauth = new ClientOAuth(sql, env, devices);
++  function call(path, options, base = origin) {
++    const url = new URL("/client-oauth/" + path, base);
++    return oauth.handle(new Request(url, options), url);
++  }
++  const post = (path, data, headers) => call(path, { method: "POST", body: new URLSearchParams(data), headers });
++  const register = (...redirect_uris) => call("register", { method: "POST", body: JSON.stringify({ redirect_uris, token_endpoint_auth_method: "none" }) });
++  const code_verifier = "v".repeat(43);
++  const authorize = changes => call("authorize?" + new URLSearchParams({
++    redirect_uri: redirect, response_type: "code", state: "state-test", code_challenge_method: "S256",
++    code_challenge: createHash("sha256").update(code_verifier).digest("base64url"), resource, scope, ...changes,
++  }));
++  async function login(requested = scope) {
++    const { client_id } = await (await register(redirect)).json();
++    const consent = await authorize({ client_id, scope: requested });
++    assert.equal(consent.status, 200);
++    const headers = { Origin: origin, Cookie: consent.headers.get("Set-Cookie").split(";")[0] };
++    const ticket = html => html.match(/name="ticket" value="([^"]+)"/)[1];
++    const notice = await consent.text();
++    assert.equal(notice.includes("同意管理设备"), requested === scope);
++    const github = await post("start", { ticket: ticket(notice) }, headers);
++    assert.ok(github.headers.get("Content-Security-Policy").includes(redirect));
++    sql.exec("UPDATE github_devices SET next_poll=0");
++    const finish = await post("finish", { ticket: ticket(await github.text()) }, headers);
++    assert.equal(finish.status, 303);
++    const callback = new URL(finish.headers.get("Location"));
++    assert.equal(callback.origin + callback.pathname, redirect);
++    assert.equal(callback.searchParams.get("state"), "state-test");
++    assert.equal(callback.searchParams.get("iss"), origin + "/client-oauth");
++    const data = { client_id, code_verifier, resource, grant_type: "authorization_code", redirect_uri: redirect,
++      code: callback.searchParams.get("code") };
++    assert.equal((await post("token", { ...data, redirect_uri: redirect.replace("45931", "45932") })).status, 400);
++    assert.equal((await post("token", { ...data, code_verifier: "x".repeat(43) })).status, 400);
++    const result = await post("token", data);
++    assert.equal(result.status, 200);
++    assert.equal((await post("token", data)).status, 400);
++    return { client_id, ...await result.json() };
++  }
++  const mobile = (token, body, base, extra) => call("mobile", {
++    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...extra },
++    method: body ? "POST" : "GET", body: JSON.stringify(body),
++  }, base);
++  return { sql, devices, oauth, register, authorize, login, mobile, post };
++}
++
++test("management needs separate native consent, exact loopback callback and a distinct, expiring token", async t => {
++  const { oauth, register, authorize, login, mobile, post } = fixture(t);
++  const discovery = await metadata(new URL("/.well-known/oauth-authorization-server/client-oauth", origin)).json();
++  assert.equal(discovery.ssmcp_management_endpoint, origin + "/client-oauth/mobile");
++  assert.ok(discovery.scopes_supported.includes("ssmcp.manage"));
++  for (const invalid of [redirect + "?x", redirect + "#x", redirect + "/", redirect.replace("45931", "65536"),
++      redirect.replace("127.0.0.1", "example.org"), redirect.replace("45931", "0"), redirect.replace("callback", "cb")]) {
++    assert.equal((await register(invalid)).status, 400);
++  }
++  assert.equal((await register(redirect, redirect)).status, 400);
++  const chat = "https://chatgpt.com/connector_platform_oauth_redirect";
++  const old = await (await register(chat)).json();
++  assert.equal((await authorize({ client_id: old.client_id, redirect_uri: chat })).status, 400);
++  const { client_id } = await (await register(redirect)).json();
++  for (const invalid of [{ redirect_uri: chat }, { redirect_uri: redirect.replace("45931", "12345") },
++      { code_challenge_method: "plain" }, { resource: resource + "/folder" }, { state: "" }]) {
++    assert.equal((await authorize({ client_id, ...invalid })).status, 400);
++  }
++  const plain = await login("mcp");
++  assert.equal(plain.management_token, undefined);
++  const refresh = ({ client_id, refresh_token }) => ({ client_id, refresh_token, grant_type: "refresh_token" });
++  assert.equal((await post("token", { ...refresh(plain), scope })).status, 400);
++  const token = await login();
++  assert.equal(token.scope, scope);
++  assert.equal(await allowMcp(env, new URL(resource), token.access_token), true);
++  assert.equal(await allowMcp(env, new URL(resource), token.management_token), false);
++  for (const bad of [plain.access_token, token.access_token, token.refresh_token, "unknown"]) {
++    assert.equal((await mobile(bad)).status, 401);
++  }
++  const admin = await oauth.verify("management", token.management_token);
++  assert.equal(admin.exp, (await oauth.verify("access", token.access_token)).exp);
++  assert.equal((await mobile(await oauth.sign("management", { ...admin, exp: 1 }))).status, 401);
++  assert.equal((await mobile(token.management_token, undefined, "https://other.example")).status, 401);
++  assert.equal((await mobile(token.management_token, undefined, origin, { Origin: "https://other.example" })).status, 403);
++  const next = await (await post("token", refresh(token))).json();
++  assert.notEqual(next.management_token, token.management_token);
++  assert.equal((await mobile(next.management_token)).status, 200);
++  assert.equal((await post("token", refresh(token))).status, 400);
++});
++
++test("pending devices require number matching, honor expiry and share one decision with browser and publisher", async t => {
++  const { sql, devices, login, mobile } = fixture(t);
++  const { management_token } = await login();
++  const api = body => mobile(management_token, body);
++  const url = new URL("/oauth/device", origin);
++  const pair = name => devices.publisher.create(name, url, name).json();
++  const first = await pair("laptop");
++  const other = await pair("desktop");
++  assert.match(first.user_code, /^[A-Z2-9]{4}-[2-9]{4}$/);
++  assert.notEqual(first.user_code.slice(-4), other.user_code.slice(-4));
++  await pair("legacy");
++  await pair("stale");
++  await pair("other tenant");
++  sql.exec("UPDATE publisher_requests SET code='ABCD-EFGH' WHERE name='legacy'");
++  sql.exec("UPDATE publisher_requests SET expires=0 WHERE name='stale'");
++  sql.exec("UPDATE publisher_requests SET audience='unrelated' WHERE name='other tenant'");
++  const inbox = await (await api()).json();
++  assert.equal(inbox.account, "owner");
++  assert.equal(inbox.requests.length, 2);
++  const row = inbox.requests.find(r => r.detail.includes("laptop"));
++  assert.equal(row.mode, "number");
++  assert.equal(row.digits, 4);
++  assert.ok(row.expires_at > Date.now() / 1000);
++  for (const secret of [first.device_code, other.device_code, first.user_code, other.user_code]) {
++    assert.equal(JSON.stringify(inbox).includes(secret), false);
++  }
++  const approve = { id: row.id, decision: "approve" };
++  assert.equal((await api(approve)).status, 400);
++  assert.equal((await api({ ...approve, number: other.user_code.slice(-4) })).status, 400);
++  const number = first.user_code.slice(-4);
++  const responses = await Promise.all([api({ ...approve, number }), api({ ...approve, number })]);
++  assert.deepEqual(responses.map(r => r.status).sort(), [200, 410]);
++  assert.deepEqual(await responses.find(r => r.ok).json(), { ok: true });
++  const verifyUrl = new URL(first.verification_uri_complete);
++  assert.equal((await devices.handle(new Request(verifyUrl), verifyUrl)).status, 400);
++  const second = inbox.requests.find(r => r.detail.includes("desktop"));
++  for (let i = 1; i <= 5; i++) {
++    assert.equal((await api({ id: second.id, decision: "approve", number: "0000" })).status, i < 5 ? 400 : 429);
++  }
++  assert.equal((await api({ id: second.id, decision: "approve", number: other.user_code.slice(-4) })).status, 429);
++  assert.equal((await api({ id: second.id, decision: "deny" })).status, 200);
++  assert.deepEqual((await (await api()).json()).requests, []);
++  sql.exec("UPDATE publisher_requests SET next_poll=0");
++  const poll = (name, record) => devices.publisher.poll(name, record.device_code, url, () => Response.json({ issued: true })).json();
++  assert.deepEqual(await poll("laptop", first), { issued: true });
++  assert.equal((await poll("laptop", first)).error, "expired_token");
++  assert.equal((await poll("desktop", other)).error, "access_denied");
++  await pair("will expire");
++  const pending = (await (await api()).json()).requests[0];
++  sql.exec("UPDATE publisher_requests SET expires=0");
++  assert.equal((await api({ id: pending.id, decision: "deny" })).status, 410);
++});

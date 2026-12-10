@@ -1,0 +1,543 @@
+diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
+--- a/src/mcp_oauth.rs
++++ b/src/mcp_oauth.rs
+@@ -188,6 +188,7 @@
+ }
+ 
+ struct Pending {
++    management: Option<String>,
+     client: Client,
+     request: Authorize,
+     scope: Scope,
+@@ -205,6 +206,8 @@
+ 
+ #[derive(Clone, Deserialize, Serialize)]
+ struct Grant {
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    management: Option<String>,
+     subject: String,
+     client: String,
+     scope: Scope,
+@@ -793,6 +796,19 @@
+     }
+ }
+ 
++const MOBILE_SCOPE: &str = "mcp ssmcp.manage";
++
++fn native_callback(uri: &str) -> bool {
++    let Some(port) = uri
++        .strip_prefix("http://127.0.0.1:")
++        .and_then(|tail| tail.strip_suffix("/callback"))
++        .and_then(|port| port.parse::<u16>().ok())
++    else {
++        return false;
++    };
++    port > 0 && uri == format!("http://127.0.0.1:{port}/callback")
++}
++
+ async fn authorization(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+     let Some((browser_origin, prefix)) = browser_definition(&app, &headers, &uri) else {
+         return StatusCode::NOT_FOUND.into_response();
+@@ -831,6 +847,25 @@
+     {
+         return failure("invalid_target");
+     }
++    // A publisher, browser integration or single-mount grant cannot opt into account approvals.
++    let management = if request
++        .scope
++        .as_deref()
++        .is_some_and(|s| s.split_ascii_whitespace().any(|v| v == "ssmcp.manage"))
++    {
++        if request.scope.as_deref() != Some(MOBILE_SCOPE)
++            || resource != primary_resource
++            || client.token_endpoint_auth_method != ClientAuth::None
++            || !native_callback(&request.redirect_uri)
++            || client.redirect_uris.len() != 1
++            || !native_callback(&client.redirect_uris[0])
++        {
++            return failure("invalid_scope");
++        }
++        Some(format!("{browser_origin}{prefix}/mobile"))
++    } else {
++        None
++    };
+     if request.response_type != "code"
+         || request.code_challenge_method != "S256"
+         || request.code_challenge.len() != 43
+@@ -878,6 +913,7 @@
+     pending.insert(
+         key.clone(),
+         Pending {
++            management,
+             client,
+             request,
+             scope,
+@@ -983,7 +1019,13 @@
+     } else {
+         crate::site::Layout::Account
+     };
+-    let mut response = crate::site::document("授权连接", layout, &format!("<h1>授权连接</h1><p>{} 请求访问 <code>{}</code></p>{detail}<form method=post action={prefix}/consent><input type=hidden name=flow value=\"{}\"><button>{button}</button></form>",
++    let mobile = if flow.management.is_some() {
++        button = "授权访问和审批";
++        r#"<p>此应用将能够查看你的待处理请求，批准或拒绝确认、共享及权限变更。授权最长持续 30 天。仅在你刚刚从可信应用发起登录时继续。</p><label><input type=checkbox name=management value=yes required> 允许此应用代我审批</label>"#
++    } else {
++        ""
++    };
++    let mut response = crate::site::document("授权连接", layout, &format!("<h1>授权连接</h1><p>{} 请求访问 <code>{}</code></p>{detail}<form method=post action={prefix}/consent><input type=hidden name=flow value=\"{}\">{mobile}<button>{button}</button></form>",
+         escape(&flow.client.client_name), escape(&flow.resource), escape(key))).into_response();
+     response
+         .headers_mut()
+@@ -994,6 +1036,7 @@
+ #[derive(Deserialize)]
+ struct Approval {
+     flow: String,
++    management: Option<String>,
+ }
+ 
+ fn same_origin_form(headers: &HeaderMap, browser_origin: &str) -> bool {
+@@ -1047,6 +1090,9 @@
+     else {
+         return failure("invalid_request");
+     };
++    if flow.management.is_some() && input.management.as_deref() != Some("yes") {
++        return failure("access_denied");
++    }
+     if app
+         .publisher_frontend(&headers)
+         .is_some_and(|frontend| frontend.identity.profile_handles())
+@@ -1101,6 +1147,7 @@
+         hash(&code),
+         Code {
+             grant: Grant {
++                management: flow.management,
+                 subject: subject.into(),
+                 client: hash(&flow.request.client_id),
+                 scope: flow.scope,
+@@ -1275,16 +1322,117 @@
+         return failure("invalid_grant");
+     }
+     match issue_access(&app, &grant.subject, grant.scope, &grant.resource, lifetime) {
+-        Ok(token) => (
+-            [(header::PRAGMA, "no-cache")],
+-            Json(
+-                json!({"access_token":token,"token_type":"Bearer","expires_in":lifetime.as_secs(),
+-            "refresh_token":refresh,"scope":grant.scope.name()}),
+-            ),
++        Ok(token) => {
++            let mut result = json!({"access_token":token,"token_type":"Bearer","expires_in":lifetime.as_secs(),
++                "refresh_token":refresh,"scope":grant.scope.name()});
++            // Only the stored browser-approved grant can authorize issuance, never the token request.
++            if let Some(audience) = grant.management.as_deref()
++                && grant.scope == Scope::Mcp
++                && grant.resource == format!("{}/mcp", app.settings.public_url)
++                && input.scope.as_deref() == Some(MOBILE_SCOPE)
++            {
++                let Ok(management) =
++                    issue_management(&app.sessions, &grant.subject, audience, lifetime)
++                else {
++                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
++                };
++                result["management_token"] = json!(management);
++                result["scope"] = json!(MOBILE_SCOPE);
++            }
++            ([(header::PRAGMA, "no-cache")], Json(result)).into_response()
++        }
++        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
++    }
++}
++
++// Separate signing key and token type from MCP access. No cookie authentication on these routes.
++fn issue_management(
++    sessions: &auth::Credentials,
++    subject: &str,
++    audience: &str,
++    lifetime: Duration,
++) -> Result<String> {
++    sessions.sign(
++        "mobile-approval1",
++        &format!("{subject}~{}~{}", hash(audience), nonce()?),
++        lifetime,
++    )
++}
++
++fn verify_management<'a>(
++    sessions: &auth::Credentials,
++    token: &'a str,
++    audience: &str,
++) -> Option<&'a str> {
++    let ("mobile-approval1", claims) = sessions.verify(token)? else {
++        return None;
++    };
++    let (subject, rest) = claims.split_once('~')?;
++    let (bound, _) = rest.split_once('~')?;
++    (bound == hash(audience)).then_some(subject)
++}
++
++pub(super) fn management_subject<'a>(
++    app: &App,
++    headers: &'a HeaderMap,
++    uri: &Uri,
++) -> Option<&'a str> {
++    let (origin, prefix) = browser_definition(app, headers, uri)?;
++    if !origin_allowed(app, headers) || origin != app.settings.public_url {
++        return None;
++    }
++    let audience = format!("{origin}{prefix}/mobile");
++    verify_management(&app.sessions, bearer_value(headers)?, &audience)
++        .filter(|subject| app.allowed(subject))
++}
++
++#[test]
++fn mobile_consent_cannot_be_replaced_by_mcp_or_web_credentials() {
++    let sessions = auth::Credentials::new(b"test mobile issuer");
++    let url = "https://relay.example/oauth/mobile";
++    let token = issue_management(&sessions, "42", url, ACCESS).unwrap();
++    assert_eq!(verify_management(&sessions, &token, url), Some("42"));
++    assert!(
++        verify_management(
++            &sessions,
++            &token,
++            "https://relay.example/ssmcp/oauth/mobile"
+         )
+-            .into_response(),
+-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+-    }
++        .is_none()
++    );
++    let access = issue_access_token(
++        &sessions,
++        "42",
++        Scope::Mcp,
++        "https://relay.example/mcp",
++        ACCESS,
++    )
++    .unwrap();
++    assert!(verify_management(&sessions, &access, url).is_none());
++    assert!(
++        verify_management(&sessions, &sessions.issue_github_session(42).unwrap(), url).is_none()
++    );
++    let old: Grant = serde_json::from_value(json!({"scope":"mcp","resource":"https://relay.example/mcp","subject":"42","client":"client","expires":100})).unwrap();
++    assert!(old.management.is_none());
++    assert!(native_callback("http://127.0.0.1:55443/callback"));
++    for invalid in [
++        "http://127.0.0.1:0/callback",
++        "http://localhost:1111/callback",
++        "https://client.example/callback",
++        "http://127.0.0.1:443/callback?x",
++    ] {
++        assert!(!native_callback(invalid));
++    }
++    let Json(issuer) =
++        authorization_metadata("https://relay.example", "", "/oauth", &["mcp", "publish"]);
++    assert_eq!(issuer["ssmcp_management_endpoint"], url);
++    let Json(publisher) = authorization_metadata(
++        "https://relay.example",
++        "/ssmcp",
++        "/ssmcp/oauth",
++        &["publish"],
++    );
++    assert!(publisher.get("ssmcp_management_endpoint").is_none());
+ }
+ 
+ fn authorization_metadata(
+@@ -1293,7 +1441,7 @@
+     prefix: &str,
+     scopes: &[&str],
+ ) -> Json<Value> {
+-    Json(json!({
++    let mut metadata = json!({
+         "issuer":format!("{origin}{issuer_path}"),
+         "authorization_endpoint":format!("{origin}{prefix}/authorize"),
+         "token_endpoint":format!("{origin}{prefix}/token"),
+@@ -1302,7 +1450,15 @@
+         "token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],"response_types_supported":["code"],
+         "grant_types_supported":["authorization_code","refresh_token",device::GRANT_TYPE],"code_challenge_methods_supported":["S256"],
+         "scopes_supported":scopes
+-    }))
++    });
++    if scopes.contains(&"mcp") {
++        metadata["ssmcp_management_endpoint"] = json!(format!("{origin}{prefix}/mobile"));
++        metadata["scopes_supported"]
++            .as_array_mut()
++            .expect("OAuth scopes")
++            .push(json!("ssmcp.manage"));
++    }
++    Json(metadata)
+ }
+ 
+ fn advertise_wag(app: &App, document: &mut Value) {
+@@ -1431,6 +1587,10 @@
+         .route("/oauth/authorize", get(authorization))
+         .route("/oauth/consent", get(consent).post(approve))
+         .route("/oauth/token", post(exchange))
++        .route(
++            "/oauth/mobile",
++            get(crate::access::mobile_list).post(crate::access::mobile_submit),
++        )
+         .route("/oauth/device/code", post(device::start))
+         .route("/oauth/device", get(device::verify).post(device::approve))
+         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
+@@ -1685,6 +1845,10 @@
+         .route("/ssmcp/oauth/authorize", get(authorization))
+         .route("/ssmcp/oauth/consent", get(consent).post(approve))
+         .route("/ssmcp/oauth/token", post(exchange))
++        .route(
++            "/ssmcp/oauth/mobile",
++            get(crate::access::mobile_list).post(crate::access::mobile_submit),
++        )
+         .route("/ssmcp/oauth/device/code", post(device::start))
+         .route(
+             "/ssmcp/oauth/device",
+diff --git a/src/mcp_oauth/device.rs b/src/mcp_oauth/device.rs
+--- a/src/mcp_oauth/device.rs
++++ b/src/mcp_oauth/device.rs
+@@ -121,6 +121,7 @@
+             Decision::Approved(subject) => subject.clone(),
+         };
+         let grant = Grant {
++            management: None,
+             subject,
+             client: request.client.clone(),
+             scope: Scope::Publish,
+diff --git a/src/access.rs b/src/access.rs
+--- a/src/access.rs
++++ b/src/access.rs
+@@ -1336,6 +1336,15 @@
+     if action.csrf != submission.csrf {
+         return Err(StatusCode::FORBIDDEN);
+     }
++    complete_authorized(state, id, &action, submission)
++}
++
++fn complete_authorized(
++    state: &mut State,
++    id: &str,
++    action: &Action,
++    submission: &Submission,
++) -> std::result::Result<Action, StatusCode> {
+     match &action.status {
+         Outcome::Approved(_) | Outcome::Rejected => return Err(StatusCode::CONFLICT),
+         Outcome::Expired => return Err(StatusCode::GONE),
+@@ -1348,7 +1357,7 @@
+     let status = match submission.decision.as_str() {
+         "reject" => Outcome::Rejected,
+         "approve" => Outcome::Approved(
+-            apply(state, &action, submission).map_err(|_| StatusCode::BAD_REQUEST)?,
++            apply(state, action, submission).map_err(|_| StatusCode::BAD_REQUEST)?,
+         ),
+         _ => return Err(StatusCode::BAD_REQUEST),
+     };
+@@ -1362,6 +1371,152 @@
+         return false;
+     };
+     recipient_snapshot_valid(&directory, action)
++}
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++pub(super) struct MobileDecision {
++    id: String,
++    decision: String,
++    number: Option<String>,
++}
++
++// Show every material scope change before permitting a tap. Passwords and multi-choice
++// requests stay in the browser even when rejecting them would require no extra input.
++fn tap_allowed(action: &Action, subject: &str) -> bool {
++    action.approver == subject
++        && matches!(
++            action.spec.kind.as_str(),
++            "confirm" | "visibility" | "permissions" | "grant" | "revoke"
++        )
++}
++
++fn mobile_row(id: &str, action: &Action) -> Value {
++    let title = match action.spec.kind.as_str() {
++        "permissions" => "修改资源权限",
++        "grant" => "共享资源",
++        "revoke" => "撤销共享",
++        "visibility" => "修改连接名可见性",
++        _ => "确认操作",
++    };
++    let mut detail = summary(action);
++    match action.spec.kind.as_str() {
++        "permissions" => {
++            if let Some(mode) = &action.spec.mode {
++                let _ = write!(detail, "\n访问模式 {mode}（所有者 / 组 / 其他人）");
++            }
++            if let Some(group) = &action.spec.group {
++                let _ = write!(
++                    detail,
++                    "\n组成员 {}",
++                    if group.is_empty() {
++                        "清空".to_owned()
++                    } else {
++                        group.join(", ")
++                    }
++                );
++            }
++        }
++        "grant" => {
++            detail.push_str("\n包含子项，");
++            match action.spec.expires_in {
++                Some(seconds) if seconds > 0 => {
++                    let _ = write!(detail, "批准后 {seconds} 秒到期");
++                }
++                _ => detail.push_str("有效至撤销"),
++            }
++        }
++        "confirm" => {
++            let _ = write!(
++                detail,
++                "\n{}/{}{}",
++                action.owner_name, action.resource.device, action.resource.path
++            );
++        }
++        _ => {}
++    }
++    json!({"id":id,"title":title,"detail":detail,"expires_at":action.expires,"mode":"tap"})
++}
++
++pub(super) async fn mobile_list(
++    ExtractState(app): ExtractState<Arc<App>>,
++    headers: HeaderMap,
++    uri: axum::http::Uri,
++) -> std::result::Result<Json<Value>, StatusCode> {
++    let subject = crate::mcp_oauth::management_subject(&app, &headers, &uri)
++        .ok_or(StatusCode::UNAUTHORIZED)?;
++    let (_, account) = owner(&app, subject, None)?;
++    let state = app
++        .access
++        .lock()
++        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
++    let clock = now();
++    let revision = state.store.revision();
++    let mut requests: Vec<_> = state
++        .actions
++        .iter()
++        .filter(|(_, a)| {
++            tap_allowed(a, subject)
++                && a.status == Outcome::Pending
++                && a.expires > clock
++                && a.revision == revision
++                && current_recipients(&app, a)
++        })
++        .map(|(id, a)| mobile_row(id, a))
++        .collect();
++    requests.sort_by_key(|row| row["expires_at"].as_u64());
++    Ok(Json(json!({"account":account,"requests":requests})))
++}
++
++fn mobile_decide(
++    state: &mut State,
++    subject: &str,
++    input: &MobileDecision,
++    recipients_valid: impl FnOnce(&Action) -> bool,
++) -> std::result::Result<(), StatusCode> {
++    if !valid_id(&input.id) || input.number.is_some() {
++        return Err(StatusCode::BAD_REQUEST);
++    }
++    let action = state
++        .actions
++        .get(&input.id)
++        .filter(|a| tap_allowed(a, subject))
++        .cloned()
++        .ok_or(StatusCode::NOT_FOUND)?;
++    let decision = match input.decision.as_str() {
++        "approve" if !recipients_valid(&action) => return Err(StatusCode::GONE),
++        "approve" => "approve",
++        "deny" => "reject",
++        _ => return Err(StatusCode::BAD_REQUEST),
++    };
++    let submission = Submission {
++        decision: decision.into(),
++        ..Default::default()
++    };
++    complete_authorized(state, &input.id, &action, &submission).map(|_| ())
++}
++
++pub(super) async fn mobile_submit(
++    ExtractState(app): ExtractState<Arc<App>>,
++    headers: HeaderMap,
++    uri: axum::http::Uri,
++    Json(input): Json<MobileDecision>,
++) -> std::result::Result<Json<Value>, StatusCode> {
++    let subject = crate::mcp_oauth::management_subject(&app, &headers, &uri)
++        .ok_or(StatusCode::UNAUTHORIZED)?
++        .to_owned();
++    tokio::task::spawn_blocking(move || {
++        let mut state = app
++            .access
++            .lock()
++            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
++        mobile_decide(&mut state, &subject, &input, |action| {
++            current_recipients(&app, action)
++        })
++    })
++    .await
++    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
++    Ok(Json(json!({"ok":true})))
+ }
+ 
+ async fn submit_action(
+@@ -1839,6 +1994,60 @@
+             csrf: "csrf".into(),
+             status: Outcome::Pending,
+         }
++    }
++
++    #[test]
++    fn mobile_taps_require_current_simple_actions_for_the_approver() {
++        let (mut state, path) = state();
++        let mut request = action(0);
++        for kind in [
++            "unlock",
++            "set_password",
++            "change_password",
++            "reset_password",
++            "remove_password",
++            "choice",
++            "unknown",
++        ] {
++            request.spec.kind = kind.into();
++            assert!(!tap_allowed(&request, "42"));
++        }
++        request.spec.kind = "confirm".into();
++        let id = state.insert(request.clone()).unwrap();
++        let row = mobile_row(&id, &request);
++        assert_eq!(row["mode"], "tap");
++        assert!(!row.to_string().contains("csrf"));
++        assert!(!row.to_string().contains(&request.client));
++        let mut input = MobileDecision {
++            id,
++            decision: "approve".into(),
++            number: None,
++        };
++        assert_eq!(
++            mobile_decide(&mut state, "7", &input, |_| true),
++            Err(StatusCode::NOT_FOUND)
++        );
++        assert_eq!(
++            mobile_decide(&mut state, "42", &input, |_| false),
++            Err(StatusCode::GONE)
++        );
++        mobile_decide(&mut state, "42", &input, |_| true).unwrap();
++        assert_eq!(
++            mobile_decide(&mut state, "42", &input, |_| true),
++            Err(StatusCode::CONFLICT)
++        );
++        input.id = state.insert(request.clone()).unwrap();
++        input.decision = "deny".into();
++        mobile_decide(&mut state, "42", &input, |_| true).unwrap();
++        assert!(state.actions[&input.id].status == Outcome::Rejected);
++        request.expires = now();
++        input.id = state.insert(request).unwrap();
++        assert_eq!(
++            mobile_decide(&mut state, "42", &input, |_| true),
++            Err(StatusCode::GONE)
++        );
++        drop(state);
++        std::fs::remove_dir_all(path).unwrap();
+     }
+ 
+     #[test]
