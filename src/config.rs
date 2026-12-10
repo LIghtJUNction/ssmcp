@@ -355,7 +355,7 @@ fn open_native(base: &Path, path: &str) -> Result<Mount> {
 }
 
 fn reserved_mount(path: &str) -> bool {
-    ["/_hosts", "/_host", "/_users", "/_"]
+    ["/_hosts", "/_host", "/_users", "/_skills", "/_"]
         .iter()
         .any(|reserved| {
             path == *reserved
@@ -374,7 +374,7 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         }
         if crate::proxy::is_guide_path(canonical) {
             return Err(format!(
-                "{section} mount {path:?}: /SKILLS.md is reserved for the built-in SSMCP usage guide"
+                "{section} mount {path:?} is reserved for the built-in SSMCP usage guide"
             )
             .into());
         }
@@ -885,22 +885,28 @@ mod tests {
 
     #[test]
     fn built_in_guide_paths_are_reserved() {
-        for path in ["/SKILLS.md", "/SKILLS.md/", "/SKILLS.md/child"] {
-            let config: Config = toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
-            assert!(
-                config
-                    .validate()
-                    .unwrap_err()
-                    .to_string()
-                    .contains("reserved")
-            );
-        }
-        let config: Config = toml::from_str("[mounts]\n\"/SKILLS.md-extra\" = \"\"\n").unwrap();
-        config.validate().unwrap();
         let mut plan = super::MountPlan::default();
-        assert!(!plan.claim("/SKILLS.md", "automatic import".into()));
-        assert!(!plan.claim("/SKILLS.md/child", "automatic import".into()));
-        assert!(plan.claim("/SKILLS.md-extra", "automatic import".into()));
+        for guide in ["/AGENTS.md", "/SKILLS.md"] {
+            for suffix in ["", "/", "/child"] {
+                let path = format!("{guide}{suffix}");
+                let config: Config =
+                    toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
+                assert!(
+                    config
+                        .validate()
+                        .unwrap_err()
+                        .to_string()
+                        .contains("reserved")
+                );
+                assert!(!plan.claim(&path, "automatic import".into()));
+            }
+            for path in [format!("{guide}-extra"), format!("/docs{guide}")] {
+                let config: Config =
+                    toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
+                config.validate().unwrap();
+                assert!(plan.claim(&path, "automatic import".into()));
+            }
+        }
     }
 
     #[test]
@@ -1172,6 +1178,8 @@ target = "alice@server"
             "/_users",
             "/_",
             "/_users/alice",
+            "/_skills",
+            "/_skills/example/SKILL.md",
             "/_/actions",
         ] {
             let config: Config = toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();

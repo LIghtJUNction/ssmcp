@@ -34,9 +34,10 @@ const SESSION_LIMIT: usize = 64;
 const TOTAL_SESSION_LIMIT: usize = 4096;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
-pub(super) const SKILLS_PATH: &str = "/SKILLS.md";
+pub(crate) const GUIDE_PATH: &str = "/AGENTS.md";
+pub(crate) const LEGACY_GUIDE_PATH: &str = "/SKILLS.md";
 pub(crate) const SKILLS: &str = include_str!("../../SKILLS.md");
-const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread PATH                    Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session\nread /SKILLS.md               Read the usage guide";
+const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread PATH                    Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session\nread /AGENTS.md               Read the usage guide";
 
 pub(super) struct Sessions {
     entries: Mutex<HashMap<String, Entry>>,
@@ -757,11 +758,18 @@ fn path_arg(input: &str) -> Result<String> {
 
 pub(super) use super::filesystem::native_target;
 
+pub(crate) fn is_guide_file(path: &str) -> bool {
+    matches!(path, GUIDE_PATH | LEGACY_GUIDE_PATH)
+}
+
+/// Reserve both spellings and their descendants, but only at the virtual root.
 pub(crate) fn is_guide_path(path: &str) -> bool {
-    path == SKILLS_PATH
-        || path
-            .strip_prefix(SKILLS_PATH)
-            .is_some_and(|tail| tail.starts_with('/'))
+    [GUIDE_PATH, LEGACY_GUIDE_PATH].into_iter().any(|guide| {
+        path == guide
+            || path
+                .strip_prefix(guide)
+                .is_some_and(|tail| tail.starts_with('/'))
+    })
 }
 
 fn split(value: &str) -> (&str, &str) {
@@ -778,6 +786,60 @@ fn output(value: Value) -> Value {
 mod filesystem_tests {
     use super::*;
     use crate::config::native::NativeMount;
+
+    #[tokio::test]
+    async fn guide_is_listed_once_and_both_names_are_read_only() {
+        let scratch = crate::config::native::tests::Scratch::new();
+        for name in ["AGENTS.md", "SKILLS.md"] {
+            std::fs::write(scratch.0.join(name), "native file").unwrap();
+        }
+        let proxy = Proxy::new(Mounts::from([(
+            "/".into(),
+            Mount::Native(Arc::new(
+                NativeMount::open(&scratch.0, true, false).unwrap(),
+            )),
+        )]));
+        let mut shell = Shell::new("/".into());
+        let listing = shell.run(&proxy, "ls /", None).await.unwrap();
+        let entries = listing["structuredContent"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["path"], "/AGENTS.md");
+        assert_eq!(entries[0]["mode"], "0444");
+        assert!(HELP.contains("read /AGENTS.md"));
+        assert!(!HELP.contains("/SKILLS.md"));
+        for path in ["/AGENTS.md", "/SKILLS.md"] {
+            let info = shell
+                .run(&proxy, &format!("stat {path}"), None)
+                .await
+                .unwrap();
+            let meta = &info["structuredContent"];
+            assert_eq!(meta["mode"], "0444");
+            assert_eq!(meta["path"], path);
+            assert_eq!(meta["size"], SKILLS.len());
+            let read = shell
+                .run(&proxy, &format!("read {path}"), None)
+                .await
+                .unwrap();
+            assert_eq!(read["structuredContent"]["text"], SKILLS);
+            for command in [
+                format!("stat {path}/child"),
+                format!("exec {path} {{}}"),
+                format!("write {}", json!({"path":path,"text":"changed"})),
+                format!("create {}", json!({"path":path,"text":"changed"})),
+            ] {
+                assert!(
+                    shell.run(&proxy, &command, None).await.is_err(),
+                    "{command}"
+                );
+            }
+            assert!(native_target(&proxy, path).is_none());
+            assert!(native_target(&proxy, &format!("{path}/child")).is_none());
+            assert_eq!(
+                std::fs::read_to_string(scratch.0.join(&path[1..])).unwrap(),
+                "native file"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn directory_modes_control_lookup_and_atomic_replacement() {

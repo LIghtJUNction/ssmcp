@@ -924,6 +924,10 @@ public_url = "https://localhost:{tls_port}"
             offline = Meta(connect, token)
             assert offline.structured("ls /_hosts")["entries"] == []
             verify_usage_guide(offline)
+            verify_usage_guide(offline, "/AGENTS.md")
+            assert offline.structured("read /_users/me/AGENTS.md")["text"] == ""
+            assert offline.structured("read /_skills/ssmcp/SKILL.md")["text"] == default_guide.read_text()
+            assert offline.shell('write {"path":"/_users/me/AGENTS.md","text":"no"}')["isError"]
             assert submit(editor_path, edit)[0] == 303
             assert request(local(), "GET", "/SKILLS.md") == (200, guide.encode())
             assert offline.structured("read /SKILLS.md")["text"] == guide
@@ -942,6 +946,40 @@ public_url = "https://localhost:{tls_port}"
                 wait_for_account_publisher(publisher, token)
                 with contextlib.closing(Meta(connect, token)) as shell:
                     assert shell.structured("read /_hosts/default/SKILLS.md")["text"] == guide
+                    assert shell.structured("read /AGENTS.md")["text"] == guide
+                    assert shell.structured("read /_hosts/default/AGENTS.md")["text"] == ""
+                    assert shell.shell("read /_hosts/missing/AGENTS.md")["isError"]
+                    # Live web changes must be visible without reconnecting or mixing scopes.
+                    def save_document(path, markdown):
+                        route = "/account/context"
+                        status, page = request(local(), "GET", route + "?" + urlencode({"path": path}), web)
+                        assert status == 200, (path, status)
+                        previous = re.search(rb'name="revision" value="([0-9a-f]{64})"', page)[1].decode()
+                        fields = dict(path=path, markdown=markdown, revision=previous, action="save")
+                        assert submit(route, fields)[0] == 303
+
+                    for base, body in (("/_users/me", "账号"), ("/_hosts/default", "设备")):
+                        path = base + "/AGENTS.md"
+                        save_document(path, body)
+                        assert shell.structured("read " + path)["text"] == body
+                        assert shell.structured("read " + base + "/SKILLS.md")["text"] == body
+                        assert shell.structured("stat " + path)["size"] == len(body.encode())
+                        names = [node["name"] for node in shell.structured("ls " + base)["entries"]]
+                        assert names.count("AGENTS.md") == names.count("_skills") == 1
+                        assert "SKILLS.md" not in names
+                        skill = base + "/_skills/demo/SKILL.md"
+                        save_document(skill, body + "技能")
+                        assert shell.structured("read " + skill)["text"] == body + "技能"
+                        assert shell.structured("ls " + base + "/_skills")["entries"][0]["name"] == "demo"
+                        assert shell.shell("exec " + skill)["isError"]
+                    assert shell.structured("read /AGENTS.md")["text"] == guide
+                    assert shell.structured("read /_users/me/AGENTS.md")["text"] == "账号"
+                    assert shell.structured("read /_host/AGENTS.md")["text"] == "设备"
+                    assert shell.structured("cd /_users/me/_skills/demo")["cwd"].endswith("/demo")
+                    assert shell.structured("read SKILL.md")["text"] == "账号技能"
+                    assert shell.structured("chroot /_hosts/default")["root"] == "/_hosts/default"
+                    assert shell.structured("read /AGENTS.md")["text"] == "设备"
+                    assert shell.shell("read /_users/me/AGENTS.md")["isError"]
                 verify_mount(connect, token, "/mcp/notes", 128)
                 with running([client, "-F", publisher_file, "dev"], publisher_env) as (secondary, _):
                     edge_endpoint = automatic_endpoint(connect, secondary, token)
@@ -1994,7 +2032,7 @@ ca_file = {ca_file}
             wait_for_listener(process, tls_port)
             offline = Meta(connect, alice)
             verify_usage_guide(offline)
-            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["SKILLS.md"]
+            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md"]
             with contextlib.closing(connect()) as connection:
                 stolen = {**offline.headers, "Authorization": f"Bearer {bob}"}
                 connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', stolen)
@@ -2252,7 +2290,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "github-1@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
-                assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["SKILLS.md"]
+                assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md"]
                 offline.close()
                 verify_meta(connect, alice, started)
                 verify_direct_call(connect, alice, started)

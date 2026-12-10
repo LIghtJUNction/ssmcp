@@ -2,10 +2,7 @@
 #[path = "filesystem/downstream.rs"]
 mod downstream;
 
-use super::{
-    Proxy,
-    shell::{SKILLS, SKILLS_PATH},
-};
+use super::{GUIDE_PATH, LEGACY_GUIDE_PATH, Proxy, is_guide_file, is_guide_path, shell::SKILLS};
 use crate::{
     Result,
     config::{
@@ -66,7 +63,7 @@ pub(super) fn native_target<'a, 'p>(
     proxy: &'a Proxy,
     path: &'p str,
 ) -> Option<(&'a Arc<NativeMount>, &'p str)> {
-    if super::shell::is_guide_path(path) {
+    if is_guide_path(path) {
         return None;
     }
     let mut at = path;
@@ -216,7 +213,7 @@ impl Filesystem {
         mounts: &Mounts,
         path: &str,
     ) -> Result<Value> {
-        if path == SKILLS_PATH {
+        if is_guide_file(path) {
             let mut value = node(path, "file", 0o444);
             value["size"] = json!(SKILLS.len());
             return Ok(value);
@@ -383,9 +380,11 @@ impl Filesystem {
             entries.insert(name.into(), info);
         }
         if path == "/" {
+            // A native root or provider may also advertise the old guide name.
+            entries.remove(LEGACY_GUIDE_PATH.trim_start_matches('/'));
             entries.insert(
-                "SKILLS.md".into(),
-                self.unchecked(proxy, mounts, SKILLS_PATH).await?,
+                GUIDE_PATH.trim_start_matches('/').into(),
+                self.unchecked(proxy, mounts, GUIDE_PATH).await?,
             );
         }
         value["entries"] = json!(entries.into_values().collect::<Vec<_>>());
@@ -416,7 +415,7 @@ impl Filesystem {
             })
             .await??);
         }
-        let bytes = if path == SKILLS_PATH {
+        let bytes = if is_guide_file(path) {
             SKILLS.as_bytes().to_vec()
         } else {
             let (base, mount, tail) = source_target(mounts, path).ok_or("file not found")?;
