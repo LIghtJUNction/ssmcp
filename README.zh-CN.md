@@ -15,6 +15,8 @@ SSMCP 把已授权设备的资源放进一棵文件树，通过一个 shell 读�
 
 独立项目 **Meter** 为本文的部署提供 GitHub 登录、账号和 OAuth 授权，商业部署还可使用它处理 Waffo 订单与流量额度。[接收端与 OAuth 部署指南](docs/commercial.md)
 
+**Cloudflare Workers 自部署**：用原版 SSMCP 客户端和设备码授权搭建私有接收端，无需 VPS。[SSMCP Worker 仓库与部署教程](https://github.com/LIghtJUNction/ssmcp-worker)
+
 [English](README.md) · 简体中文
 
 **Windows 图形客户端：**[SSMCP for Windows（ssmcp-win）](https://github.com/LIghtJUNction/ssmcp-win) — 内置 SSMCP CLI，可通过图形界面管理资源发布、挂载、配置和已保存的账号。
