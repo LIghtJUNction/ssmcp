@@ -1,6 +1,8 @@
 SSMCP first connection
-1. Open Action → Edit configuration. Uncomment [background] and target, enter your connection name and receiver as name@host, then save.
-2. Select Start service. Verify each displayed server fingerprint with its operator, then choose Trust and continue. Complete browser authorization when prompted; the service then starts.
-3. Check the connection status and recent logs.
-4. /bin/sh runs the Android shell as the module user.
-Guide: https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md
+1. Open Action → Edit configuration. Uncomment [background] and target, enter name@host, then save. For multiple relays, use targets in place of target.
+2. Select Start service. Verify each displayed server fingerprint with its operator, then choose Trust and continue.
+3. Under Relays, open the sign-in link for each pending relay. Verify the device and code. Use Copy code if the page asks for it.
+4. Return to Action to check the online count. Retry works on one relay at a time.
+
+The module runs /bin/sh with its own Android privileges.
+https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

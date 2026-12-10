@@ -14,6 +14,20 @@ struct Authorization {
 }
 
 impl Authorization {
+    // Only display a complete link carrying this exact, public user code.
+    // Some legacy relays only return the manual entry page.
+    fn verification_link(&self) -> &Url {
+        self.verification_uri_complete
+            .as_ref()
+            .filter(|url| {
+                url.query_pairs().eq([(
+                    std::borrow::Cow::Borrowed("user_code"),
+                    std::borrow::Cow::Borrowed(self.user_code.as_str()),
+                )])
+            })
+            .unwrap_or(&self.verification_uri)
+    }
+
     fn validate(&self, issuer: &Url) -> Result<()> {
         let valid_complete = self.verification_uri_complete.as_ref().is_none_or(|uri| {
             uri.origin() == issuer.origin()
@@ -134,41 +148,24 @@ pub(super) async fn authorize(
         )
         .await?;
     authorization.validate(&session.issuer)?;
-    crate::client::desktop::event(|| {
-        serde_json::json!({
-            "type": "device_code",
-            "code": authorization.user_code,
-            "url": authorization.verification_uri,
-            "expires_in": authorization.expires_in,
-        })
-    });
-    eprintln!(
-        "Device code: {}\nOn a signed-in phone or computer, open:\n{}\nConfirm the code and device there. This code expires in {} seconds.",
-        authorization.user_code, authorization.verification_uri, authorization.expires_in
-    );
-    // The Android Action menu already runs in a browser. Its remote page shows
-    // the same short code and requires an explicit confirmation.
-    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-    if matches!(browser, Browser::AndroidMenu) {
-        let uri = authorization
-            .verification_uri_complete
-            .as_ref()
-            .unwrap_or(&authorization.verification_uri);
-        let opened = async {
-            let mut opener = open_browser(uri)?;
-            Ok::<_, crate::Error>(
-                timeout(Duration::from_secs(10), opener.wait())
-                    .await??
-                    .success(),
-            )
-        }
-        .await;
-        if !matches!(opened, Ok(true)) {
-            eprintln!("Open the verification address above on a signed-in phone or computer.");
-        }
+    let link = authorization.verification_link();
+    let _prompt = session.present(&authorization.user_code, link, authorization.expires_in)?;
+    if browser.is_terminal() {
+        let relay = session.requested.origin().ascii_serialization();
+        crate::client::desktop::event(|| {
+            serde_json::json!({
+                "type": "device_code",
+                "relay": relay,
+                "code": authorization.user_code,
+                "url": link,
+                "expires_in": authorization.expires_in,
+            })
+        });
+        eprintln!(
+            "Relay: {relay}\nDevice code: {}\nOpen this link and confirm the code and device:\n{}\nExpires in {} seconds.",
+            authorization.user_code, link, authorization.expires_in
+        );
     }
-    #[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
-    let _ = browser;
     let expires = authorization.expires_in;
     let poll = async {
         let mut interval = PollInterval(authorization.interval.unwrap_or(5));
@@ -254,6 +251,29 @@ mod tests {
         value = authorization();
         value.expires_in = 0;
         assert!(value.validate(&issuer).is_err());
+    }
+
+    #[test]
+    fn complete_link_only_prefills_the_displayed_code() {
+        let mut value = authorization();
+        assert_eq!(
+            value.verification_link().query(),
+            Some("user_code=ABCD-EFGH")
+        );
+        for query in [
+            "user_code=wrong",
+            "device_code=secret",
+            "user_code=ABCD-EFGH&next=elsewhere",
+        ] {
+            value
+                .verification_uri_complete
+                .as_mut()
+                .unwrap()
+                .set_query(Some(query));
+            assert_eq!(value.verification_link(), &value.verification_uri);
+        }
+        value.verification_uri_complete = None;
+        assert_eq!(value.verification_link(), &value.verification_uri);
     }
 
     #[test]

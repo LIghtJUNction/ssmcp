@@ -4,58 +4,127 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SSMCP</title>
 <style>
-  :root { color-scheme: light dark; font: 17px system-ui, sans-serif; }
-  body { max-width: 28rem; margin: 8vh auto; padding: 0 1.25rem; }
-  h1 { margin: 0 0 .75rem; }
-  #status { overflow-wrap: anywhere; }
-  #status[data-state="stopped"] { color: #e54253; }
-  #status[data-state="connected"] { color: #168949; }
-  #status[data-state="partial"] { color: #ad7410; }
-  nav { display: grid; gap: .6rem; margin: 1.5rem 0; }
-  button, a { font: inherit; padding: .75rem; min-height: 2.5rem; }
-  textarea { box-sizing: border-box; font: .85rem monospace; width: 100%; min-height: 16rem; }
-  a { display: grid; place-items: center; }
-  #status[data-state="failed"] { color: #e54253; }
-  #message { white-space: pre-line; }
-  #trust { margin: 1.75rem 0; padding: 1.1rem; border: 1px solid GrayText; border-radius: .5rem; }
-  #trust h2 { font-size: 1.1rem; margin-top: 0; }
-  #trust code { display: block; overflow-wrap: anywhere; margin: .6rem 0 1rem; font-size: .85rem; }
-  #trust .choices { display: flex; gap: .6rem; flex-wrap: wrap; }
-  #log { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-          padding: .9rem; border: 1px solid GrayText; font-size: .82rem; }
+  :root {
+    color-scheme: light dark;
+    font: 16px/1.5 system-ui, sans-serif;
+    --bg: #fafbfc; --ink: #191c20; --muted: #59636e; --soft: #eef1f4;
+    --accent: #006c59; --warning: #86550d; --error: #b12d3d;
+    --mono: ui-monospace, "Roboto Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0e11; --ink: #f0f2f4; --muted: #a3acb6; --soft: #191d23;
+      --accent: #6adfc3; --warning: #f0bb60; --error: #ff8a95;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden], #message:empty { display: none; }
+  body { max-width: 39rem; margin: 0 auto; padding: 1.25rem clamp(1rem, 5vw, 2rem) 3rem;
+    background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
+  header, nav, footer, .line, .choices { display: flex; align-items: center; gap: .55rem; }
+  header, footer, .line { justify-content: space-between; }
+  h1, h2, p, pre { margin: 0; }
+  h1 { font: 700 1.16rem var(--mono); letter-spacing: .06em; }
+  h1::before { content: ">_"; color: var(--accent); margin-right: .55rem; }
+  h2 { font-size: 1.04rem; }
+  a, button, select, summary { cursor: pointer; touch-action: manipulation; font: inherit;
+    color: inherit; border: 0; background: transparent; min-height: 44px; font-size: .88rem; }
+  a, button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+    padding: .5rem .8rem; border-radius: .6rem; font-weight: 550; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  button:enabled:active, a:active { opacity: .65; }
+  label, select, summary, footer, #message, #trust p, .detail { color: var(--muted); font-size: .88rem; }
+  option { background: var(--bg); }
+  .flat { padding-inline: 0; }
+  .primary { color: var(--bg); background: var(--ink); }
+  .secondary, textarea, pre, #trust { background: var(--soft); }
+  #status { font-size: 1.45rem; font-weight: 550; line-height: 1.35; letter-spacing: -.02em; }
+  #status[data-state="failed"] { font-size: 1rem; color: var(--error); }
+  .overview { margin: 2rem 0 1.25rem; }
+  .overview button { color: var(--muted); flex-shrink: 0; }
+  nav, .choices { flex-wrap: wrap; }
+  nav button { flex: auto; }
+  #message { margin: .9rem 0; white-space: pre-line; }
+  #trust, #config, #relays, details { margin-top: 1.5rem; }
+  #trust, textarea, pre { border-radius: .8rem; padding: 1rem; }
+  #trust p, #trust code { display: block; margin: .45rem 0 1rem; }
+  #trust span, .hint { font-size: .8rem; color: var(--muted); }
+  textarea { display: block; width: 100%; min-height: 18rem; border: 0; margin: .85rem 0;
+    font: .88rem/1.6 var(--mono); color: inherit; tab-size: 2; }
+  .relay { padding: .85rem 0; }
+  .relay-name { font: 550 .86rem/1.5 var(--mono); }
+  .relay-name bdi { display: inline-block; max-width: 100%; }
+  .relay-state { color: var(--muted); font-size: .82rem; flex-shrink: 0; }
+  .relay-state::before { content: ""; display: inline-block; width: .45rem; height: .45rem;
+    border-radius: 50%; background: currentColor; margin-inline-end: .4rem; vertical-align: .09em; }
+  .relay-state[data-state="connected"], .copy { color: var(--accent); }
+  .relay-state[data-state="failed"] { color: var(--error); }
+  .relay-state[data-state="authorizing"], .relay-state[data-state="trust"] { color: var(--warning); }
+  .detail { margin-top: .45rem; }
+  .hint button { color: var(--muted); font-size: .8rem; }
+  .device-code { font: 600 clamp(1.2rem, 6vw, 1.6rem)/1.5 var(--mono);
+    letter-spacing: .045em; user-select: all; -webkit-user-select: all; }
+  .copy { flex-shrink: 0; }
+  .sign-in { color: var(--bg); background: var(--accent); flex: auto; gap: .45rem; }
+  .sign-in::after, footer a::after { content: ""; margin-left: .35em; width: .75em; height: .75em;
+    background: currentColor; flex: none;
+    clip-path: polygon(18% 0,100% 0,100% 82%,86% 82%,86% 24%,10% 100%,0 90%,76% 14%,18% 14%); }
+  .choices { margin-top: .5rem; }
+  summary { padding-block: .7rem; font-weight: 550; }
+  pre { max-height: 42vh; overflow: auto; white-space: pre-wrap; font: .8rem/1.55 var(--mono); }
+  footer { margin-top: 2.5rem; }
+  #reset { font-weight: 400; }
 </style>
-<h1>SSMCP</h1>
-<label><span data-i18n="language"></span>
-  <select id="language">
-    <option value="en" lang="en">English</option>
-    <option value="zh-CN" lang="zh-CN">简体中文</option>
-  </select>
-</label>
-<p id="status" role="status"></p>
-<nav aria-label="SSMCP">
-  <a href="SSMCP_GUIDE_URL" data-i18n="guide"></a>
-  <button id="start" data-i18n="start" disabled></button>
-  <button id="stop" data-i18n="stop" disabled></button>
-  <button id="refresh" data-i18n="refresh" disabled></button>
-  <button id="edit" data-i18n="edit_config" disabled></button>
-  <button id="reset" data-i18n="reset" disabled></button>
-</nav>
-<p id="message" role="status"></p>
-<section id="trust" aria-labelledby="trust-title" hidden>
-  <h2 id="trust-title" data-i18n="trust_title"></h2>
-  <p data-i18n="trust_explanation"></p>
-  <span data-i18n="trust_server"></span><code id="trust-server"></code>
-  <span data-i18n="trust_fingerprint"></span><code id="trust-fingerprint"></code>
-  <p id="trust-purpose"></p>
-  <div class="choices">
-    <button id="trust-approve" data-i18n="trust_approve" disabled></button>
-    <button id="trust-reject" data-i18n="trust_reject" disabled></button>
+<header>
+  <h1>SSMCP</h1>
+  <label><span data-i18n="language"></span>
+    <select id="language">
+      <option value="en" lang="en">English</option>
+      <option value="zh-CN" lang="zh-CN">简体中文</option>
+    </select>
+  </label>
+</header>
+<main>
+  <div class="line overview">
+    <p id="status" role="status"></p>
+    <button class="flat" id="refresh" data-i18n="refresh_now" disabled></button>
   </div>
-</section>
-<section id="config" hidden>
-  <label for="config-text" data-i18n="config_help"></label>
-  <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
-  <button id="save" data-i18n="save_config" disabled></button>
-</section>
-<section aria-labelledby="log-title"><h2 id="log-title" data-i18n="recent_log"></h2><pre id="log" tabindex="0"></pre></section>
+  <nav aria-label="SSMCP">
+    <button class="primary" id="start" data-i18n="start" disabled></button>
+    <button class="secondary" id="stop" data-i18n="stop" disabled></button>
+    <button class="secondary" id="edit" data-i18n="edit_config" disabled></button>
+  </nav>
+  <p id="message" role="status"></p>
+  <section id="config" hidden>
+    <label for="config-text" data-i18n="config_help"></label>
+    <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+    <button class="primary" id="save" data-i18n="save_config" disabled></button>
+  </section>
+  <section id="trust" aria-labelledby="trust-title" hidden>
+    <h2 id="trust-title" data-i18n="trust_title"></h2>
+    <p data-i18n="trust_explanation"></p>
+    <code id="trust-target"></code>
+    <span data-i18n="trust_server"></span><code id="trust-server"></code>
+    <span data-i18n="trust_fingerprint"></span><code id="trust-fingerprint"></code>
+    <p id="trust-purpose"></p>
+    <div class="choices">
+      <button class="primary" id="trust-approve" data-i18n="trust_approve" disabled></button>
+      <button id="trust-reject" data-i18n="trust_reject" disabled></button>
+    </div>
+  </section>
+  <section id="relays" aria-labelledby="relay-title" hidden>
+    <h2 id="relay-title" data-i18n="relays"></h2>
+    <div id="relay-list"></div>
+  </section>
+  <details>
+    <summary data-i18n="recent_log"></summary>
+    <pre id="log" tabindex="0"></pre>
+  </details>
+</main>
+<footer>
+  <a class="flat" href="SSMCP_GUIDE_URL" target="_blank" rel="noopener noreferrer" data-i18n="guide"></a>
+  <button class="flat" id="reset" data-i18n="reset" disabled></button>
+</footer>
 <script src="/menu.js" defer></script>
+</html>

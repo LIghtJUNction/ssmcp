@@ -15,6 +15,55 @@ FIXTURE = runpy.run_path(str(Path(__file__).with_name("server-trust.py")))
 TEST = "client::android::runtime::tests::android_menu_tls_preflight"
 
 
+def check_three_relays(args, root, ca, cert, key):
+    state = root / "three-relays"
+    state.mkdir(mode=0o700)
+    with contextlib.ExitStack() as cleanup:
+        targets = ["first", "second", "third"]
+        servers = []
+        lines = ['[background]', 'targets = ["first@localhost", "second@localhost", "third@localhost"]']
+        for target in targets:
+            server = FIXTURE["Server"](cert, key)
+            cleanup.callback(server.close)
+            servers.append(server)
+            lines.extend([f'[hosts."{target}@localhost"]', f'server_port = {server.server_port}',
+                          f'ca_file = {json.dumps(str(ca))}'])
+
+            def reply(path, server=server, target=target):
+                origin = server.origin
+                if path.startswith("/.well-known/oauth-protected-resource/"):
+                    return 404, {}, None
+                if path == "/.well-known/oauth-authorization-server":
+                    return 200, {}, {"issuer": origin + "/", "authorization_endpoint": origin + "/authorize",
+                                     "registration_endpoint": origin + "/register", "token_endpoint": origin + "/token",
+                                     "device_authorization_endpoint": origin + "/device-code"}
+                if path == "/register":
+                    return 200, {}, {"client_id": "fixture-client"}
+                if path == "/device-code":
+                    number = sum(item[1] == path for item in server.received)
+                    code = f"{target.upper()}-{number}"
+                    return 200, {}, {"verification_uri": origin + "/oauth/device", "expires_in": 60,
+                                     "verification_uri_complete": origin + "/oauth/device?user_code=" + code,
+                                     "device_code": "fixture-poll-secret-" + "x" * 32, "user_code": code}
+                return 400, {}, {"error": "authorization_pending"}
+
+            server.reply = reply
+        (state / "config.toml").write_text("\n".join(lines) + "\n")
+        first, _, third = servers
+        FIXTURE["saved_authorization"](state / ".local/state", third.origin + "/tunnel/third", third.origin + "/")
+        trust = state / ".local/state/ssmcp/known_servers.json"
+        trust.write_text(json.dumps({"version": 1, "servers": {
+            server.authority: FIXTURE["public_key"](cert) for server in [first, third]
+        }}))
+        trust.chmod(0o600)
+        env = dict(os.environ, SSMCP_ANDROID_TEST_STATE=str(state))
+        subprocess.run([args.cargo, "test", "--locked", "--lib", "--target-dir", str(args.target_dir),
+                        "client::android::runtime::tests::android_menu_three_relays", "--", "--exact", "--ignored"],
+                       env=env, check=True, timeout=300)
+        assert [sum(r[1] == "/device-code" for r in server.received) for server in servers] == [2, 1, 0]
+        print("PASS Android concurrent pending code, independent TLS approval, saved login and per-relay retry")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cargo", default="cargo")
@@ -31,6 +80,7 @@ def main():
         source_cert, source_key = FIXTURE["certificate"](root, "source", ca, ca_key)
         relay_cert, relay_key = FIXTURE["certificate"](root, "relay", ca, ca_key)
         changed_cert, changed_key = FIXTURE["certificate"](root, "changed", ca, ca_key)
+        check_three_relays(args, root, ca, source_cert, source_key)
         for changed in (False, True):
             with contextlib.ExitStack() as cleanup:
                 source = FIXTURE["Server"](source_cert, source_key)

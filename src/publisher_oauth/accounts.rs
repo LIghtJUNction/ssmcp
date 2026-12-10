@@ -760,6 +760,7 @@ mod tests {
         let fixture = Fixture::new();
         let saved = credentials();
         let session = Session {
+            prompt: None,
             tls: Arc::new(
                 tunnel::client_tls(
                     &crate::config::Config::parse(Path::new("config.toml"), "")

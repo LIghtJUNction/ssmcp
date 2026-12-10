@@ -279,6 +279,15 @@ impl Status {
     }
 
     pub(super) fn update(&self, state: &str, server: Option<&str>) -> Result<()> {
+        self.update_connections(state, server, &Default::default())
+    }
+
+    fn update_connections(
+        &self,
+        state: &str,
+        server: Option<&str>,
+        servers: &std::collections::BTreeMap<String, usize>,
+    ) -> Result<()> {
         let description = match (state, server) {
             (kind @ ("connected" | "partial"), Some(server)) if !server.contains(['\r', '\n']) => {
                 self.locale
@@ -294,7 +303,11 @@ impl Status {
             ("failed", None) => self.locale.text("status_failed").to_owned(),
             _ => return Err("invalid Android status".into()),
         };
-        let data = json!({"state": state, "server": server, "description": description});
+        let connections: Vec<_> = servers
+            .iter()
+            .map(|(target, count)| json!({"target": target, "connected": *count > 0}))
+            .collect();
+        let data = json!({"state": state, "server": server, "description": description, "connections": connections});
         atomic_write(
             &self.state.join(STATUS_FILE),
             &serde_json::to_vec(&data)?,
@@ -377,7 +390,7 @@ mod runtime {
     };
 
     use super::*;
-    use crate::publisher_oauth::{Browser, Session};
+    use crate::publisher_oauth::{Browser, DevicePrompt, Session};
     use crate::server_trust::{Store, UntrustedServer};
     use axum::{
         Router,
@@ -386,7 +399,9 @@ mod runtime {
         response::{Html, IntoResponse, Response},
         routing::{get, post},
     };
+    use tokio::sync::watch;
     use tokio::{net::TcpListener, process::Command, sync::Mutex as AsyncMutex, time::timeout};
+    use tokio_util::task::AbortOnDropHandle;
 
     const GUIDE: &str =
         "https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md";
@@ -483,7 +498,10 @@ mod runtime {
     impl PublisherState {
         fn update(&self) {
             let (kind, servers) = connection_view(&self.servers);
-            if let Err(error) = self.status.update(kind, servers.as_deref()) {
+            if let Err(error) =
+                self.status
+                    .update_connections(kind, servers.as_deref(), &self.servers)
+            {
                 eprintln!("ssmcp: cannot update Android status: {error}");
             }
         }
@@ -556,7 +574,6 @@ mod runtime {
     struct PendingTrust {
         challenge: String,
         peer: UntrustedServer,
-        config: Snapshot,
     }
 
     impl PendingTrust {
@@ -576,13 +593,130 @@ mod runtime {
         }
     }
 
+    enum Phase {
+        Connecting,
+        Trust(PendingTrust),
+        Authorized,
+        Failed(String),
+    }
+
+    // Only the authenticated menu owns the prompts. Replacing one attempt
+    // cancels its poller and discards its challenge without touching siblings.
+    struct Relay {
+        target: String,
+        config: Arc<Snapshot>,
+        prompt: watch::Receiver<Option<DevicePrompt>>,
+        phase: Arc<Mutex<Phase>>,
+        task: AbortOnDropHandle<()>,
+    }
+
+    impl Relay {
+        fn launch(state: &Path, target: String, config: Arc<Snapshot>) -> Self {
+            let directory = state.to_owned();
+            let destination = target.clone();
+            let snapshot = config.clone();
+            Self::attempt(target, config, move |prompt| async move {
+                let path = directory.join("config.toml");
+                let (_, host) = crate::config::Config::parse_snapshot(&path, &snapshot)?
+                    .resolve_publisher(&path, &destination)?;
+                Session::for_android(&destination, &host, &directory, Browser::AndroidMenu)
+                    .await?
+                    .with_device_prompt(prompt)
+                    .ensure_authorized(Browser::AndroidMenu)
+                    .await
+            })
+        }
+
+        fn attempt<F>(
+            target: String,
+            config: Arc<Snapshot>,
+            run: impl FnOnce(watch::Sender<Option<DevicePrompt>>) -> F,
+        ) -> Self
+        where
+            F: std::future::Future<Output = Result<()>> + Send + 'static,
+        {
+            let (sender, prompt) = watch::channel(None);
+            let phase = Arc::new(Mutex::new(Phase::Connecting));
+            let result = phase.clone();
+            let authorize = run(sender);
+            let task = AbortOnDropHandle::new(tokio::spawn(async move {
+                let completed = match authorize.await {
+                    Ok(()) => Phase::Authorized,
+                    Err(error) => match error.downcast::<UntrustedServer>() {
+                        Ok(peer) => match nonce() {
+                            Ok(challenge) => Phase::Trust(PendingTrust {
+                                challenge,
+                                peer: *peer,
+                            }),
+                            Err(error) => Phase::Failed(error.to_string()),
+                        },
+                        Err(error) => Phase::Failed(error.to_string()),
+                    },
+                };
+                *result.lock().expect("Android login") = completed;
+            }));
+            Self {
+                target,
+                config,
+                prompt,
+                phase,
+                task,
+            }
+        }
+
+        fn retry(&mut self, state: &Path) {
+            *self = Self::launch(state, self.target.clone(), self.config.clone());
+        }
+
+        fn view(&self, trust: &mut Value) -> Value {
+            let mut row = json!({"target":self.target});
+            let phase = self.phase.lock().expect("Android login");
+            let state = match &*phase {
+                Phase::Connecting => match &*self.prompt.borrow() {
+                    Some(prompt) => {
+                        row["prompt"] = json!(prompt);
+                        "authorizing"
+                    }
+                    None => "connecting",
+                },
+                Phase::Trust(challenge) => {
+                    if trust.is_null() {
+                        *trust = challenge.value();
+                        trust["target"] = json!(self.target);
+                    }
+                    "trust"
+                }
+                Phase::Authorized => "authorized",
+                Phase::Failed(detail) => {
+                    row["detail"] = json!(detail);
+                    "failed"
+                }
+            };
+            row["state"] = json!(state);
+            row
+        }
+
+        fn pending(&self) -> bool {
+            matches!(
+                *self.phase.lock().expect("Android login"),
+                Phase::Connecting | Phase::Trust(_)
+            )
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Retry {
+        target: String,
+    }
+
     struct Menu {
         status: Status,
         token: String,
         host: String,
         operation: Arc<AsyncMutex<()>>,
         start: Mutex<Value>,
-        pending_trust: Mutex<Option<PendingTrust>>,
+        relays: Mutex<Vec<Relay>>,
     }
 
     impl Menu {
@@ -604,11 +738,35 @@ mod runtime {
                     .is_some_and(|token| token == self.token)
         }
 
+        fn busy(&self) -> bool {
+            let starting =
+                self.start.lock().expect("Android start status")["key"] == "start_pending";
+            starting
+                || self
+                    .relays
+                    .lock()
+                    .expect("Android relays")
+                    .iter()
+                    .any(Relay::pending)
+        }
+
+        async fn cancel_relays(&self) {
+            let relays = std::mem::take(&mut *self.relays.lock().expect("Android relays"));
+            for relay in &relays {
+                relay.task.abort();
+            }
+            for relay in relays {
+                let _ = relay.task.await;
+            }
+        }
+
         async fn control(&self, action: &str, headers: &HeaderMap) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
             let _guard = self.operation.lock().await;
+            self.cancel_relays().await;
+            *self.start.lock().expect("Android start status") = Value::Null;
             let reset = action == "reset";
             let mut command = Command::new("/system/bin/sh");
             command
@@ -626,13 +784,6 @@ mod runtime {
                 timeout(Duration::from_secs(12), command.status()).await
             };
             if matches!(result, Ok(Ok(status)) if status.success()) {
-                self.pending_trust
-                    .lock()
-                    .expect("Android server trust")
-                    .take();
-                if reset {
-                    *self.start.lock().expect("Android start status") = Value::Null;
-                }
                 StatusCode::NO_CONTENT.into_response()
             } else {
                 StatusCode::SERVICE_UNAVAILABLE.into_response()
@@ -652,10 +803,13 @@ mod runtime {
             }
         }
 
-        fn save_config(&self, headers: &HeaderMap, contents: &str) -> Response {
+        async fn save_config(&self, headers: &HeaderMap, contents: &str) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
+            let Ok(_operation) = self.operation.try_lock() else {
+                return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
+            };
             if contents.len() as u64 > CONFIG_LIMIT {
                 return StatusCode::PAYLOAD_TOO_LARGE.into_response();
             }
@@ -673,10 +827,7 @@ mod runtime {
             })();
             match result {
                 Ok(updated) => {
-                    self.pending_trust
-                        .lock()
-                        .expect("Android server trust")
-                        .take();
+                    self.cancel_relays().await;
                     *self.start.lock().expect("Android start status") = Value::Null;
                     ([(header::CACHE_CONTROL, "no-store")], updated).into_response()
                 }
@@ -687,70 +838,102 @@ mod runtime {
             }
         }
 
+        fn retry(&self, headers: &HeaderMap, contents: &str) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let Ok(request) = serde_json::from_str::<Retry>(contents) else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            self.resume_relay(|relay| relay.target == request.target, None)
+        }
+
         fn trust_decision(&self, headers: &HeaderMap, contents: &str, approve: bool) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
-            if contents.len() > 2048 {
-                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-            }
             let Ok(decision) = serde_json::from_str::<TrustDecision>(contents) else {
                 return StatusCode::BAD_REQUEST.into_response();
             };
+            self.resume_relay(
+                |relay| {
+                    matches!(&*relay.phase.lock().expect("Android login"),
+                    Phase::Trust(peer) if peer.matches(&decision))
+                },
+                Some(approve),
+            )
+        }
+
+        fn resume_relay(
+            &self,
+            matches: impl Fn(&Relay) -> bool,
+            approve: Option<bool>,
+        ) -> Response {
             let Ok(_operation) = self.operation.try_lock() else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
             };
             let Ok(_lock) = control_lock(&self.status.state) else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
             };
-            let mut pending = self.pending_trust.lock().expect("Android server trust");
-            let Some(observed) = pending.as_ref().filter(|peer| peer.matches(&decision)) else {
+            let mut relays = self.relays.lock().expect("Android relays");
+            let Some(relay) = relays.iter_mut().find(|relay| matches(relay)) else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "trust_stale"}));
             };
             let unchanged = read_config_snapshot(&self.status.state.join("config.toml"))
-                .is_ok_and(|current| current == observed.config);
+                .is_ok_and(|current| current == *relay.config);
             if !unchanged {
-                pending.take();
+                relays.clear();
                 *self.start.lock().expect("Android start status") = Value::Null;
                 return json_response(StatusCode::CONFLICT, json!({"key": "trust_stale"}));
             }
-            if approve {
+            if let Some(approve) = approve {
+                let mut phase = relay.phase.lock().expect("Android login");
+                let Phase::Trust(observed) = &*phase else {
+                    return json_response(StatusCode::CONFLICT, json!({"key": "trust_stale"}));
+                };
+                if !approve {
+                    *phase = Phase::Failed(String::new());
+                    *self.start.lock().expect("Android start status") =
+                        json!({"key":"trust_cancelled"});
+                    return StatusCode::NO_CONTENT.into_response();
+                }
                 // Use the module's explicit state root, never the root manager's HOME.
                 let result = Store::at(self.status.state.join(".local/state/ssmcp"))
                     .and_then(|store| store.approve(&observed.peer));
                 if let Err(error) = result {
-                    pending.take();
+                    *phase = Phase::Failed(error.to_string());
                     return json_response(
                         StatusCode::CONFLICT,
                         json!({"key": "trust_failure", "detail": error.to_string()}),
                     );
                 }
             }
-            pending.take();
-            *self.start.lock().expect("Android start status") = json!({
-                "key": if approve { "trust_saved" } else { "trust_cancelled" }
-            });
-            StatusCode::NO_CONTENT.into_response()
+            relay.retry(&self.status.state);
+            *self.start.lock().expect("Android start status") = json!({"key":"start_success"});
+            if approve.is_some() {
+                StatusCode::NO_CONTENT
+            } else {
+                StatusCode::ACCEPTED
+            }
+            .into_response()
         }
 
-        async fn prepare_start(&self) -> Result<()> {
-            {
-                let _lock = control_lock(&self.status.state)
-                    .map_err(|_| "another module operation is in progress")?;
-                let snapshot = start_config(&self.status.state)?;
-                if let Err(error) =
-                    prepare_publisher(&self.status.state, &snapshot, Browser::AndroidMenu).await
-                {
-                    if let Some(peer) = error.downcast_ref::<UntrustedServer>() {
-                        *self.pending_trust.lock().expect("Android server trust") =
-                            Some(PendingTrust {
-                                challenge: nonce()?,
-                                peer: peer.clone(),
-                                config: snapshot,
-                            });
-                    }
-                    return Err(error);
-                }
+        fn prepare_start(&self) -> Result<()> {
+            let _lock = control_lock(&self.status.state)
+                .map_err(|_| "another module operation is in progress")?;
+            let snapshot = Arc::new(start_config(&self.status.state)?);
+            let config = crate::config::Config::parse_snapshot(
+                &self.status.state.join("config.toml"),
+                &snapshot,
+            )?;
+            let mut relays = self.relays.lock().expect("Android relays");
+            for target in config.background_targets() {
+                let (destination, _) = config.host(target)?;
+                relays.push(Relay::launch(
+                    &self.status.state,
+                    destination.to_owned(),
+                    snapshot.clone(),
+                ));
             }
             Ok(())
         }
@@ -768,7 +951,7 @@ mod runtime {
                 Browser::AndroidMenu,
             )
             .await?;
-            self.prepare_start().await
+            self.prepare_start()
         }
 
         fn start(self: Arc<Self>, headers: &HeaderMap) -> Response {
@@ -778,25 +961,13 @@ mod runtime {
             let Ok(operation) = self.operation.clone().try_lock_owned() else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
             };
-            self.pending_trust
-                .lock()
-                .expect("Android server trust")
-                .take();
             *self.start.lock().expect("Android start status") = json!({"key": "start_pending"});
             tokio::spawn(async move {
                 let _operation = operation;
+                self.cancel_relays().await;
                 let result = self.start_flow().await;
                 let feedback = match result {
                     Ok(()) => json!({"key": "start_success"}),
-                    Err(_)
-                        if self
-                            .pending_trust
-                            .lock()
-                            .expect("Android server trust")
-                            .is_some() =>
-                    {
-                        json!({"key": "trust_required"})
-                    }
                     Err(error) if error.is::<MissingPublisher>() => {
                         json!({"key": "publisher_missing_target"})
                     }
@@ -817,7 +988,10 @@ mod runtime {
         let path = state.join("config.toml");
         ensure_device_name(&path)?;
         let snapshot = read_config_snapshot(&path)?;
-        if configured_publishers_snapshot(&path, &snapshot)?.is_empty() {
+        if crate::config::Config::parse_snapshot(&path, &snapshot)?
+            .background_targets()
+            .is_empty()
+        {
             return Err(MissingPublisher.into());
         }
         Ok(snapshot)
@@ -828,8 +1002,8 @@ mod runtime {
         F: std::future::Future<Output = Result<()>>,
     {
         let mut first_error = None;
-        for attempt in attempts {
-            if let Err(error) = attempt.await {
+        for result in futures_util::future::join_all(attempts).await {
+            if let Err(error) = result {
                 // Preserve the concrete challenge for the explicit trust UI.
                 if error.is::<UntrustedServer>() {
                     return Err(error);
@@ -845,6 +1019,7 @@ mod runtime {
         }
     }
 
+    #[cfg(target_os = "android")]
     async fn prepare_publisher(state: &Path, snapshot: &Snapshot, browser: Browser) -> Result<()> {
         let path = state.join("config.toml");
         let publishers = configured_publishers_snapshot(&path, snapshot)?;
@@ -876,8 +1051,12 @@ mod runtime {
             start_config(state)?;
         }
         launch_publisher(module, state, browser).await?;
-        let _lock = control_lock(state).map_err(|_| "another module operation is in progress")?;
-        prepare_publisher(state, &start_config(state)?, browser).await
+        let snapshot = {
+            let _lock =
+                control_lock(state).map_err(|_| "another module operation is in progress")?;
+            start_config(state)?
+        };
+        prepare_publisher(state, &snapshot, browser).await
     }
 
     async fn launch_publisher(module: &Path, state: &Path, browser: Browser) -> Result<()> {
@@ -927,8 +1106,14 @@ mod runtime {
                 }
                 let mut status = menu.status.read();
                 status["start"] = menu.start.lock().expect("Android start status").clone();
-                status["trust"] = menu.pending_trust.lock().expect("Android server trust")
-                    .as_ref().map(PendingTrust::value).unwrap_or(Value::Null);
+                let mut trust = Value::Null;
+                let relays: Vec<_> = menu.relays.lock().expect("Android relays").iter()
+                    .map(|relay| relay.view(&mut trust)).collect();
+                status["trust"] = trust;
+                status["relays"] = Value::Array(relays);
+                if menu.busy() {
+                    status["start"] = json!({"key": "start_pending"});
+                }
                 let log = menu.status.state.join("service.log");
                 let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
                 match recent {
@@ -942,11 +1127,14 @@ mod runtime {
             .route("/config", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.config(&headers)
             }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
-                menu.save_config(&headers, &contents)
+                menu.save_config(&headers, &contents).await
             }))
             .route("/start", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.start(&headers)
             }))
+            .route("/retry", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                menu.retry(&headers, &contents)
+            }).layer(DefaultBodyLimit::max(2048)))
             .route("/stop", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.control("stop", &headers).await
             }))
@@ -980,7 +1168,7 @@ mod runtime {
             host,
             operation: Arc::new(AsyncMutex::new(())),
             start: Mutex::new(Value::Null),
-            pending_trust: Mutex::new(None),
+            relays: Mutex::new(Vec::new()),
         });
         let url = format!("http://{}/#{}", context.host, context.token);
         let router = router(context.clone());
@@ -1009,7 +1197,7 @@ mod runtime {
                 }
                 loop {
                     tokio::time::sleep(Duration::from_mins(5)).await;
-                    if !context.start.lock().expect("Android start status")["key"].as_str().is_some_and(|key| key == "start_pending") {
+                    if !context.busy() {
                         break;
                     }
                 }
@@ -1109,7 +1297,7 @@ mod runtime {
                 }))
                 .await
                 .unwrap_err();
-                assert_eq!(visited.get(), 2);
+                assert_eq!(visited.get(), 3);
                 assert_eq!(
                     error.downcast_ref::<UntrustedServer>().unwrap().authority,
                     authority

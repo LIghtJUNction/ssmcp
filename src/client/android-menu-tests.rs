@@ -31,7 +31,7 @@ impl Fixture {
             host: listener.local_addr().unwrap().to_string(),
             operation: Arc::new(AsyncMutex::new(())),
             start: Mutex::new(Value::Null),
-            pending_trust: Mutex::new(None),
+            relays: Mutex::new(Vec::new()),
         });
         let app = router(menu.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -50,10 +50,14 @@ impl Fixture {
                 fingerprint: format!("SHA256:{}", data_encoding::BASE64_NOPAD.encode(&[key; 32])),
                 purpose: "publisher discovery".to_owned(),
             },
-            config: read_config_snapshot(&self.menu.status.state.join("config.toml")).unwrap(),
         };
-        let value = pending.value();
-        *self.menu.pending_trust.lock().unwrap() = Some(pending);
+        let mut value = pending.value();
+        let target = "tester@localhost";
+        value["target"] = json!(target);
+        let config = Arc::new(read_config_snapshot(&self.menu.status.state.join("config.toml")).unwrap());
+        let relay = Relay::attempt(target.to_owned(), config, |_| std::future::pending());
+        *relay.phase.lock().unwrap() = Phase::Trust(pending);
+        *self.menu.relays.lock().unwrap() = vec![relay];
         value
     }
 
@@ -108,7 +112,7 @@ async fn android_start_requires_a_configured_target() {
     let (_, body) = fixture.request("GET", "/status", "", &[]).await;
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["start"]["key"], "publisher_missing_target", "{body}");
     assert!(!fixture.menu.status.state.join("supervisor.pid").exists());
-    assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+    assert!(fixture.menu.relays.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -154,7 +158,7 @@ async fn android_trust_rejects_changed_config_and_competing_key() {
     fs::write(fixture.menu.status.state.join("config.toml"), "[mounts]\n# changed\n").unwrap();
     assert_eq!(fixture.decision("approve", &old).await.0, 409);
     assert!(!fixture.store().exists());
-    assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+    assert!(fixture.menu.relays.lock().unwrap().is_empty());
     let old = fixture.record(2);
     let current = fixture.record(2);
     assert_eq!(fixture.decision("approve", &old).await.0, 409);
@@ -212,7 +216,7 @@ async fn android_trust_rejects_added_changed_renamed_or_removed_dropins() {
         assert_eq!(status, 409, "{mutation}: {body}");
         assert!(body.contains("trust_stale"), "{mutation}: {body}");
         assert!(!fixture.store().exists());
-        assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+        assert!(fixture.menu.relays.lock().unwrap().is_empty());
     }
 }
 
@@ -252,11 +256,9 @@ async fn android_menu_validates_dropins_without_expanding_them_into_main() {
 async fn android_menu_tls_preflight() {
     let state = PathBuf::from(std::env::var_os("SSMCP_ANDROID_TEST_STATE").expect("fixture state"));
     let fixture = Fixture::new(Some(state)).await;
+    fixture.menu.prepare_start().unwrap();
     for origin in ["SOURCE", "RELAY"] {
-        let error = fixture.menu.prepare_start().await.unwrap_err();
-        assert!(error.is::<UntrustedServer>(), "{error}");
-        let (_, body) = fixture.request("GET", "/status", "", &[]).await;
-        let status: Value = serde_json::from_str(&body).unwrap();
+        let status = fixture.wait_for_state(0, "trust").await;
         let peer = &status["trust"];
         assert_eq!(peer["authority"], std::env::var(format!("SSMCP_ANDROID_TEST_{origin}")).unwrap());
         assert_eq!(peer["fingerprint"], std::env::var(format!("SSMCP_ANDROID_TEST_{origin}_KEY")).unwrap());
@@ -264,13 +266,94 @@ async fn android_menu_tls_preflight() {
     }
     let known = fs::read(fixture.store()).unwrap();
     if std::env::var_os("SSMCP_ANDROID_TEST_CHANGED").is_some() {
-        let error = fixture.menu.prepare_start().await.unwrap_err();
-        assert!(error.to_string().contains("SERVER IDENTITY HAS CHANGED"), "{error}");
-        assert!(fixture.menu.pending_trust.lock().unwrap().is_none());
+        let status = fixture.wait_for_state(0, "failed").await;
+        assert!(status["relays"][0]["detail"].as_str().unwrap().contains("SERVER IDENTITY HAS CHANGED"), "{status}");
+        assert!(status["trust"].is_null());
         assert_eq!(fs::read(fixture.store()).unwrap(), known);
     } else {
-        fixture.menu.prepare_start().await.unwrap();
+        fixture.wait_for_state(0, "authorized").await;
         let values: Value = serde_json::from_slice(&known).unwrap();
         assert_eq!(values["servers"].as_object().unwrap().len(), 2);
     }
+}
+
+impl Fixture {
+    async fn wait_for_state(&self, index: usize, state: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let (status, body) = self.request("GET", "/status", "", &[]).await;
+            assert_eq!(status, 200);
+            let view: Value = serde_json::from_str(&body).unwrap();
+            if view["relays"][index]["state"] == state {
+                return view;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "Expected {state} for relay {index}: {view}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn pending_device_code_does_not_block_other_codes_or_trust() {
+    let fixture = Fixture::new(None).await;
+    let menu = &fixture.menu;
+    let snapshot = Arc::new(read_config_snapshot(&menu.status.state.join("config.toml")).unwrap());
+    let code = |target: &str, value: &'static str| {
+        Relay::attempt(target.into(), snapshot.clone(), move |sender| async move {
+            sender.send_replace(Some(DevicePrompt { code: value.into(), url: "https://localhost/oauth/device".into(), expires_at: 1234 }));
+            std::future::pending().await
+        })
+    };
+    let trust = Relay::attempt("second@localhost".into(), snapshot.clone(), |_| async {
+        Err(UntrustedServer {
+            authority: "localhost:443".into(), fingerprint: "SHA256:observed-key".into(), purpose: "publisher discovery".into(),
+        }.into())
+    });
+    *menu.relays.lock().unwrap() = vec![code("first@localhost", "ABCD-1234"), trust, code("third@localhost", "EFGH-5678")];
+    let status = fixture.wait_for_state(2, "authorizing").await;
+    assert_eq!(status["relays"][0]["prompt"]["code"], "ABCD-1234");
+    assert_eq!(status["relays"][2]["prompt"]["code"], "EFGH-5678");
+    assert_eq!(status["trust"]["target"], "second@localhost");
+    assert_eq!(status["start"]["key"], "start_pending");
+    assert_eq!(fixture.decision("reject", &status["trust"]).await.0, 204);
+    let request = json!({"target":"first@localhost"}).to_string();
+    assert_eq!(fixture.request("POST", "/retry", &request, &[("Authorization", None)]).await.0, 401);
+    assert_eq!(fixture.request("POST", "/retry", &json!({"target":"other@localhost"}).to_string(), &[]).await.0, 409);
+    assert_eq!(fixture.request("POST", "/retry", &request, &[]).await.0, 202);
+    let status = fixture.wait_for_state(2, "authorizing").await;
+    assert!(status["relays"][0]["prompt"].is_null());
+    assert!(status["trust"].is_null());
+    assert_eq!(status["relays"][1]["state"], "failed");
+    assert_eq!(status["relays"][2]["prompt"]["code"], "EFGH-5678");
+    menu.cancel_relays().await;
+    assert!(!menu.busy());
+    assert!(menu.relays.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the three local TLS relays from tests/magisk-trust.py"]
+async fn android_menu_three_relays() {
+    let state = PathBuf::from(std::env::var_os("SSMCP_ANDROID_TEST_STATE").expect("fixture state"));
+    let fixture = Fixture::new(Some(state)).await;
+    fixture.menu.prepare_start().unwrap();
+    fixture.wait_for_state(0, "authorizing").await;
+    fixture.wait_for_state(1, "trust").await;
+    let status = fixture.wait_for_state(2, "authorized").await;
+    let first = &status["relays"][0]["prompt"];
+    assert_eq!(first["code"], "FIRST-1");
+    assert!(first["url"].as_str().unwrap().ends_with("/oauth/device?user_code=FIRST-1"));
+    assert_eq!(status["trust"]["target"], "second@localhost");
+    assert_eq!(fixture.decision("approve", &status["trust"]).await.0, 204);
+    let status = fixture.wait_for_state(1, "authorizing").await;
+    assert_eq!(status["relays"][0]["prompt"], *first);
+    let second = &status["relays"][1]["prompt"];
+    assert_eq!(second["code"], "SECOND-1");
+    let body = json!({"target":"first@localhost"}).to_string();
+    assert_eq!(fixture.request("POST", "/retry", &body, &[]).await.0, 202);
+    let status = fixture.wait_for_state(0, "authorizing").await;
+    assert_eq!(status["relays"][0]["prompt"]["code"], "FIRST-2");
+    assert_eq!(status["relays"][1]["prompt"], *second);
+    assert_eq!(status["relays"][2]["state"], "authorized");
+    assert!(!status.to_string().contains("fixture-poll-secret"));
+    fixture.menu.cancel_relays().await;
 }

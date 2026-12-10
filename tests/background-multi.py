@@ -93,8 +93,8 @@ def main():
             "-addext", "basicConstraints=critical,CA:FALSE",
             "-keyout", key, "-out", cert,
         ], check=True, capture_output=True)
-        ports = fixture.reserve_ports(2)
-        proxy = CountingProxy(ports[0])
+        ports = fixture.reserve_ports(3)
+        proxy = CountingProxy(ports[1])
         origins = [f"https://localhost:{port}" for port in ports]
         secrets = [os.urandom(32).hex() for _ in ports]
         receiver_configs = []
@@ -141,18 +141,18 @@ def main():
             config = scratch / "client.toml"
             config.write_text(
                 'publisher_name = "on-disk"\n'
-                '[background]\ntargets = ["primary", "secondary"]\n'
+                '[background]\ntargets = ["primary", "secondary", "third"]\n'
                 + "\n".join(
                     f'[hosts."github-{index + 1}@localhost"]\n'
                     f'alias = "{alias}"\nserver_port = {ports[index]}\n'
                     'ca_file = "cert.pem"\n'
-                    f'tunnel_connect = {{ address = "127.0.0.1:{proxy.server_address[1] if index == 0 else ports[index]}" }}\n'
+                    f'tunnel_connect = {{ address = "127.0.0.1:{proxy.server_address[1] if index == 1 else ports[index]}" }}\n'
                     f'[hosts."github-{index + 1}@localhost".mounts]\n'
                     f'"/probe" = "resource:/site-{index + 1}"\n'
                     f'[resources."/site-{index + 1}"]\n'
                     f'url = "http://127.0.0.1:{upstream.server_port}/site-{index + 1}"\n'
                     'headers = { Authorization = "Bearer upstream-token" }\n'
-                    for index, alias in enumerate(["primary", "secondary"])
+                    for index, alias in enumerate(["primary", "secondary", "third"])
                 )
             )
             env = dict(os.environ, XDG_STATE_HOME=str(state))
@@ -161,33 +161,36 @@ def main():
             ]
             try:
                 with contextlib.ExitStack() as stack:
+                    for index in (1, 2):
+                        receiver, _ = stack.enter_context(fixture.running(
+                            [daemon, "-F", receiver_configs[index]], receiver_envs[index]
+                        ))
+                        fixture.wait_for_listener(receiver, ports[index])
+                    publisher, _ = stack.enter_context(fixture.running(
+                        [client, "-F", config, "--set", "publisher_name=test-phone", "--background"], env
+                    ))
+                    for index in (1, 2):
+                        ready(publisher, index)
+                        probe(index)
+                    print("PASS second and third relays both serve requests with first target offline at startup")
+                    baseline = proxy.stable_count()
+                    for _ in range(12):
+                        probe(1)
+                    after = proxy.stable_count()
+                    assert after == baseline, (baseline, after)
+                    print(f"PASS 12 sequential requests reuse WSS: publisher TCP connections {baseline} -> {after}")
                     first, _ = stack.enter_context(fixture.running(
                         [daemon, "-F", receiver_configs[0]], receiver_envs[0]
                     ))
                     fixture.wait_for_listener(first, ports[0])
-                    publisher, _ = stack.enter_context(fixture.running(
-                        [client, "-F", config, "--set", "publisher_name=test-phone", "--background"], env
-                    ))
                     ready(publisher, 0)
-                    probe(0)
-                    print("PASS primary remains usable while secondary is initially offline")
-                    baseline = proxy.stable_count()
-                    for _ in range(12):
-                        probe(0)
-                    after = proxy.stable_count()
-                    assert after == baseline, (baseline, after)
-                    print(f"PASS 12 sequential requests reuse WSS: publisher TCP connections {baseline} -> {after}")
-                    second, _ = stack.enter_context(fixture.running(
-                        [daemon, "-F", receiver_configs[1]], receiver_envs[1]
-                    ))
-                    fixture.wait_for_listener(second, ports[1])
-                    ready(publisher, 1)
-                    probe(1)
-                    probe(0)
-                    print("PASS one publisher reaches both independent relays with distinct mounts")
+                    for index in (0, 1, 2):
+                        probe(index)
+                    print("PASS one publisher reaches all three independent relays with distinct mounts")
                     first.terminate()
                     first.wait(timeout=3)
                     probe(1)
+                    probe(2)
                     assert publisher.poll() is None
                     replacement, _ = stack.enter_context(fixture.running(
                         [daemon, "-F", receiver_configs[0]], receiver_envs[0]
@@ -196,6 +199,7 @@ def main():
                     ready(publisher, 0)
                     probe(0)
                     probe(1)
+                    probe(2)
                     assert publisher.poll() is None
                     print("PASS relay restart recovers without restarting the publisher or other relay")
                     # Hot reload must stay bound to each configured target.
@@ -216,6 +220,7 @@ def main():
                             time.sleep(0.1)
                     probe(0)
                     probe(1)
+                    probe(2)
                     assert 'publisher_name = "on-disk"' in config.read_text()
                     print("PASS temporary publisher name survives retries and target-specific mount reload")
             finally:

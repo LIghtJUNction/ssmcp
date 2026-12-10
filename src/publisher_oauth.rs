@@ -123,7 +123,27 @@ struct Listener {
     sender: Mutex<Option<oneshot::Sender<Callback>>>,
 }
 
+/// A browser-facing prompt. The poll secret never enters this structure.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct DevicePrompt {
+    pub code: String,
+    pub url: String,
+    pub expires_at: u64,
+}
+
+type PromptSender = tokio::sync::watch::Sender<Option<DevicePrompt>>;
+
+/// Drop on success, failure, timeout or cancellation of the login future.
+struct PendingPrompt<'a>(&'a PromptSender);
+
+impl Drop for PendingPrompt<'_> {
+    fn drop(&mut self) {
+        self.0.send_replace(None);
+    }
+}
+
 pub(crate) struct Session {
+    prompt: Option<PromptSender>,
     tls: Arc<ClientConfig>,
     trust: Store,
     issuer: Url,
@@ -378,6 +398,24 @@ async fn discover_publisher(
 }
 
 impl Session {
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    pub(crate) fn with_device_prompt(mut self, tx: PromptSender) -> Self {
+        self.prompt = Some(tx);
+        self
+    }
+
+    fn present(&self, code: &str, url: &Url, lifetime: u64) -> Result<Option<PendingPrompt<'_>>> {
+        let Some(tx) = &self.prompt else {
+            return Ok(None);
+        };
+        tx.send_replace(Some(DevicePrompt {
+            code: code.into(),
+            url: url.to_string(),
+            expires_at: now()?.saturating_add(lifetime),
+        }));
+        Ok(Some(PendingPrompt(tx)))
+    }
+
     pub(crate) async fn new(
         destination: &str,
         host: &Host,
@@ -457,6 +495,7 @@ impl Session {
         };
         let key = accounts::credential_key(&resource, &issuer);
         Ok(Self {
+            prompt: None,
             tls,
             trust,
             issuer,
@@ -633,14 +672,17 @@ impl Session {
             eprintln!("Authorize this publisher in your browser:\n{authorization}");
         }
         let callback: Result<Callback> = async {
-            let browser = open_browser(&authorization);
-            if !show_url {
-                let mut opener = browser?;
-                if !timeout(Duration::from_secs(10), opener.wait())
-                    .await??
-                    .success()
-                {
-                    return Err("could not open the authorization page in the browser".into());
+            let prompt = self.present("", &authorization, 300)?;
+            if prompt.is_none() {
+                let browser = open_browser(&authorization);
+                if !show_url {
+                    let mut opener = browser?;
+                    if !timeout(Duration::from_secs(10), opener.wait())
+                        .await??
+                        .success()
+                    {
+                        return Err("could not open the authorization page in the browser".into());
+                    }
                 }
             }
             timeout(Duration::from_secs(300), receive)
