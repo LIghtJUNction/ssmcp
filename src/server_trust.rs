@@ -338,6 +338,14 @@ impl Store {
             return Ok(());
         }
         if !interactive || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+            crate::client::desktop::event(|| {
+                serde_json::json!({
+                    "type": "trust",
+                    "authority": host,
+                    "fingerprint": key,
+                    "purpose": purpose,
+                })
+            });
             return Err(UntrustedServer {
                 authority: host,
                 fingerprint: key,

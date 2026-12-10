@@ -623,6 +623,13 @@ impl Session {
                 .await
         });
         if show_url {
+            crate::client::desktop::event(|| {
+                serde_json::json!({
+                    "type": "browser_authorization",
+                    "url": authorization,
+                    "expires_in": 300,
+                })
+            });
             eprintln!("Authorize this publisher in your browser:\n{authorization}");
         }
         let callback: Result<Callback> = async {
