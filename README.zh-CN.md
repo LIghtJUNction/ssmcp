@@ -75,8 +75,8 @@ ssmcp --version
 
 | 系统 | 发布包架构 | 默认安装目录 |
 | --- | --- | --- |
-| Linux，glibc 2.35+ | x86_64、ARM64 | `~/.local/bin` |
-| macOS | Intel、Apple Silicon | `~/.local/bin` |
+| Linux 5.8+，glibc 2.35+ | x86_64、ARM64 | `~/.local/bin` |
+| macOS 12+ | Intel、Apple Silicon | `~/.local/bin` |
 | Windows | x86_64、ARM64 | `%LOCALAPPDATA%\ssmcp\bin` |
 
 安装器校验压缩包后安装客户端。[GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) 同时提供接收端程序。Arch 用户可选择 AUR 源码包 `ssmcp` 或官方预编译包 `ssmcp-bin`；Android 使用 [Magisk 模块](packaging/magisk/README.md)。

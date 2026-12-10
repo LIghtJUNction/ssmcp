@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-10",
+  "candidate_version": "0.20.1",
+  "base_commit": "521affa91edc8972e38fc4081dff50505f989935",
+  "status": "awaiting_build_and_device_verification",
+  "release_ready": false,
+  "completed": [
+    {
+      "check": "source_review",
+      "result": "pass",
+      "scope": "Pinned-descriptor metadata and operation checks, Linux faccessat2, Android supported faccessat with equivalent credentials, unchanged macOS search-directory fix."
+    },
+    {
+      "check": "linux_kernel_api_equivalence",
+      "result": "pass",
+      "scope": "Isolated scratch files with modes 0000, 0400, 0600 and 0700. Direct faccessat and faccessat2 returned the same access bits before and after replacing the original pathname."
+    }
+  ],
+  "pending": [
+    "cargo fmt and full Rust unit tests on the combined source",
+    "root-run ACL grant and denial regression, including its unprivileged child",
+    "Android cross build and phone shared-storage operations",
+    "Intel and ARM macOS native search-directory tests",
+    "coordinated receiver and publisher upgrades and live file operations"
+  ],
+  "limitations": [
+    "The source review and kernel API fixture did not compile or execute the Rust candidate.",
+    "The previous filesystem validation record applies to its recorded earlier source fingerprint, not to this candidate.",
+    "No device installation or public release was performed as part of these checks."
+  ]
+}

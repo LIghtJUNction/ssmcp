@@ -71,8 +71,8 @@ ssmcp --version
 
 | System | Release architectures | Default installation directory |
 | --- | --- | --- |
-| Linux, glibc 2.35+ | x86_64, ARM64 | `~/.local/bin` |
-| macOS | Intel, Apple Silicon | `~/.local/bin` |
+| Linux 5.8+, glibc 2.35+ | x86_64, ARM64 | `~/.local/bin` |
+| macOS 12+ | Intel, Apple Silicon | `~/.local/bin` |
 | Windows | x86_64, ARM64 | `%LOCALAPPDATA%\ssmcp\bin` |
 
 The installers verify the archive checksum and install the client. [GitHub Releases](https://github.com/LIghtJUNction/ssmcp/releases/latest) also provides the receiver binary. Arch Linux users can choose the AUR source package `ssmcp` or the official binary package `ssmcp-bin`. Android uses the [Magisk module](packaging/magisk/README.md).

@@ -106,6 +106,8 @@ SSMCP checks receiver authorization and publisher source restrictions separately
 
 Older explicit shares and policies did not authorize executable files. Their existing `x` does not automatically grant the new execution capability; authorize it explicitly under the new semantics. Upgrading does not turn an old read grant into permission to execute.
 
+Native access on Linux and Android is checked by the kernel against a fixed file descriptor, including ACLs and capabilities. The configured mode remains an additional limit. Linux requires kernel 5.8 or newer. Android uses its supported access interface after verifying that real, effective and filesystem credentials agree; if that cannot be established, it reports an explicit error. A root publisher cannot execute a regular file with no execute bits. Directory search on macOS requires macOS 12 or newer.
+
 ## 6. Use the same paths through different entrances
 
 | Access | Command | Location |

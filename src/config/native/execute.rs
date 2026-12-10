@@ -141,7 +141,12 @@ mod tests {
         fs::copy("/bin/true", scratch.0.join("true")).unwrap();
         fs::set_permissions(scratch.0.join("true"), fs::Permissions::from_mode(0o100)).unwrap();
         let mount = scratch.mount(false);
-        assert!(mount.read("true").is_err());
+        // Root capabilities may permit reading an execute-only inode.
+        // The export still advertises only the publisher's actual access.
+        assert_eq!(
+            mount.read("true").is_ok(),
+            fs::File::open(scratch.0.join("true")).is_ok()
+        );
         let result = mount
             .execute("true", &json!({}), &Semaphore::new(1))
             .await
