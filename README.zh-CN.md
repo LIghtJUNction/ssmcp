@@ -2,11 +2,11 @@
 
 <!-- github-gif-gallery:start -->
 
-<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif" alt="SSMCP 配置变成立体挂载接口：电脑、手机和服务器上的 ssmcp 通过 HTTPS 接入 ssmcpd MCP 网关。点击打开 36 秒有声完整版。" width="100%" /></a>
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.gif" alt="SSMCP《晨光》演示 AI 通过一个 MCP 网关调用开发机上的 Codex，把首页的夜景改成日出，再用手机预览、用服务器检查页面。点击打开有声完整版。" width="100%" /></a>
 
 <!-- github-gif-gallery:end -->
 
-[打开或下载 36 秒有声完整版](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [制作源码](docs/promo/config-to-infrastructure-v3/)
+[《晨光》有声完整版 · 64 秒](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.png) · [制作源码](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn-source.zip)
 
 SSMCP 把已授权设备的资源放进一棵文件树，通过一个 shell 读写和执行。文件与目录使用 UNIX 权限位；本地文件、技能目录和 MCP 来源共用路径规则。
 

@@ -2,11 +2,11 @@
 
 <!-- github-gif-gallery:start -->
 
-<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.gif" alt="SSMCP configuration becomes device-owned mount interfaces: a laptop, phone and server running ssmcp connect over HTTPS to the ssmcpd MCP gateway. Open the 36-second film with sound." width="100%" /></a>
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.gif" alt="SSMCP Dawn. Through one MCP gateway, an AI uses Codex on a development machine to change a web page from moonlight to sunrise, previews it on a phone and checks it from a server. Open the full film with sound." width="100%" /></a>
 
 <!-- github-gif-gallery:end -->
 
-[Open or download the 36-second film with sound](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [Film source](docs/promo/config-to-infrastructure-v3/)
+[Dawn · 64-second film with sound (Chinese text)](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4) · [Still image](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.png) · [Film source](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn-source.zip)
 
 SSMCP places authorized device resources in one file tree, operated through one shell. Files and directories use Unix permission bits; local paths and MCP connections share the same path rules.
 

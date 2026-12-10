@@ -1,8 +1,14 @@
 # SSMCP promotional films
 
-## Current placement — Config to infrastructure
+## Current placement — Dawn / 晨光
 
-This 36-second film turns an explicit resource reference into a physical mount, then shows how a laptop, phone and server running `ssmcp` connect over HTTPS to the `ssmcpd` MCP gateway. A request selects `/_hosts/light/bash`; the terminal shows the observed `printf SSMCP` command and returned output. A separate ten-second GIF presents the configuration-to-interface transformation in both README locales.
+In this 64-second animated demo, an AI uses SSMCP to reach a Codex session on `light`, change a web page from moonlight to sunrise, preview the result on a phone and check the page from a server. The film also shows how to route a command through another device, transfer a file and grant an hour of read-only access. The on-screen text is in Chinese. Device names, paths and responses are illustrative.
+
+[Full film](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4) · [README preview](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.gif) · [Still image](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.png) · [Source and build instructions](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn-source.zip) · [Media release](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-dawn-v4)
+
+## Previous film — Config to infrastructure
+
+This 36-second film turns an explicit resource reference into a physical mount, then shows how a laptop, phone and server running `ssmcp` connect over HTTPS to the `ssmcpd` MCP gateway. A request selects `/_hosts/light/bash`; the terminal shows the observed `printf SSMCP` command and returned output. Both README locales previously featured a ten-second GIF from this film.
 
 [Open or download the film](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.mp4) · [Static poster](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-config-to-infrastructure-v3/ssmcp-config-to-infrastructure-v3.png) · [Source and reproduction](config-to-infrastructure-v3/) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-config-to-infrastructure-v3)
 
