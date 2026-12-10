@@ -173,11 +173,17 @@ fn unix_read_write_and_directory_traversal_are_independent() {
     let mount = scratch.mount(false);
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o100)).unwrap();
     let known = mount.read("private/note");
+    let directory_mount = NativeMount::open(&directory, true, false)
+        .and_then(|mount| Ok(mount.read("note")?));
+    let file_mount = NativeMount::open(&directory.join("note"), false, false)
+        .and_then(|mount| Ok(mount.read("")?));
     let listing = mount.entries("private");
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o600)).unwrap();
     let blocked = mount.read("private/note");
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(known.unwrap(), b"known");
+    assert_eq!(directory_mount.unwrap(), b"known");
+    assert_eq!(file_mount.unwrap(), b"known");
     assert_eq!(listing.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(blocked.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
 }
