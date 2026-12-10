@@ -69,11 +69,11 @@ public final class Watch extends Service {
         PendingIntent stop=PendingIntent.getService(this,0,
                 new Intent(this,Watch.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder status=new Notification.Builder(this,STATUS)
-                .setSmallIcon(R.drawable.notify).setContentTitle("正在监听授权请求")
+                .setSmallIcon(R.drawable.mark).setContentTitle("正在监听授权请求")
                 .setContentText("一小时后自动停止").setContentIntent(open)
                 .setWhen(System.currentTimeMillis()+HOUR).setUsesChronometer(true).setChronometerCountDown(true)
                 .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this,R.drawable.notify),"停止",stop).build());
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this,R.drawable.mark),"停止",stop).build());
         if(Build.VERSION.SDK_INT>=31) status.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         try {
             startForeground(FOREGROUND,status.build());
@@ -156,7 +156,7 @@ public final class Watch extends Service {
         String subject=tap ? request.optString("title") : "新设备请求授权";
         String detail=tap ? request.optString("detail") : "打开后核对设备上的数字";
         Notification.Builder notification=new Notification.Builder(this,APPROVALS)
-                .setSmallIcon(R.drawable.notify).setVisibility(Notification.VISIBILITY_SECRET)
+                .setSmallIcon(R.drawable.mark).setVisibility(Notification.VISIBILITY_SECRET)
                 .setCategory(Notification.CATEGORY_STATUS).setLocalOnly(true)
                 .setContentTitle(subject).setSubText(relay.origin).setContentText(detail)
                 .setStyle(new Notification.BigTextStyle().bigText(detail))
@@ -165,7 +165,7 @@ public final class Watch extends Service {
                 && Build.VERSION.SDK_INT>=31 && !Review.locked(this)){
             PendingIntent approve=PendingIntent.getActivity(this,1,Review.intent(this,relay,request,true),
                     PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT);
-            notification.addAction(new Notification.Action.Builder(Icon.createWithResource(this,R.drawable.notify),
+            notification.addAction(new Notification.Action.Builder(Icon.createWithResource(this,R.drawable.mark),
                     "批准",approve).setAuthenticationRequired(true).build());
         }
         manager.notify(prefix(relay)+key,REQUEST,notification.build());

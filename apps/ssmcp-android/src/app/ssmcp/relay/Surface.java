@@ -138,54 +138,35 @@ abstract class Surface extends Activity {
         return "暂时无法完成，请刷新重试";
     }
 
-    /** A signal travels on the S-shaped route only while its request is alive. */
-    final class Route extends View {
-        final boolean busy;
-        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        ValueAnimator animation;
-        float phase;
-        Route(boolean busy){
-            super(Surface.this);this.busy=busy;
+    /** The same silhouette is used in the launcher, header, notifications and pending state. */
+    class Mark extends ImageView {
+        private ValueAnimator pulse;
+        Mark(boolean pending) {
+            super(Surface.this);
+            setImageResource(R.drawable.mark);
+            setColorFilter(ink);
+            setScaleType(ScaleType.FIT_CENTER);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if(pending){
+                pulse=ValueAnimator.ofFloat(1f,.45f,1f);
+                pulse.setDuration(1350);
+                pulse.setRepeatCount(ValueAnimator.INFINITE);
+                pulse.addUpdateListener(a->setAlpha((Float)a.getAnimatedValue()));
+            }
         }
-        @Override protected void onAttachedToWindow(){
-            super.onAttachedToWindow();
-            if(busy && ValueAnimator.areAnimatorsEnabled()){
-                animation=ValueAnimator.ofFloat(0f,1f);
-                animation.setDuration(1350);animation.setRepeatCount(-1);
-                animation.setInterpolator(new android.view.animation.LinearInterpolator());
-                animation.addUpdateListener(a->{phase=(float)a.getAnimatedValue();invalidate();});
-                animation.start();
+        @Override public void onVisibilityAggregated(boolean visible){
+            super.onVisibilityAggregated(visible);
+            if(pulse==null)return;
+            if(visible && ValueAnimator.areAnimatorsEnabled()){
+                if(!pulse.isStarted())pulse.start();
+            }else{
+                pulse.cancel();
+                setAlpha(1f);
             }
         }
         @Override protected void onDetachedFromWindow(){
-            if(animation!=null)animation.cancel();
+            if(pulse!=null)pulse.cancel();
             super.onDetachedFromWindow();
-        }
-        @Override protected void onDraw(Canvas canvas){
-            float k=Math.min(getWidth()/300f,getHeight()/166f);
-            canvas.translate(getWidth()/2f,getHeight()/2f);canvas.scale(k,k);
-            p.setColor(hair);p.setStyle(Paint.Style.FILL);
-            for(int x=-9;x<=9;x++)for(int y=-5;y<=5;y++)
-                if(Math.abs(x)+Math.abs(y)<13)canvas.drawCircle(x*15,y*15,1.15f,p);
-            Path route=new Path();route.moveTo(-76,45);route.lineTo(21,45);
-            route.cubicTo(52,45,52,0,21,0);route.lineTo(-21,0);
-            route.cubicTo(-52,0,-52,-45,-21,-45);route.lineTo(76,-45);
-            p.setStrokeCap(Paint.Cap.ROUND);p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(14);p.setColor(tint);canvas.drawPath(route,p);
-            p.setColor(blue);p.setStrokeWidth(5.6f);canvas.drawPath(route,p);
-            p.setStyle(Paint.Style.FILL);
-            for(int i=-1;i<=1;i+=2){
-                p.setColor(bg);canvas.drawCircle(i*76,-i*45,17,p);
-                p.setColor(i<0?ink:blue);canvas.drawCircle(i*76,-i*45,12,p);
-                p.setColor(bg);canvas.drawCircle(i*76,-i*45,5,p);
-            }
-            if(busy) {
-                float[] pt=new float[2];PathMeasure pm=new PathMeasure(route,false);
-                pm.getPosTan(phase*pm.getLength(),pt,null);
-                p.setColor(bg);canvas.drawCircle(pt[0],pt[1],11,p);
-                p.setColor(good);canvas.drawCircle(pt[0],pt[1],7,p);
-            }
         }
     }
 
@@ -222,7 +203,6 @@ abstract class Surface extends Activity {
                 case "key":c.drawCircle(8,12,5,p);lines(c,13,12,22,12,22,16);lines(c,18,12,18,15);break;
                 case "bell":c.drawArc(5,4,19,18,180,180,false,p);lines(c,5,11,5,14,3,17,21,17,19,14,19,11);c.drawArc(10,17,14,21,0,180,false,p);break;
                 case "grid":for(int i=4;i<=14;i+=10)for(int j=4;j<=14;j+=10)c.drawRoundRect(i,j,i+6,j+6,1.2f,1.2f,p);break;
-                case "signal":c.drawCircle(12,12,3,p);for(int a=-45;a<=135;a+=180){c.drawArc(5,5,19,19,a,90,false,p);c.drawArc(1,1,23,23,a,90,false,p);}break;
                 case "link":lines(c,7,17,19,5);lines(c,9,5,19,5,19,15);break;
                 default:c.drawCircle(12,12,8,p);
             }

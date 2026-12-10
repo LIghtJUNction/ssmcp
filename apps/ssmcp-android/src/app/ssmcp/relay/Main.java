@@ -22,6 +22,8 @@ public final class Main extends Surface {
     private ScrollView scroll;
     private Relay current;
     private Login login;
+    private TextView retrySignIn;
+    private boolean awaitingBrowser;
     private int generation,tab;
     private String location="",resourceName="";
     private boolean adding,busy,visible;
@@ -72,7 +74,7 @@ public final class Main extends Surface {
             tab=state.getInt("tab");mode=state.getString("mode","home");
             location=state.getString("location","");resourceName=state.getString("name","");
         }
-        if(current==null)connect("",false);else show();
+        if(current==null)connect(getSharedPreferences("relays",0).getString("pending",""),false);else show();
     }
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);
@@ -82,6 +84,7 @@ public final class Main extends Surface {
     @Override protected void onResume(){
         super.onResume();
         visible=true;
+        if(awaitingBrowser && retrySignIn!=null)retrySignIn.setVisibility(View.VISIBLE);
         if(queue!=null && !busy)reloadInbox();
     }
     @Override protected void onPause(){
@@ -91,7 +94,7 @@ public final class Main extends Surface {
         reset();super.onDestroy();
     }
     private void reset(){
-        generation++;busy=false;queue=null;
+        generation++;busy=false;queue=null;awaitingBrowser=false;retrySignIn=null;
         clock.removeCallbacks(refreshInbox);
         if(login!=null)login.close();login=null;
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
@@ -108,7 +111,7 @@ public final class Main extends Surface {
     @Override public void onBackPressed(){goBack();}
     private void goBack(){
         if(adding){
-            if(busy){connect(current==null?"":pendingUrl,byToken);return;}
+            if(busy){connect(pendingUrl,byToken);return;}
             if(current==null){finish();return;}
             show();return;
         }
@@ -127,12 +130,17 @@ public final class Main extends Surface {
         layout();adding=true;pendingUrl=url;byToken=token;
         if(current!=null)put(bar,icon("back",ink,"返回",this::onBackPressed),dp(48),dp(48),0);
         else space(bar,12);
-        ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.mark);
-        put(bar,mark,dp(29),dp(29),0);space(bar,10);
-        put(bar,type("SSMCP",19,ink,true),wrap,wrap,0);
+        if(token){
+            put(bar,new Mark(false),dp(27),dp(27),0);
+            space(bar,10);
+        }
+        TextView word=type("SSMCP",18,ink,true);
+        word.setLetterSpacing(.02f);
+        put(bar,word,wrap,wrap,0);
         if(!token){
-            fill(page);put(page,new Route(false),full,dp(168),0);
-            space(page,30);
+            fill(page);
+            put(page,new Mark(false),full,dp(102),0);
+            space(page,52);
         }else space(page,32);
         title(page,current==null?"连接中继":"添加中继");
         space(page,10);
@@ -150,6 +158,7 @@ public final class Main extends Surface {
         err.setVisibility(View.GONE);err.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         space(page,16);
         Runnable start=()->{
+            if(busy || !address.isAttachedToWindow())return;
             try {
                 String typed=address.getText().toString().trim();
                 if(typed.isEmpty()){address.requestFocus();throw new java.io.IOException("请填写中继地址");}
@@ -159,7 +168,9 @@ public final class Main extends Surface {
                 authenticate(draft,token?value:null);
             }catch(Exception ex){err.setVisibility(View.VISIBLE);err.setText(error(ex));}
         };
-        add(page,button(token?"连接":"登录",true,start));
+        TextView signIn=add(page,button(token?"连接":"登录",true,start));
+        signIn.setTextColor(bg);
+        hit(signIn,ink,28,start);
         (token?secret:address).setImeOptions(EditorInfo.IME_ACTION_GO);
         (token?secret:address).setOnEditorActionListener((v,id,ev)->{if(id!=EditorInfo.IME_ACTION_GO && (ev==null || ev.getKeyCode()!=KeyEvent.KEYCODE_ENTER))return false;
             if(ev==null||ev.getAction()==KeyEvent.ACTION_DOWN)start.run();
@@ -175,17 +186,48 @@ public final class Main extends Surface {
         try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}
         catch(ActivityNotFoundException ex){note("未找到可用的浏览器");if(login!=null)login.close();}
     }
+    private void signInTab(Login attempt,String url){
+        if(attempt!=login || isDestroyed() || isFinishing())return;
+        // A Custom Tab shares the browser login and stays in our task. Other
+        // browsers can handle the same https intent as a regular navigation.
+        Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        Bundle extras=new Bundle();
+        extras.putBinder("android.support.customtabs.extra.SESSION",null);
+        intent.putExtras(extras);
+        try{awaitingBrowser=true;startActivity(intent);}
+        catch(ActivityNotFoundException e){failedLoginTab();}
+    }
+    private void failedLoginTab(){
+        connect(pendingUrl,false);
+        note("未找到可用的浏览器");
+    }
+    private void receivedCallback(Login attempt){
+        if(attempt!=login || isDestroyed() || isFinishing())return;
+        awaitingBrowser=false;
+        retrySignIn.setVisibility(View.GONE);
+        // Navigation only. No callback query or credential leaves the socket.
+        if(!visible)startActivity(new Intent(this,Main.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
     private void authenticate(Relay draft,String token){
         layout();adding=true;busy=true;pendingUrl=draft.endpoint;
         put(bar,icon("back",ink,"取消",this::onBackPressed),dp(48),dp(48),0);
-        fill(page);put(page,new Route(true),full,dp(160),0);space(page,26);
+        fill(page);put(page,new Mark(true),full,dp(86),0);space(page,26);
         title(page,token==null?"等待登录":"正在连接");
         space(page,10);text(page,draft.origin,16,sub,false);space(page,24);
-        add(page,button("取消",false,()->connect(draft.endpoint,token!=null)));fill(page);
         final Login auth=login=new Login(draft.endpoint);
+        if(token==null){
+            if(current==null)getSharedPreferences("relays",0).edit().putString("pending",draft.endpoint).apply();
+            retrySignIn=add(page,button("重新登录",true,()->{
+                if(auth==login && awaitingBrowser)authenticate(draft,null);
+            }));
+            retrySignIn.setVisibility(View.GONE);
+        }
+        add(page,button("取消",false,()->connect(draft.endpoint,token!=null)));fill(page);
         run(()->{
             JSONObject g;
-            if(token==null)g=auth.signIn(url->runOnUiThread(()->{if(auth==login)browser(url);}));
+            if(token==null)g=auth.signIn(url->runOnUiThread(()->signInTab(auth,url)),
+                    ()->runOnUiThread(()->receivedCallback(auth)));
             else g=tokenGrant(draft,token);
             try(Mcp session=new Mcp(draft.endpoint,g.getString("access_token"))){
                 String server=session.initialize().getJSONObject("serverInfo").optString("name");
@@ -209,7 +251,10 @@ public final class Main extends Surface {
     private void choose(Relay r){
         current=r;approvals=0;managed=false;profile=new JSONObject();
         if(r==null)connect("",false);
-        else{r.select();home(0);}
+        else{
+            getSharedPreferences("relays",0).edit().remove("pending").apply();
+            r.select();home(0);
+        }
     }
     private void home(int index){tab=index;mode="home";location="";show();}
     private void browse(String path){mode="list";location=path;show();}
@@ -220,7 +265,7 @@ public final class Main extends Surface {
         if(top){
             LinearLayout selector=put(bar,line(false),0,dp(48),1);
             pad(selector,10,0);
-            put(selector,new Symbol("signal",blue),dp(26),dp(26),0);space(selector,10);
+            put(selector,new Mark(false),dp(26),dp(26),0);space(selector,10);
             TextView name=trim(type(current.label,17,ink,true));
             name.setMaxWidth(dp(198));put(selector,name,wrap,wrap,0);
             put(selector,new Symbol("down",sub),dp(29),dp(24),0);
@@ -245,7 +290,7 @@ public final class Main extends Surface {
         }
         space(page,16);
         LinearLayout body=add(page,line(true));
-        put(body,new Route(true),full,dp(100),0);
+        space(body,24);put(body,new Mark(true),full,dp(42),0);space(body,14);
         text(body,"正在同步",14,sub,false).setGravity(Gravity.CENTER);
         busy=true;
         final Relay relay=current;
