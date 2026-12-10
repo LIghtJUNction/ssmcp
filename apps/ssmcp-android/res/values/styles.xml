@@ -1,4 +1,5 @@
 <resources>
+    <color name="launcher">#131518</color>
     <color name="paper">#FAFAF8</color>
     <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>

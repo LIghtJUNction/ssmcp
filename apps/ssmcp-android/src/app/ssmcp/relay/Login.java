@@ -129,7 +129,7 @@ final class Login implements AutoCloseable {
         return (String) raw;
     }
 
-    JSONObject signIn(Consumer<String> openBrowser) throws Exception {
+    JSONObject signIn(Consumer<String> openBrowser, Runnable returnToApp) throws Exception {
         checkActive();
         String base = origin(endpoint);
         String path = URI.create(endpoint).getRawPath();
@@ -175,9 +175,14 @@ final class Login implements AutoCloseable {
             openBrowser.accept(authorize + "?" + form("response_type", "code", "client_id", client,
                     "redirect_uri", redirect, "state", state, "code_challenge", challenge,
                     "code_challenge_method", "S256", "scope", scope, "resource", endpoint));
-            code = callback(socket, state, issuer);
+            try {
+                code = callback(socket, state, issuer);
+            } catch (SocketTimeoutException expired) {
+                throw new IOException("登录已过期，请重新登录");
+            }
         } finally { listener = null; }
         checkActive();
+        returnToApp.run();
         JSONObject session = new JSONObject().put("resource", endpoint).put("issuer", issuer)
                 .put("client_id", client).put("token_endpoint", token);
         if (management != null) session.put(MANAGEMENT, management);
@@ -216,7 +221,7 @@ final class Login implements AutoCloseable {
     }
 
     private static String callback(ServerSocket server, String state, String issuer) throws IOException {
-        long until = System.nanoTime() + 300_000_000_000L;
+        long until = System.nanoTime() + 600_000_000_000L;
         String expectedHost = "127.0.0.1:" + server.getLocalPort();
         while (System.nanoTime() < until) {
             server.setSoTimeout((int) Math.max(1, (until - System.nanoTime()) / 1_000_000));
@@ -226,8 +231,11 @@ final class Login implements AutoCloseable {
                 params = parse(socket.getInputStream(), expectedHost);
                 if (!state.equals(params.get("state")) || (params.containsKey("iss") && !issuer.equals(params.get("iss"))))
                     continue;
+                if (!params.containsKey("error") && params.getOrDefault("code","").isEmpty()) continue;
                 String message = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-                        + "<title>SSMCP</title><h2>SSMCP</h2><p>请返回应用查看授权结果。</p>";
+                        + "<meta name=color-scheme content='light dark'><title>SSMCP</title><h2>SSMCP</h2>"
+                        + (params.containsKey("error") ? "<p>登录未完成，请关闭此页返回应用。</p>"
+                        : "<p>正在返回 SSMCP。如果没有自动返回，请关闭此页。</p>");
                 String response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                         + "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
                         + "Content-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n" + message;

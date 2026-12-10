@@ -67,7 +67,7 @@ final class Mcp implements AutoCloseable {
     synchronized JSONObject initialize() throws Exception {
         if (closed) throw new IOException("已断开中继");
         if (info != null) return info;
-        JSONObject client = new JSONObject().put("name", "ssmcp-android").put("version", "1.0");
+        JSONObject client = new JSONObject().put("name", "ssmcp-android").put("version", "0.1.2");
         JSONObject params = new JSONObject().put("protocolVersion", VERSION)
                 .put("capabilities", new JSONObject()).put("clientInfo", client);
         try {
