@@ -72,22 +72,21 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
              client,
              request,
              scope,
-@@ -983,7 +1019,13 @@
+@@ -983,7 +1019,12 @@
      } else {
          crate::site::Layout::Account
      };
 -    let mut response = crate::site::document("授权连接", layout, &format!("<h1>授权连接</h1><p>{} 请求访问 <code>{}</code></p>{detail}<form method=post action={prefix}/consent><input type=hidden name=flow value=\"{}\"><button>{button}</button></form>",
-+    let mobile = if flow.management.is_some() {
-+        button = "授权访问和审批";
-+        r#"<p>此应用将能够查看你的待处理请求，批准或拒绝确认、共享及权限变更。授权最长持续 30 天。仅在你刚刚从可信应用发起登录时继续。</p><label><input type=checkbox name=management value=yes required> 允许此应用代我审批</label>"#
++    let controls = if flow.management.is_some() {
++        r#"<p>应用可访问挂载资源、调用允许的工具，并能查看、批准或拒绝确认请求、资源共享和权限变更。授权最长持续 30 天。</p><button type=submit name=management value=yes>允许访问 MCP 并管理审批</button> <button type=submit name=management value=deny>拒绝</button>"#.to_owned()
 +    } else {
-+        ""
++        format!("<button>{button}</button>")
 +    };
-+    let mut response = crate::site::document("授权连接", layout, &format!("<h1>授权连接</h1><p>{} 请求访问 <code>{}</code></p>{detail}<form method=post action={prefix}/consent><input type=hidden name=flow value=\"{}\">{mobile}<button>{button}</button></form>",
++    let mut response = crate::site::document("授权连接", layout, &format!("<h1>授权连接</h1><p>{} 请求访问 <code>{}</code></p>{detail}<form method=post action={prefix}/consent><input type=hidden name=flow value=\"{}\">{controls}</form>",
          escape(&flow.client.client_name), escape(&flow.resource), escape(key))).into_response();
      response
          .headers_mut()
-@@ -994,6 +1036,7 @@
+@@ -994,6 +1035,7 @@
  #[derive(Deserialize)]
  struct Approval {
      flow: String,
@@ -95,17 +94,33 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
  }
  
  fn same_origin_form(headers: &HeaderMap, browser_origin: &str) -> bool {
-@@ -1047,6 +1090,9 @@
+@@ -1047,6 +1089,25 @@
      else {
          return failure("invalid_request");
      };
-+    if flow.management.is_some() && input.management.as_deref() != Some("yes") {
-+        return failure("access_denied");
++    match (flow.management.is_some(), input.management.as_deref()) {
++        (true, Some("yes")) | (false, None) => {}
++        (true, Some("deny")) => {
++            let Some(location) = query_redirect(
++                &flow.request.redirect_uri,
++                &[("error", "access_denied"), ("state", &flow.request.state)],
++            ) else {
++                return failure("access_denied");
++            };
++            let mut response = Redirect::to(&location).into_response();
++            if portal::cookie(&headers, FLOW_COOKIE) == Some(key) {
++                response
++                    .headers_mut()
++                    .insert(header::SET_COOKIE, flow_cookie("", 0));
++            }
++            return response;
++        }
++        _ => return failure("access_denied"),
 +    }
      if app
          .publisher_frontend(&headers)
          .is_some_and(|frontend| frontend.identity.profile_handles())
-@@ -1101,6 +1147,7 @@
+@@ -1101,6 +1162,7 @@
          hash(&code),
          Code {
              grant: Grant {
@@ -113,7 +128,7 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
                  subject: subject.into(),
                  client: hash(&flow.request.client_id),
                  scope: flow.scope,
-@@ -1275,16 +1322,117 @@
+@@ -1275,16 +1337,117 @@
          return failure("invalid_grant");
      }
      match issue_access(&app, &grant.subject, grant.scope, &grant.resource, lifetime) {
@@ -240,7 +255,7 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
  }
  
  fn authorization_metadata(
-@@ -1293,7 +1441,7 @@
+@@ -1293,7 +1456,7 @@
      prefix: &str,
      scopes: &[&str],
  ) -> Json<Value> {
@@ -249,7 +264,7 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
          "issuer":format!("{origin}{issuer_path}"),
          "authorization_endpoint":format!("{origin}{prefix}/authorize"),
          "token_endpoint":format!("{origin}{prefix}/token"),
-@@ -1302,7 +1450,15 @@
+@@ -1302,7 +1465,15 @@
          "token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],"response_types_supported":["code"],
          "grant_types_supported":["authorization_code","refresh_token",device::GRANT_TYPE],"code_challenge_methods_supported":["S256"],
          "scopes_supported":scopes
@@ -266,7 +281,7 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
  }
  
  fn advertise_wag(app: &App, document: &mut Value) {
-@@ -1431,6 +1587,10 @@
+@@ -1431,6 +1602,10 @@
          .route("/oauth/authorize", get(authorization))
          .route("/oauth/consent", get(consent).post(approve))
          .route("/oauth/token", post(exchange))
@@ -277,7 +292,7 @@ diff --git a/src/mcp_oauth.rs b/src/mcp_oauth.rs
          .route("/oauth/device/code", post(device::start))
          .route("/oauth/device", get(device::verify).post(device::approve))
          .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
-@@ -1685,6 +1845,10 @@
+@@ -1685,6 +1860,10 @@
          .route("/ssmcp/oauth/authorize", get(authorization))
          .route("/ssmcp/oauth/consent", get(consent).post(approve))
          .route("/ssmcp/oauth/token", post(exchange))
@@ -302,7 +317,7 @@ diff --git a/src/mcp_oauth/device.rs b/src/mcp_oauth/device.rs
 diff --git a/src/access.rs b/src/access.rs
 --- a/src/access.rs
 +++ b/src/access.rs
-@@ -1336,6 +1336,15 @@
+@@ -1336,4 +1336,13 @@
      if action.csrf != submission.csrf {
          return Err(StatusCode::FORBIDDEN);
      }
@@ -316,8 +331,6 @@ diff --git a/src/access.rs b/src/access.rs
 +    submission: &Submission,
 +) -> std::result::Result<Action, StatusCode> {
      match &action.status {
-         Outcome::Approved(_) | Outcome::Rejected => return Err(StatusCode::CONFLICT),
-         Outcome::Expired => return Err(StatusCode::GONE),
 @@ -1348,7 +1357,7 @@
      let status = match submission.decision.as_str() {
          "reject" => Outcome::Rejected,
@@ -541,3 +554,117 @@ diff --git a/src/access.rs b/src/access.rs
      }
  
      #[test]
+diff --git a/tests/mobile_consent.py b/tests/mobile_consent.py
+new file mode 100644
+--- /dev/null
++++ b/tests/mobile_consent.py
+@@ -0,0 +0,109 @@
++#!/usr/bin/env python3
++"""Hosted Android consent on temporary state and an isolated local OIDC provider."""
++import argparse
++import contextlib
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import sys
++import tempfile
++from urllib.parse import parse_qs, urlencode, urlsplit
++
++sys.dont_write_bytecode = True
++from device_login import request, register, start, form, decision
++from mount_browser import Meter, Provider, b64
++
++PREFIX = "/ssmcp/oauth"
++SCOPE = "mcp ssmcp.manage"
++CALLBACK = "http://127.0.0.1:45231/callback"
++
++
++def checks(site, provider):
++    # Link one fixture account through ordinary device confirmation.
++    device = start(site, PREFIX, register(site, PREFIX))
++    status, headers, _ = request(site, PREFIX + "/device?" + urlencode({"user_code": device["user_code"]}))
++    assert status == 303
++    jar = [v.split(";", 1)[0] for v in headers.get_all("Set-Cookie")]
++    returned = urlsplit(provider.authorize(headers["Location"]))
++    status, headers, _ = request(site, returned.path + "?" + returned.query, cookie="; ".join(jar))
++    assert status == 303
++    session = next(v.split(";", 1)[0] for v in headers.get_all("Set-Cookie") if v.startswith("__Host-meter="))
++    cookies = session + "; " + next(v for v in jar if v.startswith("__Host-meter-device-flow="))
++    assert decision(site, PREFIX, cookies, form(site, PREFIX, cookies))[0] == 200
++    count = len(provider.events)
++    status, _, body = request(site, PREFIX + "/register", document={
++        "client_name": "Android fixture", "redirect_uris": [CALLBACK], "token_endpoint_auth_method": "none",
++        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
++    })
++    assert status == 201
++    client = json.loads(body)["client_id"]
++    verifier = "v" * 43
++    resource = site.origin + "/mcp"
++
++    def begin(scope=SCOPE):
++        query = urlencode(dict(response_type="code", client_id=client, state="fixture",
++                               redirect_uri=CALLBACK, resource=resource, scope=scope,
++                               code_challenge_method="S256", code_challenge=b64(hashlib.sha256(verifier.encode()).digest())))
++        status, headers, _ = request(site, PREFIX + "/authorize?" + query, cookie=session)
++        assert status == 303 and headers["Location"] == PREFIX + "/consent"
++        browser = session + "; " + headers["Set-Cookie"].split(";", 1)[0]
++        status, headers, page = request(site, PREFIX + "/consent", cookie=browser)
++        assert status == 200 and "Location" not in headers
++        assert "type=checkbox" not in page and "Android fixture" in page
++        if scope == SCOPE:
++            assert "name=management value=yes" in page and "name=management value=deny" in page
++            assert "访问 MCP 并管理审批" in page and "权限变更" in page
++        else:
++            assert "name=management" not in page
++        return browser, re.search(r'name=flow value="([^"]+)"', page)[1]
++
++    def submit(pair, value=None, origin=site.origin):
++        fields = {"flow": pair[1]}
++        if value is not None:
++            fields["management"] = value
++        return request(site, PREFIX + "/consent", cookie=pair[0], origin=origin, fields=fields)
++
++    def exchange(pair, ok, managed):
++        status, headers, _ = submit(pair, ok)
++        assert status == 303
++        params = parse_qs(urlsplit(headers["Location"]).query)
++        assert params["state"] == ["fixture"]
++        assert submit(pair, ok)[0] == 400
++        fields = dict(grant_type="authorization_code", client_id=client, resource=resource,
++                      redirect_uri=CALLBACK, code_verifier=verifier, code=params["code"][0], scope=SCOPE)
++        status, _, raw = request(site, PREFIX + "/token", fields=fields)
++        assert status == 200
++        reply = json.loads(raw)
++        assert ("management_token" in reply) == managed
++        assert reply["scope"] == (SCOPE if managed else "mcp")
++        if managed:
++            assert reply["management_token"] != reply["access_token"]
++
++    assert submit(begin())[0] == 400
++    assert submit(begin("mcp"), "yes")[0] == 400
++    status, headers, _ = submit(begin(), "deny")
++    assert status == 303
++    assert parse_qs(urlsplit(headers["Location"]).query) == {"error": ["access_denied"], "state": ["fixture"]}
++    exchange(begin("mcp"), None, False)
++    pair = begin()
++    assert submit(pair, "yes", origin="https://wrong.test")[0] == 403
++    exchange(pair, "yes", True)
++    assert len(provider.events) == count
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--meter", required=True, type=Path)
++    args = parser.parse_args()
++    with tempfile.TemporaryDirectory(prefix="mobile-consent-") as temporary, contextlib.ExitStack() as stack:
++        root = Path(temporary)
++        provider = Provider(root, Path(__file__).resolve().parents[1] / "src/commerce/pancake/fixtures")
++        stack.callback(provider.close)
++        keys = {name: os.urandom(32).hex() for name in
++                ("MOUNT_TEST_SESSION", "MOUNT_TEST_RECEIVER", "MOUNT_TEST_INTERNAL", "MOUNT_TEST_GITHUB")}
++        site = Meter(args.meter.resolve(), root / "hosted", provider.issuer, keys, provider)
++        stack.callback(site.close)
++        checks(site, provider)
++        print("PASS hosted consent, denial, explicit scope, token separation, origin and replay")
