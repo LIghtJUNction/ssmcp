@@ -179,7 +179,7 @@ fn merge_host(current: &mut Host, mut incoming: Host, explicit_port: bool) {
     current.mounts.append(&mut incoming.mounts);
 }
 
-fn record_fields(
+pub(super) fn record_fields(
     fields: &toml::Table,
     source: &Path,
     declared: &mut BTreeMap<Vec<String>, PathBuf>,

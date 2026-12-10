@@ -13,7 +13,7 @@ use serde::Deserialize;
 use super::Config;
 use crate::Result;
 
-pub(super) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_REQUEST_BYTES: u64 = 14 * MAX_CONFIG_BYTES + 1024;
 const USAGE: &str = "Usage: ssmcp config <read | save | tree | mount | resource> [--system]";
 

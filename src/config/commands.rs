@@ -1,4 +1,7 @@
 //! Small, composable configuration operations. Reading and discovery never connect.
+mod overrides;
+pub(crate) use overrides::Overrides;
+
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -375,18 +378,11 @@ fn parse_value(input: &str, string: bool) -> Result<Item> {
     Ok(item.clone())
 }
 
-fn source_owner(
-    path: &Path,
-    snapshot: &Snapshot,
-    config: &Config,
-    key: &[String],
-) -> Result<Option<PathBuf>> {
+fn source_owner(path: &Path, snapshot: &Snapshot, key: &[String]) -> Result<Option<PathBuf>> {
     let mut owners = BTreeSet::new();
-    for (field, source) in &config.origins {
-        if field.starts_with(key) || key.starts_with(field) {
-            owners.insert(source.clone());
-        }
-    }
+    // Determine ownership before type checking. Multiple launch flags can
+    // supply required fields together, then validate the final configuration.
+    let mut origins = std::collections::BTreeMap::new();
     // Empty tables and imports have no ordinary field origins.
     for (source, contents) in std::iter::once((path, snapshot.contents.as_str())).chain(
         snapshot
@@ -394,9 +390,16 @@ fn source_owner(
             .iter()
             .map(|(path, contents)| (path.as_path(), contents.as_str())),
     ) {
-        let document: toml::Table = toml::from_str(contents)?;
+        let document: toml::Table =
+            toml::from_str(contents).map_err(|error| format!("{}: {error}", source.display()))?;
+        super::sources::record_fields(&document, source, &mut origins)?;
         if lookup(&serde_json::to_value(document)?, key).is_some() {
             owners.insert(source.to_owned());
+        }
+    }
+    for (field, source) in origins {
+        if field.starts_with(key) || key.starts_with(&field) {
+            owners.insert(source);
         }
     }
     if owners.len() > 1 {
@@ -423,7 +426,7 @@ fn change(
     };
     let _root_lock = editor::lock(&main)?;
     let snapshot = Snapshot::read(path)?;
-    let config = Config::parse_snapshot(path, &snapshot)?;
+    Config::parse_snapshot(path, &snapshot)?;
     let effective = effective(&snapshot)?;
     let exists = lookup(&effective, key).is_some();
     if action == "add" && exists {
@@ -432,7 +435,7 @@ fn change(
     if new.is_none() && !exists {
         return Ok(json!({"changed": false, "path": path, "key": pointer(key)}));
     }
-    let owner = source_owner(path, &snapshot, &config, key)?;
+    let owner = source_owner(path, &snapshot, key)?;
     let chosen = fragment.map(|name| super::sources::directory(path).join(name));
     if let (Some(chosen), Some(owner)) = (&chosen, &owner)
         && chosen != owner

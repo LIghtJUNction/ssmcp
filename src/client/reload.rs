@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     Result,
-    config::{Config, Host, MountPlan, TunnelConnect, sources::Snapshot},
+    config::{Host, MountPlan, TunnelConnect, commands::Overrides, sources::Snapshot},
     proxy::PublisherProxy,
 };
 
@@ -19,10 +19,12 @@ const CONFIG_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub(super) struct ConfigFile {
     pub(super) path: PathBuf,
     pub(super) snapshot: Snapshot,
+    pub(super) overrides: Overrides,
     pub(super) follow_background: bool,
 }
 
 struct ReloadTarget {
+    overrides: Overrides,
     explicit_target: Option<String>,
     destination: String,
     port: u16,
@@ -38,7 +40,7 @@ impl ReloadTarget {
         path: &Path,
         snapshot: &Snapshot,
     ) -> Result<(MountPlan, Option<PathBuf>)> {
-        let config = Config::load_file_snapshot(path, snapshot)?;
+        let config = self.overrides.load_file(path, snapshot)?;
         let target = self
             .explicit_target
             .as_deref()
@@ -70,6 +72,7 @@ impl ConfigFile {
         proxy: &PublisherProxy,
     ) -> Result<()> {
         let target = Arc::new(ReloadTarget {
+            overrides: self.overrides,
             explicit_target: (!self.follow_background).then(|| target.to_owned()),
             destination: destination.to_owned(),
             port: host.server_port,

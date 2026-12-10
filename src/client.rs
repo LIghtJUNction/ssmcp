@@ -3,6 +3,7 @@ use std::{env, path::PathBuf, process::ExitCode};
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) mod android;
 pub(crate) mod desktop;
+mod launch;
 #[cfg(target_os = "linux")]
 mod mcpfs;
 mod reload;
@@ -21,7 +22,15 @@ const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd ove
 Use login to save authorization without publishing; auth list shows saved identities and history.
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
-Use --check-config to validate config.toml and sorted config.d/*.toml without connecting.
+Use --check-config to validate the effective configuration without connecting.
+Put launch options before the target, --background, --check-config, local shell or mount.
+-F FILE reads FILE and its sorted .d fragments. -F - reads UTF-8 TOML from stdin to EOF.
+--config-toml TOML takes a complete TOML string. Prefer stdin for private settings.
+Both in-memory sources resolve relative paths from the current directory, skip .d and
+ssmcp.env files, and disable file watching. Maximum input size is 1 MiB.
+--set KEY=VALUE overrides a top-level key or JSON pointer for this process, even on reload.
+Repeat in order, e.g. --set publisher_name=light --set /hosts/alice@server/server_port=8443.
+Use TOML literals or plain text. Quote strings that look like numbers or booleans.
 Network Fabric: publish an explicit network resource; use net help in the root MCP shell.
 Network sharing defaults off. net run sets a child-process proxy; it does not isolate arbitrary applications.
 On first connection, verify and accept the displayed TLS public-key fingerprint.
@@ -114,9 +123,13 @@ pub async fn run() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let (path, args) = match args.as_slice() {
-        [flag, file, rest @ ..] if flag == "-F" => (Some(PathBuf::from(file)), rest),
-        args => (None, args),
+    let (launch, args) = match launch::Launch::parse(&args) {
+        Ok(value) => value,
+        Err(error) => {
+            let code = usage();
+            eprintln!("ssmcp: {error}");
+            return Ok(code);
+        }
     };
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
@@ -133,26 +146,24 @@ pub async fn run() -> Result<ExitCode> {
 
     if let [command, rest @ ..] = args {
         if command == "shell" || command == "mount" {
-            return filesystem_command(
-                command.to_str().expect("known command"),
-                rest,
-                path.as_deref(),
-            )
-            .await;
+            return filesystem_command(command.to_str().expect("known command"), rest, launch)
+                .await;
         }
         if command == "config" {
-            return config::commands::command(rest, path.as_deref());
+            return config::commands::command(rest, launch.persistent()?);
         }
         if command == "auth" {
-            return crate::publisher_oauth::accounts::command(rest, path.as_deref()).await;
+            return crate::publisher_oauth::accounts::command(rest, launch.persistent()?).await;
         }
         if command == "login" || command == "logout" {
-            return crate::publisher_oauth::accounts::command(args, path.as_deref()).await;
+            return crate::publisher_oauth::accounts::command(args, launch.persistent()?).await;
         }
     }
 
     #[cfg(target_os = "linux")]
-    if args == [std::ffi::OsString::from("--system-config-snapshot")] && path.is_none() {
+    if args == [std::ffi::OsString::from("--system-config-snapshot")]
+        && launch.persistent()?.is_none()
+    {
         config::system::prepare()?;
         return Ok(ExitCode::SUCCESS);
     }
@@ -161,7 +172,7 @@ pub async fn run() -> Result<ExitCode> {
     if let [flag, instance @ ..] = args
         && flag == "--system-background"
     {
-        if path.is_some() {
+        if launch.persistent()?.is_some() {
             return Ok(usage());
         }
         let target = match instance {
@@ -188,13 +199,7 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     if args == [std::ffi::OsString::from("--check-config")] {
-        let (path, contents) = config::read_config(path.as_deref())?;
-        let snapshot = config::sources::Snapshot::with_main(&path, &contents)?;
-        config::Config::parse_snapshot(&path, &snapshot)?;
-        println!("Configuration valid:");
-        for source in snapshot.paths(&path) {
-            println!("  {}", source.display());
-        }
+        launch.check()?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -218,50 +223,11 @@ pub async fn run() -> Result<ExitCode> {
         },
         None => None,
     };
-    let (path, contents) = config::read_config(path.as_deref())?;
-    #[cfg(target_os = "android")]
-    let contents = if env::var_os("SSMCP_ANDROID_MODULE").is_some() {
-        android::ensure_device_name(&path)?;
-        std::fs::read_to_string(&path)?
-    } else {
-        contents
-    };
-    let snapshot = config::sources::Snapshot::with_main(&path, &contents)?;
-    let config = config::Config::load_file_snapshot(&path, &snapshot)?;
-    if target.is_none() {
-        return background(
-            config,
-            Some(reload::ConfigFile {
-                path,
-                snapshot,
-                follow_background: false,
-            }),
-        )
-        .await;
+    let (config, file) = launch.load(true)?;
+    match target {
+        Some(target) => publish(&config, target, browser, file).await,
+        None => background(config, file).await,
     }
-    let target = match target {
-        Some(target) => target,
-        None => match config.background_target() {
-            Some(target) => target,
-            #[cfg(target_os = "android")]
-            None if env::var_os("SSMCP_ANDROID_MODULE").is_some() => {
-                println!("ssmcp: {MISSING_BACKGROUND_TARGET}");
-                return Ok(ExitCode::SUCCESS);
-            }
-            None => return Err(MISSING_BACKGROUND_TARGET.into()),
-        },
-    };
-    publish(
-        &config,
-        target,
-        browser,
-        Some(reload::ConfigFile {
-            path,
-            snapshot,
-            follow_background: false,
-        }),
-    )
-    .await
 }
 
 async fn background(config: config::Config, file: Option<reload::ConfigFile>) -> Result<ExitCode> {
@@ -300,12 +266,12 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
                                 config::sources::Snapshot::read(&path)
                             })
                             .await??;
-                            let current =
-                                config::Config::load_file_snapshot(&file.path, &snapshot)?;
+                            let current = file.overrides.load_file(&file.path, &snapshot)?;
                             let file = reload::ConfigFile {
-                                path: file.path.clone(),
                                 snapshot,
-                                follow_background: false,
+                                path: file.path.clone(),
+                                overrides: file.overrides.clone(),
+                                follow_background: file.follow_background,
                             };
                             (std::sync::Arc::new(current), Some(file))
                         }
@@ -429,7 +395,7 @@ fn report_mount_diagnostics(plan: &MountPlan) {
 async fn filesystem_command(
     command: &str,
     args: &[std::ffi::OsString],
-    explicit: Option<&std::path::Path>,
+    launch: launch::Launch,
 ) -> Result<ExitCode> {
     let values: Vec<&str> = args
         .iter()
@@ -481,6 +447,9 @@ async fn filesystem_command(
         );
     }
     if let Some(endpoint) = remote {
+        if launch.temporary() {
+            return Err("temporary configuration is local and cannot be used with --remote".into());
+        }
         let token_env =
             token_env.ok_or("--remote requires --token-env NAME for a consumer credential")?;
         #[cfg(target_os = "linux")]
@@ -505,9 +474,7 @@ async fn filesystem_command(
             return Err("remote shell and FUSE mounting currently require Linux".into());
         }
     }
-    let (path, contents) = config::read_config(explicit)?;
-    let snapshot = config::sources::Snapshot::with_main(&path, &contents)?;
-    let config = config::Config::load_file_snapshot(&path, &snapshot)?;
+    let (config, _file) = launch.load(false)?;
     let plan = config.local_mounts(target)?;
     report_mount_diagnostics(&plan);
     if !plan.conflicts.is_empty() {
@@ -524,7 +491,7 @@ async fn filesystem_command(
             );
             let result = tokio::select! {
                 result=shutdown()=>result,
-                result=watch_local_files(path,snapshot,target.map(str::to_owned),proxy)=>result,
+                result=watch_local_files(_file,target.map(str::to_owned),proxy)=>result,
             };
             mounted.shutdown().await;
             result?;
@@ -551,15 +518,17 @@ fn print_filesystem_result(result: serde_json::Value) -> Result<ExitCode> {
 
 #[cfg(target_os = "linux")]
 async fn watch_local_files(
-    path: PathBuf,
-    mut snapshot: config::sources::Snapshot,
+    file: Option<reload::ConfigFile>,
     target: Option<String>,
     proxy: std::sync::Arc<PublisherProxy>,
 ) -> Result<()> {
+    let Some(mut file) = file else {
+        return std::future::pending().await;
+    };
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
         poll.tick().await;
-        let path_for_read = path.clone();
+        let path_for_read = file.path.clone();
         let candidate =
             tokio::task::spawn_blocking(move || config::sources::Snapshot::read(&path_for_read))
                 .await?;
@@ -570,15 +539,17 @@ async fn watch_local_files(
                 continue;
             }
         };
-        if candidate == snapshot {
+        if candidate == file.snapshot {
             continue;
         }
-        let updated = config::Config::load_file_snapshot(&path, &candidate)
+        let updated = file
+            .overrides
+            .load_file(&file.path, &candidate)
             .and_then(|config| config.local_mounts(target.as_deref()));
         match updated {
             Ok(plan) if plan.conflicts.is_empty() => {
                 proxy.replace_mounts(plan.routes);
-                snapshot = candidate;
+                file.snapshot = candidate;
             }
             Ok(plan) => report_mount_diagnostics(&plan),
             Err(error) => eprintln!("ssmcp: configuration reload: {error}"),
