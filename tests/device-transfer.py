@@ -344,7 +344,7 @@ operations = ["create", "write", "inspect", "traverse"]
             isolated(owner, done["id"])
             checks.append("explicit source and destination WAG grants permit copy; another workload and owner bearer cannot control that job")
 
-            access.configure(owner, "/_hosts/light/docs", read_only=True)
+            access.configure(owner, "/_hosts/light/docs", mode="0500")
             denied(owner, source, "/_hosts/light/docs/shared/parent-blocked.txt")
             assert not (site.root / "docs" / "shared" / "parent-blocked.txt").exists()
             denied(first, source, destination, overwrite=True)
