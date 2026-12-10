@@ -2,11 +2,13 @@
 
 <!-- github-gif-gallery:start -->
 
-<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.gif" alt="SSMCP《晨光》演示 AI 通过一个 MCP 网关调用开发机上的 Codex，把首页的夜景改成日出，再用手机预览、用服务器检查页面。点击打开有声完整版。" width="100%" /></a>
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.gif" alt="SSMCP《共振》：四个音符变成离线八音盒，演绎本地 AI 编程、已授权设备访问、文件传输与断点续传。点击观看有声完整版。" width="100%" /></a>
 
 <!-- github-gif-gallery:end -->
 
-[《晨光》有声完整版 · 64 秒](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4) · [静态海报](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.png) · [制作源码](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn-source.zip)
+[《共振》有声完整版 · 86 秒](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.mp4) · [可演奏的八音盒（HTML）](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/box.html) · [中文字幕](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.zh-CN.srt) · [制作源码](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance-source.zip)
+
+设备操作与传输过程为概念动画演示，并非实录。
 
 SSMCP 把已授权设备的资源放进一棵文件树，通过一个 shell 读写和执行。文件与目录使用 UNIX 权限位；本地文件、技能目录和 MCP 来源共用路径规则。
 

@@ -2,11 +2,13 @@
 
 <!-- github-gif-gallery:start -->
 
-<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.gif" alt="SSMCP Dawn. Through one MCP gateway, an AI uses Codex on a development machine to change a web page from moonlight to sunrise, previews it on a phone and checks it from a server. Open the full film with sound." width="100%" /></a>
+<a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.gif" alt="SSMCP Resonance — four notes become an offline music box, illustrating local AI coding, authorized device access, file transfer and resumable delivery. Open the full film with sound." width="100%" /></a>
 
 <!-- github-gif-gallery:end -->
 
-[Dawn · 64-second film with sound (Chinese text)](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.mp4) · [Still image](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn.png) · [Film source](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-dawn-v4/ssmcp-dawn-source.zip)
+[Resonance · 86-second film with sound](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.mp4) · [Playable music box (HTML)](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/box.html) · [Chinese subtitles](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.zh-CN.srt) · [Film source](https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance-source.zip)
+
+The device and transfer scenes are illustrated, not live recordings.
 
 SSMCP places authorized device resources in one file tree, operated through one shell. Files and directories use Unix permission bits; local paths and MCP connections share the same path rules.
 
