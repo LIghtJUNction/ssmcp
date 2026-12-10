@@ -25,6 +25,9 @@ use crate::shell_program::execution_arguments;
 
 #[path = "cloud.rs"]
 mod cloud;
+#[path = "collaboration.rs"]
+mod collaboration;
+
 const MAX_GUIDE: u64 = 64 * 1024;
 
 fn site_guide() -> std::io::Result<String> {
@@ -673,6 +676,7 @@ impl Relay {
                 directory_entry("_host", "/_host"),
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
+                directory_entry("_teams", "/_teams"),
             ]);
         }
         entries.extend(devices);
@@ -990,8 +994,16 @@ impl Relay {
         let (verb, arg) = split(command.trim());
         if verb == "help" && arg.is_empty() {
             return Ok(
-                json!({"content":[{"type":"text","text":format!("{HELP}\n{}",crate::shell_program::HELP)}]}),
+                json!({"content":[{"type":"text","text":format!("{HELP}\n{}\n{}", collaboration::HELP,crate::shell_program::HELP)}]}),
             );
+        }
+        if matches!(
+            verb,
+            "request" | "invite" | "probe" | "inbox" | "cancel" | "team"
+        ) {
+            return self
+                .collaboration_command(key, bearer, client, shell, verb, arg)
+                .await;
         }
         if verb == "action" {
             let result = self
@@ -1026,6 +1038,17 @@ impl Relay {
                     "human" => "confirm",
                     _ => return Err(tool_error("provide an action kind")),
                 });
+            }
+            if verb == "access"
+                && (action["kind"] == "release"
+                    || (action["kind"] == "revoke"
+                        && action["user"]
+                            .as_str()
+                            .is_some_and(|name| name.starts_with('@'))))
+            {
+                return self
+                    .collaboration_command(key, bearer, client, shell, verb, arg)
+                    .await;
             }
             let action_path = action
                 .as_object_mut()
@@ -1068,6 +1091,7 @@ impl Relay {
         if !matches!(
             verb,
             "stat"
+                | "mkdir"
                 | "ls"
                 | "read"
                 | "write"
@@ -1102,6 +1126,14 @@ impl Relay {
                 )
                 .await;
         }
+        if collaboration::virtual_path(&path) {
+            return self
+                .collaboration_fs(bearer, client, shell, verb, &path, json_args)
+                .await;
+        }
+        if verb == "mkdir" {
+            return Err(tool_error("mkdir requires a team folder"));
+        }
         let virtual_directory = matches!(path.as_str(), "/_hosts" | "/_users")
             || (path == "/" && self.primary_device(key).is_none());
         if virtual_directory && verb == "stat" {
@@ -1114,6 +1146,7 @@ impl Relay {
                 directory_entry("_host", "/_host"),
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
+                directory_entry("_teams", "/_teams"),
             ];
             self.context_listing(bearer, client, "/", None, &mut entries)
                 .await;
@@ -1241,6 +1274,7 @@ impl Relay {
         if verb == "exec" {
             let args = json_args.take().unwrap_or_else(|| json!({}));
             let cwd = if cloud::virtual_path(&shell.cwd)
+                || collaboration::virtual_path(&shell.cwd)
                 || matches!(shell.cwd.as_str(), "/_hosts" | "/_users")
                 || (shell.cwd == "/" && self.primary_device(key).is_none())
             {

@@ -251,6 +251,71 @@ action 服务器返回的动作ID
 
 这几步中的链接都是服务器生成的临时请求。agent 保留动作 ID 用于查询状态，口令输入始终留在人与本站页面之间。
 
+## 测试用户、申请与邀请
+
+同时更新账号中继的 SSMCPD 和 Meter 后，登录用户在 `/_users` 下可以看见 `@demo` 与 `@guest`。这两个名字没有登录凭据，也没有真实主机。目录和文件名公开，读取文件、执行工具需要授权。每个账号独立练习，测试授权最长 30 分钟，Meter 重启后清空。
+
+### 先试一次授权和撤销
+
+```text
+ls /_users/@demo
+request {"path":"/_users/@demo/hello.txt","permissions":"r--"}
+```
+
+打开返回的本站链接，以自己的账号确认练习。然后执行 `read /_users/@demo/hello.txt`。用 `access {"kind":"release","path":"/_users/@demo/hello.txt"}` 发起放弃授权，确认后在同一会话再次读取，结果应为拒绝。
+
+还可以申请 `/_users/@demo/docs/example.txt`，或给 `/_users/@demo/bin/echo` 申请 `r-x`，确认后执行 `exec /_users/@demo/bin/echo {"text":"hello"}`。内置 echo 只回显文本，不启动系统进程。
+
+### 由所有者决定共享哪些资源
+
+`request` 向公开连接名的用户申请资源。下列三条命令分别指定一个文件、给出候选清单，或把选择权交给所有者。候选清单限同一设备内的 12 条路径，勾选的资源一起生效。空选不会授予设备根目录。所有者自由选择时，可以浏览设备并勾选，或直接填写具体路径。
+
+```text
+request {"path":"/_users/alice/~light/docs/a.txt","permissions":"r--"}
+request {"path":"/_users/alice/~light","paths":["/docs/a.txt","/docs/b.txt"],"permissions":"r--"}
+request {"path":"/_users/alice","select":true,"permissions":"r--"}
+```
+
+在挂载页面打开“协作”，或执行 `inbox` 查看待办。审批人须在本站登录并确认。申请人通过 `action ID` 获取获批的 `paths`。请求有效期为 10 分钟。授权默认持续 600 秒，真实用户的申请或邀请最长为 7 天。
+
+### 邀请对方使用自己的设备
+
+`invite` 由所有者确认后送达对方，接收人接受后才授予权限。原有 `share` 继续用于所有者直接授权。目录授权会覆盖子项。只想分享文件时写明完整文件路径，授予执行权限前请核对程序可执行的操作。
+
+```text
+invite {"path":"/_hosts/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
+cancel ID
+access {"kind":"revoke","path":"/_hosts/light/docs/a.txt","user":"bob"}
+```
+
+`cancel` 撤回尚未完成的申请或邀请。授权生效后，所有者使用 `revoke`，接收人使用 `release`。撤销会影响下一次访问，包括从已保存目录恢复的操作。已执行的命令和已取得的数据无法追回。其他独立授权或组权限仍可能允许访问。
+
+测试用户只能验证本次邀请的精确路径，不获得账号、文件内容或终端。默认 `probe` 调用发布端的 `stat`。如需验证真实读取，在邀请中显式加入 `"read_sample":true`，使用无敏感内容、没有执行位的测试文件。确认后执行 `probe`，由中继请求首个字节并丢弃结果，只报告操作是否成功。
+
+```text
+invite {"path":"/_hosts/light/docs/a.txt","user":"@demo","permissions":"r--","read_sample":true}
+probe {"path":"/_hosts/light/docs/a.txt","user":"@demo"}
+access {"kind":"revoke","path":"/_hosts/light/docs/a.txt","user":"@demo"}
+```
+
+## 团队目录
+
+`/_teams` 只列出自己创建或加入的团队。团队文件由本站保管，不依赖个人设备在线。创建、添加成员、调整角色和移除成员都需要所有者确认。`reader` 可以浏览和读取，`writer` 还能建目录、创建文件、写入和追加文本。团队目录不执行程序。
+
+```text
+team {"kind":"create","team":"studio"}
+team {"kind":"add","team":"studio","user":"bob","role":"writer"}
+mkdir /_teams/studio/notes
+create {"path":"/_teams/studio/notes/today.txt","text":"今天试一下协作"}
+append {"path":"/_teams/studio/chat.log","text":"文件已更新"}
+read /_teams/studio/chat.log
+team {"kind":"remove","team":"studio","user":"bob"}
+```
+
+根目录的 `chat.log` 只能追加。服务器把发送人的账号名、时间和文本写成一行 JSON，单条消息最多 4096 字节。使用 `read` 返回的 `next_offset` 增量读取。每个团队最多 64 名额外成员，单个 UTF-8 文件上限 256 KiB，团队文件内容合计上限 1 MiB。达到上限会拒绝写入，不自动覆盖旧消息。
+
+工作负载令牌不能办理协作申请、打开测试用户或访问团队目录。以上操作使用本站普通账号授权。
+
 ## 实现与验证依据
 
 - 文件和目录的来源、模式上限及执行入口：[共享文件系统](../src/proxy/filesystem.rs)。

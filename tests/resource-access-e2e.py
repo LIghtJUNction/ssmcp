@@ -1206,6 +1206,196 @@ def check_legacy_permission_migration(root, processes, binaries, stack, checks):
     checks.append("schema-1 rules and r-x grants migrate without new execution; explicit chmod/share and schema-2 restart preserve intent")
 
 
+def check_collaboration(site, owner, guest, stack, checks):
+    local = "/_hosts/light/docs/shared/report.txt"
+    shared = f"/_users/{OWNER_NAME}/~light/docs/shared/report.txt"
+    demo = "/_users/@demo"
+    hello = demo + "/hello.txt"
+    echo = demo + "/bin/echo"
+    run_echo = "exec " + echo + ' {"text":"ok"}'
+
+    def inbox(client):
+        return {item["action_id"] for item in client.structured("inbox")["entries"]}
+
+    def names(client, path):
+        return {item["name"] for item in client.structured("ls " + path)["entries"]}
+
+    def team(kind, **options):
+        action = request_action(owner, "team", {"kind": kind, "team": "studio", **options})
+        approve(site, action, OWNER)
+
+    def release(path):
+        action = request_action(guest, "access", {"kind": "release", "path": path})
+        approve(site, action, GUEST)
+
+    for client in (owner, guest):
+        require({"@demo", "@guest"} <= names(client, "/_users"), "missing public test users")
+    require({"hello.txt", "docs", "bin"} <= names(guest, demo), "incomplete demo directory")
+    denied(guest.command("read " + hello), "demo read before approval")
+    action = request_action(guest, "request", {"path": hello, "permissions": "r--"})
+    denied(guest.command("read " + hello), "pending demo read")
+    approve(site, action, GUEST)
+    require(guest.read(hello).strip(), "demo text file was empty")
+    denied(owner.command("read " + hello), "another account's demo grant")
+    denied(guest.command("read /_users/@guest/hello.txt"), "grant on a different demo user")
+    denied(guest.command(run_echo), "ungranted demo executable")
+    denied(guest.command("write " + json.dumps({"path": hello, "text": "changed"})),
+           "demo file modification")
+    release(hello)
+    denied(guest.command("read " + hello), "released demo read in the same session")
+    action = request_action(guest, "request", {"path": echo, "permissions": "r-x"})
+    approve(site, action, GUEST)
+    result = guest.structured(run_echo)
+    require(result["stdout"] == "ok\n" and result["exitCode"] == 0, "demo echo result changed")
+    denied(owner.command(run_echo), "demo execution by a different account")
+    release(echo)
+    denied(guest.command(run_echo), "released demo execution")
+    checks.append("discoverable demo files and executable with per-account approval and release")
+
+    approve(site, request_action(owner, "user", {"visible": True}), OWNER)
+    action = request_action(guest, "request", {"path": shared, "permissions": "r--", "expires_in": 600})
+    require(action["action_id"] in inbox(owner), "request missing from resource owner's inbox")
+    require(site.web(action["url"], GUEST)[0] in (403, 404), "requester could approve their own request")
+    denied(guest.command("read " + shared), "pending cross-account request")
+    approve(site, action, OWNER)
+    require(guest.read(shared) == REPORT, "owner-approved request did not grant the selected file")
+    denied(guest.command("read " + shared.rsplit("/", 1)[0] + "/secret.txt"), "unrequested sibling")
+    revoke(owner, local)
+    denied(guest.command("read " + shared), "revoked cross-account request")
+    checks.append("owner inbox, identity-bound request approval and exact-file revocation")
+
+    # The owner can approve a subset or choose private paths without exposing a listing.
+    choice = request_action(guest, "request", {"path": f"/_users/{OWNER_NAME}/~light",
+                            "permissions": "r--", "paths": ["/docs/shared/report.txt",
+                                                           "/docs/shared/secret.txt", "/device-name"]})
+    status, _, html = site.web(choice["url"], OWNER)
+    require(status == 200 and html.count('name="pick"') == 3, "resource checkboxes missing")
+    csrf = Forms(html).csrf()
+    submit = [("csrf", csrf), ("decision", "approve")]
+    require(site.web(choice["url"], OWNER, method="POST", fields=submit)[0] == 400,
+            "empty selection granted the device")
+    require(site.web(choice["url"], OWNER, method="POST", fields=submit + [("pick", "0"), ("pick", "2")])[0] == 200,
+            "multi-resource approval failed")
+    require(guest.read(shared) == REPORT and guest.read(f"/_users/{OWNER_NAME}/~light/device-name") == "light\n",
+            "selected files did not become available together")
+    denied(guest.command(f"read /_users/{OWNER_NAME}/~light/docs/shared/secret.txt"), "unchecked resource")
+    revoke(owner, local)
+    revoke(owner, "/_hosts/light/device-name")
+    private = request_action(guest, "request", {"path": f"/_users/{OWNER_NAME}", "select": True})
+    approve(site, private, OWNER, selected=local)
+    require(guest.read(shared) == REPORT, "owner-selected file unavailable")
+    require(shared in guest.structured("action " + private["action_id"])["paths"], "missing approved path")
+    release(shared)
+    denied(guest.command("read " + shared), "recipient released grant")
+    checks.append("atomic subset approval, owner selection, returned paths and recipient release")
+
+    # Use the actual hosted HTML form, including the instance-specific anti-CSRF field.
+    web = site.issuer_path + "/_/collaboration"
+    status, headers, html = site.web(web + "?path=%2F_users%2F%40demo%2Fhello.txt", GUEST)
+    require(status == 200 and headers.get("Cache-Control") == "no-store" and hello in html,
+            "collaboration page unavailable or cacheable")
+    fields = {**Forms(html).for_button("kind", "request")["fields"], "kind": "request",
+              "path": demo, "permissions": "r--", "select": "yes"}
+    status, headers, _ = site.web(web, GUEST, method="POST", fields=fields)
+    require(status == 303 and "/_/actions/" in headers.get("Location", ""), "demo web action failed")
+    approve(site, {"url": headers["Location"]}, GUEST, selected="/hello.txt")
+    require(guest.read(hello).strip(), "demo selection was not applied")
+    require("test_release" not in site.web(web, OWNER)[2] and hello not in site.web(web, OWNER)[2].replace('placeholder="' + hello + '"', ''),
+            "demo grants appeared in another account")
+    release(hello)
+    checks.append("authenticated collaboration page and owner-selected virtual file")
+
+    rejected = request_action(guest, "request", {"path": shared, "permissions": "r--"})
+    _, _, page = site.web(rejected["url"], OWNER)
+    status, _, _ = site.web(rejected["url"], OWNER, method="POST",
+                             fields={"csrf": Forms(page).csrf(), "decision": "reject"})
+    require(status == 200 and guest.structured("action " + rejected["action_id"])["status"] == "rejected",
+            "request rejection missing")
+    denied(guest.command("read " + shared), "rejected file grant")
+    checks.append("rejection leaves access unchanged")
+
+
+    offer = {"path": local, "user": GUEST_NAME, "permissions": "r--", "expires_in": 600}
+    pending = request_action(owner, "invite", offer)
+    approve(site, pending, OWNER)
+    require(pending["action_id"] in inbox(guest), "invitation missing from recipient inbox")
+    owner.structured("cancel " + pending["action_id"])
+    require(pending["action_id"] not in inbox(guest), "cancelled invitation still pending")
+    denied(guest.command("read " + shared), "cancelled invitation")
+
+    action = request_action(owner, "invite", offer)
+    require(site.web(action["url"], GUEST)[0] in (403, 404), "recipient could act before owner approval")
+    owner_fields = approve(site, action, OWNER)
+    denied(guest.command("read " + shared), "invitation awaiting recipient acceptance")
+    status, _, _ = site.web(action["url"], GUEST, method="POST", fields=owner_fields)
+    require(status in (403, 404, 409), "recipient could reuse the owner's approval form")
+    guest_fields = approve(site, action, GUEST)
+    require(owner_fields["csrf"] != guest_fields["csrf"], "invitation retained the first approval token")
+    require(guest.read(shared) == REPORT, "accepted invitation did not grant the selected resource")
+    revoke(owner, local)
+    denied(guest.command("read " + shared), "revoked invitation in an existing session")
+    checks.append("two-party invitation, cancellation, per-step confirmation and immediate revocation")
+
+    probe = "probe " + json.dumps({"user": "@demo", "path": local})
+    action = request_action(owner, "invite", {**offer, "user": "@demo"})
+    denied(owner.command(probe), "unapproved demonstration invitation")
+    approve(site, action, OWNER)
+    receipt = owner.structured(probe)
+    require(receipt["allowed"] is True and REPORT.strip() not in json.dumps(receipt),
+            "demo probe failed or returned the source file's contents")
+    denied(owner.command("probe " + json.dumps({"user": "@guest", "path": local})),
+           "probe as a different demo user")
+    approve(site, request_action(owner, "access", {"kind": "revoke", "path": local, "user": "@demo"}), OWNER)
+    denied(owner.command(probe), "probe after demo invitation revocation")
+    approve(site, request_action(owner, "user", {"visible": False}), OWNER)
+    require(receipt["operation"] == "stat", "metadata invitation silently enabled file reading")
+    sample = request_action(owner, "invite", {**offer, "user": "@demo", "read_sample": True})
+    approve(site, sample, OWNER)
+    receipt = owner.structured(probe)
+    require(receipt == {"allowed": True, "path": local, "kind": "file", "operation": "read"},
+            "sample read did not produce a content-free receipt")
+    denied(owner.command("probe " + json.dumps({"user": "@demo", "path": "/_hosts/light/docs/shared/secret.txt"})),
+           "test invitation outside its exact resource")
+    approve(site, request_action(owner, "access", {"kind": "revoke", "path": local, "user": "@demo"}), OWNER)
+    denied(owner.command(probe), "read after demo invitation revocation")
+    checks.append("private reverse demo invitation, content-free probe and revocation")
+
+    folder = "/_teams/studio"
+    log = folder + "/chat.log"
+    message = "hello\nsecond line"
+    append = "append " + json.dumps({"path": log, "text": message})
+    team("create")
+    require("studio" not in names(guest, "/_teams"), "private team name disclosed to a nonmember")
+    denied(guest.command("read " + log), "team chat before membership")
+    team("add", user=GUEST_NAME, role="writer")
+    require("studio" in names(guest, "/_teams"), "team member cannot find their folder")
+    guest.structured("mkdir " + folder + "/notes")
+    note = folder + "/notes/today.txt"
+    guest.structured("create " + json.dumps({"path": note, "text": "shared notes"}))
+    require(owner.read(note) == "shared notes", "nested team file did not round-trip across members")
+    guest.structured(append)
+    records = [json.loads(line) for line in owner.read(log).splitlines()]
+    require(len(records) == 1 and records[0]["from"] == GUEST_NAME and records[0]["at"] > 0
+            and records[0]["text"] == message, "team chat did not preserve authenticated message boundaries")
+    denied(guest.command("write " + json.dumps({"path": log, "text": "replace"})), "rewriting chat history")
+    scoped = Mcp(site, GUEST, token=guest.token)
+    stack.callback(scoped.close)
+    context = scoped.structured("cd " + folder)["context"]
+    require(scoped.read("notes/today.txt") == "shared notes", "relative team read failed")
+    team("remove", user=GUEST_NAME)
+    denied(guest.command("read " + note), "revoked team file access")
+    denied(guest.command(append), "revoked team message append")
+    denied(scoped.command("read chat.log"), "revoked team access from existing cwd")
+    denied(guest.command(f"resume {context} read chat.log"), "revoked team access in saved context")
+    team("add", user=GUEST_NAME, role="reader")
+    require(guest.read(note) == "shared notes", "read-only member cannot read team file")
+    denied(guest.command(append), "read-only member posting to team chat")
+    team("remove", user=GUEST_NAME)
+    checks.append("team roles, nested files, attributed append-only chat and live context revocation")
+
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ssmcp", default=os.environ.get("SSMCP_BIN"))
@@ -1230,6 +1420,7 @@ def main():
                 require(guest.token != alternate.token, "fixture clients must have distinct bearer identities")
                 check_action_boundaries(first, owner, checks)
                 check_names_and_routes(first, owner, guest, stack, checks)
+                check_collaboration(first, owner, guest, stack, checks)
                 check_action_paths(owner, checks)
                 check_deep_share_and_locks(first, owner, guest, alternate, checks)
                 check_single_file_management(first, owner, checks)

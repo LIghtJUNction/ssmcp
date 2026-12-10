@@ -256,3 +256,20 @@ action ACTION_ID
 A generic answer records the human's choice. Subsequent work still uses the appropriate tool and that tool's permissions. Use resource-specific actions for sharing, mode changes, and password management so the confirmation is bound to the resource and proposed change.
 
 Human pages use `/_/actions/ID`, or `/ssmcp/_/actions/ID` on an instance configured with that prefix. Keep links, authentication, permissions, and action results within the originating instance. Never substitute a link from another SSMCP deployment. See `docs/access.md` for the complete workflow and permission table.
+
+### Requests, invitations and teams
+
+On a multi-user receiver with Meter, run `inbox` to see collaboration requests. `request` asks a public user for access. Give a full path, provide up to 12 device-relative candidates in `paths`, or set `select` to let the owner choose. `invite` requires the owner's confirmation and then the recipient's acceptance. Only the intended human may approve each step. Use `action ID` to retrieve the approved paths. Use `cancel ID` while pending. Once granted, owners can revoke a share and recipients can release it.
+
+```text
+request {"path":"/_users/alice","select":true,"permissions":"r--"}
+request {"path":"/_users/alice/~light","paths":["/docs/a.txt","/docs/b.txt"],"permissions":"r--"}
+invite {"path":"/_hosts/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
+access {"kind":"release","path":"/_users/alice/~light/docs/a.txt"}
+team {"kind":"create","team":"studio"}
+team {"kind":"add","team":"studio","user":"bob","role":"writer"}
+append {"path":"/_teams/studio/chat.log","text":"Ready"}
+team {"kind":"remove","team":"studio","user":"bob"}
+```
+
+Team folders support nested UTF-8 files and directories. Readers can browse and read. Writers can also use mkdir, create, write and append. The server attributes each append to chat.log. Test accounts @demo and @guest have isolated, temporary grants. Try `ls /_users/@demo`, then request hello.txt or bin/echo. A test invitation allows only a metadata probe of its exact path unless the owner explicitly chooses a one-byte read check. See docs/access.md for commands and limits.

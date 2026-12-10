@@ -177,8 +177,8 @@ fn unix_read_write_and_directory_traversal_are_independent() {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let can_list = false;
     let known = mount.read("private/note");
-    let directory_mount = NativeMount::open(&directory, true, false)
-        .and_then(|mount| Ok(mount.read("note")?));
+    let directory_mount =
+        NativeMount::open(&directory, true, false).and_then(|mount| Ok(mount.read("note")?));
     let file_mount = NativeMount::open(&directory.join("note"), false, false)
         .and_then(|mount| Ok(mount.read("")?));
     let listing = mount.entries("private");

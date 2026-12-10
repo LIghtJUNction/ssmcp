@@ -133,7 +133,9 @@ fn open_child_dir(dir: &Dir, name: &str) -> io::Result<Dir> {
             .read(true)
             .custom_flags(libc::O_SEARCH)
             .follow(FollowSymlinks::No);
-        Ok(Dir::from_std_file(dir.open_with(name, &options)?.into_std()))
+        Ok(Dir::from_std_file(
+            dir.open_with(name, &options)?.into_std(),
+        ))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -161,10 +163,7 @@ impl NativeMount {
         } else {
             let parent = path.parent().ok_or("file mount needs a parent directory")?;
             let name = path.file_name().ok_or("file mount needs a filename")?;
-            (
-                open_mount_dir(parent)?,
-                Some(name.to_owned()),
-            )
+            (open_mount_dir(parent)?, Some(name.to_owned()))
         };
         let mount = Self {
             root,
@@ -215,7 +214,10 @@ impl NativeMount {
 
     pub(crate) fn info(&self, path: &str) -> io::Result<Info> {
         let (meta, effective) = if path.is_empty() && self.is_directory() {
-            (self.root.dir_metadata()?, directory_permissions(&self.root)?)
+            (
+                self.root.dir_metadata()?,
+                directory_permissions(&self.root)?,
+            )
         } else {
             let (dir, name) = self.file_location(path)?;
             let (meta, effective) = permissions::entry(&dir, name)?;
