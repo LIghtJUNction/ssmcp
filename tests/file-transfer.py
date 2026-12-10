@@ -441,7 +441,7 @@ def verify_access(client, daemon, meter, root):
                 "path": upload_path, "size": len(payload),
                 "sha256": digest(payload), "overwrite": False,
             }))
-            access["configure"](owner, "/_hosts/light/docs", read_only=True)
+            access["configure"](owner, "/_hosts/light/docs", mode="0500")
             assert 400 <= request("PUT", item["url"], payload)[0] < 500
             assert not (site.root / "docs" / "blocked-new.bin").exists()
             access["denied"](
