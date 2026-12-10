@@ -112,6 +112,21 @@ ssmcp logout your-name@mcp.example.com
 
 See [login, logout, and atomic configuration commands](docs/cli-management.md) for configuration edits, `.d` source selection, logout by ID, JSON output, and running with a candidate file. Scanning reads local sources. Generation writes file references with `mount = false` by default; add `--mount` explicitly for automatic mounting.
 
+### Start with temporary settings
+
+Place launch options before the destination or command. Use `--set KEY=VALUE` to override one field for this process. Repeat it for multiple fields. The last value for the same key wins, including after a file reload.
+
+```sh
+ssmcp --set /publisher_name=light your-name@mcp.example.com
+ssmcp -F ./lab.toml --set publisher_name=light --set /hosts/your-name@mcp.example.com/server_port=8443 --check-config
+ssmcp --config-toml 'publisher_name = "light"' --check-config
+printf '%s\n' 'publisher_name = "light"' | ssmcp -F - your-name@mcp.example.com
+```
+
+A key can be a top-level name or a JSON Pointer. Values accept TOML literals and plain strings. Preserve TOML quotes for a numeric-looking name, as in `--set 'publisher_name="123"'`. Use `--check-config` to validate without connecting. Use `config set` to persist an edit.
+
+`-F -` reads a complete UTF-8 TOML document through EOF. `--config-toml` takes it as a single argument. Both accept up to 1 MiB, resolve relative paths from the working directory and skip file watching, configuration fragments and the adjacent `ssmcp.env`. Choose one source and add any overrides. Prefer stdin for private data because other processes may see command arguments. Launch options also work with `--background`, local `shell` and supported `mount` commands. Login, trust and configuration editing keep their usual storage behavior.
+
 ## Configuration reference
 
 The default configuration is `~/.config/ssmcp/config.toml`. Select another file with `-F FILE`; adjacent `config.d/*.toml` files form the same configuration. See [configuration modules](docs/configuration.d.md) for ordering and conflict handling.
