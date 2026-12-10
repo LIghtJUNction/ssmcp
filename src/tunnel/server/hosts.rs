@@ -1,5 +1,9 @@
 //! Device-qualified shell commands share the existing account's root MCP grant.
 
+mod routing;
+use routing::{Route, device_entry, split, valid_context};
+pub(super) use routing::{output, tool_error};
+
 use axum::body::{Bytes, to_bytes};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -356,67 +360,18 @@ impl Relay {
             );
             return ShellDispatch::Respond(public_response(response, billing.clone()).await);
         }
-        let resumed = verb == "resume";
-        let path_argument = argument
-            .starts_with('{')
-            .then(|| serde_json::from_str::<Value>(argument).ok())
-            .flatten();
-        let path = path_argument
-            .as_ref()
-            .and_then(|arguments| arguments["path"].as_str())
-            .unwrap_or(argument);
-        let catalog = verb == "ls"
-            && path.trim_end_matches('/') == PUBLISHERS_DIR
-            && path_argument.as_ref().is_none_or(|arguments| {
-                arguments
-                    .as_object()
-                    .is_some_and(|fields| fields.len() == 1)
-            });
-        let target = if verb == "resume" {
-            let (context, tail) = split(argument);
-            context.split_once(':').and_then(|(host, context)| {
-                (valid_device(host) && valid_context(context) && !tail.is_empty())
-                    .then(|| (host.to_owned(), format!("resume {context} {tail}")))
-            })
-        } else if matches!(
-            verb,
-            "stat"
-                | "ls"
-                | "read"
-                | "edit"
-                | "write"
-                | "create"
-                | "append"
-                | "cd"
-                | "chroot"
-                | "exec"
-        ) {
-            path.strip_prefix("/_hosts/").and_then(|path| {
-                let (host, mount) = path.split_once('/').unwrap_or((path, ""));
-                valid_device(host).then(|| {
-                    let path = format!("/{mount}");
-                    let arguments = match &path_argument {
-                        Some(arguments) => {
-                            let mut arguments = arguments.clone();
-                            arguments["path"] = json!(path);
-                            arguments.to_string()
-                        }
-                        None => path,
-                    };
-                    (host.to_owned(), format!("{verb} {arguments}"))
-                })
-            })
-        } else {
-            None
+        let target = match routing::route(command) {
+            Route::Catalog => None,
+            Route::Device(host, command) => Some((host, command)),
+            Route::Local { root_listing } => {
+                return ShellDispatch::Forward(match (verb, argument) {
+                    _ if root_listing => Some(Decoration::RootListing),
+                    ("help", "") => Some(Decoration::Help),
+                    _ if context_command(command) => Some(Decoration::Context),
+                    _ => None,
+                });
+            }
         };
-        if !catalog && target.is_none() {
-            return ShellDispatch::Forward(match (verb, argument) {
-                ("ls", _) if matches!(path, "" | "/") => Some(Decoration::RootListing),
-                ("help", "") => Some(Decoration::Help),
-                _ if context_command(command) => Some(Decoration::Context),
-                _ => None,
-            });
-        }
         if !bound
             && !self
                 .empty_meta
@@ -437,57 +392,17 @@ impl Relay {
             }
             let response = match target {
                 Some((host, command)) => {
-                    let (verb, argument) = split(&command);
-                    let (verb, _) = if verb == "resume" {
-                        split(split(argument).1)
-                    } else {
-                        (verb, argument)
-                    };
                     rpc["params"]["arguments"]["command"] = json!(command);
-                    let mut result = match publisher {
+                    let result = match publisher {
                         Some(peer) => match send_shell(&peer, &rpc).await {
                             Ok(result) => result,
                             Err(message) => tool_error(message),
                         },
                         None => tool_error("Device is offline or unavailable"),
                     };
-                    if verb != "exec"
-                        && result["isError"] != true
-                        && let Some(data) = result.get_mut("structuredContent")
-                        && (data["context"].is_string() || data["path"].is_string())
-                    {
-                        if let Some(context) = data["context"]
-                            .as_str()
-                            .filter(|context| valid_context(context))
-                        {
-                            data["context"] = json!(format!("{host}:{context}"));
-                        } else if !resumed && let Some(path) = data["path"].as_str() {
-                            data["path"] = json!(device_path(&host, path));
-                            if let Some(entries) =
-                                data.get_mut("entries").and_then(Value::as_array_mut)
-                            {
-                                for entry in entries {
-                                    if let Some(path) = entry["path"].as_str() {
-                                        entry["path"] = json!(device_path(&host, path));
-                                    }
-                                }
-                            }
-                        }
-                        if verb != "read" {
-                            result = output(data.take());
-                        }
-                    }
-                    result
+                    routing::qualify(&host, &command, result)
                 }
-                None => {
-                    let entries: Vec<_> = self
-                        .connected_devices(key)
-                        .map(|(name, _)| device_entry(&format!("{PUBLISHERS_DIR}/{name}"), &name))
-                        .collect();
-                    output(
-                        json!({"path": PUBLISHERS_DIR, "kind":"directory", "mode":"0555", "entries": entries}),
-                    )
-                }
+                None => routing::catalog(self.connected_devices(key).map(|(name, _)| name)),
             };
             let response = reply(
                 Ok(Some(
@@ -690,10 +605,6 @@ async fn peek_shell_body(request: &mut Request) -> std::result::Result<Option<By
     Ok(Some(bytes))
 }
 
-fn device_path(host: &str, path: &str) -> String {
-    format!("{PUBLISHERS_DIR}/{host}{}", path.trim_end_matches('/'))
-}
-
 fn catalog_filesystem_endpoint(
     content_type: &HeaderValue,
     bytes: &[u8],
@@ -873,20 +784,6 @@ fn device_request(
     request
 }
 
-fn split(value: &str) -> (&str, &str) {
-    value
-        .split_once(char::is_whitespace)
-        .map_or((value, ""), |(head, tail)| (head, tail.trim_start()))
-}
-
-fn valid_device(name: &str) -> bool {
-    name == DEFAULT_PUBLISHER || valid_publisher(name)
-}
-
-fn valid_context(context: &str) -> bool {
-    context.len() == 32 && context.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 // Ordinary lists run on their publisher. The relay handles /_hosts itself,
 // since each stage can refer to a different publisher or the virtual catalog.
 pub(super) fn device_program(
@@ -933,18 +830,6 @@ fn context_command(command: &str) -> bool {
     };
     matches!(split(command).0, "cd" | "chroot")
         && !matches!(crate::shell_program::Program::parse(command), Ok(Some(_)))
-}
-
-fn device_entry(path: &str, name: &str) -> Value {
-    json!({"kind": "directory", "name": name, "path": path, "mode":"0555"})
-}
-
-pub(super) fn output(value: Value) -> Value {
-    json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value})
-}
-
-pub(super) fn tool_error(message: &str) -> Value {
-    json!({"content": [{"type": "text", "text": message}], "isError": true})
 }
 
 #[cfg(test)]
