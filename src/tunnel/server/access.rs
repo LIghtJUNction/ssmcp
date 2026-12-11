@@ -571,11 +571,13 @@ impl Relay {
     }
 
     async fn access_listing(&self, bearer: &HeaderValue, client: &str, target: &Target) -> Value {
-        let mut devices = Vec::new();
+        // A user may share a device without sharing their primary publisher.
+        // Keep the implicit primary path readable, but list each device just once.
         if target.projection
             && target.path == "/"
             && !target.display.split('/').any(|part| part.starts_with('~'))
         {
+            let mut devices = Vec::new();
             for (device, _) in self.connected_devices(&target.key) {
                 let mut other = target.clone();
                 other.device = device.clone();
@@ -590,34 +592,23 @@ impl Relay {
                     ));
                 }
             }
+            if devices.is_empty() {
+                return tool_error("Permission denied");
+            }
+            return output(
+                json!({"path":target.display,"kind":"directory","mode":"0555","entries":devices}),
+            );
         }
-        // The user projection contains permitted device roots even when its
-        // default publisher is private. Do not require inspecting that default
-        // before exposing independently authorized navigation scaffolding.
         let mut node = match self.access_stat(bearer, client, target).await {
             Ok(node) => node,
-            Err(error) => {
-                return if devices.is_empty() {
-                    error
-                } else {
-                    output(
-                        json!({"path":target.display,"kind":"directory","mode":"0555","entries":devices}),
-                    )
-                };
-            }
+            Err(error) => return error,
         };
         if node["kind"] == "file" {
             node["entries"] = json!([node.clone()]);
             return output(node);
         }
         if let Err(error) = self.access_check(bearer, client, target, "list").await {
-            return if devices.is_empty() {
-                error
-            } else {
-                output(
-                    json!({"path":target.display,"kind":"directory","mode":"0555","entries":devices}),
-                )
-            };
+            return error;
         }
         let result = match self
             .access_send(target, &format!("ls {}", json!({"path":target.path})))
@@ -637,10 +628,14 @@ impl Relay {
         let Some(mut entries) = result["structuredContent"]["entries"].as_array().cloned() else {
             return tool_error("Device returned an invalid directory listing");
         };
-        if target.projection {
+        if target.projection && target.path == "/" {
+            // Shared devices expose mounts only. Guides belong to the owner's
+            // private context, even when an older publisher advertises them.
             entries.retain(|entry| {
-                !entry["name"].as_str().is_some_and(|name| {
-                    target.path == "/" && (name.starts_with('_') || name.starts_with('~'))
+                entry["name"].as_str().is_some_and(|name| {
+                    !name.starts_with('_')
+                        && !name.starts_with('~')
+                        && !matches!(name, "SKILLS.md" | "AGENTS.md" | "$$skills")
                 })
             });
         }
@@ -680,7 +675,6 @@ impl Relay {
                 directory_entry("_shared", "/_shared"),
             ]);
         }
-        entries.extend(devices);
         node["entries"] = json!(entries);
         output(node)
     }
