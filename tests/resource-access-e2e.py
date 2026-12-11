@@ -721,7 +721,13 @@ def check_names_and_routes(site, owner, guest, stack, checks):
                  f"/_users/{OWNER_NAME}/~light/docs/shared/report.txt"):
         require(owner.read(path) == expected, "owner resource aliases disagree")
     projected = owner.structured("ls /_users/" + OWNER_NAME)["entries"]
-    require(any(entry["name"] == "docs" for entry in projected), "user root omitted ordinary mounts")
+    require(any(entry["name"] == "~light" for entry in projected)
+            and all(entry["name"].startswith("~") and entry["kind"] == "directory" for entry in projected),
+            "user directory must contain only permitted devices")
+    device = owner.structured(f"ls /_users/{OWNER_NAME}/~light")["entries"]
+    require(any(entry["name"] == "docs" for entry in device), "device omitted ordinary mounts")
+    require(not {"SKILLS.md", "AGENTS.md", "$$skills", "_skills"} & {entry["name"] for entry in device},
+            "publisher context leaked into shared device listing")
     require(not any(entry["name"].startswith("_") for entry in projected), "user projection exposed a reserved namespace")
     broader_context = owner.structured("cd /_hosts/light")["context"]
     scoped = Mcp(site, OWNER, token=owner.token)
