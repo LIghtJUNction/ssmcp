@@ -1,5 +1,7 @@
 # SSMCP
 
+**[Download SSMCP for Android](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.1.9/ssmcp-android.apk)** · Android 9+ · [Release notes](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.1.9)
+
 <!-- github-gif-gallery:start -->
 
 <a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.gif" alt="SSMCP Resonance — four notes become an offline music box, illustrating local AI coding, authorized device access, file transfer and resumable delivery. Open the full film with sound." width="100%" /></a>

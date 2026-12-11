@@ -13,6 +13,16 @@ mkdir -p "$work"/{java,dex,classes}
 manifest=AndroidManifest.xml
 extra=()
 out=build/ssmcp-android.apk
+case ${1:-} in
+  --release)
+    : "${SSMCP_KEYSTORE:?--release requires the release keystore}"
+    ;;
+  --fixture)
+    unset SSMCP_KEYSTORE SSMCP_STORE_PASS_FILE SSMCP_SIGNING_LINEAGE
+    ;;
+  "") ;;
+  *) echo "Usage: ./build.sh [--fixture|--release]" >&2; exit 2 ;;
+esac
 if [[ ${1:-} == --fixture ]]; then
   # Isolated emulator build permits loopback HTTP. No cleartext in deliverables.
   manifest="$work/AndroidManifest.xml"
@@ -41,6 +51,22 @@ if [[ -z ${SSMCP_KEYSTORE:-} ]]; then
     keytool -genkeypair -keystore "$key" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
   fi
 fi
-"$tools/apksigner" sign --ks "$key" --ks-pass env:SSMCP_STORE_PASS --out "$out" "$work/aligned.apk"
+pass=env:SSMCP_STORE_PASS
+if [[ -n ${SSMCP_KEYSTORE:-} && -n ${SSMCP_STORE_PASS_FILE:-} ]]; then
+  pass=file:$SSMCP_STORE_PASS_FILE
+fi
+sign=()
+if [[ -n ${SSMCP_SIGNING_LINEAGE:-} ]]; then
+  sign+=(--lineage "$SSMCP_SIGNING_LINEAGE" --rotation-min-sdk-version 28
+         --v1-signing-enabled false --v2-signing-enabled false --v3-signing-enabled true)
+fi
+"$tools/apksigner" sign --ks "$key" --ks-pass "$pass" "${sign[@]}" --out "$out" "$work/aligned.apk"
 "$tools/apksigner" verify "$out"
+if [[ ${1:-} == --release ]]; then
+  cert=$("$tools/apksigner" verify --print-certs "$out")
+  if [[ "$cert" == *"CN=Android Debug"* ]]; then
+    echo "Refusing a debug-signed release" >&2
+    exit 1
+  fi
+fi
 sha256sum "$out"

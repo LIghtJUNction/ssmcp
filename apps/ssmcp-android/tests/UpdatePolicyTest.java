@@ -16,6 +16,11 @@ public final class UpdatePolicyTest {
     public static void main(String[] args) throws Exception {
         UpdatePolicy u = new UpdatePolicy("v0.21.0", "0.1.6", 7, 56789, hash);
         check(u.url.equals(UpdatePolicy.ROOT + "download/v0.21.0/ssmcp-android.apk"));
+        UpdatePolicy android = new UpdatePolicy("android-v0.1.9", "0.1.9", 10, 56789, hash);
+        check(android.url.equals(UpdatePolicy.ROOT + "download/android-v0.1.9/ssmcp-android.apk"));
+        reject("android-v0.1.9", 10, 56789, hash);
+        check(!UpdatePolicy.trusted(new URL(UpdatePolicy.FEED+"?other")));
+        check(UpdatePolicy.trusted(new URL(UpdatePolicy.CORE_FEED)));
         byte[] key = {1, 2};
         check(u.matches("app", "app", 6, 7, "0.1.6", key, key));
         check(!u.matches("app", "other", 6, 7, "0.1.6", key, key));

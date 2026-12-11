@@ -44,7 +44,7 @@ final class Updates {
                     url = new URL(url, location);
                     continue;
                 }
-                if (status == 404 && address.equals(UpdatePolicy.FEED)) throw new NoFeed();
+                if (status == 404 && (address.equals(UpdatePolicy.FEED) || address.equals(UpdatePolicy.CORE_FEED))) throw new NoFeed();
                 if (status != 200 || h.getContentLengthLong() > limit) break;
                 try (InputStream stream = h.getInputStream()) {
                     byte[] data = new byte[16384];
@@ -66,7 +66,13 @@ final class Updates {
     private static final class NoFeed extends IOException {}
     private static UpdatePolicy latest() throws Exception {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
-        fetch(UpdatePolicy.FEED, 8192, data);
+        try { fetch(UpdatePolicy.FEED, 8192, data); }
+        catch (IOException primary) {
+            if (Thread.currentThread().isInterrupted()) throw primary;
+            data.reset();
+            try { fetch(UpdatePolicy.CORE_FEED, 8192, data); }
+            catch (NoFeed absent) { throw primary; }
+        }
         JSONObject j = new JSONObject(new String(data.toByteArray(), StandardCharsets.UTF_8));
         return new UpdatePolicy(j.getString("tag"), j.getString("versionName"), j.getLong("versionCode"),
                 j.getLong("size"), j.getString("sha256"));

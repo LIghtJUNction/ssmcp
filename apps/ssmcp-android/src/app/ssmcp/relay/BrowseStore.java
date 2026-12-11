@@ -87,7 +87,9 @@ final class BrowseStore {
             Snapshot s=new Snapshot(grant);
             if(p.slot==2)return s;
             String bearer=grant.getString("access_token");
-            if(force || !p.owner.equals(owner) || !bearer.equals(token) || now()-opened>90000)close();
+            // Lists and previews are fetched from the relay even on a warm connection.
+            // Only refreshing the catalog needs to rediscover server capabilities.
+            if((force && p.slot==1) || !p.owner.equals(owner) || !bearer.equals(token) || now()-opened>90000)close();
             if(session==null){
                 owner=p.owner;token=bearer;opened=now();
                 session=new Mcp(p.relay.endpoint,bearer);
@@ -117,6 +119,11 @@ final class BrowseStore {
             s.finish();
             if(!p.current())throw new Mcp.Unauthorized();
             remember(p,s,0);
+            if(p.slot==0 && !s.single)memory.remove(p.owner+"|list|/_hosts");
+            if("list".equals(p.screen) && "/_hosts".equals(p.at)){
+                memory.remove(p.owner+"|home0");
+                p.relay.savePage(p.epoch,0,null);
+            }
             if(p.persistent() && (last==null||!last.wire.equals(s.wire)))
                 p.relay.savePage(p.epoch,p.slot,System.currentTimeMillis()+"\n"+s.wire);
             return s;
