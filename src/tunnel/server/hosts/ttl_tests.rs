@@ -52,9 +52,9 @@ impl Device {
         let serving_publisher = publisher.clone();
         let driver = tokio::spawn(async move {
             let mut connections = JoinSet::new();
-            while let Ok(stream) = receiver.await {
+            while let Ok(assignment) = receiver.await {
                 while connections.try_join_next().is_some() {}
-                connections.spawn(proxy.clone().serve(stream));
+                connections.spawn(proxy.clone().serve(assignment.stream));
                 receiver = serving_publisher.park().unwrap();
             }
         });

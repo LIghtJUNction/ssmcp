@@ -671,7 +671,7 @@ async fn native_stream(
     port: u16,
 ) -> Result<TokioIo<hyper::upgrade::Upgraded>> {
     let (local, remote) = duplex(network::CHUNK);
-    if !peer.give(remote).await {
+    if !peer.give(remote, super::Codec::Raw).await {
         return Err("exit tunnel unavailable".into());
     }
     let (mut sender, connection) =

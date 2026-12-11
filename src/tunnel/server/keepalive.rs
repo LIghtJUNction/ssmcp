@@ -150,7 +150,7 @@ impl Drop for PooledBody {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Publisher, send_to_publisher};
+    use super::super::{Codec, Publisher, send_to_publisher};
     use super::*;
     use axum::{body::to_bytes, extract::Request, http::StatusCode};
     use futures_util::StreamExt;
@@ -169,9 +169,19 @@ mod tests {
         publisher: &Publisher,
         reply: impl Fn(hyper::Request<Incoming>) -> Response + Send + 'static,
     ) -> JoinHandle<()> {
+        peer_with_codec(publisher, Codec::Raw, reply)
+    }
+
+    fn peer_with_codec(
+        publisher: &Publisher,
+        expected: Codec,
+        reply: impl Fn(hyper::Request<Incoming>) -> Response + Send + 'static,
+    ) -> JoinHandle<()> {
         let assigned = publisher.park().unwrap();
         tokio::spawn(async move {
-            let stream = assigned.await.unwrap();
+            let assignment = assigned.await.unwrap();
+            assert_eq!(assignment.codec, expected);
+            let stream = assignment.stream;
             let _ = http1::Builder::new()
                 .serve_connection(
                     TokioIo::new(stream),
@@ -235,6 +245,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_bodies_reuse_a_separate_channel_from_control_requests() {
+        let publisher = Publisher::default();
+        let rpc = peer(&publisher, |_| Response::new(Body::from("rpc")));
+        assert_eq!(finish(call(&publisher).await).await, b"rpc");
+        let file = peer_with_codec(&publisher, Codec::Lz4, |_| {
+            Response::new(Body::from("file"))
+        });
+        let path = format!("/_/transfer/{}", "a".repeat(32));
+        for method in ["PUT", "GET", "DELETE", "HEAD"] {
+            let request = Request::builder()
+                .method(method)
+                .uri(&path)
+                .body(Body::empty())
+                .unwrap();
+            let response = send_to_publisher(&publisher, request).await.unwrap();
+            let data = finish(response).await;
+            match method {
+                "PUT" | "GET" => assert_eq!(data, b"file"),
+                "DELETE" => assert_eq!(data, b"rpc"),
+                _ => assert!(data.is_empty()),
+            }
+        }
+        assert_eq!(finish(call(&publisher).await).await, b"rpc");
+        drop(publisher);
+        stopped(file).await;
+        stopped(rpc).await;
+    }
+
+    #[tokio::test]
     async fn dropping_an_unfinished_response_closes_its_tunnel() {
         let publisher = Publisher::default();
         let task = peer(&publisher, |_| {
@@ -265,7 +304,7 @@ mod tests {
         let publisher = Publisher::default();
         let assigned = publisher.park().unwrap();
         let task = tokio::spawn(async move {
-            let mut stream = assigned.await.unwrap();
+            let mut stream = assigned.await.unwrap().stream;
             read_headers(&mut stream).await;
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nx")
@@ -285,7 +324,7 @@ mod tests {
         let mut spare = publisher.park().unwrap();
         let assigned = publisher.park().unwrap();
         let task = tokio::spawn(async move {
-            let mut stream = assigned.await.unwrap();
+            let mut stream = assigned.await.unwrap().stream;
             read_headers(&mut stream).await;
             // The peer may have already performed this POST's side effect.
         });

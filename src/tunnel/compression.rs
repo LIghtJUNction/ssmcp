@@ -1,0 +1,163 @@
+//! Framing for negotiated file channels only. Each WebSocket message is an
+//! independent block. Empty still means FIN, 0 prefixes literal bytes, and 1
+//! precedes a big-endian u16 original length and a raw LZ4 block.
+use super::{CHUNK_SIZE, START};
+use crate::Result;
+use lz4_flex::block;
+
+pub(super) const HEADER: &str = "x-ssmcp-transfer-codec";
+pub(super) const OFFER: &str = "lz4-block-v1";
+pub(super) const LZ4_START: &str = "ssmcp-connect-lz4-v1";
+const MIN_BLOCK: usize = 1024;
+const MAX_BLOCK: usize = CHUNK_SIZE - 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Codec {
+    Raw,
+    Lz4,
+}
+
+impl Codec {
+    pub(super) fn start(self) -> &'static str {
+        match self {
+            Self::Raw => START,
+            Self::Lz4 => LZ4_START,
+        }
+    }
+
+    pub(super) fn capacity(self) -> usize {
+        match self {
+            Self::Raw => CHUNK_SIZE,
+            Self::Lz4 => MAX_BLOCK,
+        }
+    }
+
+    pub(super) fn decode<'a>(self, frame: &'a [u8], scratch: &'a mut Vec<u8>) -> Result<&'a [u8]> {
+        if self == Self::Raw {
+            return Ok(frame);
+        }
+        match frame {
+            [0, bytes @ ..] if !bytes.is_empty() && bytes.len() <= MAX_BLOCK => Ok(bytes),
+            [1, hi, lo, bytes @ ..] => {
+                let len = u16::from_be_bytes([*hi, *lo]) as usize;
+                if len > MAX_BLOCK || bytes.len() + 3 >= len {
+                    return Err("invalid transfer block length".into());
+                }
+                scratch.resize(len, 0);
+                if block::decompress_into(bytes, scratch)? != len {
+                    return Err("incomplete transfer block".into());
+                }
+                Ok(scratch)
+            }
+            _ => Err("invalid transfer block".into()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Encoder {
+    scratch: Vec<u8>,
+    skip: u8,
+}
+
+impl Encoder {
+    pub(super) fn encode(&mut self, codec: Codec, bytes: &[u8]) -> Result<Vec<u8>> {
+        if codec == Codec::Raw || bytes.is_empty() {
+            return Ok(bytes.to_vec());
+        }
+        debug_assert!(bytes.len() <= MAX_BLOCK);
+        if bytes.len() < MIN_BLOCK {
+            self.skip = 0;
+        } else if self.skip == 0 {
+            self.scratch
+                .resize(block::get_maximum_output_size(MAX_BLOCK) + 3, 0);
+            let size = block::compress_into(bytes, &mut self.scratch[3..])? + 3;
+            // Require at least 5% savings including the compressed header.
+            if size * 100 <= bytes.len() * 95 {
+                self.scratch[0] = 1;
+                self.scratch[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
+                return Ok(self.scratch[..size].to_vec());
+            }
+            // Already compressed media needs only an occasional probe.
+            self.skip = 7;
+        } else {
+            self.skip -= 1;
+        }
+        let mut frame = Vec::with_capacity(bytes.len() + 1);
+        frame.push(0);
+        frame.extend_from_slice(bytes);
+        Ok(frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_channels_and_half_close_stay_byte_exact() {
+        let mut encoder = Encoder::default();
+        let mut scratch = Vec::new();
+        for payload in [vec![0; CHUNK_SIZE], vec![1; 2048], Vec::new()] {
+            let frame = encoder.encode(Codec::Raw, &payload).unwrap();
+            assert_eq!(frame, payload);
+            assert_eq!(Codec::Raw.decode(&frame, &mut scratch).unwrap(), payload);
+        }
+        assert!(encoder.encode(Codec::Lz4, &[]).unwrap().is_empty());
+        assert!(encoder.scratch.is_empty());
+    }
+
+    #[test]
+    fn blocks_switch_between_literal_and_compressed_without_a_dictionary() {
+        let mut encoder = Encoder::default();
+        let mut scratch = Vec::new();
+        let mut seed = 123_u32;
+        let noise: Vec<u8> = (0..MAX_BLOCK)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        let text = vec![b'a'; MAX_BLOCK];
+        let mut round_trip = |data: &[u8], tag: u8| {
+            let frame = encoder.encode(Codec::Lz4, data).unwrap();
+            assert!(frame.len() <= CHUNK_SIZE);
+            assert_eq!(frame[0], tag);
+            if tag == 1 {
+                assert!(frame.len() * 100 <= data.len() * 95);
+            }
+            assert_eq!(Codec::Lz4.decode(&frame, &mut scratch).unwrap(), data);
+        };
+        round_trip(&text[..MIN_BLOCK - 1], 0);
+        round_trip(&text[..MIN_BLOCK], 1);
+        round_trip(&noise, 0);
+        for _ in 0..7 {
+            round_trip(&text, 0);
+        }
+        round_trip(&text, 1);
+        round_trip(&noise, 0);
+        round_trip(b"next request", 0);
+        round_trip(&text, 1);
+    }
+
+    #[test]
+    fn rejects_bad_tags_lengths_and_truncated_blocks() {
+        let mut scratch = Vec::new();
+        for frame in [
+            &[0][..],
+            &[2, 0],
+            &[1, 0],
+            &[1, 0xff, 0xff, 0],
+            &[1, 0, 0, 0],
+        ] {
+            assert!(Codec::Lz4.decode(frame, &mut scratch).is_err());
+        }
+        let mut frame = Encoder::default().encode(Codec::Lz4, &[42; 4096]).unwrap();
+        frame[2] = 1;
+        assert!(Codec::Lz4.decode(&frame, &mut scratch).is_err());
+        frame[2] = 0;
+        frame.truncate(frame.len() / 2);
+        assert!(Codec::Lz4.decode(&frame, &mut scratch).is_err());
+        assert!(scratch.len() <= MAX_BLOCK);
+    }
+}

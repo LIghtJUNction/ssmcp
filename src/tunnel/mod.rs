@@ -1,6 +1,7 @@
 mod accounts;
 mod auth;
 mod client;
+mod compression;
 mod meter;
 mod server;
 
@@ -13,6 +14,7 @@ pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
 pub(crate) use server::Server;
 
+use self::compression::{Codec, Encoder};
 use crate::Result;
 use futures_util::{SinkExt, StreamExt};
 use std::{env, time::Duration};
@@ -76,6 +78,14 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     T: AsyncRead + AsyncWrite + Unpin,
 {
+    bridge_with_codec(socket, tcp, Codec::Raw).await
+}
+
+async fn bridge_with_codec<S, T>(socket: WebSocketStream<S>, tcp: T, codec: Codec) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    T: AsyncRead + AsyncWrite + Unpin,
+{
     let (mut sink, mut stream) = socket.split();
     let (mut read, mut write) = tokio::io::split(tcp);
     let (sent_fin, mut finished_sending) = oneshot::channel();
@@ -83,14 +93,16 @@ where
     // A blocked write in either direction must leave the other direction runnable.
     let outgoing = async {
         let mut sent_fin = Some(sent_fin);
-        let mut buffer = vec![0; CHUNK_SIZE];
+        let mut encoder = Encoder::default();
+        let mut buffer = vec![0; codec.capacity()];
         let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
         loop {
             tokio::select! {
                 count = read.read(&mut buffer), if sent_fin.is_some() => {
                     let count = count?;
                     // An empty frame half-closes TCP while allowing the reply to finish.
-                    timeout(IO_TIMEOUT, sink.send(Message::binary(buffer[..count].to_vec()))).await??;
+                    let frame = encoder.encode(codec, &buffer[..count])?;
+                    timeout(IO_TIMEOUT, sink.send(Message::binary(frame))).await??;
                     if count == 0 && let Some(finished) = sent_fin.take() {
                         let _ = finished.send(());
                     }
@@ -105,6 +117,7 @@ where
     let incoming = async {
         let mut sent_fin = false;
         let mut received_fin = false;
+        let mut scratch = Vec::new();
         while !(sent_fin && received_fin) {
             tokio::select! {
                 finished = &mut finished_sending, if !sent_fin => {
@@ -118,7 +131,8 @@ where
                                 write.shutdown().await?;
                                 received_fin = true;
                             } else {
-                                timeout(IO_TIMEOUT, write.write_all(&bytes)).await??;
+                                let data = codec.decode(&bytes, &mut scratch)?;
+                                timeout(IO_TIMEOUT, write.write_all(data)).await??;
                             }
                         }
                         // Tungstenite flushes its automatic pong on the next read or write.

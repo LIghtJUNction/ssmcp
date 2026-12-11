@@ -6,6 +6,14 @@ For ordinary OAuth sessions, a transfer URL is a temporary capability: possessio
 
 WAG workload sessions return `requires_authorization: true`. Every request to that transfer URL, including `HEAD` and `DELETE`, must include `Authorization: Bearer <the access token that created the URL>`. Another workload token and a newly exchanged token cannot use it. After token renewal, create a new transfer URL. Current workload policy is checked again when the URL is used. See [workload authorization](workload-authorization.md).
 
+## Automatic compression
+
+The native relay and publisher automatically negotiate LZ4 for file data on each device connection. This covers uploads, downloads, both legs of a device copy and delivery from `receive_file`. A peer without support uses the original protocol. HTTP clients keep sending and receiving the original bytes. No configuration changes are needed.
+
+The sender checks the actual data and sends a compressed block only if it saves at least 5%. Blocks smaller than 1 KiB go through unchanged. After a poor result the sender skips up to seven blocks before sampling again, limiting CPU use on archives and media. A literal block carries a one-byte tag on a negotiated connection.
+
+File sizes, SHA-256 digests, HTTP ranges, resume offsets, progress and traffic accounting all refer to the original bytes. Compression is lossless and keeps no dictionary between blocks.
+
 ## Mount a directory explicitly
 
 Transfers use configured native file or directory mounts. They do not expose arbitrary filesystem paths. An executable such as `/bash` does not grant file-transfer access to the rest of its host.
