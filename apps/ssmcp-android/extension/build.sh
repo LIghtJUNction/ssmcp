@@ -7,14 +7,14 @@ tools="$sdk/build-tools/${BUILD_TOOLS:-36.0.0}"
 jar="$sdk/platforms/android-36/android.jar"
 [[ ${1:-} == --release && -r "$jar" && -x "$tools/aapt2" ]] || { echo 'Usage: bash extension/build.sh --release (set ANDROID_HOME)' >&2; exit 1; }
 : "${SSMCP_KEYSTORE:?Use the manager release signing key}"
-: "${SSMCP_ANDROID_ZIP:?Set SSMCP_ANDROID_ZIP to v0.22.0 ssmcp-magisk-arm64.zip}"
+: "${SSMCP_ANDROID_ZIP:?Set SSMCP_ANDROID_ZIP to v0.23.1 ssmcp-magisk-arm64.zip}"
 mkdir -p build
 work=$(mktemp -d "$PWD/build/publisher.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{java,dex,classes,lib/arm64-v8a}
 # The only executable is pinned by the upstream release digest, embedded and
 # signed at build time. Android extracts it to the package native library path.
-digest=2ae2675cb60b9efe5c88c8577da846779a560957c59e1aeae4b1f0586a00470b
+digest=260e40ffba865ae6e69e28108212798e1cc943f6420a3a749625a931122b76fb
 cp "$SSMCP_ANDROID_ZIP" "$work/core.zip"
 echo "$digest  $work/core.zip" | sha256sum -c -
 unzip -p "$work/core.zip" bin/ssmcp >"$work/lib/arm64-v8a/libssmcp.so"
