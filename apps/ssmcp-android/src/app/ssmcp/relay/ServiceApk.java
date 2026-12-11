@@ -11,10 +11,10 @@ import java.util.Arrays;
 
 /** The system installer can read only the last verified companion APK. */
 public final class ServiceApk extends ContentProvider {
-    static final long VERSION_CODE=2;
+    static final long VERSION_CODE=3;
     static final String PACKAGE="app.ssmcp.publisher",FILE="ssmcp-service.apk";
     static final String TYPE="application/vnd.android.package-archive";
-    private static final String URL=UpdatePolicy.ROOT+"download/android-v0.2.2/"+FILE;
+    private static final String URL=UpdatePolicy.ROOT+"download/android-v0.2.3/"+FILE;
 
     static Uri uri(Context c){return Uri.parse("content://"+c.getPackageName()+".serviceapk/"+FILE);}
     static boolean trusted(Context c,PackageInfo info) {
