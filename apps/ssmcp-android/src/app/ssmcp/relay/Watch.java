@@ -1,191 +1,185 @@
 package app.ssmcp.relay;
 
 import android.app.*;
+import android.app.job.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
 import android.os.*;
 import android.service.notification.StatusBarNotification;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
-/** An explicit, time-limited watch. No boot receiver, wake lock or persistent account data. */
-public final class Watch extends Service {
-    private static final String STATUS="watch", APPROVALS="approvals", STOP="app.ssmcp.relay.STOP";
-    private static final int FOREGROUND=541, REQUEST=542;
-    private static final long HOUR=3600000L;
-    private static volatile Watch active;
+/** Foreground inbox reads and finite, system-scheduled checks share one notification queue. */
+public final class Watch extends JobService {
+    private static final String APPROVALS="approvals", ENABLED="enabled";
+    private static final int PERIODIC=0x53534e, INITIAL=0x53534f, REQUEST=542;
+    private static final AtomicInteger generation=new AtomicInteger();
+    // Serialize publication and cancellation without doing notification IPC on the UI thread.
+    private static final ExecutorService changes=new ThreadPoolExecutor(0,1,15,TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(),r->new Thread(r,"SSMCP-notifications"));
+    private final Map<Integer,Thread> tasks=new HashMap<>();
     private final Handler main=new Handler(Looper.getMainLooper());
-    private final ExecutorService io=Executors.newFixedThreadPool(3);
-    private final Map<String,Poll> polls=new HashMap<>();
-    private NotificationManager manager;
-    private long until;
 
-    private static final class Poll {
-        final Set<String> seen=new HashSet<>();
-        long next;
-        boolean busy;
-        int failures;
+    private static SharedPreferences prefs(Context c){return c.getSharedPreferences("approval-alerts",0);}
+    static boolean enabled(Context c){return prefs(c).getBoolean(ENABLED,false);}
+    static boolean allowed(Context c){
+        if(Build.VERSION.SDK_INT>=33 && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=PackageManager.PERMISSION_GRANTED)return false;
+        NotificationManager nm=c.getSystemService(NotificationManager.class);
+        NotificationChannel channel=nm.getNotificationChannel(APPROVALS);
+        return nm.areNotificationsEnabled() && (channel==null || channel.getImportance()!=NotificationManager.IMPORTANCE_NONE);
     }
-
-    static boolean running(){return active!=null;}
-    static void start(Context c){c.startForegroundService(new Intent(c,Watch.class));}
-    static void stop(Context c){c.stopService(new Intent(c,Watch.class));}
-
+    static void migrate(Context context){
+        Context c=context.getApplicationContext();
+        changes.execute(()->{
+            NotificationManager nm=c.getSystemService(NotificationManager.class);
+            if(nm.getNotificationChannel("watch")!=null){
+                nm.cancel(541);
+                nm.deleteNotificationChannel("watch");
+                if(!enabled(c))cancelReviews(c,"review.");
+            }
+            // The former one-hour session and an OS permission are not an opt-in.
+            if(enabled(c) && allowed(c) && c.getSystemService(JobScheduler.class).getPendingJob(PERIODIC)==null){
+                try{schedule(c,false);}
+                catch(IllegalStateException | SecurityException unavailable){ /* Retry on the next launch. */ }
+            }
+        });
+    }
+    private static synchronized boolean schedule(Context c,boolean initial){
+        if(!initial && !enabled(c))return false;
+        NotificationChannel channel=new NotificationChannel(APPROVALS,"授权请求",NotificationManager.IMPORTANCE_HIGH);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        c.getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        if(!allowed(c))return false;
+        JobScheduler jobs=c.getSystemService(JobScheduler.class);
+        ComponentName service=new ComponentName(c,Watch.class);
+        JobInfo periodic=new JobInfo.Builder(PERIODIC,service)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(TimeUnit.MINUTES.toMillis(15),TimeUnit.MINUTES.toMillis(5))
+                .setPersisted(true).build();
+        if(jobs.schedule(periodic)!=JobScheduler.RESULT_SUCCESS)return false;
+        prefs(c).edit().putBoolean(ENABLED,true).apply();
+        if(initial)jobs.schedule(new JobInfo.Builder(INITIAL,service)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+        return true;
+    }
+    static boolean start(Context c){
+        try{return schedule(c,true);}
+        catch(IllegalStateException | SecurityException failure){stop(c);return false;}
+    }
+    static synchronized void stop(Context context){
+        Context c=context.getApplicationContext();
+        generation.incrementAndGet();
+        prefs(c).edit().clear().apply();
+        JobScheduler jobs=c.getSystemService(JobScheduler.class);
+        jobs.cancel(PERIODIC);
+        jobs.cancel(INITIAL);
+        changes.execute(()->cancelReviews(c,"review."));
+    }
     private static String prefix(Relay r){return "review."+r.id+".";}
     static void dismiss(Context c,Relay r,String key){
-        c.getSystemService(NotificationManager.class).cancel(prefix(r)+key,REQUEST);
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        changes.execute(()->manager.cancel(prefix(r)+key,REQUEST));
     }
-    static void clear(Context c,Relay r){
-        Watch service=active;
-        if(service!=null) service.main.post(()->service.polls.remove(r.id));
+    private static void cancelReviews(Context c,String prefix){
         NotificationManager nm=c.getSystemService(NotificationManager.class);
         for(StatusBarNotification n:nm.getActiveNotifications()){
-            if(n.getId()==REQUEST && n.getTag()!=null && n.getTag().startsWith(prefix(r)))
-                nm.cancel(n.getTag(),REQUEST);
+            if(n.getId()==REQUEST && n.getTag()!=null && n.getTag().startsWith(prefix))nm.cancel(n.getTag(),REQUEST);
         }
     }
-
-    @Override public IBinder onBind(Intent i){return null;}
-    @Override public void onCreate(){
-        super.onCreate();
-        manager=getSystemService(NotificationManager.class);
-        NotificationChannel ongoing=new NotificationChannel(STATUS,"监听状态",NotificationManager.IMPORTANCE_LOW);
-        ongoing.setShowBadge(false);
-        NotificationChannel reviews=new NotificationChannel(APPROVALS,"授权请求",NotificationManager.IMPORTANCE_HIGH);
-        reviews.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
-        manager.createNotificationChannels(Arrays.asList(ongoing,reviews));
+    static void clear(Context context,Relay r){
+        Context c=context.getApplicationContext();
+        changes.execute(()->{
+            prefs(c).edit().remove(prefix(r)).apply();
+            cancelReviews(c,prefix(r));
+        });
     }
 
-    @Override public int onStartCommand(Intent intent,int flags,int startId){
-        if(intent==null || STOP.equals(intent.getAction())){
-            end();
-            return START_NOT_STICKY;
-        }
-        if(active==this) return START_NOT_STICKY;
-        PendingIntent open=PendingIntent.getActivity(this,0,
-                new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop=PendingIntent.getService(this,0,
-                new Intent(this,Watch.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder status=new Notification.Builder(this,STATUS)
-                .setSmallIcon(R.drawable.mark).setContentTitle("正在监听授权请求")
-                .setContentText("一小时后自动停止").setContentIntent(open)
-                .setWhen(System.currentTimeMillis()+HOUR).setUsesChronometer(true).setChronometerCountDown(true)
-                .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this,R.drawable.mark),"停止",stop).build());
-        if(Build.VERSION.SDK_INT>=31) status.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        try {
-            startForeground(FOREGROUND,status.build());
-        } catch(RuntimeException denied){
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        if(!manager.areNotificationsEnabled()){end();return START_NOT_STICKY;}
-        active=this;
-        until=SystemClock.elapsedRealtime()+HOUR;
-        main.postDelayed(this::end,HOUR);
-        tick();
-        return START_NOT_STICKY;
-    }
-
-    private void tick(){
-        if(active!=this) return;
-        long now=SystemClock.elapsedRealtime();
-        if(now>=until || !manager.areNotificationsEnabled()){end();return;}
-        List<Relay> relays=Relay.all(this);
-        if(relays.isEmpty()){end();return;}
-        Set<String> ids=new HashSet<>();
-        for(Relay relay:relays){
-            ids.add(relay.id);
-            Poll poll=polls.computeIfAbsent(relay.id,id->new Poll());
-            if(!poll.busy && poll.next<=now){
-                poll.busy=true;
-                io.execute(()->fetch(relay,poll));
-            }
-        }
-        polls.keySet().retainAll(ids);
-        main.postDelayed(this::tick,4000);
-    }
-
-    private void fetch(Relay relay,Poll poll){
-        if(active!=this || !relay.active()) return;
-        try {
-            boolean managed=Relay.managed(relay.grant());
-            JSONArray requests=managed ? relay.inbox().getJSONArray("requests") : new JSONArray();
-            main.post(()->{
-                if(!current(relay,poll)) return;
-                poll.busy=false;
-                poll.failures=0;
-                poll.next=SystemClock.elapsedRealtime()+(managed?20000:60000);
-                Set<String> pending=new HashSet<>();
-                for(int i=0;i<requests.length();i++){
-                    JSONObject request=requests.optJSONObject(i);
-                    if(!Review.valid(request)) continue;
-                    String key=Review.key(relay,request);
-                    pending.add(key);
-                    if(!poll.seen.contains(key)){
-                        try { notifyRequest(relay,request,key);poll.seen.add(key); }
-                        catch(SecurityException revoked){end();return;}
-                    }
+    @Override public boolean onStartJob(JobParameters params){
+        if(!enabled(this) || !allowed(this))return false;
+        Context c=getApplicationContext();
+        int ticket=generation.get();
+        Thread work=new Thread(()->{
+            Thread self=Thread.currentThread();
+            try{
+                for(Relay r:Relay.all(c)){
+                    if(self.isInterrupted() || ticket!=generation.get() || !enabled(c) || !allowed(c))break;
+                    String epoch=r.cacheEpoch();
+                    try{
+                        if(!r.current(epoch))continue;
+                        JSONArray requests=Relay.managed(r.grant())?r.inbox().getJSONArray("requests"):new JSONArray();
+                        if(!self.isInterrupted())enqueue(c,r,epoch,requests,ticket,self);
+                    }catch(Exception offline){ /* A transient failure is not an empty inbox. */ }
                 }
-                for(String key:poll.seen) if(!pending.contains(key)) dismiss(this,relay,key);
-                poll.seen.retainAll(pending);
-            });
-        } catch(Exception unavailable){
-            main.post(()->{
-                if(!current(relay,poll)) return;
-                poll.busy=false;
-                poll.failures=Math.min(4,poll.failures+1);
-                poll.next=SystemClock.elapsedRealtime()+Math.min(300000L,20000L<<poll.failures);
-            });
-        }
+            }finally{
+                // Keep the job alive until all its notification writes have finished.
+                changes.execute(()->main.post(()->{
+                    if(tasks.remove(params.getJobId(),self))jobFinished(params,false);
+                }));
+            }
+        },"SSMCP-approval-check");
+        tasks.put(params.getJobId(),work);
+        work.start();
+        return true;
     }
-    private boolean current(Relay relay,Poll poll){
-        return active==this && polls.get(relay.id)==poll && relay.active() && SystemClock.elapsedRealtime()<until;
+    @Override public boolean onStopJob(JobParameters params){
+        Thread task=tasks.remove(params.getJobId());
+        if(task!=null)task.interrupt();
+        return false;
+    }
+    static void reconcile(Context context,Relay r,String epoch,JSONArray requests){
+        if(requests!=null && enabled(context))enqueue(context.getApplicationContext(),r,epoch,requests,generation.get(),null);
+    }
+    private static void enqueue(Context c,Relay r,String epoch,JSONArray requests,int ticket,Thread job){
+        changes.execute(()->{
+            if(ticket!=generation.get() || (job!=null && job.isInterrupted()) || !r.current(epoch)
+                    || !enabled(c) || !allowed(c))return;
+            SharedPreferences p=prefs(c);
+            Set<String> seen=p.getStringSet(prefix(r),Collections.emptySet());
+            Set<String> pending=new HashSet<>();
+            NotificationManager nm=c.getSystemService(NotificationManager.class);
+            for(int i=0;i<requests.length();i++){
+                JSONObject q=requests.optJSONObject(i);
+                if(!Review.valid(q))continue;
+                String key=Review.key(r,q);
+                if(!pending.add(key) || seen.contains(key))continue;
+                if(ticket!=generation.get() || !r.current(epoch) || (job!=null && job.isInterrupted()))return;
+                try{notifyRequest(c,nm,r,q,key);}
+                catch(SecurityException revoked){return;}
+            }
+            for(String old:seen)if(!pending.contains(old))nm.cancel(prefix(r)+old,REQUEST);
+            // Keep only request fingerprints. Swiping away an alert must not cause repeats.
+            if(!pending.equals(seen) && ticket==generation.get() && r.current(epoch))
+                p.edit().putStringSet(prefix(r),pending).apply();
+        });
     }
 
-    private void notifyRequest(Relay relay,JSONObject request,String key){
+    private static void notifyRequest(Context c,NotificationManager manager,Relay relay,JSONObject request,String key){
         boolean tap="tap".equals(request.optString("mode"));
         long seconds=request.optLong("expires_at")-Relay.now();
-        if(seconds<=0) return;
+        if(seconds<=0)return;
         long ttl=Math.min(3600L,seconds)*1000L;
-        PendingIntent review=PendingIntent.getActivity(this,0,Review.intent(this,relay,request,false),
+        PendingIntent review=PendingIntent.getActivity(c,0,Review.intent(c,relay,request,key,false),
                 PendingIntent.FLAG_IMMUTABLE);
         // Numeric approvals never expose a device name, number or request body on a notification.
         String subject=tap ? request.optString("title") : "新设备请求授权";
         String detail=tap ? request.optString("detail") : "打开后核对设备上的数字";
-        Notification.Builder notification=new Notification.Builder(this,APPROVALS)
+        Notification.Builder notification=new Notification.Builder(c,APPROVALS)
                 .setSmallIcon(R.drawable.mark).setVisibility(Notification.VISIBILITY_SECRET)
                 .setCategory(Notification.CATEGORY_STATUS).setLocalOnly(true)
                 .setContentTitle(subject).setSubText(relay.origin).setContentText(detail)
                 .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setContentIntent(review).setTimeoutAfter(ttl).setOnlyAlertOnce(true);
         if(tap && subject.length()<=32 && detail.length()<=90 && detail.indexOf('\n')<0
-                && Build.VERSION.SDK_INT>=31 && !Review.locked(this)){
-            PendingIntent approve=PendingIntent.getActivity(this,1,Review.intent(this,relay,request,true),
+                && Build.VERSION.SDK_INT>=31 && !Review.locked(c)){
+            PendingIntent approve=PendingIntent.getActivity(c,1,Review.intent(c,relay,request,key,true),
                     PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT);
-            notification.addAction(new Notification.Action.Builder(Icon.createWithResource(this,R.drawable.mark),
+            notification.addAction(new Notification.Action.Builder(Icon.createWithResource(c,R.drawable.mark),
                     "批准",approve).setAuthenticationRequired(true).build());
         }
         manager.notify(prefix(relay)+key,REQUEST,notification.build());
-    }
-
-    private void end(){
-        if(active==this) active=null;
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
-    }
-    @Override public void onTimeout(int startId,int fgsType){end();}
-    @Override public void onDestroy(){
-        if(active==this) active=null;
-        main.removeCallbacksAndMessages(null);
-        io.shutdownNow();
-        polls.clear();
-        for(StatusBarNotification n:manager.getActiveNotifications()){
-            if(n.getId()==REQUEST && n.getTag()!=null && n.getTag().startsWith("review."))
-                manager.cancel(n.getTag(),REQUEST);
-        }
-        super.onDestroy();
     }
 }

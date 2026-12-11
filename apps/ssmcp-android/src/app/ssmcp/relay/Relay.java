@@ -18,6 +18,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class Relay {
     final String id, endpoint, origin, label;
     private final SharedPreferences prefs;
+    private final Context app;
     private static final String KEY = "relay.v1";
     private static final int PAGE_LIMIT = 192 * 1024;
     private static final Map<String,Object> locks = new ConcurrentHashMap<>();
@@ -43,6 +44,7 @@ final class Relay {
 
     private Relay(Context c,String id,String endpoint,String alias) {
         this.id=id;
+        app=c.getApplicationContext();
         prefs=c.getSharedPreferences("relays",0);
         this.endpoint=endpoint;
         URI u=URI.create(endpoint);
@@ -111,7 +113,7 @@ final class Relay {
     private SharedPreferences.Editor withoutPages(SharedPreferences.Editor edit){
         return edit.remove(pageKey(0)).remove(pageKey(1));
     }
-    private boolean current(String epoch){return active() && cacheEpoch().equals(epoch);}
+    boolean current(String epoch){return active() && cacheEpoch().equals(epoch);}
     String loadPage(String epoch,int slot){
         synchronized(lock()){
             if((slot!=0 && slot!=1) || !current(epoch)) return null;
@@ -147,6 +149,7 @@ final class Relay {
     void store(JSONObject grant) throws Exception {
         synchronized(lock()){
             saveGrant(grant,true);
+            Watch.clear(app,this);
         }
     }
     // Both callers hold the relay lock. Token rotation keeps the current user's pages.
@@ -186,8 +189,8 @@ final class Relay {
         if("access".equals(item)) return origin+prefix+"/_/resource";
         return origin+(worker?"/":hosted?"/ssmcp/mounts":"/account/mounts");
     }
-    JSONObject inbox() throws Exception {return management(null);}
-    void decide(JSONObject request, boolean approve,String number) throws Exception {
+    JSONObject inbox() throws Exception {return management(null,cacheEpoch());}
+    void decide(JSONObject request, boolean approve,String number,String epoch) throws Exception {
         if(request.optLong("expires_at")<=now()) throw new IOException("此请求已过期");
         JSONObject body=new JSONObject().put("id",request.getString("id")).put("decision",approve?"approve":"deny");
         if(approve && "number".equals(request.optString("mode"))) {
@@ -195,11 +198,18 @@ final class Relay {
             if(n<2 || n>12 || !number.matches("[0-9]{"+n+"}")) throw new IOException("请输入 "+n+" 位数字");
             body.put("number",number);
         } else if(approve && !"tap".equals(request.optString("mode"))) throw new IOException("请在中继网页中确认");
-        if(!management(body).optBoolean("ok")) throw new IOException("未收到确认，请刷新");
+        if(!management(body,epoch).optBoolean("ok")) throw new IOException("未收到确认，请刷新");
     }
-    private JSONObject management(JSONObject body) throws Exception {
-        JSONObject g=grant();
-        if(!managed(g)) throw new IOException("请到中继网页完成授权");
+    private JSONObject management(JSONObject body,String epoch) throws Exception {
+        JSONObject g;
+        synchronized(lock()){
+            if(!current(epoch))throw new IOException("登录已变更，请重新确认");
+            g=grant();
+            if(!managed(g)){
+                Watch.clear(app,this);
+                throw new IOException("请到中继网页完成授权");
+            }
+        }
         String url=g.getString("ssmcp_management_endpoint");
         if(!url.equals(origin+"/oauth/mobile") && !url.equals(origin+"/ssmcp/oauth/mobile")
                 && !url.equals(origin+"/client-oauth/mobile")) throw new IOException("审批地址无效");
@@ -221,7 +231,9 @@ final class Relay {
             }
             int code=h.getResponseCode();
             switch(code) {
-                case 401:case 403:throw new IOException("审批权限已失效，请重新登录");
+                case 401:case 403:
+                    if(current(epoch))Watch.clear(app,this);
+                    throw new IOException("审批权限已失效，请重新登录");
                 case 400:throw new IOException("请核对设备上的数字后再试");
                 case 409:case 410:throw new IOException("请求已处理或过期");
                 case 429:throw new IOException("尝试次数过多，请稍后再试");

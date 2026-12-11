@@ -1,5 +1,7 @@
 # SSMCP
 
+**[下载 SSMCP 安卓版](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.1.9/ssmcp-android.apk)** · Android 9+ · [版本说明](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.1.9)
+
 <!-- github-gif-gallery:start -->
 
 <a href="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.mp4"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/promo-resonance-2026-12-10/SSMCP-Resonance.gif" alt="SSMCP《共振》：四个音符变成离线八音盒，演绎本地 AI 编程、已授权设备访问、文件传输与断点续传。点击观看有声完整版。" width="100%" /></a>

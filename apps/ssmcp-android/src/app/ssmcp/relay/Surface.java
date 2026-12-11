@@ -171,11 +171,14 @@ abstract class Surface extends Activity {
     }
 
     final class Symbol extends View {
-        final String name;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        String name;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         Symbol(String n,int c){
             super(Surface.this);name=n;
             p.setColor(c);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.75f);
             p.setStrokeJoin(Paint.Join.ROUND);p.setStrokeCap(Paint.Cap.ROUND);
+        }
+        void change(String glyph,int color,String description){
+            name=glyph;p.setColor(color);setContentDescription(description);invalidate();
         }
         void lines(Canvas c,float... a){
             for(int i=2;i<a.length;i+=2)c.drawLine(a[i-2],a[i-1],a[i],a[i+1],p);
@@ -189,7 +192,8 @@ abstract class Surface extends Activity {
                 case "back":lines(c,10,5,3,12,10,19);lines(c,3,12,21,12);break;
                 case "add":lines(c,5,12,19,12);lines(c,12,5,12,19);break;
                 case "yes":lines(c,4,12,10,18,20,6);break;
-                case "refresh":c.drawArc(4,4,20,20,-80,290,false,p);lines(c,13,2,17,5,13,9);break;
+                case "refresh":c.drawArc(4,4,20,20,27,304,false,p);lines(c,19,3,19,8,14,8);break;
+                case "failed":c.drawCircle(12,12,8,p);lines(c,12,8,12,13);c.drawPoint(12,16,p);break;
                 case "menu":for(int i=5;i<20;i+=7)c.drawCircle(i,12,1,p);break;
                 case "phone":c.drawRoundRect(6,2,18,22,3,3,p);lines(c,11,19,13,19);break;
                 case "pc":c.drawRoundRect(2,4,22,17,2,2,p);lines(c,8,21,16,21);lines(c,12,17,12,21);break;

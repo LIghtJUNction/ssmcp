@@ -24,7 +24,7 @@ public final class Review extends Surface {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private Relay relay;
-    private String id,expected;
+    private String id,expected,epoch;
     private JSONObject item;
     private LinearLayout body;
     private TextView message,allow,deny;
@@ -33,11 +33,11 @@ public final class Review extends Surface {
     private volatile boolean foreground;
 
     static void open(Context c,Relay r,JSONObject request){
-        c.startActivity(intent(c,r,request,false));
+        c.startActivity(intent(c,r,request,key(r,request),false));
     }
-    static Intent intent(Context c,Relay r,JSONObject request,boolean approve){
+    static Intent intent(Context c,Relay r,JSONObject request,String fingerprint,boolean approve){
         Uri data=new Uri.Builder().scheme("ssmcp-local").authority("review")
-                .appendPath(r.id).appendPath(key(r,request)).build();
+                .appendPath(r.id).appendPath(fingerprint).build();
         return new Intent(c,Review.class).setData(data).setAction(approve?"approve":"review")
                 .putExtra("request",request.optString("id"));
     }
@@ -55,7 +55,7 @@ public final class Review extends Surface {
     }
     static String key(Relay r,JSONObject q){
         try {
-            JSONArray identity=new JSONArray().put(r.id).put(r.endpoint);
+            JSONArray identity=new JSONArray().put(r.id).put(r.endpoint).put(r.cacheEpoch());
             for(String field:new String[]{"id","mode","digits","title","detail","expires_at"})
                 identity.put(q.optString(field));
             byte[] hash=MessageDigest.getInstance("SHA-256").digest(identity.toString().getBytes(StandardCharsets.UTF_8));
@@ -73,6 +73,7 @@ public final class Review extends Surface {
             note("这台中继已移除");finish();return;
         }
         expected=parts.get(1);
+        epoch=relay.cacheEpoch();
         direct=state==null && "approve".equals(launch.getAction()) && !locked(this)
                 && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0;
         launch.setAction("review");
@@ -141,9 +142,9 @@ public final class Review extends Surface {
     }
     private static final class Stale extends IOException {}
     private JSONObject fresh() throws Exception {
-        if(!relay.active())throw new Stale();
+        if(!relay.current(epoch))throw new Stale();
         JSONObject current=Relay.request(relay.inbox().optJSONArray("requests"),id);
-        if(!valid(current) || !expected.equals(key(relay,current)) || !relay.active()) throw new Stale();
+        if(!valid(current) || !expected.equals(key(relay,current)) || !relay.current(epoch)) throw new Stale();
         return current;
     }
     private boolean alive(){return !isFinishing() && !isDestroyed() && !done;}
@@ -197,7 +198,7 @@ public final class Review extends Surface {
     }
     private void checkTime(){
         if(!alive())return;
-        if(!busy && (!relay.active() || item.optLong("expires_at")<=Relay.now())){expired();return;}
+        if(!busy && (!relay.current(epoch) || item.optLong("expires_at")<=Relay.now())){expired();return;}
         main.postDelayed(this::checkTime,1000);
     }
     private void expired(){
@@ -221,7 +222,7 @@ public final class Review extends Surface {
     private void submit(boolean approve){
         if(!alive() || busy || item==null) return;
         if(locked(this)){status("请先解锁手机");return;}
-        if(!relay.active() || item.optLong("expires_at")<=Relay.now()){expired();return;}
+        if(!relay.current(epoch) || item.optLong("expires_at")<=Relay.now()){expired();return;}
         String number=approve && digits!=null ? digits.getText().toString() : "";
         if(approve && digits!=null && number.length()!=item.optInt("digits")){
             status("请输入完整的 "+item.optInt("digits")+" 位数字");return;
@@ -235,7 +236,7 @@ public final class Review extends Surface {
                 JSONObject current=fresh();
                 if(!foreground || isFinishing() || isDestroyed() || locked(this))
                     throw new IOException("请解锁后重新确认");
-                relay.decide(current,approve,number);
+                relay.decide(current,approve,number,epoch);
                 Watch.dismiss(this,relay,expected);
                 runOnUiThread(()->{
                     if(!alive())return;

@@ -60,7 +60,7 @@ final class Mcp implements AutoCloseable {
     }
 
     private static JSONObject clientInfo() throws JSONException {
-        return new JSONObject().put("name", "ssmcp-android").put("version", "0.1.5");
+        return new JSONObject().put("name", "ssmcp-android").put("version", "0.1.9");
     }
 
     private static final int PREVIEW = 65536;

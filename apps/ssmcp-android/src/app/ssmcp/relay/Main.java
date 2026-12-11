@@ -43,6 +43,9 @@ public final class Main extends Surface {
     private Snapshot displayed;
     private TextView hint;
     private long lastBadge;
+    private Symbol refreshIcon;
+    private boolean manual,submitting;
+    private int feedback,badgeRequest;
     private boolean returningFromAccess;
     private interface Load<T>{T load() throws Exception;}
     private <T> void run(Load<T> job,Consumer<T> done,Consumer<Exception> fail){
@@ -58,6 +61,7 @@ public final class Main extends Surface {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        Watch.migrate(this);
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
         if(Build.VERSION.SDK_INT>=29){
@@ -99,7 +103,10 @@ public final class Main extends Surface {
         clock.removeCallbacks(releaseConnection);
         if(returningFromAccess){returningFromAccess=false;invalidateAccess();return;}
         if(queue!=null && !busy)reloadInbox();
-        else if(activePage!=null && activePage.slot!=2 && !busy && !store.fresh(activePage))sync(false);
+        else if(activePage!=null && activePage.slot!=2 && !busy){
+            if(!store.fresh(activePage))sync(false);
+            else badge();
+        }
     }
     @Override protected void onPause(){
         visible=false;clock.removeCallbacks(refreshInbox);
@@ -112,6 +119,7 @@ public final class Main extends Surface {
     }
     private void reset(){
         generation++;busy=false;queue=null;
+        refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
         activePage=null;displayed=null;content=null;hint=null;inboxText=null;
         awaitingBrowser=false;retrySignIn=null;
         clock.removeCallbacks(refreshInbox);
@@ -308,7 +316,9 @@ public final class Main extends Surface {
             put(bar,icon("back",ink,"返回",this::onBackPressed),dp(48),dp(48),0);
             put(bar,trim(type(current.label,15,sub,true)),0,wrap,1);
         }
-        put(bar,icon("refresh",ink,"刷新",this::refresh),dp(48),dp(48),0);
+        refreshIcon=put(bar,new Symbol("refresh",ink),dp(48),dp(48),0);
+        refreshIcon.setContentDescription("刷新");
+        hit(refreshIcon,0,24,this::refresh);
         put(bar,icon("menu",ink,"中继设置",this::settings),dp(48),dp(48),0);
         nav=add(root,line(false));
         navigation();
@@ -328,8 +338,28 @@ public final class Main extends Surface {
         sync(false);
     }
     private void refresh(){
+        if(activePage==null || manual)return;
+        if(submitting){note("正在提交请求，请稍后刷新");return;}
+        manual=true;feedback++;badgeRequest++;lastBadge=0;
+        refreshIcon.change("refresh",blue,"正在刷新");
+        // A single acknowledgement on tap. Automatic reads leave the toolbar still.
+        refreshIcon.animate().cancel();
+        refreshIcon.setRotation(-75f);
+        refreshIcon.animate().rotation(0f).setDuration(180).setInterpolator(settle).start();
+        if(busy)return; // Join an active read. A pending disk restore will go to the network.
         if(queue!=null){reloadInbox();return;}
         sync(true);
+    }
+    private void refreshed(boolean ok){
+        if(!manual||refreshIcon==null)return;
+        manual=false;
+        Symbol icon=refreshIcon;
+        int id=++feedback;
+        String message=ok?"已刷新":"刷新失败，点按重试";
+        icon.animate().cancel();icon.setRotation(0f);
+        icon.change(ok?"yes":"failed",ok?good:red,message);
+        icon.announceForAccessibility(message);
+        clock.postDelayed(()->{if(icon==refreshIcon && id==feedback)icon.change("refresh",ink,"刷新");},ok?1400:2400);
     }
     private void invalidateAccess(){
         if(activePage==null)return;
@@ -339,14 +369,14 @@ public final class Main extends Surface {
         run(()->{store.invalidate(p.relay,p.epoch);return true;},ok->{
             busy=false;
             if(queue!=null)reloadInbox();else sync(true);
-        },e->{busy=false;failure(content,e);});
+        },e->{busy=false;refreshed(false);failure(content,e);});
     }
     private void sync(boolean force){
         Page p=activePage;
         if(p==null||busy)return;
         Snapshot hit=store.peek(p);
         if(hit!=null){
-            render(hit,false);
+            render(hit);
             if(!force && store.fresh(p)){badge();return;}
         }
         busy=true;
@@ -361,21 +391,22 @@ public final class Main extends Surface {
         if(!force && hit==null && p.persistent()){
             run(()->store.restore(p),saved->{
                 if(saved!=null){
-                    render(saved,false);
-                    if(store.fresh(p)){busy=false;badge();return;}
+                    render(saved);
+                    if(!manual && store.fresh(p)){busy=false;badge();return;}
                 }
-                fetch(p,false);
-            },ignored->fetch(p,false));
+                fetch(p,manual);
+            },ignored->fetch(p,manual));
         }else fetch(p,force);
     }
     private void fetch(Page p,boolean force){
         run(()->store.read(p,force),snapshot->{
             busy=false;
             if(hint!=null){page.removeView(hint);hint=null;}
-            render(snapshot,force);
+            render(snapshot);
+            if(queue==null)refreshed(true);
             badge();
         },e->{
-            busy=false;
+            busy=false;refreshed(false);
             if(displayed!=null && p.persistent() && BrowseStore.transientFailure(e) && store.peek(p)!=null){
                 if(hint==null){
                     hint=type("暂时离线 · 显示上次内容",13,sub,false);
@@ -389,15 +420,15 @@ public final class Main extends Surface {
             failure(content,e);
         });
     }
-    private void render(Snapshot s,boolean manual){
+    private void render(Snapshot s){
         if(s==displayed || (displayed!=null&&s.wire!=null&&s.wire.equals(displayed.wire))){
-            if(manual)content.announceForAccessibility("内容已是最新");
             return;
         }
         int y=displayed==null?0:scroll.getScrollY();
         displayed=s;
         content.removeAllViews();
         profile=s.profile;managed=profile.optBoolean("managed");
+        if(activePage.slot==2 && !managed)refreshIcon.setVisibility(View.GONE);
         if(!managed&&approvals!=0){approvals=0;navigation();}
         if("home".equals(mode)&&tab==2)authorization(content);
         else if("home".equals(mode)&&tab==1)resources(content,s);
@@ -412,13 +443,17 @@ public final class Main extends Surface {
     private void badge(){
         if(!managed||!"home".equals(mode)||tab==2)return;
         if(lastBadge>0&&BrowseStore.now()-lastBadge<20000)return;
+        int request=++badgeRequest;
+        Page target=activePage;
         run(current::inbox,box->{
+            if(request!=badgeRequest||!target.current())return;
             lastBadge=BrowseStore.now();
             int count=0;
             JSONArray list=box.optJSONArray("requests");
+            if(list!=null)Watch.reconcile(this,current,target.epoch,list);
             if(list!=null)for(int i=0;i<list.length();i++)if(Review.valid(list.optJSONObject(i)))count++;
             if(approvals!=count){approvals=count;navigation();}
-        },ignored->{if(approvals!=0){approvals=0;navigation();}});
+        },ignored->{if(request==badgeRequest && approvals!=0){approvals=0;navigation();}});
     }
     private void navigation(){
         nav.removeAllViews();pad(nav,12,9);
@@ -535,7 +570,7 @@ public final class Main extends Surface {
     private void requestAccess(JSONObject item,JSONObject request){
         final Relay relay=current;
         if(busy || activePage==null || !activePage.current()){note("正在更新，请稍后再试");return;}
-        busy=true;
+        busy=true;submitting=true;
         run(()->{
             JSONObject g=relay.grant();
             try(Mcp client=new Mcp(relay.endpoint,g.getString("access_token"))){
@@ -549,7 +584,7 @@ public final class Main extends Surface {
                 return new Object[]{null,action};
             }
         },result->{
-            busy=false;
+            busy=false;submitting=false;
             JSONObject q=(JSONObject)result[0],action=(JSONObject)result[1];
             if(q!=null){returningFromAccess=true;Review.open(this,relay,q);return;}
             LinearLayout l=line(true);
@@ -559,7 +594,7 @@ public final class Main extends Surface {
             TextView button=add(l,button("核对请求",true,()->{}));Dialog d=sheet(l);
             button.setOnClickListener(v->{d.dismiss();openAccess(action.optString("url"));});
         },e->{
-            busy=false;
+            busy=false;submitting=false;
             LinearLayout l=line(true);text(l,"未完成请求",22,ink,true);space(l,12);
             text(l,error(e),15,sub,false);space(l,18);
             TextView button=add(l,button("检查中继上的授权记录",false,()->{}));Dialog d=sheet(l);
@@ -661,17 +696,21 @@ public final class Main extends Surface {
         row(l,"key","输入设备码","核对新设备上的短码",blue,this::code);
         if(!worker())row(l,"folder","管理资源权限","选择挂载，长按查看或修改权限",sub,
                 ()->{tab=0;browse("/_hosts");});
-        if(managed)row(l,"bell","审批通知",Watch.running()?"正在接收":"按需开启，持续一小时",sub,this::notifySheet);
+        if(managed)row(l,"bell","审批通知",notificationState(),sub,this::notifySheet);
     }
     private void reloadInbox(){
         if(queue==null||busy||!managed)return;
         clock.removeCallbacks(refreshInbox);
         LinearLayout l=queue;
         Relay r=current;
+        Page target=activePage;
         busy=true;
         run(r::inbox,box->{
-            busy=false;lastBadge=BrowseStore.now();
+            busy=false;
+            if(!target.current()){refreshed(false);return;}
+            refreshed(true);lastBadge=BrowseStore.now();
             JSONArray raw=box.optJSONArray("requests"),items=new JSONArray();
+            if(raw!=null)Watch.reconcile(this,r,target.epoch,raw);
             if(raw!=null)for(int i=0;i<raw.length();i++)
                 if(Review.valid(raw.optJSONObject(i)))items.put(raw.optJSONObject(i));
             String account=box.optString("account");
@@ -691,7 +730,8 @@ public final class Main extends Surface {
             if(approvals==0)row(l,"yes","暂无待审批请求",null,good,null);
             navigation();
         },e->{
-            busy=false;inboxText=null;l.removeAllViews();approvals=0;navigation();
+            busy=false;refreshed(false);inboxText=null;l.removeAllViews();approvals=0;navigation();
+            if(visible)clock.postDelayed(refreshInbox,30000);
             row(l,"refresh",error(e),"点按重试",red,this::reloadInbox);
         });
     }
@@ -742,7 +782,7 @@ public final class Main extends Surface {
                 current.rename(name.getText().toString());current=Relay.find(this,current.id);dialog.dismiss();show();
             });
         });
-        if(managed||Watch.running())row(l,"bell","审批通知",null,sub,()->{d.dismiss();notifySheet();});
+        if(managed||Watch.enabled(this))row(l,"bell","审批通知",notificationState(),sub,()->{d.dismiss();notifySheet();});
         row(l,"web","打开中继网页",null,sub,()->{d.dismiss();browser(current.origin+"/");});
         row(l,"refresh","应用更新",null,sub,()->{d.dismiss();new UpdateSheet(this);});
         row(l,"key","重新登录",null,sub,()->{d.dismiss();connect(current.endpoint,false);});
@@ -759,18 +799,31 @@ public final class Main extends Surface {
                 },e->{note(error(e));show();});
             }).show();
     }
+    private String notificationState(){
+        return !Watch.enabled(this)?"已关闭":Watch.allowed(this)?"有新请求时提醒":"系统通知已关闭";
+    }
+    private void enableNotifications(){
+        if(!Watch.start(this))note("未能开启提醒，请检查系统通知权限");
+        delayedUpdate();
+    }
     private void notifySheet(){
-        boolean on=Watch.running();
+        boolean on=Watch.enabled(this);
         LinearLayout l=line(true);text(l,"审批通知",23,ink,true);space(l,12);
-        text(l,on?"正在检查已获管理权限的中继。":"接下来一小时，每隔约 20 秒检查已获管理权限的中继。可随时从通知栏停止。",15,sub,false);
-        space(l,20);TextView toggle=add(l,button(on?"停止接收":"接收一小时",true,()->{}));Dialog d=sheet(l);
+        text(l,"仅在有新审批请求时通知你。系统定期检查已授权的中继，短时请求可能在提醒前过期。",15,sub,false);
+        space(l,20);TextView toggle=add(l,button(on?"关闭通知":"开启通知",true,()->{}));
+        TextView settings=Watch.allowed(this)?null:add(l,button("系统通知设置",false,()->{}));
+        Dialog d=sheet(l);
+        if(settings!=null)settings.setOnClickListener(v->{
+            d.dismiss();
+            startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
+        });
         toggle.setOnClickListener(v->{
             d.dismiss();
-            if(on)Watch.stop(this);
+            if(on){Watch.stop(this);delayedUpdate();}
             else if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
                 requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},5);return;
-            }else Watch.start(this);
-            delayedUpdate();
+            }else enableNotifications();
         });
     }
     private void delayedUpdate(){
@@ -779,7 +832,7 @@ public final class Main extends Surface {
     }
     @Override public void onRequestPermissionsResult(int id,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(id,permissions,grants);
-        if(id==5 && grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED){Watch.start(this);delayedUpdate();}
+        if(id==5 && grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED)enableNotifications();
         else if(id==5)note("未开启通知，可在授权页查看请求");
     }
 }
