@@ -68,6 +68,11 @@ struct Options {
 }
 
 pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<ExitCode> {
+    command_at(args, explicit, Path::new(SYSTEM_PATH))
+}
+
+// Keep system selection testable without accessing the machine's /etc.
+fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) -> Result<ExitCode> {
     let Some(action) = args.first().and_then(|arg| arg.to_str()) else {
         eprintln!("{HELP}");
         return Ok(ExitCode::from(2));
@@ -88,7 +93,7 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
         return Ok(ExitCode::from(2));
     }
     let path = absolute(if options.system {
-        PathBuf::from(SYSTEM_PATH)
+        system_path.to_owned()
     } else {
         explicit.map(Path::to_owned).map_or_else(default_path, Ok)?
     })?;
@@ -103,6 +108,8 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
                 // --check-config and ordinary client startup.
                 let (_, contents) = super::read_config(Some(&path))?;
                 Snapshot::with_main(&path, &contents)?
+            } else if options.system {
+                system_snapshot(&path)?
             } else {
                 Snapshot::read(&path)?
             };
@@ -168,6 +175,25 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
         _ => unreachable!("validated action"),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn system_snapshot(path: &Path) -> Result<Snapshot> {
+    match fs::read_to_string(path) {
+        Ok(contents) => Snapshot::with_main(path, &contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+            let snapshot = Snapshot::with_main(path, "")?;
+            if snapshot.fragments.is_empty() {
+                return Err(format!(
+                    "{}: no system configuration found; expected the main file or enabled TOML fragments in {}",
+                    path.display(),
+                    super::sources::directory(path).display(),
+                )
+                .into());
+            }
+            Ok(snapshot)
+        }
+        Err(error) => Err(format!("{}: {error}", path.display()).into()),
+    }
 }
 
 fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
@@ -741,6 +767,67 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn system_selection_requires_main_or_enabled_fragments() {
+        let fixture = Fixture::new();
+        let path = fixture.config();
+        let validate = ["validate", "--system"].map(OsString::from);
+        let directory = super::super::sources::directory(&path);
+        assert!(
+            command_at(&validate, None, &path)
+                .unwrap_err()
+                .to_string()
+                .contains("no system configuration found")
+        );
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join(".hidden.toml"), "invalid").unwrap();
+        fs::write(directory.join("disabled.toml.disabled"), "invalid").unwrap();
+        fs::create_dir(directory.join("nested")).unwrap();
+        fs::write(directory.join("nested/ignored.toml"), "invalid").unwrap();
+        for args in [
+            vec!["validate", "--system"],
+            vec!["list", "--system"],
+            vec!["get", "publisher_name", "--system"],
+        ] {
+            let args: Vec<_> = args.into_iter().map(OsString::from).collect();
+            let error = command_at(&args, None, &path).unwrap_err().to_string();
+            assert!(error.contains("no system configuration found"), "{error}");
+            assert!(error.contains(path.to_str().unwrap()), "{error}");
+            assert!(error.contains(directory.to_str().unwrap()), "{error}");
+        }
+        // A present empty main file is an intentionally empty configuration.
+        fixture.write("");
+        assert_eq!(
+            command_at(&validate, None, &path).unwrap(),
+            ExitCode::SUCCESS
+        );
+        fs::remove_file(&path).unwrap();
+        let fragment = directory.join("10-name.toml");
+        fs::write(&fragment, "publisher_name = \"fixture\"\n").unwrap();
+        assert_eq!(
+            command_at(&validate, None, &path).unwrap(),
+            ExitCode::SUCCESS
+        );
+        for args in [
+            vec!["list", "--system"],
+            vec!["get", "publisher_name", "--system"],
+        ] {
+            let args: Vec<_> = args.into_iter().map(OsString::from).collect();
+            assert_eq!(command_at(&args, None, &path).unwrap(), ExitCode::SUCCESS);
+        }
+        assert!(!path.exists());
+        fs::write(&fragment, "").unwrap();
+        assert_eq!(
+            command_at(&validate, None, &path).unwrap(),
+            ExitCode::SUCCESS
+        );
+        // Selected malformed fragments retain their normal parse diagnostic.
+        fs::write(&fragment, "[broken\n").unwrap();
+        let error = command_at(&validate, None, &path).unwrap_err().to_string();
+        assert!(error.contains(fragment.to_str().unwrap()), "{error}");
+        assert!(!error.contains("no system configuration found"), "{error}");
     }
 
     #[test]

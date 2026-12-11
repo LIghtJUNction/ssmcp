@@ -29,6 +29,7 @@ test:
 test-config:
 	$(CARGO) build --locked --bin ssmcp --target-dir "$(CARGO_TARGET_DIR)"
 	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" config::sources::tests
+	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" config::commands::tests::system_selection_requires_main_or_enabled_fragments
 	python3 tests/config-selection.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 
 # Linux host gate for the same Action router compiled into the Android module.
