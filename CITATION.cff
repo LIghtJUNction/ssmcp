@@ -9,12 +9,11 @@ url: "https://github.com/LIghtJUNction/ssmcp"
 license: MIT
 preferred-citation:
   type: generic
-  title: "面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例"
+  title: "面向智能体的 MCP 安全网关设计与实现"
   authors:
     - family-names: "lightjunction"
   year: 2026
-  date-released: "2026-12-11"
-  version: "0.5"
-  notes: "开源论文修订稿 v0.5；安全工程与 STPA 分析；E0 软件 0.12.19、E1 软件 0.13.4、E2 WAG 隔离联动与 E3 三中继故障隔离分批验证。"
+  version: "0.6-draft"
+  notes: "开源论文草稿 v0.6-draft；安全工程与 STPA 分析；E0 软件 0.12.19、E1 软件 0.13.4、E2 WAG 隔离联动与 E3 三中继故障隔离分批验证。"
   url: "https://github.com/LIghtJUNction/ssmcp/tree/main/paper"
   license: CC-BY-4.0

@@ -1,18 +1,18 @@
-# 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例
+# 面向智能体的 MCP 安全网关设计与实现
 
 **作者：lightjunction**
 
-**开源论文修订稿 v0.5 · 2026-12-11**
+**开源论文草稿 v0.6-draft · 2026-12-11**
 
 本稿从安全工程视角分析人员、任务智能体、SSMCP 执行网关、工具和软件资源之间的控制关系。全文采用 STPA 的损失、危险、不安全控制行为、致因场景和安全约束主线，说明各控制主体应承担的职责，并以 SSMCP 的执行机制与真实运行记录建立验证追踪。
 
 ## 阅读与材料
 
-- [v0.5 PDF · 31 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.5/ssmcp-paper.pdf)
+- [已发布的 v0.5 PDF（原题名）· 31 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.5/ssmcp-paper.pdf)
 - [历史 v0.4 PDF · 30 页](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.4/ssmcp-paper.pdf)
-- [v0.5 可编辑正文](ssmcp-paper.md)
+- [当前可编辑正文（v0.6-draft）](ssmcp-paper.md)
 - [Typst 排版入口](ssmcp-paper.typ)
-- [修订与证据复核](review.md)
+- [v0.5 修订与证据复核](review.md)
 - [BibTeX 引用](citation.bib)
 - [历史验证记录 E0](validation.json)
 - [mcpfs 增量验证记录 E1](../docs/validation/mcpfs-2026-12-08.json)
@@ -22,7 +22,7 @@
 
 Markdown 是唯一正文源，Typst 负责排版。v0.5 保留十章的系统安全分析，以及五类损失、七类危险、十项不安全控制行为、七组致因场景和十四条安全约束。第 7.7 节和图 4 说明如何用多个独立中继避免单一中继节点故障切断访问。第 8.5 节报告实际工具调用结果，第 9.4 节讨论共用设备、网络与身份服务的故障边界。
 
-当前 PDF 由本目录脚本从 v0.5 正文重建，实际源文件、产物摘要及页数以对应 build-info.json 为准。上面的 v0.2 链接对应旧题名《SSMCP：安全私有的 MCP 服务器聚合网关设计与实现》的历史已发布文件。
+当前源码已采用新题名，尚未发布对应的 PDF。已发布的 v0.5 PDF 保留原题名；其校验信息见 [v0.5 的 build-info.json](https://github.com/LIghtJUNction/ssmcp/blob/paper-v0.5/paper/build-info.json)。上面的 v0.2 链接对应旧题名《SSMCP：安全私有的 MCP 服务器聚合网关设计与实现》的历史已发布文件。
 
 ## 研究范围与证据
 
@@ -79,7 +79,7 @@ python3 tests/background-multi.py --bin-dir target/debug
 
 ## 构建 PDF
 
-构建脚本将 Markdown 经 Pandoc 转为临时 Typst 正文，再统一排版。题名、版本、日期和许可证读取正文 YAML 元数据，同步到文档标识与构建报告。build-info.json 保存工具链、源文件摘要和 PDF 摘要，schema 版本为 3，paper_date 表示文稿日期。安装了 Poppler 的 pdfinfo 时，构建同时记录实际页数；本次产物为 31 页。
+构建脚本将 Markdown 经 Pandoc 转为临时 Typst 正文，再统一排版。题名、版本、日期和许可证读取正文 YAML 元数据，同步到文档标识与构建报告。build-info.json 保存工具链、源文件摘要和 PDF 摘要，schema 版本为 3，paper_date 表示文稿日期。安装了 Poppler 的 pdfinfo 时，构建同时记录实际页数。
 
 ~~~sh
 python3 paper/build_pdf.py
@@ -102,12 +102,12 @@ PDF 与临时构建产物位于忽略目录。源码仓库保存正文、排版�
 ~~~bibtex
 @misc{lightjunction2026ssmcp,
   author = {{lightjunction}},
-  title = {面向工具调用的智能体系统安全设计与实现——以 {SSMCP} 为例},
+  title = {面向智能体的 {MCP} 安全网关设计与实现},
   year = {2026},
   month = dec,
   date = {2026-12-11},
-  version = {0.5},
-  howpublished = {开源论文修订稿},
+  version = {0.6-draft},
+  howpublished = {开源论文草稿},
   note = {安全工程与 STPA 分析，涵盖 mcpfs、WAG 授权和三中继故障隔离验证，CC BY 4.0},
   url = {https://github.com/LIghtJUNction/ssmcp/tree/main/paper}
 }

@@ -456,9 +456,9 @@ Start p2mcp, then publish with `ssmcp your-name@mcp.example.com`. Add `https://m
 
 ## Open-source paper
 
-**System Safety Design and Implementation for Tool-Using AI Agents: A Case Study of SSMCP**
+**Design and Implementation of a Secure MCP Gateway for AI Agents**
 
-Author: **lightjunction** · Open-source revision **v0.5 · 2026-12-11**
+Author: **lightjunction** · Open-source draft **v0.6-draft · 2026-12-11**
 
 [Chinese manuscript](paper/ssmcp-paper.md) · [Typst layout](paper/ssmcp-paper.typ) · [Build and reproduction notes](paper/README.md) · [Revision review](paper/review.md)
 
@@ -470,13 +470,13 @@ Revision v0.4 adds WAG -02 workload identity, scoped grants, session renewal and
 
 Revision v0.5 adds a three-relay deployment diagram and a [controlled failure experiment](paper/relay-validation.json). When the first relay was unavailable at startup or stopped during operation, the other two continued serving new requests. The test used independent authorizations and did not migrate active sessions.
 
-Read the [v0.5 PDF, 31 pages](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.5/ssmcp-paper.pdf), or rebuild it from the Markdown source. The earlier gateway-focused paper remains available as the [historical v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf).
+Read the [v0.5 PDF, 31 pages](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.5/ssmcp-paper.pdf), published under its original title. The renamed draft is available as source; a corresponding PDF has not been published. The earlier gateway-focused paper remains available as the [historical v0.2 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v0.2/ssmcp-paper.pdf).
 
 Paper text, original figures and generated PDFs use [CC BY 4.0](paper/LICENSE). Git stores editable sources; software and third-party components retain their corresponding licenses.
 
 ### Citation
 
-> lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例. Open-source revision v0.5, 2026-12-11.
+> lightjunction. 面向智能体的 MCP 安全网关设计与实现. Open-source draft v0.6-draft, 2026-12-11.
 
 Machine-readable metadata: [CITATION.cff](CITATION.cff) · [BibTeX](paper/citation.bib).
 

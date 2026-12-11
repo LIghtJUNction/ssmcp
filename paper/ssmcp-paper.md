@@ -1,15 +1,15 @@
 ---
-title: "面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例"
+title: "面向智能体的 MCP 安全网关设计与实现"
 author: "lightjunction"
 date: "2026-12-11"
-version: "开源论文修订稿 v0.5"
+version: "开源论文草稿 v0.6-draft"
 license: "CC-BY-4.0"
 ---
 
-# 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例
+# 面向智能体的 MCP 安全网关设计与实现
 
 作者：**lightjunction**
-版本：开源论文修订稿 v0.5，2026 年 12 月 11 日
+版本：开源论文草稿 v0.6-draft，2026 年 12 月 11 日
 
 ## 摘要
 
@@ -762,8 +762,8 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 
 ## 版本与许可
 
-本稿为《面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例》开源论文修订稿 v0.5，修订日期为 2026-12-11，作者署名为 lightjunction。设计分析以软件资源操作为边界，历史基线、mcpfs 投影、WAG 联动与多中继故障隔离验证分别记录。
+本稿为《面向智能体的 MCP 安全网关设计与实现》开源论文草稿 v0.6-draft，修订日期为 2026-12-11，作者署名为 lightjunction。设计分析以软件资源操作为边界，历史基线、mcpfs 投影、WAG 联动与多中继故障隔离验证分别记录。
 
 © 2026 lightjunction。除另有标注的第三方材料外，本文正文、原创图表及公开 PDF 采用 Creative Commons Attribution 4.0 International（CC BY 4.0）许可。引用、分享与改编时，请保留作者署名、论文标题、出处及许可证链接，并说明修改。[19] 对应软件和第三方源码继续按各自许可证使用。
 
-建议引用：lightjunction. 面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例[R/OL]. 开源论文修订稿 v0.5，2026. https://github.com/LIghtJUNction/ssmcp/tree/main/paper.
+建议引用：lightjunction. 面向智能体的 MCP 安全网关设计与实现[R/OL]. 开源论文草稿 v0.6-draft，2026. https://github.com/LIghtJUNction/ssmcp/tree/main/paper.
