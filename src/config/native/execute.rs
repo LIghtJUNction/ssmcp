@@ -5,6 +5,36 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 impl NativeMount {
+    /// A named execution grant can only target a single, directly configured
+    /// binary. Pin and hash that file before returning an executable handle.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(crate) fn fixed_binary(&self) -> io::Result<(String, std::fs::File)> {
+        use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
+        let deny = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let name = self
+            .file
+            .as_deref()
+            .and_then(|n| n.to_str())
+            .ok_or_else(deny)?;
+        if self.read_only
+            || !export_segment(name)
+            || matches!(
+                name,
+                "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "busybox" | "toybox"
+            )
+        {
+            return Err(deny());
+        }
+        let binding = self.prepare_download("", 64 * 1024 * 1024)?;
+        let file = self.download_reader("", &binding.stamp)?;
+        let mut magic = [0u8; 4];
+        file.read_exact_at(&mut magic, 0)?;
+        if magic != *b"\x7fELF" || file.metadata()?.permissions().mode() & 0o6022 != 0 {
+            return Err(deny());
+        }
+        Ok((binding.sha256, file))
+    }
+
     pub(crate) fn working_directory(&self, path: &str) -> io::Result<std::fs::File> {
         Ok(self.directory(path)?.into_std_file())
     }

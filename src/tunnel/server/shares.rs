@@ -1,5 +1,6 @@
-//! Public native downloads and authenticated relay-to-relay read requests.
+//! Public native downloads and authenticated relay-to-relay requests.
 //! Only the receiver builds control messages and selects a publisher.
+mod snapshot;
 use super::{Meter, Publisher, Relay, hosts::output, send_to_publisher};
 use axum::{
     body::{Body, to_bytes},
@@ -89,7 +90,15 @@ fn page(title: &str, links: Vec<(String, String, bool, Option<u64>)>) -> Respons
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 async fn native(peer: &Publisher, query: &Value, range: Option<&HeaderValue>) -> Http<Response> {
-    let mut req = Request::post("/_/export").header(header::CONTENT_TYPE, "application/json");
+    publisher_request(peer, "/_/export", query, range).await
+}
+async fn publisher_request(
+    peer: &Publisher,
+    endpoint: &'static str,
+    query: &Value,
+    range: Option<&HeaderValue>,
+) -> Http<Response> {
+    let mut req = Request::post(endpoint).header(header::CONTENT_TYPE, "application/json");
     if let Some(range) = range {
         req = req.header(header::RANGE, range);
     }
@@ -116,7 +125,12 @@ async fn native(peer: &Publisher, query: &Value, range: Option<&HeaderValue>) ->
     Ok(reply)
 }
 async fn node(peer: &Publisher, query: &Value) -> Http<Value> {
-    let reply = native(peer, query, None).await?;
+    parse_node(native(peer, query, None).await?).await
+}
+async fn active_node(peer: &Publisher, query: &Value) -> Http<Value> {
+    parse_node(publisher_request(peer, "/_/export/action", query, None).await?).await
+}
+async fn parse_node(reply: Response) -> Http<Value> {
     let bytes = timeout(
         Duration::from_secs(10),
         to_bytes(reply.into_body(), 4 * 1024 * 1024),
@@ -163,6 +177,28 @@ async fn checked_body(meter: &Meter, mut policy: Value, body: Body) -> Http<Body
     ))
 }
 impl Relay {
+    pub(super) async fn active_export(
+        &self,
+        key: &str,
+        device: &str,
+        path: &str,
+        execute: bool,
+    ) -> Http<Value> {
+        let peer = self
+            .wait_for_named_publisher(key, device)
+            .await
+            .ok_or(OFF)?;
+        let op = if execute {
+            "fingerprint"
+        } else {
+            "probe_write"
+        };
+        let data = active_node(&peer, &json!({"op":op, "path":path})).await?;
+        if is_directory(&data)? || (execute && !data["sha256"].is_string()) {
+            return Err(MISS);
+        }
+        Ok(data)
+    }
     pub(super) async fn export_directory(&self, key: &str, device: &str, path: &str) -> Http<bool> {
         let peer = self
             .wait_for_named_publisher(key, device)
@@ -207,6 +243,9 @@ impl Relay {
             return Err(BAD);
         }
         let head = req.method() == Method::HEAD;
+        if path == "capture" {
+            return snapshot::capture(self, meter, req).await;
+        }
         let federation = path == "peer";
         let mut range = None;
         let mut href = PREFIX.to_owned();
@@ -214,10 +253,13 @@ impl Relay {
             if req.method() != Method::POST {
                 return Err(MISS);
             }
-            let bytes = timeout(Duration::from_secs(5), to_bytes(req.into_body(), 32768))
-                .await
-                .map_err(|_| BAD)?
-                .map_err(|_| BAD)?;
+            let bytes = timeout(
+                Duration::from_secs(5),
+                to_bytes(req.into_body(), 2 * 1024 * 1024),
+            )
+            .await
+            .map_err(|_| BAD)?
+            .map_err(|_| BAD)?;
             let envelope: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
             let answer = meter
                 .shares(&json!({"op":"incoming","envelope":envelope}))
@@ -237,7 +279,7 @@ impl Relay {
                     .into_response());
             }
             (
-                json!({"op":"check","id":answer["id"],"tail":answer["tail"],"subject":answer["subject"]}),
+                json!({"op":"check","id":answer["id"],"tail":answer["tail"],"subject":answer["subject"],"operation":answer["request"]["op"]}),
                 answer["request"].clone(),
             )
         } else {
@@ -281,15 +323,55 @@ impl Relay {
             (json!({"op":"check","id":id,"tail":tail}), Value::Null)
         };
         let info = meter.shares(&check).await?;
+        if let Some(size) = info["snapshot_size"].as_u64() {
+            check["directory"] = json!(false);
+            if federation {
+                return snapshot::named(meter, check, size, operation).await;
+            }
+            let name = string(&info, "path")?.rsplit('/').next().ok_or(MISS)?;
+            return snapshot::download(meter, check, size, name, head, range).await;
+        }
         let peer = self
             .wait_for_named_publisher(string(&info, "owner_key")?, string(&info, "device")?)
             .await
             .ok_or(OFF)?;
         let path = string(&info, "path")?;
-        let mut data = node(&peer, &json!({"op":"stat","path":path})).await?;
+        // No client-supplied flag can enable active use. Only an exact, named
+        // grant returned by the local authority can select the action endpoint.
+        let active = matches!(info["permissions"].as_str(), Some("rw-" | "--x"));
+        let mut data = if active {
+            if !federation
+                || !check["subject"].is_string()
+                || check["tail"] != ""
+                || info["root"] != path
+            {
+                return Err(MISS);
+            }
+            let exec = info["permissions"] == "--x";
+            let probe = if exec { "fingerprint" } else { "probe_write" };
+            let mut value = active_node(&peer, &json!({"op":probe, "path":path})).await?;
+            if is_directory(&value)?
+                || (exec && string(&value, "sha256")? != string(&info, "sha256")?)
+            {
+                return Err(MISS);
+            }
+            if let Some(fields) = value.as_object_mut() {
+                fields.remove("sha256");
+            }
+            value
+        } else {
+            node(&peer, &json!({"op":"stat","path":path})).await?
+        };
         let directory = is_directory(&data)?;
         check["directory"] = json!(directory);
-        meter.shares(&check).await?;
+        let confirmed = meter.shares(&check).await?;
+        if active
+            && ["owner_key", "device", "path", "permissions", "sha256"]
+                .iter()
+                .any(|&key| confirmed[key] != info[key])
+        {
+            return Err(MISS);
+        }
         let name = path.rsplit('/').next().ok_or(MISS)?;
         let display = if federation {
             string(&operation, "path")?
@@ -305,7 +387,27 @@ impl Relay {
         };
         match op {
             "stat" if federation => {}
-            "read" if federation && !directory => {
+            "exec" if federation && !directory && info["permissions"] == "--x" => {
+                if operation.get("args").is_some_and(|v| v != &json!({}))
+                    || operation.as_object().is_none_or(|o| {
+                        o.keys()
+                            .any(|k| !matches!(k.as_str(), "op" | "args" | "path"))
+                    })
+                {
+                    return Err(MISS);
+                }
+                data = active_node(
+                    &peer,
+                    &json!({"op":"exec","path":path,"sha256":info["sha256"]}),
+                )
+                .await?;
+            }
+            "write" if federation && !directory && info["permissions"] == "rw-" => {
+                let mut query = operation.clone();
+                query["path"] = json!(path);
+                data = active_node(&peer, &query).await?;
+            }
+            "read" if federation && !directory && info["permissions"] != "--x" => {
                 let mut query = operation.clone();
                 query["path"] = json!(path);
                 data = node(&peer, &query).await?;
@@ -374,7 +476,11 @@ impl Relay {
             _ => return Err(MISS),
         }
         data["path"] = json!(display);
-        let payload = output(data);
+        let failed = op == "exec" && data["exitCode"] != 0;
+        let mut payload = output(data);
+        if failed {
+            payload["isError"] = json!(true);
+        }
         check["bytes"] = json!(payload.to_string().len());
         meter.shares(&check).await?;
         Ok((

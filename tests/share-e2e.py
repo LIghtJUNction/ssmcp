@@ -6,6 +6,8 @@ temporary native files, synthetic accounts, test certificates and local binaries
 No permissions, shares, devices, or credentials from an existing site are used.
 """
 import argparse
+import base64
+import hashlib
 import contextlib
 import http.client
 import json
@@ -230,6 +232,10 @@ def federation(owner, guest, other, checks):
             "remote directory exposed an excluded child")
     require(entry["path"] == path, "listing did not preserve the federated path")
     require(guest.read(entry["path"]) == fx.REPORT, "shared directory child unreadable")
+    fx.denied(guest.command("write " + json.dumps({"path": path, "text": "no"})),
+              "read-only directory allowed writes")
+    fx.denied(guest.command("exec " + directory + "/executable.sh {}"),
+              "directory traversal permission allowed execution")
     fx.denied(guest.command("read " + directory + "/secret.txt"), "locked directory child")
     approved(owner, "access", kind="revoke", path=DIR, user=recipient)
     require(guest.structured("ls " + root)["entries"] == [], "revoked grant stayed in mount list")
@@ -237,6 +243,115 @@ def federation(owner, guest, other, checks):
     fx.denied(guest.command("ls " + directory), "revoked remote listing")
     fx.denied(guest.command("read " + path), "revoked remote child")
     checks.append("directory listing and child reads across relays, followed by recursive revocation")
+
+
+def active_shares(owner, guest, other, checks):
+    site = owner.site
+    recipient = fx.GUEST_NAME + "@" + authority(guest.site)
+    root = "/_shared/" + authority(site)
+    source = f"/_users/{fx.OWNER_NAME}@{authority(site)}/~light"
+
+    def deliver(client, path, **data):
+        return client.command("write " + json.dumps({"path": path, **data}))
+
+    def rejected(path, **data):
+        fx.denied(owner.command("share " + json.dumps({"path": path, **data})),
+                  "invalid grant " + path)
+
+    def shared_path(target):
+        entries = guest.structured("ls " + root)["entries"]
+        return next(item["path"] for item in entries if item["source"] == target)
+
+    file = site.root / "docs/shared/memo"
+    file.write_text("original")
+    local = DIR + "/memo"
+    remote = source + "/docs/shared/memo"
+    rejected(local, permissions="rw-", visibility="public")
+    rejected(DIR, permissions="rw-", user=recipient)
+    rejected(local, permissions="--x", user=recipient)
+    entry = approved(owner, "share", path=local, user=recipient, permissions="rw-", expires_in=600)
+    require("url" not in entry, "named writable grant became a public link")
+    unavailable(site, INDEX + entry["share_id"])
+    mount = shared_path(remote)
+    require(guest.structured("stat " + remote)["mode"] == "0600", "incorrect write grant mode")
+    fx.denied(deliver(other, remote, text="wrong subject"), "write from wrong subject")
+    fx.denied(deliver(guest, remote + "-other", text="sibling"), "write outside grant")
+    fx.denied(deliver(guest, mount, text="a", base64="YQ=="), "ambiguous write")
+    fx.denied(guest.command("append " + json.dumps({"path": remote, "text": "no"})), "append")
+    fx.denied(guest.command("exec " + remote + " {}"), "write implied execution")
+    require(file.read_text() == "original", "a denied operation changed the source")
+    result = deliver(guest, remote, text="first · 你好")
+    require(result.get("structuredContent", {}).get("status") == "written"
+            and file.read_text() == "first · 你好", "text replacement failed")
+    require(guest.read(mount) == file.read_text(), "read after replacement failed")
+    payload = bytes(range(256)) * 1024
+    result = deliver(guest, mount, base64=base64.b64encode(payload).decode())
+    require(result.get("structuredContent", {}).get("bytes_written") == len(payload)
+            and file.read_bytes() == payload, "binary replacement failed")
+    fx.denied(deliver(guest, mount, base64=base64.b64encode(payload + b"x").decode()), "oversized write")
+    file.chmod(0o700)
+    fx.denied(deliver(guest, remote, text="no"), "file became executable")
+    file.chmod(0o600)
+    require(file.read_bytes() == payload, "denied replacement altered file")
+    file.unlink()
+    fx.denied(deliver(guest, remote, text="no"), "write recreated missing file")
+    require(not file.exists(), "a write grant recreated a file")
+    file.symlink_to(site.root / "docs/shared/report.txt")
+    fx.denied(deliver(guest, remote, text="no"), "write followed a symbolic link")
+    require((site.root / "docs/shared/report.txt").read_text() == fx.REPORT,
+            "write changed linked source")
+    file.unlink()
+    file.write_text("restored")
+    approved(owner, "access", kind="revoke", path=local, user=recipient)
+    fx.denied(deliver(guest, remote, text="no"), "revoked write")
+    require(file.read_text() == "restored", "revocation failed")
+    checks.append("exact named writes through both paths, binary bound, no create or execute, revocation")
+
+    tool = "/_hosts/light/tool"
+    remote = source + "/tool"
+    rejected(tool, user=recipient, permissions="--x")
+    rejected("/_hosts/light/sh", user=recipient, permissions="--x")
+    # Replace only the isolated fixture's executable name, leaving its other
+    # hard links untouched. Neither helper accepts input from the remote user.
+    binary = site.root / "fixture-cli"
+
+    def install(name):
+        replacement = site.root / "new-fixture-cli"
+        replacement.write_bytes(Path("/bin", name).read_bytes())
+        replacement.chmod(0o500)
+        replacement.replace(binary)
+
+    install("echo")
+    nested = file.with_name("nested-program")
+    nested.write_bytes(binary.read_bytes())
+    nested.chmod(0o500)
+    rejected(DIR + "/nested-program", user=recipient, permissions="--x")
+    rejected("/_hosts/light/tool-ro", user=recipient, permissions="--x")
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    rejected(tool, visibility="unlisted", permissions="--x", sha256=digest)
+    rejected(tool, user=recipient, permissions="--x", sha256="0" * 64)
+    action = fx.request_action(owner, "share", dict(path=tool, user=recipient, permissions="--x", expires_in=600))
+    require(digest in site.web(action["url"], fx.OWNER)[2], "confirmation omitted program hash")
+    fx.denied(guest.command("exec " + remote + " {}"), "execution before human approval")
+    fx.approve(site, action, fx.OWNER)
+    entry = owner.structured("action " + action["action_id"])
+    unavailable(site, INDEX + entry["share_id"])
+    mount = shared_path(remote)
+    require(guest.structured("stat " + mount)["mode"] == "0100", "incorrect execution mode")
+    fx.denied(guest.command("read " + mount), "reading an execution-only mount")
+    fx.denied(deliver(guest, remote, text="no"), "replacing an execution-only mount")
+    fx.denied(other.command("exec " + remote + " {}"), "execution from wrong subject")
+    for args in ({"args": ["unexpected"]}, {"stdin": "input"}, {"env": {}}):
+        fx.denied(guest.command("exec " + remote + " " + json.dumps(args)), "remote command input")
+    for target in (remote, mount):
+        result = guest.structured("exec " + target + " {}")
+        require(result.get("exitCode") == 0 and result["stdout"] == "\n", "approved command failed")
+    install("true")
+    fx.denied(guest.command("exec " + remote + " {}"), "program replaced after approval")
+    install("echo")
+    approved(owner, "access", kind="revoke", path=tool, user=recipient)
+    fx.denied(guest.command("exec " + remote + " {}"), "revoked command")
+    checks.append("fixed named binary, explicit confirmation and hash, no remote input, replacement and revocation")
 
 
 def main():
@@ -262,6 +377,7 @@ def main():
                 browser(owner, checks)
                 links(owner, binaries, checks)
                 federation(owner, guest, other, checks)
+                active_shares(owner, guest, other, checks)
         except Exception:
             processes.diagnostics()
             raise

@@ -2,7 +2,7 @@
 pub(super) const CONCURRENT_COMMANDS: usize = 8;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) use execute::call_handle;
+pub(crate) use execute::{call_fixed, call_handle};
 
 #[cfg(unix)]
 pub(super) struct ProcessGroup(pub(super) Option<u32>);
@@ -40,6 +40,28 @@ mod execute {
         #[serde(default)]
         args: Vec<String>,
         stdin: Option<String>,
+    }
+
+    /// No shell expansion, environment, supplied arguments, stdin or working
+    /// directory. The caller has verified this exact executable descriptor.
+    pub(crate) async fn call_fixed(
+        program: std::fs::File,
+        permits: &Semaphore,
+    ) -> Result<Value, &'static str> {
+        use std::os::fd::AsRawFd as _;
+        if program.as_raw_fd() < 3 {
+            return Err("cannot pin executable handle");
+        }
+        let mut command = Command::new(format!("/proc/self/fd/{}", program.as_raw_fd()));
+        command.current_dir("/").env_clear();
+        let result = timeout(
+            Duration::from_secs(3),
+            call_command(command, "fixed executable", permits, &json!({})),
+        )
+        .await
+        .map_err(|_| "fixed command timed out")?;
+        drop(program);
+        result
     }
 
     pub(crate) async fn call_handle(

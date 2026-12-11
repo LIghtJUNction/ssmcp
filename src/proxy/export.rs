@@ -1,5 +1,6 @@
 //! Private publisher endpoint for grants checked by the receiving relay.
-//! This deliberately never dispatches the shell, a provider or an executable.
+//! Public reads and named, human-approved actions use separate request types.
+//! Neither route evaluates a shell command or contacts an MCP provider.
 use super::{Mount, Proxy, is_guide_path, shell, transfer};
 use crate::config::native::{self, Info, NativeMount, transfer::Stamp};
 use axum::{
@@ -14,6 +15,8 @@ use std::{fs::File, sync::Arc};
 use tokio::sync::Semaphore;
 
 pub(super) const ENDPOINT: &str = "/_/export";
+pub(super) const ACTION: &str = "/_/export/action";
+mod action;
 
 pub(super) fn slots() -> Arc<Semaphore> {
     Arc::new(Semaphore::new(8))
@@ -153,9 +156,20 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     let Ok(permit) = proxy.export_slots.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
-    let Ok(bytes) = to_bytes(body, 32 * 1024).await else {
+    let active = parts.uri.path() == ACTION;
+    let max = if active { 2 * 1024 * 1024 } else { 32 * 1024 };
+    let Ok(bytes) = to_bytes(body, max).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
+    if active {
+        if parts.headers.contains_key(header::RANGE) {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        return match action::run(proxy, &bytes).await {
+            Ok(value) => mark(transfer::json_response(value)),
+            Err(status) => status.into_response(),
+        };
+    }
     let Ok(query) = serde_json::from_slice::<Query>(&bytes) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -164,7 +178,7 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     if permit.semaphore().is_closed() {
         return StatusCode::GONE.into_response();
     }
-    let mut response = match result {
+    let response = match result {
         Ok(Ok(Reply::Json(value))) => transfer::json_response(value),
         Ok(Ok(Reply::Download(file, stamp))) => {
             let mut ranges = parts.headers.get_all(header::RANGE).iter();
@@ -192,6 +206,10 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         Ok(Err(status)) => return status.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
+    mark(response)
+}
+
+fn mark(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert("x-ssmcp-export", header::HeaderValue::from_static("1"));

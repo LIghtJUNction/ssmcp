@@ -102,6 +102,24 @@ impl NativeMount {
         Ok(file)
     }
 
+    /// Replace only an existing, readable non-program. Both the preparation
+    /// and atomic commit must still refer to the file we inspected.
+    pub(crate) fn replace_shared(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() > FILE_LIMIT {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let original = Stamp::of(&self.export_reader(path)?)?;
+        let (staged, mut writer) = self.prepare_upload(path, true)?;
+        if staged.original.as_ref() != Some(&original) {
+            return Err(io::Error::other("shared file changed"));
+        }
+        writer.write_all(bytes)?;
+        writer.sync_all()?;
+        let stamp = Stamp::of(&writer)?;
+        drop(writer);
+        self.commit_upload(staged, &stamp)
+    }
+
     pub(crate) fn prepare_upload(
         &self,
         path: &str,
