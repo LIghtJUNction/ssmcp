@@ -579,13 +579,14 @@ impl Relay {
         }
         use crate::proxy::mcp;
         let mut device_list = None;
+        let mut terminal = None;
         if request.method() == Method::POST {
-            let (parts, body) = request.into_parts();
-            let bytes = match axum::body::to_bytes(body, 8 * 1024 * 1024).await {
+            let (mut parts, body) = request.into_parts();
+            let mut bytes = match axum::body::to_bytes(body, 8 * 1024 * 1024).await {
                 Ok(bytes) => bytes,
                 Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
             };
-            let message: serde_json::Value = match serde_json::from_slice(&bytes) {
+            let mut message: serde_json::Value = match serde_json::from_slice(&bytes) {
                 Ok(value) => value,
                 Err(_) => return StatusCode::BAD_REQUEST.into_response(),
             };
@@ -619,7 +620,18 @@ impl Relay {
                     None,
                 );
             }
-            if let Some(program) = hosts::device_program(&parts.headers, &message, bytes.len()) {
+            // A publisher must not discard entries needed for virtual mounts,
+            // path qualification, or subsequent stages of a pipeline.
+            terminal = mcp::terminal::Format::requested(&message);
+            let original_len = bytes.len();
+            if terminal.is_some()
+                && let Some(meta) = message["params"]["_meta"].as_object_mut()
+            {
+                meta.remove(mcp::terminal::KEY);
+                parts.headers.remove(header::CONTENT_LENGTH);
+                bytes = message.to_string().into();
+            }
+            if let Some(program) = hosts::device_program(&parts.headers, &message, original_len) {
                 device_list = Some((message, program));
             }
             request = Request::from_parts(parts, Body::from(bytes));
@@ -696,17 +708,30 @@ impl Relay {
                     }
                 }
             };
+            let mut result = result;
+            if let Some(format) = terminal {
+                format.apply(&mut result);
+            }
             let response = mcp::success(&rpc, result);
             return public_response(response, None).await;
         }
-        self.forward_locked(
-            key,
-            request,
-            billing,
-            bound_session.as_ref(),
-            root_guard.as_ref(),
-        )
-        .await
+        let response = self
+            .forward_locked(
+                key,
+                request,
+                billing,
+                bound_session.as_ref(),
+                root_guard.as_ref(),
+            )
+            .await;
+        match terminal {
+            Some(format) => {
+                hosts::Decoration::Terminal(format)
+                    .apply(response, None)
+                    .await
+            }
+            None => response,
+        }
     }
 
     async fn forward_locked(

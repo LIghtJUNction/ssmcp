@@ -76,6 +76,7 @@ pub(super) enum ShellDispatch {
 }
 
 pub(super) enum Decoration {
+    Terminal(mcp::terminal::Format),
     RootListing,
     Tools,
     Help,
@@ -93,6 +94,11 @@ impl Decoration {
         };
         let body = if let Ok(mut rpc) = serde_json::from_slice::<Value>(&bytes) {
             match self {
+                Self::Terminal(format) => {
+                    if let Some(result) = rpc.get_mut("result") {
+                        format.apply(result);
+                    }
+                }
                 Self::Tools => {
                     if let Some(tools) = rpc["result"]["tools"].as_array_mut() {
                         tools.retain(|tool| tool["name"] == "shell");

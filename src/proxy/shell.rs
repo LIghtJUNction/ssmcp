@@ -254,6 +254,12 @@ impl Sessions {
             }
             _ => return rpc_error(id, -32601, "method not found"),
         };
+        let mut result = result;
+        if shell_root.is_none()
+            && let Some(format) = mcp::terminal::Format::requested(&message)
+        {
+            format.apply(&mut result);
+        }
         mcp::success(&message, result)
     }
 

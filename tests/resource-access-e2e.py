@@ -710,10 +710,12 @@ def check_action_boundaries(site, owner, checks):
 def check_stateless(site, owner, guest, checks):
     version = "2026-07-28"
 
-    def rpc(client, method, command=None):
+    def rpc(client, method, command=None, *, terminal=False):
         headers = {"Mcp-Method": method, "MCP-Protocol-Version": version}
         params = {"_meta": {"io.modelcontextprotocol/protocolVersion": version,
                             "io.modelcontextprotocol/clientCapabilities": {}}}
+        if terminal:
+            params["_meta"]["ssmcp.dev/terminal"] = "text"
         if command:
             headers["Mcp-Name"] = "shell"
             params.update(name="shell", arguments={"command": command})
@@ -726,6 +728,16 @@ def check_stateless(site, owner, guest, checks):
 
     require(version in rpc(owner, "server/discover")["supportedVersions"], "no modern MCP discovery")
     require(rpc(owner, "tools/list")["cacheScope"] == "private", "public tools cache")
+    compact = rpc(owner, "tools/call", "ls /_hosts", terminal=True)
+    require("structuredContent" not in compact and "light/" in compact["content"][0]["text"].splitlines(),
+            "interactive shell returned directory metadata")
+    require(rpc(owner, "tools/call", "ls /_hosts")["structuredContent"]["entries"],
+            "terminal preference leaked into the next request")
+    status, _, message = owner.rpc("tools/call", {"name": "shell", "arguments": {"command": "pwd"},
+                                               "_meta": {"ssmcp.dev/terminal": "text"}})
+    require(status == 200 and "structuredContent" not in message["result"]
+            and message["result"]["content"][0]["text"].startswith("/"), "legacy terminal pwd")
+    checks.append("metered terminal output in both protocols and full structured browsing")
     cd = rpc(owner, "tools/call", "cd /_hosts/light/docs/shared")
     context = cd["structuredContent"]["context"]
     require(rpc(owner, "tools/call", "pwd")["structuredContent"]["cwd"] == "/", "cwd leaked across requests")
