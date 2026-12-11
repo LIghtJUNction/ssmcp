@@ -29,7 +29,7 @@ ssmcp --version
 
 Requires Linux 5.8+ with glibc 2.35+ or macOS 12+. If new terminals cannot find `ssmcp`, add the `export` line to `~/.bashrc` or `~/.zshrc`.
 
-The script installs the `ssmcp` client. A relay connects your devices to the AI. You can use an existing relay address. To host a relay, deploy a [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) or use `ssmcpd` from a [release archive](https://github.com/LIghtJUNction/ssmcp/releases/latest) and follow the [server guide](README.ai.md#run-the-server).
+The script installs the `ssmcp` client, but does not install or start background services. A relay connects your devices to the AI. You can use an existing relay address. To host a relay, deploy a [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) or use `ssmcpd` from a [release archive](https://github.com/LIghtJUNction/ssmcp/releases/latest) and follow the [server guide](README.ai.md#run-the-server).
 
 <a name="configuration-reference"></a>
 
@@ -74,5 +74,14 @@ ssmcp -F ./config.toml alice@mcp.example.com
 3. Ask your AI to “use SSMCP to read /hello.txt on laptop.” Look for `Hello, SSMCP!` in the reply.
 
 Press `Ctrl+C` to stop sharing. If the device is missing, check that the publisher is still running and ask the AI to list devices with `ls /_hosts`.
+
+To prepare an unattended publisher, stop the foreground publisher first, then run these commands in the same folder:
+
+```sh
+ssmcp -F ./config.toml login alice@mcp.example.com
+ssmcp -F ./config.toml --background alice@mcp.example.com
+```
+
+`login` saves authorization and exits without publishing. `--background` reuses saved trust and authorization without prompting; it keeps running in this terminal. For automatic startup, use the service instructions below with the same configuration, OS account and state directory.
 
 [Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](apps/ssmcp-android/README.md) · [Research paper](paper/README.md) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
