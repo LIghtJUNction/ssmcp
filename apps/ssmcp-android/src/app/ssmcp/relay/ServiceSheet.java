@@ -32,7 +32,7 @@ final class ServiceSheet implements ServiceConnection {
     private final Messenger inbox=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
     private Messenger service;
     private Bundle last;
-    private boolean bound,downloading,rootBusy;
+    private boolean bound,downloading,rootBusy,updateAvailable;
     private String previous="",account="";
     private final Runnable poll=this::check;
     private String t(String zh,String en){return a.lang(zh,en);}
@@ -68,9 +68,11 @@ final class ServiceSheet implements ServiceConnection {
         buttons.removeAllViews();
         PackageManager pm=a.getPackageManager();
         try {
-            if(!ServiceApk.trusted(a,pm.getPackageInfo(ServiceApk.PACKAGE,PackageManager.GET_SIGNING_CERTIFICATES))) {
+            PackageInfo installed=pm.getPackageInfo(ServiceApk.PACKAGE,PackageManager.GET_SIGNING_CERTIFICATES);
+            if(!ServiceApk.trusted(a,installed)) {
                 status.setText(t("服务签名不一致，已阻止连接","Service signature mismatch. Connection blocked."));return;
             }
+            updateAvailable=installed.getLongVersionCode()<ServiceApk.VERSION_CODE;
             status.setText(t("正在连接服务","Connecting to service"));
             bound=a.bindService(intent(),this,Context.BIND_AUTO_CREATE);
             if(!bound)offline();
@@ -96,7 +98,12 @@ final class ServiceSheet implements ServiceConnection {
             catch(Exception e){a.note(t("请允许安装应用","Allow app installation"));}
             return;
         }
-        downloading=true;status.setText(t("正在下载并核对签名","Downloading and checking signature"));
+        if(last!=null && last.getBoolean("active"))return;
+        downloading=true;
+        buttons.removeAllViews();
+        detach();
+        main.removeCallbacks(poll);
+        status.setText(t("正在下载并核对签名","Downloading and checking signature"));
         new Thread(()->{
             boolean ready=false;
             try{ServiceApk.download(a.getApplicationContext());ready=true;}catch(Exception ignored){}
@@ -104,7 +111,11 @@ final class ServiceSheet implements ServiceConnection {
             a.runOnUiThread(()->{
                 downloading=false;
                 if(!sheet.isShowing() || a.isDestroyed())return;
-                if(!valid){status.setText(t("下载或签名校验失败，点按重试","Download or signature check failed. Try again."));return;}
+                if(!valid){
+                    status.setText(t("下载或签名校验失败","Download or signature check failed."));
+                    action(buttons,t("重试","Retry"),true,this::install);
+                    return;
+                }
                 status.setText(t("安装后点右上角刷新","Refresh after installing"));
                 try{a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(ServiceApk.uri(a),ServiceApk.TYPE)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}
@@ -141,6 +152,7 @@ final class ServiceSheet implements ServiceConnection {
             status.setText("error".equals(phase)?t("连接失败，请核对连接名和网络","Check the connection name and network"):
                     "expired".equals(phase)?t("本次确认已过期","Confirmation expired"):t("已停止","Stopped"));
             action(buttons,t("连接当前中继","Connect to this relay"),true,this::pair);
+            if(updateAvailable) action(buttons,t("更新服务扩展","Update extension"),false,this::install);
             return true;
         }
         String label="online".equals(phase)?t("已连接","Connected"):
