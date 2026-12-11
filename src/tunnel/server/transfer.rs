@@ -280,6 +280,16 @@ pub(super) fn command(command: &str) -> Option<(&str, &str)> {
         .then_some((verb, rest.trim()))
 }
 
+pub(super) fn is_file_body(request: &Request) -> bool {
+    matches!(*request.method(), Method::GET | Method::PUT)
+        && request
+            .uri()
+            .path()
+            .strip_prefix(INTERNAL_PREFIX)
+            .and_then(|suffix| suffix.strip_prefix('/'))
+            .is_some_and(|id| safe_id(id, 32))
+}
+
 pub(super) fn is_public_path(path: &str) -> bool {
     path == "/mcp/_transfer" || path.starts_with(PUBLIC_PREFIX)
 }

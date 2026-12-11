@@ -26,11 +26,12 @@ use tokio_rustls::TlsConnector;
 use url::Url;
 
 use super::{
-    CHUNK_SIZE, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
-    PUBLISHER_HEADER, SESSION_HEADER, START, bridge, websocket_config,
+    Codec, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
+    PUBLISHER_HEADER, SESSION_HEADER, START, bridge_with_codec, compression, websocket_config,
 };
 
 struct Channel {
+    codec: Codec,
     desktop: Option<crate::client::desktop::Connection>,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     publisher_name: Option<String>,
@@ -217,6 +218,10 @@ impl Client {
             "x-ssmcp-mcp-version",
             HeaderValue::from_static(crate::proxy::mcp::MODERN),
         );
+        request.headers_mut().insert(
+            compression::HEADER,
+            HeaderValue::from_static(compression::OFFER),
+        );
         if let Some(name) = &self.publisher_name {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }
@@ -270,6 +275,7 @@ impl Client {
         }
         Ok(Channel {
             socket: channel,
+            codec: Codec::Raw,
             publisher_name: assigned.map(str::to_owned),
             desktop: self.desktop.as_ref().map(|status| status.connected()),
             #[cfg(target_os = "android")]
@@ -312,12 +318,12 @@ impl Client {
                     if active.len() < MAX_CONNECTIONS {
                         let proxy = self.proxy.clone();
                         active.spawn(async move {
-                            let Channel { socket, desktop: _desktop, .. } = channel;
+                            let Channel { socket, codec, desktop: _desktop, .. } = channel;
                             #[cfg(target_os = "android")]
                             let _status = channel._status;
-                            let (local, tunnel) = duplex(CHUNK_SIZE);
+                            let (local, tunnel) = duplex(codec.capacity());
                             tokio::select! {
-                                result = bridge(socket, tunnel) => result,
+                                result = bridge_with_codec(socket, tunnel, codec) => result,
                                 result = async {
                                     proxy.serve(local).await?;
                                     // Let the bridge drain the HTTP response after the connection closes.
@@ -380,6 +386,10 @@ async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
                 peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
                 match frame.transpose()? {
                     Some(Message::Text(message)) if message == START => return Ok(channel),
+                    Some(Message::Text(message)) if message == compression::LZ4_START => {
+                        channel.codec = Codec::Lz4;
+                        return Ok(channel);
+                    }
                     Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.socket.flush()).await??,
                     Some(Message::Pong(_)) => {},
                     _ => return Err("idle tunnel closed before assignment".into()),

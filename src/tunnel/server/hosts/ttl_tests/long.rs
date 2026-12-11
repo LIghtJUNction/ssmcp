@@ -26,7 +26,7 @@ fn slow_device(relay: &Relay) -> (Device, Arc<SlowCall>) {
     let mut receiver = publisher.park().unwrap();
     let driver = tokio::spawn(async move {
         let mut connections = JoinSet::new();
-        while let Ok(stream) = receiver.await {
+        while let Ok(assignment) = receiver.await {
             while connections.try_join_next().is_some() {}
             let control = server_control.clone();
             connections.spawn(async move {
@@ -102,7 +102,7 @@ fn slow_device(relay: &Relay) -> (Device, Arc<SlowCall>) {
                 );
                 hyper::server::conn::http1::Builder::new()
                     .header_read_timeout(None)
-                    .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                    .serve_connection(hyper_util::rt::TokioIo::new(assignment.stream), service)
                     .await
             });
             receiver = serving_publisher.park().unwrap();
