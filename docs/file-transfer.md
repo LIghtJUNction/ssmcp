@@ -14,6 +14,30 @@ The sender checks the actual data and sends a compressed block only if it saves 
 
 File sizes, SHA-256 digests, HTTP ranges, resume offsets, progress and traffic accounting all refer to the original bytes. Compression is lossless and keeps no dictionary between blocks.
 
+## Configure transfers
+
+The defaults work without a configuration change. Set these publisher options in `config.d/30-transfer.toml` beside `config.toml`. The same settings apply to all destinations of that publisher. Use `compression = "off"` to disable file compression on this connection. Set `streaming_sha256 = false` to require the original precomputed digest.
+
+```toml
+[transfer]
+compression = "auto"
+streaming_sha256 = true
+```
+
+On a native relay, add the following table to the active `ssmcpd` TOML file. The relay reads a single file. The two programs support different keys.
+
+```toml
+[transfer]
+streaming_sha256 = true
+auto_resume = true
+adaptive_segments = true
+segment_mib = 8
+```
+
+The initial segment size is in MiB and must be an integer from 1 to 32. Set `adaptive_segments = false` for a fixed size. With `auto_resume = false`, interrupted deliveries wait for manual resume. Streaming requires the relay and both publishers to enable it. SHA-256 verification remains mandatory in either mode.
+
+Run `ssmcp -F FILE --check-config` on a publisher and `ssmcpd -F FILE --check-config` on a relay. The relay check parses the configuration and validates transfer settings without opening ports or loading credentials. Restart the changed service to apply connection settings. Upgrade binaries before adding the table. Remove it before rolling back to an older release.
+
 ## Mount a directory explicitly
 
 Transfers use configured native file or directory mounts. They do not expose arbitrary filesystem paths. An executable such as `/bash` does not grant file-transfer access to the rest of its host.
@@ -108,7 +132,7 @@ Use JSON for paths containing spaces or when replacing an existing file is inten
 transfer {"source":"/_hosts/COMPUTER/files/演示 视频.mp4","destination":"/_hosts/PHONE/files/演示 视频.mp4","overwrite":false}
 ```
 
-When both publishers and the relay advertise v0.23 streaming support, the source hashes each new byte as it is read. The destination keeps the file private until the source snapshot is rechecked and both SHA-256 values match. Empty files use the same final check. With an older publisher, the source computes SHA-256 before transfer. The receiver streams the source GET body into a staged destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
+When both publishers and the relay advertise streaming support, the source hashes each new byte as it is read. The destination keeps the file private until the source snapshot is rechecked and both SHA-256 values match. Empty files use the same final check. With an older publisher, the source computes SHA-256 before transfer. The receiver streams the source GET body into a staged destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
 
 The initial result contains an `id` and a job `status`. It acknowledges a background task, not a completed file copy. Query that ID to obtain the result:
 

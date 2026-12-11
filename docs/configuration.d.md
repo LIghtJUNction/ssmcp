@@ -70,6 +70,10 @@ ssmcp --check-config
 
 Editors validate the candidate main file together with its current fragments. Saving the main file leaves fragments in their own files.
 
+## File transfers
+
+The [transfer example](../examples/modular.d/30-transfer.toml) shows publisher defaults. Multiple fragments may supply different `[transfer]` keys. Each key must have one owner. See [transfer configuration](file-transfer.md#configure-transfers) for relay options and restart requirements.
+
 ## Apply changes
 
 Ordinary publishers and the Magisk module sample configuration every 500 ms and apply mount changes after two matching observations. Adding, removing, renaming, or editing a fragment participates in that check. Invalid fragments or conflicts leave the last valid mounts active and produce a reload diagnostic. Fix the file to retry.

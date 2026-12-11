@@ -548,7 +548,7 @@ impl Relay {
                 sha256: None,
                 retries: 0,
                 retry_at: None,
-                segment: SEGMENT_BYTES,
+                segment: self.transfers.policy.segment_bytes(),
                 offset: 0,
                 download: None,
                 upload: None,
@@ -850,7 +850,9 @@ impl Relay {
             {
                 let mut state = job.state.lock().expect("transfer job poisoned");
                 state.offset = next;
-                state.segment = next_segment(state.segment, started.elapsed());
+                if self.transfers.policy.adaptive_segments {
+                    state.segment = next_segment(state.segment, started.elapsed());
+                }
             }
             match receipt["status"].as_str() {
                 Some("complete") if next == size => return Ok(()),

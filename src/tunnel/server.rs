@@ -232,6 +232,7 @@ impl Server {
         credentials: Credentials,
         meter: Option<MeterConfig>,
         public_url: Option<String>,
+        transfer_policy: crate::daemon::TransferPolicy,
     ) -> Result<Self> {
         let meter = meter.map(Meter::new).transpose()?;
         let meter_url = meter.as_ref().and_then(Meter::public_url);
@@ -275,7 +276,7 @@ impl Server {
                 root_scopes: hosts::RootScopes::default(),
                 empty_meta: Proxy::empty_meta(),
                 access_sessions: access::AccessSessions::default(),
-                transfers: crate::tunnel::server::transfer::Transfers::default(),
+                transfers: transfer::Transfers::new(transfer_policy),
                 networks: crate::tunnel::server::network::Networks::default(),
             }),
         })

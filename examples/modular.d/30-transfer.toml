@@ -1,0 +1,4 @@
+# All publisher connections use these defaults. Restart after editing.
+[transfer]
+compression = "auto"       # "off" disables file compression
+streaming_sha256 = true    # false computes SHA-256 before sending

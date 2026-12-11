@@ -98,6 +98,14 @@ impl Snapshot {
             if let Some(value) = part.publisher_name {
                 combined.publisher_name = Some(value);
             }
+            if let Some(transfer) = fields.get("transfer") {
+                if transfer.get("compression").is_some() {
+                    combined.transfer.compression = part.transfer.compression;
+                }
+                if transfer.get("streaming_sha256").is_some() {
+                    combined.transfer.streaming_sha256 = part.transfer.streaming_sha256;
+                }
+            }
             if let Some(background) = part.background {
                 let current = combined.background.get_or_insert(Background {
                     target: None,
@@ -215,7 +223,7 @@ pub(super) fn record_fields(
                     }
                 }
             }
-            "mounts" | "resources" | "background" => {
+            "mounts" | "resources" | "background" | "transfer" => {
                 if let Some(table) = value.as_table() {
                     keys.extend(table.keys().map(|key| vec![name.clone(), key.clone()]));
                 }
@@ -276,6 +284,36 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn transfer_dropins_apply_to_background_alias_and_unlisted_host() {
+        use crate::config::Compression;
+
+        let fixture = Fixture::new();
+        let main = r#"
+[background]
+targets = ["dev", "alice@two.example"]
+[hosts."alice@one.example"]
+alias = "dev"
+[transfer]
+compression = "off"
+"#;
+        fixture.fragment("30-transfer.toml", "[transfer]\nstreaming_sha256 = false\n");
+        let config = Config::parse_with_dropins(&fixture.path(), main).unwrap();
+        for target in config.background_targets() {
+            let transfer = config.host(target).unwrap().1.transfer;
+            assert_eq!(transfer.compression, Compression::Off);
+            assert!(!transfer.streaming_sha256);
+        }
+        fixture.fragment("31-duplicate.toml", "[transfer]\ncompression = 'auto'\n");
+        assert!(
+            Config::parse_with_dropins(&fixture.path(), main)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("duplicate configuration")
+        );
     }
 
     #[test]

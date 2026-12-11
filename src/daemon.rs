@@ -18,6 +18,8 @@ const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
 struct Config {
     server: Listener,
     meter: Option<MeterConfig>,
+    #[serde(default)]
+    transfer: TransferPolicy,
     lan: Option<Lan>,
 }
 
@@ -35,6 +37,39 @@ struct Listener {
 #[serde(deny_unknown_fields)]
 struct Lan {
     accounts_dir: PathBuf,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct TransferPolicy {
+    pub(crate) streaming_sha256: bool,
+    pub(crate) auto_resume: bool,
+    pub(crate) adaptive_segments: bool,
+    pub(crate) segment_mib: u8,
+}
+
+impl Default for TransferPolicy {
+    fn default() -> Self {
+        Self {
+            streaming_sha256: true,
+            auto_resume: true,
+            adaptive_segments: true,
+            segment_mib: 8,
+        }
+    }
+}
+
+impl TransferPolicy {
+    fn validate(self) -> Result<()> {
+        if !(1..=32).contains(&self.segment_mib) {
+            return Err("transfer.segment_mib must be between 1 and 32".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn segment_bytes(self) -> u64 {
+        u64::from(self.segment_mib) << 20
+    }
 }
 
 fn lan_public_url(listen: SocketAddr, configured: Option<String>) -> Result<String> {
@@ -77,6 +112,28 @@ fn lan_public_url(listen: SocketAddr, configured: Option<String>) -> Result<Stri
     Ok(origin)
 }
 
+#[cfg(test)]
+mod transfer_policy_tests {
+    use super::*;
+    #[test]
+    fn defaults_overrides_and_bounds() {
+        let p: TransferPolicy = toml::from_str("").unwrap();
+        assert!(p.auto_resume && p.adaptive_segments && p.streaming_sha256);
+        assert_eq!(p.segment_bytes(), 8 << 20);
+        let p: TransferPolicy = toml::from_str(
+            "auto_resume=false\nadaptive_segments=false\nstreaming_sha256=false\nsegment_mib=2",
+        )
+        .unwrap();
+        assert!(!p.auto_resume && !p.adaptive_segments && !p.streaming_sha256);
+        assert_eq!(p.segment_bytes(), 2 << 20);
+        for value in [0, 33] {
+            let p: TransferPolicy = toml::from_str(&format!("segment_mib={value}")).unwrap();
+            assert!(p.validate().is_err());
+        }
+        assert!(toml::from_str::<TransferPolicy>("auto_resme=true").is_err());
+    }
+}
+
 /// Run the HTTPS receiver or manage locally provisioned LAN accounts.
 pub async fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -86,9 +143,10 @@ pub async fn run() -> Result<()> {
     };
     match command {
         [] => {}
+        [flag] if flag == "--check-config" => {}
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE]\n       ssmcpd [-F FILE] accounts add USERNAME\n       ssmcpd [-F FILE] accounts list\n       ssmcpd [-F FILE] accounts revoke USERNAME\n\nReceive MCP mounts over HTTPS using OAuth or local LAN accounts. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE] [--check-config]\n       ssmcpd [-F FILE] accounts add USERNAME\n       ssmcpd [-F FILE] accounts list\n       ssmcpd [-F FILE] accounts revoke USERNAME\n\nReceive MCP mounts over HTTPS using OAuth or local LAN accounts. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }
@@ -102,7 +160,11 @@ pub async fn run() -> Result<()> {
             );
         }
         [verb, ..] if verb == "accounts" => {}
-        _ => return Err("usage: ssmcpd [-F FILE] [accounts add|list|revoke]".into()),
+        _ => {
+            return Err(
+                "usage: ssmcpd [-F FILE] [--check-config | accounts add|list|revoke]".into(),
+            );
+        }
     }
     let data = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let config: Config =
@@ -112,6 +174,24 @@ pub async fn run() -> Result<()> {
         .ok_or("config file needs a parent directory")?;
     if config.lan.is_some() && (config.meter.is_some() || config.server.token_key_env.is_some()) {
         return Err("LAN accounts and OAuth settings require separate ssmcpd instances".into());
+    }
+    config.transfer.validate()?;
+    if matches!(command, [flag] if flag == "--check-config") {
+        if config.lan.is_some() {
+            lan_public_url(config.server.listen, config.server.public_url)?;
+        } else if config.server.token_key_env.is_none() {
+            return Err("set server.token_key_env for OAuth or configure [lan]".into());
+        }
+        let p = config.transfer;
+        println!(
+            "Configuration parsed: {} (streaming_sha256={}, auto_resume={}, adaptive_segments={}, segment_mib={})",
+            path.display(),
+            p.streaming_sha256,
+            p.auto_resume,
+            p.adaptive_segments,
+            p.segment_mib
+        );
+        return Ok(());
     }
     if let [verb, args @ ..] = command
         && verb == "accounts"
@@ -167,6 +247,7 @@ pub async fn run() -> Result<()> {
         credentials,
         config.meter,
         public_url,
+        config.transfer,
     )?;
     tokio::select! {
         result = server.run() => result,

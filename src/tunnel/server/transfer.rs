@@ -199,9 +199,17 @@ struct Ticket {
 pub(super) struct Transfers {
     entries: Mutex<HashMap<String, Ticket>>,
     jobs: jobs::Jobs,
+    policy: crate::daemon::TransferPolicy,
 }
 
 impl Transfers {
+    pub(super) fn new(policy: crate::daemon::TransferPolicy) -> Self {
+        Self {
+            policy,
+            ..Self::default()
+        }
+    }
+
     fn insert(&self, ticket: Ticket) -> Result<String, &'static str> {
         let mut nonce = [0u8; 32];
         SystemRandom::new()
