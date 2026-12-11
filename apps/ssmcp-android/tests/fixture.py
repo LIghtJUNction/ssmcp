@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Loopback fixture for adb reverse tcp:18777 tcp:18777. No host resources are accessed."""
 import json
+import re
 import time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from secrets import token_hex
+from urllib.parse import urlencode
+
+ORIGIN = "http://127.0.0.1:18777"
 
 
 def catalog(hosts):
@@ -29,16 +34,81 @@ pending = {
     "notes": dict(id="notes", title="读取项目文档", detail="Studio · /projects/notes", mode="tap"),
 }
 sessions = {}
+actions = {}
+counts = Counter()
+
+
+def result(data):
+    text = data.get("text", json.dumps(data, ensure_ascii=False))
+    return {"structuredContent": data, "content": [{"type": "text", "text": text}]}
+
+
+def deny():
+    return {"isError": True, "content": [{"type": "text", "text": "Permission denied"}]}
+
+
+def action_status(key):
+    record = actions[key]
+    if record["status"] == "pending" and record["expires_at"] <= time.time():
+        record["status"] = "expired"
+        pending.pop(key, None)
+    return record
+
+
+def request_access(args):
+    path, kind = args["path"], args["kind"]
+    if not path.startswith("/_hosts/"):
+        return deny()
+    if kind == "permissions":
+        if set(args) != {"path", "kind", "mode"} or not re.fullmatch(r"0?[0-7]{3}", args["mode"]):
+            return deny()
+        title, detail = "修改资源权限", f"{path} · {args['mode']}"
+    elif kind in ("grant", "revoke"):
+        name = args["user"]
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,30}[A-Za-z0-9]", name):
+            return deny()
+        detail = f"{path} · {name}"
+        if kind == "grant":
+            if (set(args) != {"path", "kind", "user", "permissions", "expires_in"}
+                    or args["permissions"] not in ("r--", "rw-", "r-x", "rwx")
+                    or type(args["expires_in"]) is not int or not 0 <= args["expires_in"] <= 31536000):
+                return deny()
+            title = "共享资源"
+            duration = f"{args['expires_in']} 秒" if args["expires_in"] else "直到撤销"
+            detail += f" · {args['permissions']} · {duration}"
+        else:
+            if set(args) != {"path", "kind", "user"}:
+                return deny()
+            title = "撤销共享"
+    else:
+        return deny()
+    key, expiry = token_hex(16), int(time.time()) + 600
+    actions[key] = dict(status="pending", expires_at=expiry)
+    pending[key] = dict(id=key, title=title, detail=detail, mode="tap", expires_at=expiry)
+    counts["created." + kind] += 1
+    return result(dict(status="human_action_required", action_id=key, expires_at=expiry,
+                       summary=f"{title} · {detail}", url=ORIGIN + "/_/actions/" + key))
 
 
 def browse(root, command):
-    verb, raw = command.split(" ", 1)
+    managed = root is roots["/mcp"]
+    verb, _, raw = command.partition(" ")
+    counts["shell." + (verb if verb in ("help", "ls", "read", "access", "action") else "other")] += 1
+    if verb == "help":
+        help_text = "ls PATH\nread PATH"
+        if managed:
+            help_text += "\naccess JSON   Request a human-confirmed resource operation\naction ID   Read an action's status"
+        return {"content": [{"type": "text", "text": help_text}]}
+    if verb == "action":
+        return result(action_status(raw)) if managed and raw in actions else deny()
     args = json.loads(raw)
     path = args["path"]
     item = root
     if path != "/":
         for part in path[1:].split("/"):
             item = item[part]
+    if verb == "access":
+        return request_access(args) if managed else deny()
     data = {"path": path}
     if verb == "ls" and isinstance(item, dict):
         entries = []
@@ -49,14 +119,18 @@ def browse(root, command):
                          mode="0555" if directory else "0500" if value is None else "0444")
             if isinstance(value, str):
                 entry.update(size=len(value.encode()), mimeType="text/plain")
+            if managed and entry["path"].startswith("/_hosts/"):
+                device, _, relative = entry["path"][len("/_hosts/"):].partition("/")
+                query = urlencode(dict(owner="atelier", device=device, path="/" + relative))
+                entry.update(can_manage=True, access_url=ORIGIN + "/_/resource?" + query)
             entries.append(entry)
         data.update(entries=entries, kind="directory", mode="0555")
     elif verb == "read" and isinstance(item, str):
         size = len(item.encode())
         data.update(text=item, offset=0, size=size, next_offset=size, eof=True)
     else:
-        return {"isError": True, "content": [{"type": "text", "text": "Permission denied"}]}
-    return {"structuredContent": data, "content": [{"type": "text", "text": data.get("text", json.dumps(data))}]}
+        return deny()
+    return result(data)
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -74,10 +148,16 @@ class Fixture(BaseHTTPRequestHandler):
         return self.headers.get("Authorization") == "Bearer " + value
 
     def do_GET(self):
+        if self.path == "/__fixture/counts":
+            return self.send(200, counts) if self.auth("fixture-owner") else self.send(401)
         if self.path != "/oauth/mobile":
             return self.send(404)
         if not self.auth("fixture-owner"):
             return self.send(401)
+        counts["mobile.list"] += 1
+        for key in list(pending):
+            if key in actions:
+                action_status(key)
         for request in pending.values():
             request.setdefault("expires_at", int(time.time()) + 900)
         self.send(200, dict(account="atelier", requests=list(pending.values())))
@@ -92,6 +172,9 @@ class Fixture(BaseHTTPRequestHandler):
             return self.send(400)
         if body["decision"] == "approve" and request["mode"] == "number" and body.get("number") != "4827":
             return self.send(400)
+        if request["id"] in actions:
+            actions[request["id"]]["status"] = "completed" if body["decision"] == "approve" else "rejected"
+        counts["mobile." + body["decision"]] += 1
         del pending[request["id"]]
         self.send(200, {"ok": True})
 
@@ -122,13 +205,15 @@ class Fixture(BaseHTTPRequestHandler):
 
     def mcp(self, body):
         method, params = body["method"], body.get("params", {})
+        if method in ("initialize", "tools/list", "tools/call", "resources/list", "resources/read"):
+            counts[method] += 1
         sid = self.headers.get("Mcp-Session-Id")
         reply = {"jsonrpc": "2.0", "id": body.get("id")}
         if method == "initialize":
             sid = token_hex(16)
             sessions[sid] = self.path
             result = dict(protocolVersion="2025-11-25", capabilities={"tools": {}, "resources": {}},
-                          serverInfo={"name": "ssmcpd", "version": "0.20.2"})
+                          serverInfo={"name": "ssmcp-filesystem", "version": "0.20.2"})
         elif sessions.get(sid) != self.path:
             return self.send(404)
         elif method == "notifications/initialized":

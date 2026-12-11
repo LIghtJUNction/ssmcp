@@ -1,6 +1,8 @@
 package app.ssmcp.relay;
 
 import android.app.*;
+import app.ssmcp.relay.BrowseStore.Page;
+import app.ssmcp.relay.BrowseStore.Snapshot;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -33,7 +35,15 @@ public final class Main extends Surface {
     private int approvals;
     private boolean managed;
     private final Runnable refreshInbox=()->{if(visible && mode.equals("home") && tab==2 && !busy)reloadInbox();};
-    private LinearLayout queue;
+    private LinearLayout queue,content;
+    private String inboxText;
+    private final BrowseStore store=new BrowseStore();
+    private final Runnable releaseConnection=()->IO.execute(store::close);
+    private Page activePage;
+    private Snapshot displayed;
+    private TextView hint;
+    private long lastBadge;
+    private boolean returningFromAccess;
     private interface Load<T>{T load() throws Exception;}
     private <T> void run(Load<T> job,Consumer<T> done,Consumer<Exception> fail){
         final int ticket=generation;
@@ -85,16 +95,24 @@ public final class Main extends Surface {
         super.onResume();
         visible=true;
         if(awaitingBrowser && retrySignIn!=null)retrySignIn.setVisibility(View.VISIBLE);
+        clock.removeCallbacks(releaseConnection);
+        if(returningFromAccess){returningFromAccess=false;invalidateAccess();return;}
         if(queue!=null && !busy)reloadInbox();
+        else if(activePage!=null && activePage.slot!=2 && !busy && !store.fresh(activePage))sync(false);
     }
     @Override protected void onPause(){
-        visible=false;clock.removeCallbacks(refreshInbox);super.onPause();
+        visible=false;clock.removeCallbacks(refreshInbox);
+        clock.postDelayed(releaseConnection,60000);
+        super.onPause();
     }
     @Override protected void onDestroy(){
-        reset();super.onDestroy();
+        clock.removeCallbacks(releaseConnection);
+        reset();releaseConnection.run();super.onDestroy();
     }
     private void reset(){
-        generation++;busy=false;queue=null;awaitingBrowser=false;retrySignIn=null;
+        generation++;busy=false;queue=null;
+        activePage=null;displayed=null;content=null;hint=null;inboxText=null;
+        awaitingBrowser=false;retrySignIn=null;
         clock.removeCallbacks(refreshInbox);
         if(login!=null)login.close();login=null;
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
@@ -249,7 +267,7 @@ public final class Main extends Surface {
         reason.announceForAccessibility(reason.getText());
     }
     private void choose(Relay r){
-        current=r;approvals=0;managed=false;profile=new JSONObject();
+        current=r;approvals=0;lastBadge=0;managed=false;profile=new JSONObject();
         if(r==null)connect("",false);
         else{
             getSharedPreferences("relays",0).edit().remove("pending").apply();
@@ -274,7 +292,7 @@ public final class Main extends Surface {
             put(bar,icon("back",ink,"返回",this::onBackPressed),dp(48),dp(48),0);
             put(bar,trim(type(current.label,15,sub,true)),0,wrap,1);
         }
-        put(bar,icon("refresh",ink,"刷新",this::show),dp(48),dp(48),0);
+        put(bar,icon("refresh",ink,"刷新",this::refresh),dp(48),dp(48),0);
         put(bar,icon("menu",ink,"中继设置",this::settings),dp(48),dp(48),0);
         nav=add(root,line(false));
         navigation();
@@ -289,33 +307,102 @@ public final class Main extends Surface {
             path.setTextIsSelectable(true);path.setMaxLines(4);
         }
         space(page,16);
-        LinearLayout body=add(page,line(true));
-        space(body,24);put(body,new Mark(true),full,dp(42),0);space(body,14);
-        text(body,"正在同步",14,sub,false).setGravity(Gravity.CENTER);
+        content=add(page,line(true));
+        activePage=new Page(current,tab,mode,location);
+        sync(false);
+    }
+    private void refresh(){
+        if(queue!=null){reloadInbox();return;}
+        sync(true);
+    }
+    private void invalidateAccess(){
+        if(activePage==null)return;
+        final Page p=activePage;
+        lastBadge=0;
+        generation++;busy=true;
+        run(()->{store.invalidate(p.relay,p.epoch);return true;},ok->{
+            busy=false;
+            if(queue!=null)reloadInbox();else sync(true);
+        },e->{busy=false;failure(content,e);});
+    }
+    private void sync(boolean force){
+        Page p=activePage;
+        if(p==null||busy)return;
+        Snapshot hit=store.peek(p);
+        if(hit!=null){
+            render(hit,false);
+            if(!force && store.fresh(p)){badge();return;}
+        }
         busy=true;
-        final Relay relay=current;
-        final int index=tab;
-        final String screen=mode,at=location;
-        run(()->load(relay,index,screen,at),snapshot->{
-            busy=false;body.removeAllViews();
-            profile=snapshot.grant;managed=Relay.managed(profile);
-            if(!managed&&approvals!=0){approvals=0;navigation();}
-            if("home".equals(screen)&&index==2)authorization(body);
-            else if("home".equals(screen)&&index==1)resources(body,snapshot);
-            else if("tools".equals(screen))tools(body,snapshot.items);
-            else if(snapshot.preview!=null)preview(body,snapshot.preview);
-            else entries(body,snapshot,"home".equals(screen));
-            if(managed && top && index!=2) {
-                run(relay::inbox,box->{
-                    int count=0;
-                    JSONArray approvalsList=box.optJSONArray("requests");
-                    if(approvalsList!=null)for(int i=0;i<approvalsList.length();i++)
-                        if(Review.valid(approvalsList.optJSONObject(i)))count++;
-                    approvals=count;navigation();
-                },ignored->{approvals=0;navigation();});
+        if(displayed==null){
+            final int ticket=generation;
+            content.removeAllViews();
+            clock.postDelayed(()->{
+                if(ticket==generation&&busy&&displayed==null&&content!=null&&content.getChildCount()==0)
+                    text(content,"正在读取…",14,sub,false);
+            },650);
+        }
+        if(!force && hit==null && p.persistent()){
+            run(()->store.restore(p),saved->{
+                if(saved!=null){
+                    render(saved,false);
+                    if(store.fresh(p)){busy=false;badge();return;}
+                }
+                fetch(p,false);
+            },ignored->fetch(p,false));
+        }else fetch(p,force);
+    }
+    private void fetch(Page p,boolean force){
+        run(()->store.read(p,force),snapshot->{
+            busy=false;
+            if(hint!=null){page.removeView(hint);hint=null;}
+            render(snapshot,force);
+            badge();
+        },e->{
+            busy=false;
+            if(displayed!=null && p.persistent() && BrowseStore.transientFailure(e) && store.peek(p)!=null){
+                if(hint==null){
+                    hint=type("暂时离线 · 显示上次内容",13,sub,false);
+                    pad(hint,0,8);
+                    page.addView(hint,page.indexOfChild(content));
+                }
+                return;
             }
-            enter(body);
-        },e->{busy=false;failure(body,e);});
+            displayed=null;
+            if(hint!=null){page.removeView(hint);hint=null;}
+            failure(content,e);
+        });
+    }
+    private void render(Snapshot s,boolean manual){
+        if(s==displayed || (displayed!=null&&s.wire!=null&&s.wire.equals(displayed.wire))){
+            if(manual)content.announceForAccessibility("内容已是最新");
+            return;
+        }
+        int y=displayed==null?0:scroll.getScrollY();
+        displayed=s;
+        content.removeAllViews();
+        profile=s.profile;managed=profile.optBoolean("managed");
+        if(!managed&&approvals!=0){approvals=0;navigation();}
+        if("home".equals(mode)&&tab==2)authorization(content);
+        else if("home".equals(mode)&&tab==1)resources(content,s);
+        else if("tools".equals(mode))tools(content,s.tools);
+        else if(s.preview!=null)preview(content,s.preview);
+        else entries(content,s,"home".equals(mode));
+        if(y>0){
+            ScrollView view=scroll;
+            view.post(()->{if(view==scroll)view.scrollTo(0,y);});
+        }
+    }
+    private void badge(){
+        if(!managed||!"home".equals(mode)||tab==2)return;
+        if(lastBadge>0&&BrowseStore.now()-lastBadge<20000)return;
+        run(current::inbox,box->{
+            lastBadge=BrowseStore.now();
+            int count=0;
+            JSONArray list=box.optJSONArray("requests");
+            if(list!=null)for(int i=0;i<list.length();i++)if(Review.valid(list.optJSONObject(i)))count++;
+            if(approvals!=count){approvals=count;navigation();}
+        },ignored->{if(approvals!=0){approvals=0;navigation();}});
     }
     private void navigation(){
         nav.removeAllViews();pad(nav,12,9);
@@ -327,52 +414,18 @@ public final class Main extends Surface {
             if(tab==i)g.setBackground(box(tint,20));
             space(tile,4);put(tile,type(names[i]+(i==2&&approvals>0?" · "+approvals:""),12,c,true),wrap,wrap,0);
             tile.setMinimumHeight(dp(56));tile.setSelected(tab==i);
-            hit(tile,0,20,()->home(n));
+            hit(tile,0,20,()->{if(tab!=n||!"home".equals(mode))home(n);});
         }
     }
-    private static final class Snapshot {
-        JSONObject grant,info;
-        JSONArray items,tools;
-        String preview;
-        boolean single,shell;
-    }
-    private Snapshot load(Relay relay,int index,String screen,String at) throws Exception {
-        Snapshot result=new Snapshot();
-        result.grant=relay.grant();
-        if("home".equals(screen)&&index==2)return result;
-        try(Mcp client=new Mcp(relay.endpoint,result.grant.getString("access_token"))){
-            result.info=client.initialize();
-            switch(screen){
-                case "file":result.preview=client.read(at);break;
-                case "resource":result.preview=client.resource(at);break;
-                case "list":result.items=client.list(at);break;
-                case "tools":result.items=client.tools();break;
-                default:
-                    if(index==1) {
-                        result.tools=client.tools();result.items=client.resources();
-                        for(int i=0;i<result.tools.length();i++)
-                            if("shell".equals(result.tools.getJSONObject(i).optString("name")))result.shell=true;
-                    }else{
-                        try{result.items=client.list("/_hosts");}
-                        catch(Mcp.Unauthorized|Mcp.HumanAction stop){throw stop;}
-                        catch(java.io.IOException e){
-                            result.items=client.list("/");result.single=true;
-                        }
-                    }
-            }
-        }
-        return result;
-    }
-
     private void failure(LinearLayout body,Exception e){
         body.removeAllViews();
         space(body,22);
         text(body,error(e),16,sub,false);space(body,20);
         if(e instanceof Mcp.HumanAction){
-            add(body,button("打开授权页",true,()->browser(((Mcp.HumanAction)e).url)));
+            add(body,button("打开授权页",true,()->openAccess(((Mcp.HumanAction)e).url)));
             space(body,10);
         }
-        add(body,button("重试",false,this::show));
+        add(body,button("重试",false,this::refresh));
         space(body,10);
         add(body,button("重新登录",false,()->connect(current.endpoint,false)));
     }
@@ -444,17 +497,90 @@ public final class Main extends Surface {
         }
     }
     private void properties(JSONObject item){
+        String url=item.optString("access_url","");
+        if(!url.isEmpty()&&!worker()){
+            boolean editable=item.optBoolean("can_manage",false) && displayed!=null && displayed.info!=null
+                    && displayed.info.optJSONObject("serverInfo")!=null
+                    && "ssmcp-filesystem".equals(displayed.info.optJSONObject("serverInfo").optString("name"));
+            AccessPanel.open(this,item,editable,request->requestAccess(item,request),()->openAccess(url));
+            return;
+        }
         LinearLayout l=line(true);
         text(l,item.optString("name"),23,ink,true);space(l,10);
         text(l,item.optString("path"),14,sub,false).setTextIsSelectable(true);
         space(l,12);text(l,"权限  "+item.optString("mode","—"),15,ink,false);
-        String url=item.optString("access_url","");
-        if(!url.isEmpty()){
-            space(l,18);add(l,button("管理访问权限",true,()->browser(url)));
-        }else if(!worker()){
-            space(l,18);add(l,button("前往挂载管理",false,()->browser(current.portal(profile,"mounts"))));
+        if(!worker()){
+            space(l,18);add(l,button("查看中继权限页",false,()->openAccess(current.portal(profile,"mounts"))));
         }
         sheet(l);
+    }
+    private void requestAccess(JSONObject item,JSONObject request){
+        final Relay relay=current;
+        if(busy || activePage==null || !activePage.current()){note("正在更新，请稍后再试");return;}
+        busy=true;
+        run(()->{
+            JSONObject g=relay.grant();
+            try(Mcp client=new Mcp(relay.endpoint,g.getString("access_token"))){
+                JSONObject action=client.requestAccess(item,request);
+                if(Relay.managed(g)){
+                    try {
+                        JSONObject q=Relay.request(relay.inbox().optJSONArray("requests"),action.getString("action_id"));
+                        if(Review.valid(q))return new Object[]{q,action};
+                    }catch(Exception unavailable){/* A valid action can still be reviewed on its own page. */}
+                }
+                return new Object[]{null,action};
+            }
+        },result->{
+            busy=false;
+            JSONObject q=(JSONObject)result[0],action=(JSONObject)result[1];
+            if(q!=null){returningFromAccess=true;Review.open(this,relay,q);return;}
+            LinearLayout l=line(true);
+            text(l,"等待确认",22,ink,true);space(l,12);
+            text(l,action.optString("summary",item.optString("path")),15,ink,false);
+            space(l,12);text(l,"中继要求在本站确认。批准前不会修改权限。",14,sub,false);space(l,18);
+            TextView button=add(l,button("核对请求",true,()->{}));Dialog d=sheet(l);
+            button.setOnClickListener(v->{d.dismiss();openAccess(action.optString("url"));});
+        },e->{
+            busy=false;
+            LinearLayout l=line(true);text(l,"未完成请求",22,ink,true);space(l,12);
+            text(l,error(e),15,sub,false);space(l,18);
+            TextView button=add(l,button("检查中继上的授权记录",false,()->{}));Dialog d=sheet(l);
+            button.setOnClickListener(v->{d.dismiss();openAccess(item.optString("access_url"));});
+        });
+    }
+    private void openAccess(String url){
+        // Meter keeps a first-party browser session independent of the app's MCP grant.
+        // Let its browser own cookies, prompts and TLS. No token or JS bridge is injected.
+        if(!url.startsWith(current.origin+"/")){note("授权页面与当前中继不匹配");return;}
+        Intent tabIntent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        Bundle options=new Bundle();
+        options.putBinder("android.support.customtabs.extra.SESSION",null);
+        tabIntent.putExtras(options);
+        tabIntent.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR",bg);
+        tabIntent.putExtra("androidx.browser.customtabs.extra.INITIAL_ACTIVITY_HEIGHT_PX",
+                (int)(getResources().getDisplayMetrics().heightPixels*.83f));
+        tabIntent.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY",1);
+        Intent service=new Intent("android.support.customtabs.action.CustomTabsService");
+        android.content.pm.ResolveInfo def=getPackageManager().resolveActivity(tabIntent,PackageManager.MATCH_DEFAULT_ONLY);
+        String preferred=def==null||def.activityInfo==null?"":def.activityInfo.packageName;
+        String selected=null;
+        for(android.content.pm.ResolveInfo r:getPackageManager().queryIntentServices(service,0)){
+            if(r.serviceInfo==null||!r.serviceInfo.exported)continue;
+            String candidate=r.serviceInfo.packageName;
+            if(candidate.equals(preferred)){selected=candidate;break;}
+
+        }
+        if(selected!=null){
+            try{
+                tabIntent.setPackage(selected);
+                returningFromAccess=true;startActivity(tabIntent);return;
+            }catch(ActivityNotFoundException|SecurityException unavailable){returningFromAccess=false;}
+        }
+        new AlertDialog.Builder(this).setTitle("需要在中继确认")
+                .setMessage("当前浏览器不支持应用内标签。可以选择在浏览器中打开 "+current.origin+"。")
+                .setNegativeButton("取消",null).setPositiveButton("打开浏览器",(d,i)->{
+                    returningFromAccess=true;browser(url);
+                }).show();
     }
     private void preview(LinearLayout l,String value){
         TextView content=text(l,value.isEmpty()?"空文件":value,14,ink,false);
@@ -511,12 +637,12 @@ public final class Main extends Surface {
         if(managed){
             queue=add(l,line(true));reloadInbox();
         }else{
-            text(l,"此中继在网页上确认授权。",15,sub,false);
+            text(l,"此中继需要在确认页完成审批。",15,sub,false);
         }
         section(l,"访问管理");
         row(l,"key","输入设备码","核对新设备上的短码",blue,this::code);
-        if(!worker())row(l,"folder","管理资源权限","在中继网页上查看、授予或撤销",sub,
-                ()->browser(current.portal(profile,"mounts")));
+        if(!worker())row(l,"folder","管理资源权限","选择挂载，长按查看或修改权限",sub,
+                ()->{tab=0;browse("/_hosts");});
         if(managed)row(l,"bell","审批通知",Watch.running()?"正在接收":"按需开启，持续一小时",sub,this::notifySheet);
     }
     private void reloadInbox(){
@@ -525,23 +651,29 @@ public final class Main extends Surface {
         LinearLayout l=queue;
         Relay r=current;
         busy=true;
-        if(l.getChildCount()==0)text(l,"正在检查授权请求",15,sub,false);
         run(r::inbox,box->{
-            busy=false;l.removeAllViews();approvals=0;
-            JSONArray items=box.optJSONArray("requests");
+            busy=false;lastBadge=BrowseStore.now();
+            JSONArray raw=box.optJSONArray("requests"),items=new JSONArray();
+            if(raw!=null)for(int i=0;i<raw.length();i++)
+                if(Review.valid(raw.optJSONObject(i)))items.put(raw.optJSONObject(i));
             String account=box.optString("account");
+            String signature=account+"\n"+items;
+            if(visible)clock.postDelayed(refreshInbox,20000);
+            if(signature.equals(inboxText))return;
+            inboxText=signature;
+            l.removeAllViews();approvals=0;
             text(l,account.isEmpty()?r.label:account,14,sub,true);space(l,18);
             if(items!=null)for(int i=0;i<items.length();i++){
                 JSONObject req=items.optJSONObject(i);
                 if(!Review.valid(req))continue;
                 approvals++;
                 boolean number="number".equals(req.optString("mode"));
-                row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->Review.open(this,r,req));
+                row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
             }
             if(approvals==0)row(l,"yes","暂无待审批请求",null,good,null);
-            navigation();if(visible)clock.postDelayed(refreshInbox,20000);
+            navigation();
         },e->{
-            busy=false;l.removeAllViews();approvals=0;navigation();
+            busy=false;inboxText=null;l.removeAllViews();approvals=0;navigation();
             row(l,"refresh",error(e),"点按重试",red,this::reloadInbox);
         });
     }
@@ -553,14 +685,14 @@ public final class Main extends Surface {
         value.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         value.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16),new InputFilter.AllCaps()});
         value.setTextSize(22);value.setTypeface(Typeface.MONOSPACE);value.setGravity(Gravity.CENTER);
-        space(l,10);text(l,"输入新设备显示的 8 位短码，在中继网页核对并确认。",14,sub,false);
+        space(l,10);text(l,"输入新设备显示的 8 位短码，核对设备名称后确认。",14,sub,false);
         space(l,22);
         TextView go=add(l,button("继续",true,()->{}));Dialog d=sheet(l);
         go.setOnClickListener(v->{
             String raw=value.getText().toString().replaceAll("[- ]","").toUpperCase(Locale.ROOT);
             if(!raw.matches("[A-HJ-NP-Z2-9]{8}")){value.setError("请核对设备码");return;}
             d.dismiss();
-            browser(current.portal(profile,"device")+"?user_code="+raw.substring(0,4)+"-"+raw.substring(4));
+            openAccess(current.portal(profile,"device")+"?user_code="+raw.substring(0,4)+"-"+raw.substring(4));
         });
         value.requestFocus();value.postDelayed(()->getSystemService(InputMethodManager.class).showSoftInput(value,0),190);
     }
@@ -602,7 +734,7 @@ public final class Main extends Surface {
             .setMessage("清除此中继的本机登录并停止接收它的通知。其他设备保持登录。")
             .setNegativeButton("取消",null).setPositiveButton("移除",(d,n)->{
                 Relay old=current;reset();
-                run(()->{old.remove();Watch.clear(this,old);return Relay.all(this);},all->{
+                run(()->{store.invalidate(old,old.cacheEpoch());old.remove();Watch.clear(this,old);return Relay.all(this);},all->{
                     if(all.isEmpty())Watch.stop(this);
                     choose(all.isEmpty()?null:all.get(0));
                 },e->{note(error(e));show();});

@@ -19,6 +19,7 @@ final class Relay {
     final String id, endpoint, origin, label;
     private final SharedPreferences prefs;
     private static final String KEY = "relay.v1";
+    private static final int PAGE_LIMIT = 192 * 1024;
     private static final Map<String,Object> locks = new ConcurrentHashMap<>();
 
     static String normalize(Context c, String input) throws IOException {
@@ -72,7 +73,8 @@ final class Relay {
     private Object lock(){ return locks.computeIfAbsent(id,k -> new Object()); }
     void remove(){
         synchronized(lock()){
-            prefs.edit().remove("url."+id).remove("alias."+id).remove("grant."+id).apply();
+            withoutPages(prefs.edit()).remove("epoch."+id).remove("url."+id)
+                    .remove("alias."+id).remove("grant."+id).apply();
         }
     }
     boolean active(){return endpoint.equals(prefs.getString("url."+id,null));}
@@ -87,25 +89,77 @@ final class Relay {
         return gen.generateKey();
     }
     private byte[] aad(){return (id+"\n"+endpoint).getBytes(StandardCharsets.UTF_8);}
+    private static String seal(byte[] bytes,byte[] binding) throws Exception {
+        Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+        aes.init(Cipher.ENCRYPT_MODE,key());
+        aes.updateAAD(binding);
+        return Base64.encodeToString(aes.getIV(),Base64.NO_WRAP)+"."+
+                Base64.encodeToString(aes.doFinal(bytes),Base64.NO_WRAP);
+    }
+    private static String unseal(String sealed,byte[] binding) throws Exception {
+        String[] parts=sealed.split("\\.",2);
+        Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+        aes.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));
+        aes.updateAAD(binding);
+        return new String(aes.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
+    }
+    String cacheEpoch(){return prefs.getString("epoch."+id,"legacy");}
+    private String pageKey(int slot){return "page."+id+"."+slot;}
+    private byte[] pageBinding(String epoch,int slot){
+        return (id+"\n"+endpoint+"\npage.v1\n"+epoch+"\n"+slot).getBytes(StandardCharsets.UTF_8);
+    }
+    private SharedPreferences.Editor withoutPages(SharedPreferences.Editor edit){
+        return edit.remove(pageKey(0)).remove(pageKey(1));
+    }
+    private boolean current(String epoch){return active() && cacheEpoch().equals(epoch);}
+    String loadPage(String epoch,int slot){
+        synchronized(lock()){
+            if((slot!=0 && slot!=1) || !current(epoch)) return null;
+            try {
+                String sealed=prefs.getString(pageKey(slot),null);
+                return sealed==null ? null : unseal(sealed,pageBinding(epoch,slot));
+            } catch(Exception invalid){
+                prefs.edit().remove(pageKey(slot)).apply();
+                return null;
+            }
+        }
+    }
+    void savePage(String epoch,int slot,String data){
+        synchronized(lock()){
+            if((slot!=0 && slot!=1) || !current(epoch)) return;
+            String sealed=null;
+            if(data!=null && data.length()<=PAGE_LIMIT){
+                byte[] bytes=data.getBytes(StandardCharsets.UTF_8);
+                if(bytes.length<=PAGE_LIMIT){
+                    try {sealed=seal(bytes,pageBinding(epoch,slot));}
+                    catch(Exception ignored){} // A failed replacement invalidates only this page.
+                }
+            }
+            if(sealed==null) prefs.edit().remove(pageKey(slot)).apply();
+            else prefs.edit().putString(pageKey(slot),sealed).apply();
+        }
+    }
+    void clearPages(String epoch){
+        synchronized(lock()){
+            if(current(epoch)) withoutPages(prefs.edit()).commit();
+        }
+    }
     void store(JSONObject grant) throws Exception {
         synchronized(lock()){
-            Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
-            aes.init(Cipher.ENCRYPT_MODE,key());
-            aes.updateAAD(aad());
-            String sealed=Base64.encodeToString(aes.getIV(),Base64.NO_WRAP)+"."+
-                    Base64.encodeToString(aes.doFinal(grant.toString().getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
-            if(!prefs.edit().putString("grant."+id,sealed).putString("url."+id,endpoint)
-                    .putString("alias."+id,prefs.getString("alias."+id,label)).commit())
-                throw new IOException("无法保存登录，请检查手机空间");
+            saveGrant(grant,true);
         }
+    }
+    // Both callers hold the relay lock. Token rotation keeps the current user's pages.
+    private void saveGrant(JSONObject grant,boolean login) throws Exception {
+        String sealed=seal(grant.toString().getBytes(StandardCharsets.UTF_8),aad());
+        SharedPreferences.Editor edit=prefs.edit().putString("grant."+id,sealed)
+                .putString("url."+id,endpoint).putString("alias."+id,prefs.getString("alias."+id,label));
+        if(login) withoutPages(edit).putString("epoch."+id,UUID.randomUUID().toString());
+        if(!edit.commit()) throw new IOException("无法保存登录，请检查手机空间");
     }
     private JSONObject open() throws IOException {
         try {
-            String[] parts=prefs.getString("grant."+id,"").split("\\.");
-            Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
-            aes.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));
-            aes.updateAAD(aad());
-            return new JSONObject(new String(aes.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)), StandardCharsets.UTF_8));
+            return new JSONObject(unseal(prefs.getString("grant."+id,""),aad()));
         } catch(Exception e){throw new IOException("本机登录已失效，请重新登录");}
     }
     JSONObject grant() throws Exception {
@@ -114,7 +168,7 @@ final class Relay {
             if(g.optLong("expires_at",Long.MAX_VALUE)<=now()+90){
                 if(g.optString("refresh_token").isEmpty()) throw new IOException("授权已到期，请重新登录");
                 g=Login.refresh(g);
-                store(g);
+                saveGrant(g,false);
             }
             return g;
         }
