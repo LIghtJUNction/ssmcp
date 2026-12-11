@@ -1,6 +1,6 @@
 # 入门指南
 
-[English](getting-started.md) · [README 与配置参考](../README.zh-CN.md)
+[English](getting-started.md) · [快速入门](../README.zh-CN.md) · [配置参考](../README.ai.md#configuration-reference)
 
 SSMCP 0.20.0 把本地来源组织成一棵只有文件、目录和权限位的树。先在本机通过 shell 读取，再登录接收端发布相同路径。在线只需一个 shell 工具，Linux 还可通过 FUSE 挂载本地或远端树。本指南使用对应版本的客户端与接收端。
 
@@ -151,7 +151,7 @@ ssmcp -F "$ssmcp_demo_dir/config.toml" your-name@mcp.example.com
 & $ssmcpExe -F $ssmcpDemoConfig your-name@mcp.example.com
 ```
 
-首次连接先核实显示的[服务器公钥指纹](../README.zh-CN.md#服务器身份)，再按终端提供的网址和设备短码完成授权。`login` 保存授权后退出；`--device-code` 明确选择设备授权，`--browser` 请求浏览器回调流程。直接运行 `ssmcp user@server` 仍然可以完成登录并开始发布。
+首次连接先核实显示的[服务器公钥指纹](../README.ai.md#server-identity)，再按终端提供的网址和设备短码完成授权。`login` 保存授权后退出；`--device-code` 明确选择设备授权，`--browser` 请求浏览器回调流程。直接运行 `ssmcp user@server` 仍然可以完成登录并开始发布。
 
 `auth list` 读取本机保存的身份与登录历史，包含已经退出的记录，不会查询服务器或其他设备是否在线。需要机器可读结果时使用 `auth list --json`。
 
@@ -167,7 +167,9 @@ ssmcp -F ./config.toml auth forget your-name@mcp.example.com
 
 ## 从 MCP 客户端读取已发布的树
 
-添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp`，授权能够消费这棵树的账号。唯一工具是 `shell`，把命令放进它的 `command` 参数：
+添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp`，授权能够消费这棵树的账号。把命令放在 `shell` 工具的 `command` 参数里。使用托管中继时，先运行 `ls /_hosts`，把 `read /_hosts/laptop/demo/hello.txt` 中的 `laptop` 换成实际设备名。下面其他演示路径也要加上同样的设备前缀。详见[设备发现](../README.ai.md#discover-the-device)。
+
+如果直接连接单个发布端，演示文件树就在根目录，使用下面的请求。
 
 ```json
 {"command":"read /demo/hello.txt"}
@@ -211,7 +213,7 @@ ssmcp mount "$HOME/RemoteMCP" --remote https://mcp.example.com/mcp \
 url = "http://127.0.0.1:3000/mcp"
 ```
 
-使用前创建本地来源并启动 HTTP MCP 服务；已有 TOML 表时合并条目。stdio 资源保留原有 `command`、`args` 定义，SSMCP 在需要后端时启动它。导入配置与上游凭据设置见[配置参考](../README.zh-CN.md)。
+使用前创建本地来源并启动 HTTP MCP 服务；已有 TOML 表时合并条目。stdio 资源保留原有 `command`、`args` 定义，SSMCP 在需要后端时启动它。导入配置与上游凭据设置见[配置参考](../README.ai.md#configuration-reference)。
 
 如果 notes 服务公布 `search` 工具，对应路径就是 `/notes/search`。`read /notes/search` 读取说明与输入定义，`exec /notes/search {"query":"plan"}` 执行它。技能目录使用同样的文件操作，例如 `read /skills/review/SKILL.md`。
 
@@ -270,7 +272,7 @@ ssmcp -F ./generated.toml shell 'ls /'
 
 把 `existing-mcp.json` 换成实际已有的文件。不指定路径时，`scan` 检查已知的本地 MCP 配置位置并返回 JSON。`generate` 生成指向来源文件的 TOML 引用，不复制凭据。`--mount` 启用导入项；不传时只登记导入，不自动挂载。`--output` 原子创建新文件，目标已经存在时需显式 `--force` 才能替换；省略 `--output` 会把 TOML 打到标准输出，便于检查。
 
-Linux 仍提供需要比较并保存时使用的 JSON 编辑接口：`config read` 返回原 TOML 的 JSON 字符串，`config save` 从标准输入接收 `{"original":…, "contents":…}`，并在检测到并发修改时拒绝覆盖。`config mount`、`config resource` 也接收 JSON 请求；完整接口见 `ssmcp config --help`，输出和退出码见[命令行行为](../README.zh-CN.md#命令行行为)。
+Linux 仍提供需要比较并保存时使用的 JSON 编辑接口：`config read` 返回原 TOML 的 JSON 字符串，`config save` 从标准输入接收 `{"original":…, "contents":…}`，并在检测到并发修改时拒绝覆盖。`config mount`、`config resource` 也接收 JSON 请求；完整接口见 `ssmcp config --help`，输出和退出码见[命令行行为](../README.ai.md#command-line-behavior)。
 
 
 ## 后台运行
@@ -279,7 +281,7 @@ Linux 仍提供需要比较并保存时使用的 JSON 编辑接口：`config rea
 
 ### Linux
 
-按 [systemd 说明](../README.zh-CN.md#后台发布) 配置。AUR 包附带服务单元，仅运行 `install.sh` 安装客户端不会提供这些单元。systemd 集成和 Omarchy 插件属于 Linux 功能；原子配置命令与本地 shell 不依赖服务管理器。
+按 [systemd 说明](../README.ai.md#background-publishing) 配置。AUR 包附带服务单元，仅运行 `install.sh` 安装客户端不会提供这些单元。systemd 集成和 Omarchy 插件属于 Linux 功能；原子配置命令与本地 shell 不依赖服务管理器。
 
 ### macOS：LaunchAgent
 
@@ -341,4 +343,4 @@ launchctl print "gui/$(id -u)/io.github.lightjunction.ssmcp"
 
 找不到命令时，检查安装目录和 `PATH`。挂载失败时，在发布机器上单独运行上游程序，并检查配置中的路径、后缀和参数。后台缺少授权时，用相同账号和状态目录完成一次前台授权。
 
-安装或升级后，再执行本地与在线的演示文件读回。[账号/配置 CLI 集成测试](../tests/auth-cli.py)覆盖身份和配置操作，[文件系统测试](../tests/mcpfs.py)覆盖离线、本地、远端路径及 FUSE 行为。源码验证与各平台构建入口见[开发验证](../README.zh-CN.md#开发验证)和[原生构建工作流](../.github/workflows/release.yml)。
+安装或升级后，再执行本地与在线的演示文件读回。[账号/配置 CLI 集成测试](../tests/auth-cli.py)覆盖身份和配置操作，[文件系统测试](../tests/mcpfs.py)覆盖离线、本地、远端路径及 FUSE 行为。源码验证与各平台构建入口见[开发验证](../README.ai.md#development)和[原生构建工作流](../.github/workflows/release.yml)。
