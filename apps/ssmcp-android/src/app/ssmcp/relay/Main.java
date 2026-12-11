@@ -234,7 +234,7 @@ public final class Main extends Surface {
         layout();adding=true;busy=true;pendingUrl=draft.endpoint;
         put(bar,icon("back",ink,"取消",this::onBackPressed),dp(48),dp(48),0);
         fill(page);put(page,new Mark(true),full,dp(86),0);space(page,26);
-        title(page,token==null?"等待登录":"正在连接");
+        TextView heading=title(page,token==null?"等待登录":"正在连接");
         space(page,10);text(page,draft.origin,16,sub,false);space(page,24);
         final Login auth=login=new Login(draft.endpoint);
         if(token==null){
@@ -248,7 +248,20 @@ public final class Main extends Surface {
         run(()->{
             JSONObject g;
             if(token==null)g=auth.signIn(url->runOnUiThread(()->signInTab(auth,url)),
-                    ()->runOnUiThread(()->receivedCallback(auth)));
+                    ()->runOnUiThread(()->{
+                        if(auth!=login)return;
+                        heading.setText("正在连接");
+                        receivedCallback(auth);
+                    }),
+                    activation->runOnUiThread(()->{
+                        if(auth!=login)return;
+                        heading.setText("等待 GitHub 确认");
+                        retrySignIn.setText("返回 GitHub");
+                        retrySignIn.setOnClickListener(v->{
+                            if(auth==login && awaitingBrowser)signInTab(auth,activation);
+                        });
+                        retrySignIn.setVisibility(View.VISIBLE);
+                    }));
             else g=tokenGrant(draft,token);
             try(Mcp session=new Mcp(draft.endpoint,g.getString("access_token"))){
                 String server=session.initialize().getJSONObject("serverInfo").optString("name");
