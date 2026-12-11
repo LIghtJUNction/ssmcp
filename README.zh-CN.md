@@ -29,7 +29,7 @@ ssmcp --version
 
 Linux 需要内核 5.8+ 和 glibc 2.35+，macOS 需要 12+。新终端找不到 `ssmcp` 时，把上面的 `export` 行加入 `~/.bashrc` 或 `~/.zshrc`。
 
-安装脚本只装客户端 `ssmcp`。中继负责连接你的设备和 AI，已有地址就可以直接用。想自建中继，可选 [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) 或下载 [包含服务端 `ssmcpd` 的压缩包](https://github.com/LIghtJUNction/ssmcp/releases/latest)，按[部署指南](README.ai.md#run-the-server)配置。
+安装脚本只装客户端 `ssmcp`，不安装或启动后台服务。中继负责连接你的设备和 AI，已有地址就可以直接用。想自建中继，可选 [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) 或下载 [包含服务端 `ssmcpd` 的压缩包](https://github.com/LIghtJUNction/ssmcp/releases/latest)，按[部署指南](README.ai.md#run-the-server)配置。
 
 <a name="配置参考"></a>
 
@@ -74,5 +74,14 @@ ssmcp -F ./config.toml alice@mcp.example.com
 3. 对 AI 说「请用 SSMCP 读取 laptop 上的 /hello.txt」。收到 `Hello, SSMCP!` 就接通了。
 
 用完按 `Ctrl+C` 停止本次共享。找不到设备时，先确认发布命令仍在运行，再让 AI 用 `ls /_hosts` 查看实际设备名。
+
+要准备无人值守的发布进程，先停止前台发布，再在同一目录运行：
+
+```sh
+ssmcp -F ./config.toml login alice@mcp.example.com
+ssmcp -F ./config.toml --background alice@mcp.example.com
+```
+
+`login` 只保存授权，随后退出，不开始共享。`--background` 复用已保存的服务器信任和授权，不再交互询问，进程仍占用当前终端。要自动启动，按下方服务说明配置，并使用相同的配置文件、操作系统账号和状态目录。
 
 [后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](apps/ssmcp-android/README.md) · [项目论文](paper/README.md) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
