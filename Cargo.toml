@@ -1,6 +1,6 @@
 [package]
 name = "ssmcp"
-version = "0.20.2"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Share files, directories and executable MCP files over HTTPS"
