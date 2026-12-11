@@ -30,6 +30,7 @@ def main():
                         text=True, timeout=5)
                     assert result.returncode == 0, (command, flag, launch, result)
                     assert f'Usage: ssmcp {command} ' in result.stdout, result
+                    assert 'a local or remote filesystem tree' in result.stdout, result
                     assert not result.stderr, result
         assert not list(root.iterdir()), list(root.iterdir())
 

@@ -413,11 +413,11 @@ async fn filesystem_command(
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         if command == "mount" {
             println!(
-                "Usage: ssmcp mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME]\n\nExpose the local file tree through FUSE on Linux."
+                "Usage: ssmcp mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME]\n\nExpose a local or remote filesystem tree through FUSE on Linux."
             );
         } else {
             println!(
-                "Usage: ssmcp shell [--target ALIAS | --remote URL --token-env NAME] COMMAND\n\nOperate the local file tree without publishing. Use shell help for filesystem commands."
+                "Usage: ssmcp shell [--target ALIAS | --remote URL --token-env NAME] COMMAND\n\nOperate a local or remote filesystem tree. Use shell help for filesystem commands."
             );
         }
         println!("Put launch options such as -F FILE before {command}.");
