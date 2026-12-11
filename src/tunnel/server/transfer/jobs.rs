@@ -156,19 +156,27 @@ fn parse_copy(input: &str) -> Result<CopyInput, &'static str> {
 }
 
 #[derive(Debug)]
-struct Failure {
-    message: String,
+pub(super) struct Failure {
+    pub(super) message: String,
     retryable: bool,
 }
 
 impl Failure {
-    fn terminal(message: impl Into<String>) -> Self {
+    pub(super) fn http(message: impl Into<String>, status: StatusCode) -> Self {
+        Self {
+            message: message.into(),
+            retryable: status.is_server_error()
+                || status == StatusCode::REQUEST_TIMEOUT
+                || status == StatusCode::TOO_MANY_REQUESTS,
+        }
+    }
+    pub(super) fn terminal(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             retryable: false,
         }
     }
-    fn retry(message: impl Into<String>) -> Self {
+    pub(super) fn retry(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             retryable: true,
@@ -195,12 +203,7 @@ async fn response_error(response: Response, operation: &str) -> Failure {
         Err(_) => None,
     }
     .unwrap_or_else(|| "No valid device receipt".to_owned());
-    Failure {
-        message: format!("{operation}: HTTP {status}: {detail}"),
-        retryable: status.is_server_error()
-            || status == StatusCode::REQUEST_TIMEOUT
-            || status == StatusCode::TOO_MANY_REQUESTS,
-    }
+    Failure::http(format!("{operation}: HTTP {status}: {detail}"), status)
 }
 
 async fn control_bytes(body: Body, limit: usize) -> Result<axum::body::Bytes, Failure> {
@@ -472,14 +475,24 @@ impl Relay {
         input: Value,
     ) -> Result<(String, u64, String), Failure> {
         let result = self
-            .issue_transfer(
+            .prepare_transfer(
                 &job.owner,
                 &job.bearer,
                 &job.audience,
                 verb,
                 &input.to_string(),
             )
-            .await;
+            .await
+            .map_err(|error| {
+                let mut failure = match error {
+                    PreparationError::Authorization(response) => {
+                        Failure::terminal(message(&response))
+                    }
+                    PreparationError::Transfer(failure) => failure,
+                };
+                failure.message = format!("{verb} preparation: {}", failure.message);
+                failure
+            })?;
         let receipt = &result["structuredContent"];
         let prefix = format!("{}{PUBLIC_PREFIX}", self.public_url);
         let token = receipt["url"]
@@ -837,6 +850,29 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_http_failures_retry_but_permanent_rejections_do_not() {
+        for status in [
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::GATEWAY_TIMEOUT,
+        ] {
+            assert!(Failure::http("temporary device outage", status).retryable);
+        }
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ] {
+            assert!(!Failure::http("permanent device rejection", status).retryable);
+        }
+    }
 
     #[test]
     fn copy_paths_are_explicit_and_never_identical() {
