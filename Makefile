@@ -3,7 +3,7 @@ DESTDIR ?=
 CARGO ?= cargo
 CARGO_TARGET_DIR ?= target
 
-.PHONY: all build check test test-magisk install install-built install-systemd
+.PHONY: all build check test test-config test-magisk install install-built install-systemd
 all: build
 
 build:
@@ -16,6 +16,7 @@ check:
 test:
 	$(CARGO) test --locked --target-dir "$(CARGO_TARGET_DIR)"
 	$(CARGO) build --locked --bins --target-dir "$(CARGO_TARGET_DIR)"
+	python3 tests/config-selection.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 	python3 tests/portable-smoke.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/server-trust.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/auth-cli.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
@@ -23,6 +24,13 @@ test:
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/file-transfer.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/network-fabric.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
+
+# Offline configuration gate; uses only synthetic paths and local fixtures.
+test-config:
+	$(CARGO) build --locked --bin ssmcp --target-dir "$(CARGO_TARGET_DIR)"
+	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" config::sources::tests
+	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" config::commands::tests::system_selection_requires_main_or_enabled_fragments
+	python3 tests/config-selection.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 
 # Linux host gate for the same Action router compiled into the Android module.
 test-magisk:
