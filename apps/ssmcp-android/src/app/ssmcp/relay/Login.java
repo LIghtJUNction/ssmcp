@@ -24,8 +24,9 @@ final class Login implements AutoCloseable {
 
     Login(String endpoint) { this.endpoint = endpoint; }
 
-    @Override public void close() {
+    @Override public synchronized void close() {
         cancelled = true;
+        notifyAll();
         ServerSocket s = listener;
         if (s != null) try { s.close(); } catch (IOException ignored) {}
     }
@@ -98,6 +99,11 @@ final class Login implements AutoCloseable {
             }
             int status = c.getResponseCode();
             if (status < 200 || status >= 300) {
+                if (url.endsWith("/client-oauth/complete")) {
+                    if (status == 410) throw new IOException("GitHub 验证已过期，请重新登录");
+                    if (status == 403) throw new IOException("GitHub 未批准登录，请使用中继所有者账号");
+                    if (status >= 500 || status == 429) throw new RetryLater();
+                }
                 if (registration && (status == 400 || status == 403 || status == 404)) {
                     throw new IOException("此中继暂不接受 Android 登录，请使用中继网页或 MCP 访问令牌");
                 }
@@ -129,7 +135,49 @@ final class Login implements AutoCloseable {
         return (String) raw;
     }
 
-    JSONObject signIn(Consumer<String> openBrowser, Runnable returnToApp) throws Exception {
+    private static final class RetryLater extends IOException {}
+
+    private synchronized void pause(int seconds) throws IOException {
+        checkActive();
+        try { wait(seconds * 1000L); }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("已取消登录");
+        }
+        checkActive();
+    }
+
+    // The browser need not return to the relay after GitHub confirms the device.
+    private String complete(String issuer, String state, String body) throws IOException {
+        long until = System.nanoTime() + 600_000_000_000L;
+        int failures = 0;
+        while (System.nanoTime() < until) {
+            checkActive();
+            JSONObject reply;
+            try {
+                reply = request(issuer + "/complete", body, false);
+                failures = 0;
+            } catch (SocketException | InterruptedIOException | UnknownHostException | RetryLater transientError) {
+                if (++failures > 5) throw new IOException("无法连接中继，请检查网络后重试");
+                pause(Math.min(15, 1 << failures));
+                continue;
+            }
+            checkActive();
+            String status = field(reply, "status");
+            if ("pending".equals(status)) {
+                int delay = reply.optInt("interval", 5);
+                if (delay < 1 || delay > 600) throw new IOException("中继返回的等待时间无效");
+                pause(delay);
+                continue;
+            }
+            if (!"approved".equals(status) || !state.equals(reply.optString("state"))
+                    || !issuer.equals(reply.optString("iss"))) throw new IOException("登录确认与本次请求不匹配");
+            return field(reply, "code");
+        }
+        throw new IOException("GitHub 验证已过期，请重新登录");
+    }
+
+    JSONObject signIn(Consumer<String> openBrowser, Runnable returnToApp, Consumer<String> onActivation) throws Exception {
         checkActive();
         String base = origin(endpoint);
         String path = URI.create(endpoint).getRawPath();
@@ -148,6 +196,8 @@ final class Login implements AutoCloseable {
         String authorize = same(base, field(metadata, "authorization_endpoint"));
         String register = same(base, field(metadata, "registration_endpoint"));
         String token = same(base, field(metadata, "token_endpoint"));
+        boolean handoff = issuer.equals(base + "/client-oauth")
+                && (issuer + "/complete").equals(metadata.optString("ssmcp_completion_endpoint"));
         // Management consent covers the account and is unavailable on a scoped MCP resource.
         String management = path.equals("/mcp") ? management(base, metadata) : null;
         String scope = management == null ? "mcp" : "mcp ssmcp.manage";
@@ -155,6 +205,7 @@ final class Login implements AutoCloseable {
         String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(UTF_8)));
         String redirect, client, code;
+        Map<String,String> response;
         try (ServerSocket socket = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))) {
             listener = socket;
             checkActive();
@@ -174,13 +225,22 @@ final class Login implements AutoCloseable {
             checkActive();
             openBrowser.accept(authorize + "?" + form("response_type", "code", "client_id", client,
                     "redirect_uri", redirect, "state", state, "code_challenge", challenge,
-                    "code_challenge_method", "S256", "scope", scope, "resource", endpoint));
+                    "code_challenge_method", "S256", "scope", scope, "resource", endpoint)
+                    + (handoff ? "&ssmcp_completion=loopback" : ""));
             try {
-                code = callback(socket, state, issuer);
+                response = callback(socket, state, issuer, handoff);
             } catch (SocketTimeoutException expired) {
                 throw new IOException("登录已过期，请重新登录");
             }
         } finally { listener = null; }
+        checkActive();
+        if (response.containsKey("ssmcp_pending")) {
+            onActivation.accept(activation(response));
+            code = complete(issuer, state, form("client_id", client, "code_verifier", verifier,
+                    "resource", endpoint, "redirect_uri", redirect, "receipt", response.get("ssmcp_pending")));
+        } else {
+            code = response.get("code");
+        }
         checkActive();
         returnToApp.run();
         JSONObject session = new JSONObject().put("resource", endpoint).put("issuer", issuer)
@@ -220,7 +280,11 @@ final class Login implements AutoCloseable {
         return updated;
     }
 
-    private static String callback(ServerSocket server, String state, String issuer) throws IOException {
+    private static String activation(Map<String,String> params) {
+        return "https://github.com/login/device?user_code=" + params.get("user_code");
+    }
+
+    private static Map<String,String> callback(ServerSocket server, String state, String issuer, boolean handoff) throws IOException {
         long until = System.nanoTime() + 600_000_000_000L;
         String expectedHost = "127.0.0.1:" + server.getLocalPort();
         while (System.nanoTime() < until) {
@@ -231,6 +295,18 @@ final class Login implements AutoCloseable {
                 params = parse(socket.getInputStream(), expectedHost);
                 if (!state.equals(params.get("state")) || (params.containsKey("iss") && !issuer.equals(params.get("iss"))))
                     continue;
+                if (params.containsKey("ssmcp_pending")) {
+                    if (!handoff || !issuer.equals(params.get("iss")) || params.containsKey("code")
+                            || params.containsKey("error") || !params.get("ssmcp_pending").matches("[A-Za-z0-9_-]{43}")
+                            || !params.getOrDefault("user_code", "").matches("[a-zA-Z0-9-]{1,64}")) continue;
+                    // Only the public GitHub user code leaves this socket. Never forward
+                    // arbitrary URLs, state, the receipt or the proof of possession.
+                    String redirect = "HTTP/1.1 303 See Other\r\nLocation: " + activation(params)
+                            + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                            + "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    try { socket.getOutputStream().write(redirect.getBytes(UTF_8)); } catch (IOException ignored) {}
+                    return params;
+                }
                 if (!params.containsKey("error") && params.getOrDefault("code","").isEmpty()) continue;
                 String message = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                         + "<meta name=color-scheme content='light dark'><title>SSMCP</title><h2>SSMCP</h2>"
@@ -246,7 +322,7 @@ final class Login implements AutoCloseable {
             }
             if (params.containsKey("error")) throw new IOException("浏览器未批准登录");
             String code = params.get("code");
-            if (code != null && !code.isEmpty()) return code;
+            if (code != null && !code.isEmpty()) return params;
         }
         throw new IOException("登录已超时，请重试");
     }
