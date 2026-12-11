@@ -60,13 +60,18 @@ impl Drop for StagedUpload {
 }
 
 impl NativeMount {
-    pub(crate) fn prepare_download(&self, path: &str, maximum: u64) -> io::Result<Download> {
+    pub(crate) fn open_download(&self, path: &str, maximum: u64) -> io::Result<(fs::File, Stamp)> {
         let (dir, name) = self.file_location(path)?;
-        let mut file = open_regular(&dir, name, Access::Read)?.into_std();
+        let file = open_regular(&dir, name, Access::Read)?.into_std();
         let stamp = Stamp::of(&file)?;
         if stamp.size > maximum {
             return Err(io::Error::other("transfer exceeds 8 GiB"));
         }
+        Ok((file, stamp))
+    }
+
+    pub(crate) fn prepare_download(&self, path: &str, maximum: u64) -> io::Result<Download> {
+        let (mut file, stamp) = self.open_download(path, maximum)?;
         let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
         let mut buffer = [0u8; 64 * 1024];
         let mut size = 0u64;

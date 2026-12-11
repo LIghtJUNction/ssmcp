@@ -168,6 +168,13 @@ ca_file = {json.dumps(str(cert))}
         (files["source"] / "large.bin").write_bytes(payload)
         large = completed(meta, job(meta, "transfer " + source + "large.bin " + destination + "large.bin"),
                           files["destination"] / "large.bin", payload)
+        assert large["stream_sha256"] and large["expires_in"] > 900, large
+        for leg in ("source", "destination"):
+            counters = large["wire"][leg]
+            assert counters["compressed_blocks"] > 0, counters
+            assert 0 < counters["payload_bytes"] < counters["uncompressed_bytes"], counters
+            assert counters["uncompressed_bytes"] >= len(payload), counters
+        checks.append("negotiated single-pass transfer records both compressed wire directions")
         completed(meta, start(meta, destination + "large.bin", source + "returned.bin"),
                   files["source"] / "returned.bin", payload)
         checks.append("17 MiB binary including NUL copied both ways through two real isolated publishers; size and SHA-256 match")
@@ -195,16 +202,21 @@ ca_file = {json.dumps(str(cert))}
                 assert not (files["destination"] / "resumed.bin").exists()
             finally:
                 publishers["source"].send_signal(signal.SIGCONT)
-            job(meta, "transfer resume " + item["id"])
-            duplicate = result(meta, "transfer resume " + item["id"])
-            if not duplicate.get("isError"):
-                assert duplicate["structuredContent"]["status"] in ("preparing", "running", "complete"), duplicate
-            resumed = wait_job(meta, item["id"])
+            assert paused["retry_in_ms"] is not None, paused
+            # No resume command. Let the relay recheck the destination and
+            # continue from the accepted offset after the publisher recovers.
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                resumed = job(meta, "transfer status " + item["id"])
+                if resumed["status"] in TERMINAL:
+                    break
+                time.sleep(0.05)
+            assert resumed["status"] == "complete" and 1 <= resumed["retry_count"] <= 6, resumed
             assert resumed["size"] == resumed["offset"] == len(resume_payload), resumed
             assert resumed["sha256"] == BASE["digest"](resume_payload), resumed
             assert resumed["transferred_bytes"] >= len(resume_payload), resumed
             assert (files["destination"] / "resumed.bin").read_bytes() == resume_payload
-            checks.append("real publisher interruption pauses after committed bytes; repeated resume finishes with exact content and no duplicated committed bytes")
+            checks.append("real publisher interruption pauses after committed bytes; automatic retry finishes with exact content and no duplicated committed bytes")
 
         (files["source"] / "empty.bin").write_bytes(b"")
         completed(meta, start(meta, source + "empty.bin", destination + "empty.bin"),

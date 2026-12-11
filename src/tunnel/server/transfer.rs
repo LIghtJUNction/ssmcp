@@ -58,6 +58,7 @@ use super::{Relay, Scope, public_response, same_origin, send_to_publisher};
 const PUBLIC_PREFIX: &str = "/mcp/_transfer/";
 const INTERNAL_PREFIX: &str = "/_/transfer";
 const TTL: Duration = Duration::from_secs(900);
+const JOB_LIMIT: Duration = Duration::from_secs(6 * 3600);
 const MAX_TRANSFERS: usize = 4096;
 const MAX_OWNER_TRANSFERS: usize = 64;
 const MAX_FILE_SIZE: u64 = 8 * 1024 * 1024 * 1024;
@@ -302,6 +303,7 @@ impl Relay {
         audience: &str,
         verb: &str,
         input: &str,
+        streaming: bool,
     ) -> Value {
         let direction = match verb {
             "upload" => Direction::Upload,
@@ -334,6 +336,9 @@ impl Relay {
         let Some(publisher_session) = peer.tunnel() else {
             return tool_error("Device is offline or unavailable");
         };
+        if streaming && !peer.streaming.load(std::sync::atomic::Ordering::Acquire) {
+            return tool_error("Publisher changed during stream negotiation");
+        }
         let ticket = Ticket {
             owner: key.to_owned(),
             bearer: bearer.clone(),
@@ -343,7 +348,7 @@ impl Relay {
             path: input.path,
             direction,
             overwrite: input.overwrite,
-            expires: Instant::now() + TTL,
+            expires: Instant::now() + if streaming { JOB_LIMIT } else { TTL },
             upstream_id: None,
             publisher_session: None,
         };
@@ -351,7 +356,13 @@ impl Relay {
             Ok(token) => token,
             Err(error) => return tool_error(error),
         };
-        let request = Request::builder()
+        let mut builder = Request::builder();
+        if streaming {
+            builder = builder
+                .header("x-ssmcp-stream-sha256", "v1")
+                .header("x-ssmcp-job-ttl-seconds", JOB_LIMIT.as_secs());
+        }
+        let request = builder
             .method(Method::POST)
             .uri(INTERNAL_PREFIX)
             .header(header::CONTENT_TYPE, "application/json")
@@ -374,7 +385,9 @@ impl Relay {
                 .ok_or_else(|| "Invalid device transfer size".to_owned())?;
             let sha = receipt["sha256"].as_str().filter(|sha| safe_id(sha, 64))
                 .ok_or_else(|| "Invalid device transfer digest".to_owned())?;
-            if receipt["status"] != "ready" || receipt["offset"] != 0
+            if (receipt["stream_sha256"] == true) != streaming
+                || (streaming && sha != jobs::PENDING_SHA)
+                || receipt["status"] != "ready" || receipt["offset"] != 0
                 || (direction == Direction::Upload
                     && (receipt["size"] != input.body["size"] || receipt["sha256"] != input.body["sha256"]))
             {
@@ -547,6 +560,16 @@ impl Relay {
         ] {
             for value in parts.headers.get_all(&name) {
                 forwarded.headers_mut().append(name.clone(), value.clone());
+            }
+        }
+        // Only internal jobs carry this extension. A public HTTP client cannot
+        // switch a ticket into deferred verification or supply a final digest.
+        if let Some(wire) = parts.extensions.get::<crate::tunnel::WireStats>() {
+            forwarded.extensions_mut().insert(wire.clone());
+            if let Some(sha) = parts.headers.get("x-ssmcp-final-sha256") {
+                forwarded
+                    .headers_mut()
+                    .insert("x-ssmcp-final-sha256", sha.clone());
             }
         }
         match send_to_publisher(&peer, forwarded).await {

@@ -533,8 +533,11 @@ impl Relay {
             destination: input.destination,
             overwrite: input.overwrite,
             created: now,
+            streaming: false,
             expires: now + TTL,
             cancel: CancellationToken::new(),
+            retry_now: tokio::sync::Notify::new(),
+            wire: crate::tunnel::WireStats::default(),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
             import: Some(import),
@@ -543,6 +546,9 @@ impl Relay {
                 active: true,
                 size: None,
                 sha256: None,
+                retries: 0,
+                retry_at: None,
+                segment: SEGMENT_BYTES,
                 offset: 0,
                 download: None,
                 upload: None,
@@ -752,7 +758,9 @@ impl Relay {
             if job.cancel.is_cancelled() {
                 return Err(Failure::terminal("Cancellation requested"));
             }
-            let count = (size - offset).min(SEGMENT_BYTES);
+            let started = Instant::now();
+            let count =
+                (size - offset).min(job.state.lock().expect("transfer job poisoned").segment);
             let progress = job.clone();
             let body = Body::from_stream(futures_util::stream::try_unfold(
                 (spool.clone(), offset, count, progress),
@@ -839,7 +847,11 @@ impl Relay {
                     "Destination receipt does not match the received file",
                 ));
             }
-            job.state.lock().expect("transfer job poisoned").offset = next;
+            {
+                let mut state = job.state.lock().expect("transfer job poisoned");
+                state.offset = next;
+                state.segment = next_segment(state.segment, started.elapsed());
+            }
             match receipt["status"].as_str() {
                 Some("complete") if next == size => return Ok(()),
                 Some("partial") if next < size => offset = next,
@@ -1019,8 +1031,11 @@ mod tests {
             destination: "/_hosts/light/files/test.bin".to_owned(),
             overwrite: false,
             created: now,
+            streaming: false,
             expires: now + TTL,
             cancel: CancellationToken::new(),
+            retry_now: tokio::sync::Notify::new(),
+            wire: crate::tunnel::WireStats::default(),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
             import: Some(Import {
@@ -1033,6 +1048,9 @@ mod tests {
                 active: true,
                 size: None,
                 sha256: None,
+                retries: 0,
+                retry_at: None,
+                segment: SEGMENT_BYTES,
                 offset: 0,
                 download: None,
                 upload: None,

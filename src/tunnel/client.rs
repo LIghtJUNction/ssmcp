@@ -222,6 +222,9 @@ impl Client {
             compression::HEADER,
             HeaderValue::from_static(compression::OFFER),
         );
+        request
+            .headers_mut()
+            .insert("x-ssmcp-stream-sha256", HeaderValue::from_static("v1"));
         if let Some(name) = &self.publisher_name {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }

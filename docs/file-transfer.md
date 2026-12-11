@@ -108,7 +108,7 @@ Use JSON for paths containing spaces or when replacing an existing file is inten
 transfer {"source":"/_hosts/COMPUTER/files/演示 视频.mp4","destination":"/_hosts/PHONE/files/演示 视频.mp4","overwrite":false}
 ```
 
-The receiver obtains the source length and SHA-256, prepares a staged destination upload, and streams the source GET body into the destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
+When both publishers and the relay advertise v0.23 streaming support, the source hashes each new byte as it is read. The destination keeps the file private until the source snapshot is rechecked and both SHA-256 values match. Empty files use the same final check. With an older publisher, the source computes SHA-256 before transfer. The receiver streams the source GET body into a staged destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
 
 The initial result contains an `id` and a job `status`. It acknowledges a background task, not a completed file copy. Query that ID to obtain the result:
 
@@ -123,15 +123,21 @@ transfer list
 | --- | --- |
 | `preparing` | The receiver is checking the source and preparing the destination. |
 | `running` | File bytes are being forwarded. |
-| `paused` | The attempt was interrupted; inspect the error and resume while its transfer state remains valid. |
+| `paused` | An attempt was interrupted. Check `retry_in_ms` for a scheduled retry or resume manually. |
 | `cancelling` | Cancellation has been requested and its result is being resolved. |
 | `complete` | The destination confirmed the full length, SHA-256, and publication. |
 | `failed` | The job cannot continue; correct the reported cause before starting a new job. |
 | `cancelled` | The unfinished destination upload was cancelled. |
 
-The result includes `source`, `destination`, `overwrite`, `size`, `sha256`, `offset`, `transferred_bytes`, `error`, and `expires_in`. Size and hash are null until the source has been prepared; they can already be present while the destination is still preparing. `offset` is a destination-confirmed byte count from a receipt or HEAD response; it can lag behind an active stream. `transferred_bytes` accumulates bytes read by the forwarding stream, including any bytes retransmitted during recovery. It is not a disk-write or completion receipt. Treat only `complete` as successful publication.
+The result includes `source`, `destination`, `overwrite`, `size`, `sha256`, `offset`, `transferred_bytes`, `error`, and `expires_in`. When `stream_sha256` is true, the digest stays null until final verification. An offset equal to the file length can still indicate a staged file. `offset` is a destination-confirmed byte count from a receipt or HEAD response; it can lag behind an active stream. `transferred_bytes` accumulates bytes read by the forwarding stream, including any bytes retransmitted during recovery. It is not a disk-write or completion receipt. Treat only `complete` as successful publication.
+
+Each leg in `wire.source` and `wire.destination` records `uncompressed_bytes`, `payload_bytes` and `compressed_blocks`. These count the data direction of GET and PUT WebSocket payloads, including internal HTTP headers and retries. They exclude WebSocket framing, TLS and reverse traffic. The external HTTPS fetch in `receive_file` has no source WebSocket leg. Compare payload and uncompressed counts on the same leg. Quota accounting is unchanged.
+
+The relay starts with 8 MiB segments. It doubles the next range below 750 ms and halves it above 3 s, within 1–32 MiB. One PUT is in flight at a time. The relay reduces the range after interruptions. This keeps tunnel buffers bounded and preserves ordered writes.
 
 ### Resume or cancel a device copy
+
+After an upload ticket has been issued, transient delivery errors can trigger up to six automatic retries per run, waiting 1, 2, 4, 8, 16 and 30 seconds. `retry_count` counts retries started. `retry_in_ms` is null when none is scheduled. Manual resume can skip a pending delay. Cancellation stops automatic retries. An expired authorization, a changed publisher session or a failed digest check requires a new job.
 
 For a paused job, use the same issuing credential and job ID:
 
@@ -149,7 +155,7 @@ transfer cancel ID
 
 Cancellation removes the unfinished staged upload through the existing transfer endpoint. If the destination has already committed, the job reports completion and retains the published file. Default `overwrite: false` protects an existing destination; explicit `overwrite: true` also checks for concurrent changes before replacing the prepared destination.
 
-Jobs and their transfer capabilities expire within 15 minutes. The receiver retains at most 1,024 job records overall and 64 per owner, evicting older terminal records when needed. These records are in memory. A receiver restart loses the job, and a publisher restart invalidates its prepared transfer; start a new job after either restart. The `resume` operation recovers interrupted HTTP attempts while the original services and tickets remain available.
+For streaming device copies, the hard deadline is six hours. Each publisher discards its ticket after 15 minutes without data progress. The original authorization must remain valid. Legacy jobs, external transfer URLs and `receive_file` retain the 15-minute deadline. The receiver retains at most 1,024 job records overall and 64 per owner, evicting older terminal records when needed. These records are in memory. A receiver restart loses the job, and a publisher restart invalidates its prepared transfer; start a new job after either restart. The `resume` operation recovers interrupted HTTP attempts while the original services and tickets remain available.
 
 ## Upload
 

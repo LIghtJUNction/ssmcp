@@ -17,6 +17,22 @@ use super::*;
 const MAX_JOBS: usize = 1024;
 const MAX_OWNER_JOBS: usize = 64;
 const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const PENDING_SHA: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
+const RETRY_DELAYS: [u64; 6] = [1, 2, 4, 8, 16, 30];
+
+// Target a short interval between committed offsets. Only the range grows;
+// bodies still stream through bounded tunnel buffers, one PUT at a time.
+fn next_segment(current: u64, elapsed: Duration) -> u64 {
+    if elapsed < Duration::from_millis(750) {
+        (current * 2).min(32 << 20)
+    } else if elapsed > Duration::from_secs(3) {
+        (current / 2).max(1 << 20)
+    } else {
+        current
+    }
+}
+
 const BUSY_RETRIES: usize = 20;
 const BUSY_DELAY: Duration = Duration::from_millis(100);
 const MAX_PATH_BYTES: usize = 4096;
@@ -39,6 +55,9 @@ struct Job {
     created: Instant,
     expires: Instant,
     cancel: CancellationToken,
+    streaming: bool,
+    wire: crate::tunnel::WireStats,
+    retry_now: tokio::sync::Notify,
     sent: AtomicU64,
     received: AtomicU64,
     import: Option<receive::Import>,
@@ -50,6 +69,9 @@ struct State {
     active: bool,
     size: Option<u64>,
     sha256: Option<String>,
+    segment: u64,
+    retries: u32,
+    retry_at: Option<Instant>,
     // Only a destination receipt or HEAD may advance this value.
     offset: u64,
     download: Option<String>,
@@ -74,6 +96,11 @@ impl Job {
             "size": state.size,
             "sha256": state.sha256,
             "offset": state.offset,
+            "stream_sha256": self.streaming,
+            "segment_bytes": state.segment,
+            "retry_count": state.retries,
+            "retry_in_ms": state.retry_at.map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
+            "wire": self.wire.snapshot(),
             "transferred_bytes": self.sent.load(Ordering::Relaxed),
             "error": state.error,
             "expires_in": self.expires.saturating_duration_since(Instant::now()).as_secs(),
@@ -89,13 +116,17 @@ impl Job {
         let state = self.state.lock().expect("transfer job poisoned");
         (
             state.size.expect("prepared source"),
-            state.sha256.clone().expect("prepared source"),
+            state.sha256.clone().unwrap_or_else(|| {
+                assert!(self.streaming);
+                PENDING_SHA.to_owned()
+            }),
         )
     }
 
     fn finish(&self, status: &'static str, error: Option<String>) {
         let mut state = self.state.lock().expect("transfer job poisoned");
         state.status = status;
+        state.retry_at = None;
         state.error = error;
         state.active = false;
         if matches!(status, "complete" | "cancelled" | "failed") {
@@ -241,7 +272,7 @@ impl Relay {
         }
         if verb != "transfer" {
             return self
-                .issue_transfer(key, bearer, audience, verb, input)
+                .issue_transfer(key, bearer, audience, verb, input, false)
                 .await;
         }
         let client = data_encoding::HEXLOWER
@@ -291,6 +322,9 @@ impl Relay {
                     state.active = true;
                     launch
                 } else if state.active {
+                    if state.retry_at.is_some() {
+                        job.retry_now.notify_one();
+                    }
                     false
                 } else if state.status != "paused" || job.cancel.is_cancelled() {
                     return tool_error(
@@ -316,6 +350,19 @@ impl Relay {
         if SystemRandom::new().fill(&mut nonce).is_err() {
             return tool_error("Could not create transfer job");
         }
+        // Capability is scoped to a publisher session. Recheck it on each
+        // preparation in case one end has been replaced in the meantime.
+        let streaming = {
+            let accounts = self.accounts.lock().expect("accounts poisoned");
+            [&args.source, &args.destination].into_iter().all(|path| {
+                let name = path.split('/').nth(2).expect("validated device");
+                accounts
+                    .get(key)
+                    .and_then(|p| p.get(name))
+                    .and_then(|peer| peer.upgrade())
+                    .is_some_and(|peer| peer.streaming.load(Ordering::Acquire))
+            })
+        };
         let now = Instant::now();
         let job = Arc::new(Job {
             id: data_encoding::HEXLOWER.encode(&nonce),
@@ -327,8 +374,11 @@ impl Relay {
             destination: args.destination,
             overwrite: args.overwrite,
             created: now,
-            expires: now + TTL,
+            streaming,
+            expires: now + if streaming { JOB_LIMIT } else { TTL },
             cancel: CancellationToken::new(),
+            retry_now: tokio::sync::Notify::new(),
+            wire: crate::tunnel::WireStats::default(),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
             import: None,
@@ -337,6 +387,9 @@ impl Relay {
                 active: true,
                 size: None,
                 sha256: None,
+                retries: 0,
+                retry_at: None,
+                segment: SEGMENT_BYTES,
                 offset: 0,
                 download: None,
                 upload: None,
@@ -386,7 +439,7 @@ impl Relay {
     fn launch_copy(self: &Arc<Self>, job: Arc<Job>) {
         let relay = self.clone();
         tokio::spawn(async move {
-            let result = tokio::time::timeout_at(job.expires, relay.copy_file(&job))
+            let result = tokio::time::timeout_at(job.expires, relay.copy_with_retries(&job))
                 .await
                 .unwrap_or_else(|_| {
                     Err(Failure::terminal("Transfer job expired; start a new job"))
@@ -422,6 +475,7 @@ impl Relay {
     ) -> Response {
         let upload = method == Method::PUT;
         let mut request = Request::builder()
+            .extension(job.wire.clone())
             .method(method)
             .uri(format!("{PUBLIC_PREFIX}{token}"))
             .header(header::AUTHORIZATION, job.bearer.clone());
@@ -478,6 +532,7 @@ impl Relay {
                 &job.audience,
                 verb,
                 &input.to_string(),
+                job.streaming,
             )
             .await;
         let receipt = &result["structuredContent"];
@@ -519,11 +574,17 @@ impl Relay {
             let offset = number(headers, "upload-offset")
                 .filter(|offset| *offset <= size)
                 .ok_or_else(|| Failure::terminal("Invalid destination offset"))?;
-            if number(headers, "upload-length") != Some(size)
+            let pending = job.streaming
+                && headers
+                    .get("ssmcp-transfer-status")
+                    .is_some_and(|v| v == "partial");
+            let expected = if pending { PENDING_SHA } else { sha.as_str() };
+            if (job.streaming && !pending && sha == PENDING_SHA)
+                || number(headers, "upload-length") != Some(size)
                 || headers
                     .get(header::ETAG)
                     .and_then(|value| value.to_str().ok())
-                    != Some(format!("\"{sha}\"").as_str())
+                    != Some(format!("\"{expected}\"").as_str())
             {
                 return Err(Failure::terminal(
                     "Destination metadata changed; start a new transfer",
@@ -558,6 +619,107 @@ impl Relay {
         unreachable!()
     }
 
+    async fn copy_with_retries(&self, job: &Arc<Job>) -> Result<(), Failure> {
+        for seconds in RETRY_DELAYS {
+            let failure = match self.copy_file(job).await {
+                Ok(()) => return Ok(()),
+                Err(err) if err.retryable && job.tickets().1.is_some() => err,
+                Err(err) => return Err(err),
+            };
+            let until = Instant::now() + Duration::from_secs(seconds);
+            {
+                let mut state = job.state.lock().expect("transfer job poisoned");
+                if job.cancel.is_cancelled() || until >= job.expires {
+                    return Err(failure);
+                }
+                state.status = "paused";
+                state.retry_at = Some(until);
+                state.error = Some(failure.message);
+                state.segment = (state.segment / 2).max(1 << 20);
+            }
+            tokio::select! {
+                _ = job.cancel.cancelled() => return Err(Failure::terminal("Cancellation requested")),
+                _ = tokio::time::sleep_until(until) => {}
+                _ = job.retry_now.notified() => {}
+            }
+            let mut state = job.state.lock().expect("transfer job poisoned");
+            if job.cancel.is_cancelled() {
+                return Err(Failure::terminal("Cancellation requested"));
+            }
+            state.retry_at = None;
+            state.retries += 1;
+            state.status = "running";
+            state.error = None;
+            // copy_file rechecks authorization and asks the destination for
+            // its confirmed offset, including a lost final confirmation.
+        }
+        self.copy_file(job).await
+    }
+
+    async fn finalize_stream(
+        &self,
+        job: &Job,
+        download: &str,
+        upload: &str,
+        size: u64,
+    ) -> Result<(), Failure> {
+        let source = self
+            .job_request(job, download, Method::HEAD, &[], Body::empty())
+            .await;
+        if !source.status().is_success() {
+            return Err(response_error(source, "Source digest").await);
+        }
+        let sha = source
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix('"')?.strip_suffix('"'))
+            .filter(|v| safe_id(v, 64) && *v != PENDING_SHA)
+            .ok_or_else(|| Failure::terminal("Missing source digest"))?
+            .to_owned();
+        if number(source.headers(), "upload-length") != Some(size) {
+            return Err(Failure::terminal("Source size changed"));
+        }
+        {
+            let mut state = job.state.lock().expect("transfer job poisoned");
+            if state.sha256.as_ref().is_some_and(|old| old != &sha) {
+                return Err(Failure::terminal("Source digest changed"));
+            }
+            state.sha256 = Some(sha.clone());
+        }
+        if job.cancel.is_cancelled() {
+            return Err(Failure::terminal("Cancellation requested"));
+        }
+        let response = self
+            .job_request(
+                job,
+                upload,
+                Method::PUT,
+                &[
+                    ("content-length", "0".to_owned()),
+                    ("upload-offset", size.to_string()),
+                    ("content-type", "application/octet-stream".to_owned()),
+                    ("x-ssmcp-final-sha256", sha.clone()),
+                ],
+                Body::empty(),
+            )
+            .await;
+        if !response.status().is_success() {
+            return Err(response_error(response, "Destination verification").await);
+        }
+        let bytes = control_bytes(response.into_body(), CONTROL_LIMIT).await?;
+        let receipt: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| Failure::retry("Invalid final verification receipt"))?;
+        if receipt["status"] != "complete"
+            || receipt["size"] != size
+            || receipt["offset"] != size
+            || receipt["sha256"] != sha
+        {
+            return Err(Failure::terminal("Destination failed final verification"));
+        }
+        Ok(())
+    }
+
     async fn copy_file(&self, job: &Arc<Job>) -> Result<(), Failure> {
         if job.cancel.is_cancelled() {
             return Err(Failure::terminal("Cancellation requested"));
@@ -573,7 +735,9 @@ impl Relay {
             let mut state = job.state.lock().expect("transfer job poisoned");
             state.download = Some(token);
             state.size = Some(size);
-            state.sha256 = Some(sha);
+            if !job.streaming {
+                state.sha256 = Some(sha);
+            }
         }
         // A cancel during a slow source hash or destination preparation must collect
         // the returned ticket before the cancellation worker can clean it up.
@@ -602,7 +766,12 @@ impl Relay {
             if job.cancel.is_cancelled() {
                 return Err(Failure::terminal("Cancellation requested"));
             }
-            let count = (size - offset).min(SEGMENT_BYTES);
+            if job.streaming && offset == size {
+                return self.finalize_stream(job, &download, &upload, size).await;
+            }
+            let started = Instant::now();
+            let count =
+                (size - offset).min(job.state.lock().expect("transfer job poisoned").segment);
             // For an already accepted last byte, probe one source byte before the
             // empty finalizing PUT. It also revalidates the source snapshot.
             let probe = count == 0 && size > 0;
@@ -702,10 +871,14 @@ impl Relay {
                     "Destination receipt does not match the source",
                 ));
             }
-            job.state.lock().expect("transfer job poisoned").offset = next;
+            {
+                let mut state = job.state.lock().expect("transfer job poisoned");
+                state.offset = next;
+                state.segment = next_segment(state.segment, started.elapsed());
+            }
             match receipt["status"].as_str() {
-                Some("complete") if next == size => return Ok(()),
-                Some("partial") if next < size => offset = next,
+                Some("complete") if next == size && !job.streaming => return Ok(()),
+                Some("partial") if next < size || job.streaming => offset = next,
                 _ => return Err(Failure::terminal("Invalid destination completion receipt")),
             }
         }
@@ -837,6 +1010,20 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segment_budget_grows_shrinks_and_stays_bounded() {
+        let fast = Duration::from_millis(400);
+        let slow = Duration::from_secs(5);
+        assert_eq!(next_segment(SEGMENT_BYTES, fast), 16 << 20);
+        assert_eq!(next_segment(32 << 20, fast), 32 << 20);
+        assert_eq!(next_segment(SEGMENT_BYTES, slow), 4 << 20);
+        assert_eq!(next_segment(1 << 20, slow), 1 << 20);
+        assert_eq!(
+            next_segment(SEGMENT_BYTES, Duration::from_secs(2)),
+            SEGMENT_BYTES
+        );
+    }
 
     #[test]
     fn copy_paths_are_explicit_and_never_identical() {

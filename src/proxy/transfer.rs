@@ -35,6 +35,9 @@ const MAX_RESERVED: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 const TTL: Duration = Duration::from_secs(900);
 const IDLE: Duration = Duration::from_secs(30);
+const STREAM_HEADER: &str = "x-ssmcp-stream-sha256";
+const FINAL_HEADER: &str = "x-ssmcp-final-sha256";
+const PENDING: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const ACTIVE: u8 = 0;
 const COMMITTING: u8 = 1;
 const COMPLETE: u8 = 2;
@@ -50,21 +53,79 @@ struct Entry {
     tail: String,
     size: u64,
     sha256: String,
+    stream_sha256: bool,
     upload: bool,
     overwrite: bool,
     expires: Instant,
+    idle_deadline: Option<Mutex<Instant>>,
     lifecycle: AtomicU8,
     phase: Arc<AsyncMutex<Phase>>,
 }
+impl Entry {
+    fn expired(&self) -> bool {
+        let now = Instant::now();
+        now >= self.expires
+            || self
+                .idle_deadline
+                .as_ref()
+                .is_some_and(|deadline| now >= *deadline.lock().expect("idle deadline poisoned"))
+    }
+
+    fn progress(&self) {
+        if let Some(deadline) = &self.idle_deadline {
+            let now = Instant::now();
+            let mut deadline = deadline.lock().expect("idle deadline poisoned");
+            if now < *deadline {
+                *deadline = now + TTL;
+            }
+        }
+    }
+}
+
 enum Phase {
     Upload(Box<Upload>),
-    Download(Stamp),
-    Complete,
+    Download(Stamp, Option<Arc<Mutex<PrefixHash>>>),
+    Complete(String),
     Failed,
 }
+// The sender may read ahead of the confirmed destination offset. Resending
+// an overlapping range must hash only its new suffix. Never accept a gap.
+struct PrefixHash {
+    offset: u64,
+    hash: ring::digest::Context,
+}
+
+impl PrefixHash {
+    fn new() -> Self {
+        Self {
+            offset: 0,
+            hash: ring::digest::Context::new(&ring::digest::SHA256),
+        }
+    }
+
+    fn observe(&mut self, start: u64, bytes: &[u8]) -> io::Result<()> {
+        let overlap = self
+            .offset
+            .checked_sub(start)
+            .ok_or_else(|| io::Error::other("gap in streaming download"))?;
+        if overlap < bytes.len() as u64 {
+            let fresh = &bytes[overlap as usize..];
+            self.hash.update(fresh);
+            self.offset += fresh.len() as u64;
+        }
+        Ok(())
+    }
+
+    fn digest(&self, size: u64) -> Option<String> {
+        (self.offset == size)
+            .then(|| data_encoding::HEXLOWER.encode(self.hash.clone().finish().as_ref()))
+    }
+}
+
 struct Upload {
     staged: Option<StagedUpload>,
     file: Option<File>,
+    sealed: Option<Stamp>,
     offset: u64,
     hash: ring::digest::Context,
 }
@@ -104,8 +165,8 @@ impl Transfers {
             .lock()
             .expect("transfer registry poisoned")
             .retain(|_, entry| {
-                let live = entry.expires > Instant::now()
-                    && (entry.lifecycle.load(Ordering::Acquire) != CANCELLED);
+                let live =
+                    !entry.expired() && (entry.lifecycle.load(Ordering::Acquire) != CANCELLED);
                 if !live {
                     let _ = entry.lifecycle.compare_exchange(
                         ACTIVE,
@@ -313,13 +374,13 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
             "transfer is busy; inspect its offset before retrying",
         );
     };
-    if entry.lifecycle.load(Ordering::Acquire) == CANCELLED || Instant::now() >= entry.expires {
+    if entry.lifecycle.load(Ordering::Acquire) == CANCELLED || entry.expired() {
         return failure(StatusCode::GONE, "transfer expired or cancelled");
     }
     if request.method() == Method::HEAD {
         let offset = match &*phase {
             Phase::Upload(upload) => upload.offset,
-            Phase::Complete => entry.size,
+            Phase::Complete(_) => entry.size,
             _ => 0,
         };
         let mut response = StatusCode::OK.into_response();
@@ -328,7 +389,7 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         headers.insert("upload-length", HeaderValue::from(entry.size));
         headers.insert(
             "upload-complete",
-            HeaderValue::from_static(if matches!(*phase, Phase::Complete) {
+            HeaderValue::from_static(if matches!(*phase, Phase::Complete(_)) {
                 "true"
             } else {
                 "false"
@@ -338,14 +399,46 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
             "ssmcp-transfer-status",
             HeaderValue::from_static(match &*phase {
                 Phase::Upload(_) => "partial",
-                Phase::Complete => "complete",
-                Phase::Download(_) => "ready",
+                Phase::Complete(_) => "complete",
+                Phase::Download(..) => "ready",
                 Phase::Failed => "failed",
             }),
         );
+        let digest = match &*phase {
+            Phase::Complete(digest) => digest.clone(),
+            Phase::Download(stamp, Some(hash)) => {
+                let Some(digest) = hash
+                    .lock()
+                    .expect("source digest poisoned")
+                    .digest(entry.size)
+                else {
+                    return failure(StatusCode::CONFLICT, "source digest is not ready");
+                };
+                // Re-open the selected source before releasing the final digest.
+                // An HTTP stack can stop polling the body at Content-Length.
+                let mount = Arc::clone(&entry.mount);
+                let path = entry.tail.clone();
+                let expected = stamp.clone();
+                match tokio::task::spawn_blocking(move || mount.download_reader(&path, &expected))
+                    .await
+                {
+                    Ok(Ok(_)) => digest,
+                    Ok(Err(error)) => {
+                        return failure(StatusCode::PRECONDITION_FAILED, error.to_string());
+                    }
+                    Err(_) => {
+                        return failure(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "source verification failed",
+                        );
+                    }
+                }
+            }
+            _ => entry.sha256.clone(),
+        };
         headers.insert(
             header::ETAG,
-            HeaderValue::from_str(&format!("\"{}\"", entry.sha256)).expect("hex hash"),
+            HeaderValue::from_str(&format!("\"{digest}\"")).expect("hex hash"),
         );
         if !entry.upload {
             headers.insert(header::CONTENT_LENGTH, HeaderValue::from(entry.size));
@@ -365,10 +458,10 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         };
     }
     if request.method() == Method::GET && !entry.upload {
-        let Phase::Download(stamp) = &*phase else {
+        let Phase::Download(stamp, hash) = &*phase else {
             return failure(StatusCode::CONFLICT, "download is unavailable");
         };
-        return download(&entry, stamp.clone(), request).await;
+        return download(&entry, stamp.clone(), hash.clone(), request).await;
     }
     failure(
         StatusCode::METHOD_NOT_ALLOWED,
@@ -385,6 +478,30 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             StatusCode::TOO_MANY_REQUESTS,
             "too many transfers being prepared",
         );
+    };
+    let ttl = match decimal(request.headers(), "x-ssmcp-job-ttl-seconds") {
+        Ok(None) => TTL,
+        Ok(Some(seconds @ 1..=21600)) => Duration::from_secs(seconds),
+        _ => {
+            return failure(
+                StatusCode::BAD_REQUEST,
+                "invalid internal transfer lifetime",
+            );
+        }
+    };
+    let stream_sha256 = match request.headers().get(STREAM_HEADER) {
+        None => false,
+        Some(version)
+            if version == "v1" && request.headers().get_all(STREAM_HEADER).iter().count() == 1 =>
+        {
+            true
+        }
+        _ => {
+            return failure(
+                StatusCode::BAD_REQUEST,
+                "unsupported streaming SHA-256 protocol",
+            );
+        }
     };
     let bytes = match to_bytes(request.into_body(), 16 * 1024).await {
         Ok(bytes) => bytes,
@@ -482,7 +599,12 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
     }
     let size = spec.size.unwrap_or(0);
     let expected = spec.sha256.unwrap_or_default();
-    if upload && (spec.size.is_none() || size > MAX_SIZE || !valid_hash(&expected)) {
+    if upload
+        && (spec.size.is_none()
+            || size > MAX_SIZE
+            || !valid_hash(&expected)
+            || (stream_sha256 && expected != PENDING))
+    {
         return failure(
             StatusCode::BAD_REQUEST,
             "upload requires size <= 8 GiB and a lowercase SHA-256 digest",
@@ -518,16 +640,25 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
                 Phase::Upload(Box::new(Upload {
                     staged: Some(staged),
                     file: Some(File::from_std(file)),
+                    sealed: None,
                     offset: 0,
                     hash: ring::digest::Context::new(&ring::digest::SHA256),
                 })),
                 size,
                 expected,
             ))
+        } else if stream_sha256 {
+            let (_, stamp) = native.open_download(&local, MAX_SIZE)?;
+            let size = stamp.size;
+            Ok((
+                Phase::Download(stamp, Some(Arc::new(Mutex::new(PrefixHash::new())))),
+                size,
+                PENDING.to_owned(),
+            ))
         } else {
             let download = native.prepare_download(&local, MAX_SIZE)?;
             Ok((
-                Phase::Download(download.stamp),
+                Phase::Download(download.stamp, None),
                 download.size,
                 download.sha256,
             ))
@@ -569,9 +700,11 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
         tail,
         size,
         sha256: sha256.clone(),
+        stream_sha256,
         upload,
         overwrite: spec.overwrite,
-        expires: Instant::now() + TTL,
+        expires: Instant::now() + ttl,
+        idle_deadline: (ttl > TTL).then(|| Mutex::new(Instant::now() + TTL)),
         lifecycle: AtomicU8::new(ACTIVE),
         phase: Arc::new(AsyncMutex::new(phase)),
     });
@@ -596,9 +729,11 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
         }
         entries.insert(id.clone(), entry);
     }
-    json_response(
-        json!({"id":id, "size":size, "sha256":sha256, "offset":0, "status":"ready", "expires_in":TTL.as_secs()}),
-    )
+    let mut receipt = json!({"id":id, "size":size, "sha256":sha256, "offset":0, "status":"ready", "expires_in":ttl.as_secs()});
+    if stream_sha256 {
+        receipt["stream_sha256"] = json!(true);
+    }
+    json_response(receipt)
 }
 
 // Capture identity from an open handle, including on Windows where std metadata
@@ -619,7 +754,7 @@ async fn upload(
     let Phase::Upload(state) = phase else {
         return failure(
             StatusCode::CONFLICT,
-            if matches!(phase, Phase::Complete) {
+            if matches!(phase, Phase::Complete(_)) {
                 "transfer is already complete; this receipt cannot write again"
             } else {
                 "transfer failed; request a new upload"
@@ -660,7 +795,28 @@ async fn upload(
             "segment exceeds the declared file size",
         );
     }
+    let mut final_headers = request.headers().get_all(FINAL_HEADER).iter();
+    let final_digest = match final_headers.next() {
+        None => None,
+        Some(value) => {
+            let Ok(value) = value.to_str() else {
+                return failure(StatusCode::BAD_REQUEST, "invalid final SHA-256");
+            };
+            if !entry.stream_sha256
+                || !valid_hash(value)
+                || final_headers.next().is_some()
+                || length != 0
+                || offset != entry.size
+            {
+                return failure(StatusCode::BAD_REQUEST, "unexpected final SHA-256");
+            }
+            Some(value.to_owned())
+        }
+    };
     let reset = async {
+        if state.sealed.is_some() {
+            return Ok(());
+        }
         let file = state.file.as_mut().expect("active upload file");
         file.flush().await?;
         file.set_len(state.offset).await?;
@@ -675,7 +831,7 @@ async fn upload(
     let mut received = 0u64;
     let mut stream = request.into_body().into_data_stream();
     loop {
-        if entry.lifecycle.load(Ordering::Acquire) == CANCELLED || Instant::now() >= entry.expires {
+        if entry.lifecycle.load(Ordering::Acquire) == CANCELLED || entry.expired() {
             *phase = Phase::Failed;
             return failure(StatusCode::GONE, "transfer expired or cancelled");
         }
@@ -713,6 +869,9 @@ async fn upload(
         state.hash.update(&chunk);
         received += chunk.len() as u64;
         state.offset += chunk.len() as u64;
+        if !chunk.is_empty() {
+            entry.progress();
+        }
     }
     if received != length {
         return failure(
@@ -731,7 +890,22 @@ async fn upload(
         *phase = Phase::Failed;
         return failure(StatusCode::INSUFFICIENT_STORAGE, message);
     }
-    if state.offset < entry.size {
+    if state.offset == entry.size && entry.stream_sha256 {
+        let stamp = match file_stamp(state.file.as_ref().expect("active upload file")).await {
+            Ok(stamp)
+                if stamp.size == entry.size
+                    && state.sealed.as_ref().is_none_or(|old| *old == stamp) =>
+            {
+                stamp
+            }
+            _ => {
+                *phase = Phase::Failed;
+                return failure(StatusCode::CONFLICT, "temporary upload changed");
+            }
+        };
+        state.sealed = Some(stamp);
+    }
+    if state.offset < entry.size || (entry.stream_sha256 && final_digest.is_none()) {
         return json_response(
             json!({"status":"partial","offset":state.offset,"size":entry.size,"sha256":entry.sha256}),
         );
@@ -741,33 +915,37 @@ async fn upload(
         ring::digest::Context::new(&ring::digest::SHA256),
     )
     .finish();
-    if data_encoding::HEXLOWER.encode(hash.as_ref()) != entry.sha256 {
+    let digest = data_encoding::HEXLOWER.encode(hash.as_ref());
+    if digest != final_digest.as_deref().unwrap_or(&entry.sha256) {
         *phase = Phase::Failed;
         return failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             "SHA-256 mismatch; temporary upload discarded",
         );
     }
-    let verified = match file_stamp(state.file.as_ref().expect("active upload file")).await {
-        Ok(stamp) if stamp.size == entry.size => stamp,
-        Ok(_) => {
-            *phase = Phase::Failed;
-            return failure(
-                StatusCode::CONFLICT,
-                "temporary file length differs from the verified upload",
-            );
-        }
-        Err(error) => {
-            *phase = Phase::Failed;
-            return failure(StatusCode::INSUFFICIENT_STORAGE, error.to_string());
-        }
+    let verified = match state.sealed.take() {
+        Some(stamp) => stamp,
+        None => match file_stamp(state.file.as_ref().expect("active upload file")).await {
+            Ok(stamp) if stamp.size == entry.size => stamp,
+            Ok(_) => {
+                *phase = Phase::Failed;
+                return failure(
+                    StatusCode::CONFLICT,
+                    "temporary file length differs from the verified upload",
+                );
+            }
+            Err(error) => {
+                *phase = Phase::Failed;
+                return failure(StatusCode::INSUFFICIENT_STORAGE, error.to_string());
+            }
+        },
     };
     if let Some(response) = access_denial(proxy, &entry.path, true, entry.overwrite).await {
         entry.lifecycle.store(CANCELLED, Ordering::Release);
         *phase = Phase::Failed;
         return response;
     }
-    if Instant::now() >= entry.expires
+    if entry.expired()
         || entry
             .lifecycle
             .compare_exchange(ACTIVE, COMMITTING, Ordering::AcqRel, Ordering::Acquire)
@@ -787,9 +965,9 @@ async fn upload(
     match committed {
         Ok(Ok(())) => {
             entry.lifecycle.store(COMPLETE, Ordering::Release);
-            *phase = Phase::Complete;
+            *phase = Phase::Complete(digest.clone());
             json_response(
-                json!({"status":"complete","offset":entry.size,"size":entry.size,"sha256":entry.sha256}),
+                json!({"status":"complete","offset":entry.size,"size":entry.size,"sha256":digest}),
             )
         }
         Ok(Err(error)) => {
@@ -834,7 +1012,12 @@ pub(crate) fn byte_range(value: &str, size: u64) -> Option<(u64, u64)> {
     (start <= end && start < size).then_some((start, end))
 }
 
-async fn download(entry: &Arc<Entry>, stamp: Stamp, request: Request) -> Response {
+async fn download(
+    entry: &Arc<Entry>,
+    stamp: Stamp,
+    hash: Option<Arc<Mutex<PrefixHash>>>,
+    request: Request,
+) -> Response {
     let etag = format!("\"{}\"", entry.sha256);
     let range = if request
         .headers()
@@ -887,8 +1070,19 @@ async fn download(entry: &Arc<Entry>, stamp: Stamp, request: Request) -> Respons
             }
         };
     let entry = Arc::clone(entry);
-    let mut response = stream_download(file, stamp, range, move || {
-        entry.lifecycle.load(Ordering::Acquire) != CANCELLED && Instant::now() < entry.expires
+    let mut response = stream_file(file, stamp, range, move |start, bytes| {
+        if entry.lifecycle.load(Ordering::Acquire) == CANCELLED || entry.expired() {
+            return Err(io::Error::other("download expired or cancelled"));
+        }
+        if !bytes.is_empty() {
+            if let Some(hash) = &hash {
+                hash.lock()
+                    .expect("source digest poisoned")
+                    .observe(start, bytes)?;
+            }
+            entry.progress();
+        }
+        Ok(())
     })
     .await;
     if response.status().is_success() {
@@ -907,6 +1101,21 @@ pub(super) async fn stream_download(
     range: Option<(u64, u64)>,
     live: impl Fn() -> bool + Send + 'static,
 ) -> Response {
+    stream_file(file, stamp, range, move |_, _| {
+        if !live() {
+            return Err(io::Error::other("download expired or cancelled"));
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn stream_file(
+    file: std::fs::File,
+    stamp: Stamp,
+    range: Option<(u64, u64)>,
+    observe: impl Fn(u64, &[u8]) -> io::Result<()> + Send + 'static,
+) -> Response {
     let size = stamp.size;
     let (start, count) = range.map_or((0, size), |(start, end)| (start, end - start + 1));
     let mut file = File::from_std(file);
@@ -914,12 +1123,11 @@ pub(super) async fn stream_download(
         return failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     let body = futures_util::stream::try_unfold(
-        (file, count, stamp, live),
-        |(mut file, remaining, stamp, live)| async move {
-            if !live() {
-                return Err(io::Error::other("download expired or cancelled"));
-            }
+        (file, count, stamp, observe),
+        move |(mut file, remaining, stamp, observe)| async move {
+            let offset = start + (count - remaining);
             if remaining == 0 {
+                observe(offset, &[])?;
                 if file_stamp(&file).await? != stamp {
                     return Err(io::Error::other("file changed during download"));
                 }
@@ -931,9 +1139,10 @@ pub(super) async fn stream_download(
                 return Err(io::Error::other("file truncated during download"));
             }
             bytes.truncate(read);
+            observe(offset, &bytes)?;
             Ok(Some((
                 Bytes::from(bytes),
-                (file, remaining - read as u64, stamp, live),
+                (file, remaining - read as u64, stamp, observe),
             )))
         },
     );
@@ -1074,11 +1283,13 @@ mod tests {
             tail: "x".into(),
             size: 0,
             sha256: String::new(),
+            stream_sha256: false,
             upload: true,
             overwrite: false,
             expires: Instant::now() + TTL,
+            idle_deadline: None,
             lifecycle: AtomicU8::new(ACTIVE),
-            phase: Arc::new(AsyncMutex::new(Phase::Complete)),
+            phase: Arc::new(AsyncMutex::new(Phase::Complete(String::new()))),
         });
         transfers
             .entries
@@ -1094,3 +1305,6 @@ mod tests {
 
 #[cfg(test)]
 mod cancellation_tests;
+
+#[cfg(test)]
+mod streaming_tests;
