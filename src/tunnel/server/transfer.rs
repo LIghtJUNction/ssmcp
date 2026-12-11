@@ -294,6 +294,19 @@ pub(super) fn is_public_path(path: &str) -> bool {
     path == "/mcp/_transfer" || path.starts_with(PUBLIC_PREFIX)
 }
 
+// Keep authorization tool responses intact for callers while jobs retain typed
+// pre-delivery unavailability instead of inferring retryability from messages.
+enum PreparationError {
+    Authorization(Value),
+    Transfer(jobs::Failure),
+}
+
+impl From<jobs::Failure> for PreparationError {
+    fn from(error: jobs::Failure) -> Self {
+        Self::Transfer(error)
+    }
+}
+
 impl Relay {
     pub(super) async fn issue_transfer(
         &self,
@@ -303,14 +316,32 @@ impl Relay {
         verb: &str,
         input: &str,
     ) -> Value {
+        match self
+            .prepare_transfer(key, bearer, audience, verb, input)
+            .await
+        {
+            Ok(result) => result,
+            Err(PreparationError::Authorization(response)) => response,
+            Err(PreparationError::Transfer(error)) => tool_error(&error.message),
+        }
+    }
+
+    async fn prepare_transfer(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        audience: &str,
+        verb: &str,
+        input: &str,
+    ) -> Result<Value, PreparationError> {
         let direction = match verb {
             "upload" => Direction::Upload,
             "download" => Direction::Download,
-            _ => return tool_error("unknown transfer command"),
+            _ => return Err(jobs::Failure::terminal("unknown transfer command").into()),
         };
         let input = match parse_input(direction, input) {
             Ok(input) => input,
-            Err(error) => return tool_error(error),
+            Err(error) => return Err(jobs::Failure::terminal(error).into()),
         };
         let client = data_encoding::HEXLOWER
             .encode(digest::digest(&digest::SHA256, bearer.as_bytes()).as_ref());
@@ -326,13 +357,15 @@ impl Relay {
                 )
                 .await
         {
-            return error;
+            return Err(PreparationError::Authorization(error));
         }
+        // These are the only retryable preparation failures: no request or
+        // publisher entry has been created, so resuming cannot duplicate it.
         let Some(peer) = self.wait_for_named_publisher(key, &input.device).await else {
-            return tool_error("Device is offline or unavailable");
+            return Err(jobs::Failure::retry("Device is offline or unavailable").into());
         };
         let Some(publisher_session) = peer.tunnel() else {
-            return tool_error("Device is offline or unavailable");
+            return Err(jobs::Failure::retry("Device is offline or unavailable").into());
         };
         let ticket = Ticket {
             owner: key.to_owned(),
@@ -349,7 +382,7 @@ impl Relay {
         };
         let token = match self.transfers.insert(ticket) {
             Ok(token) => token,
-            Err(error) => return tool_error(error),
+            Err(error) => return Err(jobs::Failure::terminal(error).into()),
         };
         let request = Request::builder()
             .method(Method::POST)
@@ -358,30 +391,37 @@ impl Relay {
             .body(Body::from(input.body.to_string()))
             .expect("static transfer request");
         let result = async {
+            // Once handed to the transport, delivery is ambiguous on failure.
+            // Never retry preparation without a known publisher ticket: it may
+            // already have reserved an entry. Body errors and device rejection
+            // also remain terminal, including 5xx and unsupported publishers.
             let response = send_to_publisher(&peer, request).await
-                .map_err(|_| "Device transfer service unavailable".to_owned())?;
+                .map_err(|_| jobs::Failure::terminal("Device transfer service unavailable"))?;
             let status = response.status();
             let bytes = to_bytes(response.into_body(), CONTROL_LIMIT).await
-                .map_err(|_| "Invalid device transfer response".to_owned())?;
-            let receipt: Value = serde_json::from_slice(&bytes)
-                .map_err(|_| "Device does not support file transfers; upgrade its publisher".to_owned())?;
+                .map_err(|_| jobs::Failure::terminal("Invalid device transfer response"))?;
             if !status.is_success() {
-                return Err(receipt["error"].as_str().unwrap_or("Device rejected transfer").to_owned());
+                let receipt: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                return Err(jobs::Failure::terminal(
+                    receipt["error"].as_str().unwrap_or("Device rejected transfer"),
+                ));
             }
+            let receipt: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| jobs::Failure::terminal("Device does not support file transfers; upgrade its publisher"))?;
             let id = receipt["id"].as_str().filter(|id| safe_id(id, 32))
-                .ok_or_else(|| "Invalid device transfer identifier".to_owned())?;
+                .ok_or_else(|| jobs::Failure::terminal("Invalid device transfer identifier"))?;
             let size = receipt["size"].as_u64().filter(|size| *size <= MAX_FILE_SIZE)
-                .ok_or_else(|| "Invalid device transfer size".to_owned())?;
+                .ok_or_else(|| jobs::Failure::terminal("Invalid device transfer size"))?;
             let sha = receipt["sha256"].as_str().filter(|sha| safe_id(sha, 64))
-                .ok_or_else(|| "Invalid device transfer digest".to_owned())?;
+                .ok_or_else(|| jobs::Failure::terminal("Invalid device transfer digest"))?;
             if receipt["status"] != "ready" || receipt["offset"] != 0
                 || (direction == Direction::Upload
                     && (receipt["size"] != input.body["size"] || receipt["sha256"] != input.body["sha256"]))
             {
-                return Err("Invalid device transfer receipt".to_owned());
+                return Err(jobs::Failure::terminal("Invalid device transfer receipt"));
             }
             if !self.transfers.ready(&token, id.to_owned(), publisher_session) {
-                return Err("Transfer expired while preparing; request a new transfer".to_owned());
+                return Err(jobs::Failure::terminal("Transfer expired while preparing; request a new transfer"));
             }
             let remaining = self.transfers.get(&token).map(|ticket|
                 ticket.expires.saturating_duration_since(Instant::now()).as_secs()
@@ -415,10 +455,10 @@ impl Relay {
             Ok(output(result))
         }.await;
         match result {
-            Ok(result) => result,
+            Ok(result) => Ok(result),
             Err(error) => {
                 self.transfers.remove(&token);
-                tool_error(&error)
+                Err(error.into())
             }
         }
     }
@@ -701,6 +741,110 @@ mod tests {
         )
         .parse()
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn delivered_preparation_rejections_are_terminal_and_not_reissued() {
+        use hyper::{server::conn::http1, service::service_fn};
+        use hyper_util::rt::TokioIo;
+        use std::convert::Infallible;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        // Normal device responses, not transport fault injection. A response
+        // proves dispatch occurred; none grants permission to prepare again.
+        for status in [
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::HTTP_VERSION_NOT_SUPPORTED,
+            StatusCode::FORBIDDEN,
+        ] {
+            let relay = Arc::new(test_relay());
+            let owner = "github:github-42";
+            let bearer = signed_bearer("https://receiver.example/mcp", "mcp", 600);
+            let publisher = Arc::new(super::super::Publisher::default());
+            let _lease = publisher
+                .claim(HeaderValue::from_static("normal-device"))
+                .unwrap();
+            relay
+                .accounts
+                .lock()
+                .unwrap()
+                .entry(owner.into())
+                .or_default()
+                .insert("light".into(), Arc::downgrade(&publisher));
+            let assigned = publisher.park().unwrap();
+            let requests = Arc::new(AtomicUsize::new(0));
+            let count = requests.clone();
+            let peer = tokio::spawn(async move {
+                let stream = assigned.await.unwrap().stream;
+                let _ = http1::Builder::new()
+                    .serve_connection(
+                        TokioIo::new(stream),
+                        service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                            assert_eq!(request.method(), Method::POST);
+                            assert_eq!(request.uri().path(), INTERNAL_PREFIX);
+                            count.fetch_add(1, Ordering::SeqCst);
+                            async move {
+                                Ok::<_, Infallible>(
+                                    (
+                                        status,
+                                        json!({"error":"Device declined preparation"}).to_string(),
+                                    )
+                                        .into_response(),
+                                )
+                            }
+                        }),
+                    )
+                    .await;
+            });
+            let started = relay
+                .transfer_command(
+                    owner,
+                    &bearer,
+                    "https://receiver.example/mcp",
+                    "transfer",
+                    r#"{"source":"/_hosts/light/files/a","destination":"/_hosts/other/files/a"}"#,
+                )
+                .await;
+            let id = started["structuredContent"]["id"].as_str().unwrap();
+            let failed = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let result = relay
+                        .transfer_command(
+                            owner,
+                            &bearer,
+                            "https://receiver.example/mcp",
+                            "transfer",
+                            &format!("status {id}"),
+                        )
+                        .await;
+                    let status = result["structuredContent"]["status"].as_str().unwrap();
+                    if !matches!(status, "preparing" | "running") {
+                        break result;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(failed["structuredContent"]["status"], "failed", "{status}");
+            let resumed = relay
+                .transfer_command(
+                    owner,
+                    &bearer,
+                    "https://receiver.example/mcp",
+                    "transfer",
+                    &format!("resume {id}"),
+                )
+                .await;
+            assert_eq!(resumed["isError"], true, "{status}");
+            assert_eq!(requests.load(Ordering::SeqCst), 1, "{status}");
+            assert!(relay.transfers.entries.lock().unwrap().is_empty());
+            peer.abort();
+        }
     }
 
     #[tokio::test]

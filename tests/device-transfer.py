@@ -99,7 +99,99 @@ def isolated(meta, identity):
     assert not any(entry["id"] == identity for entry in listing), listing
 
 
-def verify(client, daemon, root):
+def preparation_provenance(client, daemon):
+    repository = Path(__file__).resolve().parent.parent
+    paths = ["src/tunnel/server/transfer.rs", "src/tunnel/server/transfer/jobs.rs",
+             "tests/device-transfer.py"]
+    source_commit = subprocess.check_output(
+        ["git", "-C", str(repository), "rev-parse", "HEAD"], text=True).strip()
+    source_patch = subprocess.check_output(
+        ["git", "-C", str(repository), "diff", "--binary", "HEAD", "--", *paths])
+    return {
+        "source_commit": source_commit,
+        "source_has_local_changes": bool(source_patch),
+        "source_patch_sha256": BASE["digest"](source_patch),
+        "checks_invocation": ["python3", "tests/device-transfer.py", "--bin-dir",
+                              str(client.parent), "--preparation-only"],
+        "binary_sha256": {binary.name: BASE["digest"](binary.read_bytes())
+                          for binary in (client, daemon)},
+        "external_artifact_location": "not applicable: local cloud fixture; no external artifact produced",
+    }
+
+
+def preparation_recovery(meta, client, root, stack, publishers, files,
+                         publisher_envs, control, checks):
+    source = "/_hosts/source/files/"
+    destination = "/_hosts/destination/files/"
+    payload = b"ordinary preparation recovery\n" * 256
+    (files["source"] / "prepare.txt").write_bytes(payload)
+
+    def offline():
+        publishers["source"].terminate()
+        publishers["source"].wait(timeout=10)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            names = {entry["name"] for entry in meta.structured("ls /_hosts")["entries"]}
+            if "source" not in names:
+                return
+            time.sleep(0.03)
+        raise AssertionError("source publisher did not disconnect")
+
+    def online():
+        publishers["source"], _ = stack.enter_context(FIXTURE["running"](
+            [client, "-F", root / "source" / "publisher.toml", "--background", "fixture"],
+            publisher_envs["source"]))
+        FIXTURE["wait_for_publisher"](control, publishers["source"], "fixture-oauth:1",
+                                      prefix="/mcp/_hosts/source")
+
+    offline()
+    try:
+        item = start(meta, source + "prepare.txt", destination + "recovered.txt")
+        paused = wait_job(meta, item["id"], "paused", seconds=20)
+        assert paused["offset"] == 0 and paused["size"] is None, paused
+        assert not (files["destination"] / "recovered.txt").exists()
+    finally:
+        online()
+    resumed = job(meta, "transfer resume " + item["id"])
+    assert resumed["id"] == item["id"]
+    done = completed(meta, resumed, files["destination"] / "recovered.txt", payload)
+    assert done["id"] == item["id"] and done["source"] == paused["source"]
+    assert done["destination"] == paused["destination"]
+    checks.append("temporary source outage during preparation pauses; same job resumes with exact bytes and SHA-256")
+
+    # Cancellation of an offline preparation remains final after recovery.
+    offline()
+    try:
+        item = start(meta, source + "prepare.txt", destination + "cancelled-preparation.txt")
+        wait_job(meta, item["id"], "paused", seconds=20)
+        job(meta, "transfer cancel " + item["id"])
+        wait_job(meta, item["id"], "cancelled", seconds=20)
+    finally:
+        online()
+    unchanged = job(meta, "transfer resume " + item["id"])
+    assert unchanged["status"] == "cancelled" and unchanged["offset"] == 0, unchanged
+    assert not (files["destination"] / "cancelled-preparation.txt").exists()
+    checks.append("cancelled offline preparation cannot resume or publish after source recovery")
+
+    (files["destination"] / "existing.txt").write_bytes(b"original destination")
+    for origin, target in [
+        (source + "missing.txt", destination + "missing-result.txt"),
+        (source + "prepare.txt", "/_hosts/destination/readonly/blocked.txt"),
+        (source + "prepare.txt", destination + "existing.txt"),
+    ]:
+        item = start(meta, origin, target)
+        failed = wait_job(meta, item["id"], "failed")
+        assert failed["error"], failed
+        assert result(meta, "transfer resume " + item["id"]).get("isError")
+    assert not (files["destination"] / "missing-result.txt").exists()
+    assert not (root / "destination" / "readonly" / "blocked.txt").exists()
+    assert (files["destination"] / "existing.txt").read_bytes() == b"original destination"
+    checks.append("missing source, readonly destination and existing target stay terminal and preserve files")
+    return {"job_id": done["id"], "size": done["size"], "offset": done["offset"],
+            "sha256": done["sha256"], "transferred_bytes": done["transferred_bytes"]}
+
+
+def verify(client, daemon, root, preparation_only=False):
     cert, key = root / "cert.pem", root / "key.pem"
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "ec",
@@ -131,7 +223,7 @@ public_url = {json.dumps(origin)}
         receiver, _ = stack.enter_context(FIXTURE["running"](
             [daemon, "-F", server], dict(environment, SSMCP_TOKEN_KEY=secret)))
         FIXTURE["wait_for_listener"](receiver, port)
-        publishers, files = {}, {}
+        publishers, files, publisher_envs = {}, {}, {}
         for device in ("source", "destination"):
             directory = root / device
             directory.mkdir(mode=0o700)
@@ -156,6 +248,7 @@ alias = "fixture"
 server_port = {port}
 ca_file = {json.dumps(str(cert))}
 ''')
+            publisher_envs[device] = env
             publishers[device], _ = stack.enter_context(FIXTURE["running"](
                 [client, "-F", config, "--background", "fixture"], env))
             FIXTURE["wait_for_publisher"](control, publishers[device], "fixture-oauth:1",
@@ -164,6 +257,13 @@ ca_file = {json.dumps(str(cert))}
         names = {entry["name"] for entry in meta.structured("ls /_hosts")["entries"]}
         assert {"source", "destination"}.issubset(names), names
         source, destination = "/_hosts/source/files/", "/_hosts/destination/files/"
+        if preparation_only:
+            evidence = preparation_recovery(meta, client, root, stack, publishers, files,
+                                            publisher_envs, control, checks)
+            print(json.dumps({"status": "passed", "checks": checks, "recovery": evidence,
+                              "scope": "Loopback TLS; normal temporary publisher outage; synthetic files",
+                              "provenance": preparation_provenance(client, daemon)}, indent=2))
+            return
         payload = bytes(range(256)) * (LARGE_BYTES // 256)
         (files["source"] / "large.bin").write_bytes(payload)
         large = completed(meta, job(meta, "transfer " + source + "large.bin " + destination + "large.bin"),
@@ -362,6 +462,8 @@ operations = ["create", "write", "inspect", "traverse"]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", required=True, type=Path)
+    parser.add_argument("--preparation-only", action="store_true",
+                        help="only exercise preparation outage recovery, cancellation and permanent errors")
     parser.add_argument("--meter", type=Path, help="also check real isolated WAG and parent-directory permissions")
     args = parser.parse_args()
     directory = args.bin_dir.resolve()
@@ -370,7 +472,7 @@ def main():
     suffix = ".exe" if os.name == "nt" else ""
     with tempfile.TemporaryDirectory(prefix="device-transfer-", dir=scratch) as name:
         root = Path(name).resolve()
-        verify(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix), root)
+        verify(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix), root, args.preparation_only)
         if args.meter:
             verify_access(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix),
                           args.meter.resolve(), root / "meter-access")

@@ -156,19 +156,19 @@ fn parse_copy(input: &str) -> Result<CopyInput, &'static str> {
 }
 
 #[derive(Debug)]
-struct Failure {
-    message: String,
+pub(super) struct Failure {
+    pub(super) message: String,
     retryable: bool,
 }
 
 impl Failure {
-    fn terminal(message: impl Into<String>) -> Self {
+    pub(super) fn terminal(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             retryable: false,
         }
     }
-    fn retry(message: impl Into<String>) -> Self {
+    pub(super) fn retry(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             retryable: true,
@@ -472,14 +472,24 @@ impl Relay {
         input: Value,
     ) -> Result<(String, u64, String), Failure> {
         let result = self
-            .issue_transfer(
+            .prepare_transfer(
                 &job.owner,
                 &job.bearer,
                 &job.audience,
                 verb,
                 &input.to_string(),
             )
-            .await;
+            .await
+            .map_err(|error| {
+                let mut failure = match error {
+                    PreparationError::Authorization(response) => {
+                        Failure::terminal(message(&response))
+                    }
+                    PreparationError::Transfer(failure) => failure,
+                };
+                failure.message = format!("{verb} preparation: {}", failure.message);
+                failure
+            })?;
         let receipt = &result["structuredContent"];
         let prefix = format!("{}{PUBLIC_PREFIX}", self.public_url);
         let token = receipt["url"]
