@@ -22,6 +22,41 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.21.1
+
+[Source `78036e2`](https://github.com/LIghtJUNction/ssmcp/commit/78036e2fa76b3c559bd90b06690d29c49188be50) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.21.1) · [Build 48699619216](https://github.com/LIghtJUNction/ssmcp/actions/runs/48699619216) · [Installers 48701739607](https://github.com/LIghtJUNction/ssmcp/actions/runs/48701739607)
+
+Linux, macOS and Windows passed both the native build and the published installer checks on x86-64 and ARM64. On Linux x86-64, 233 Rust tests passed. The two tests that require local TLS peers passed separately in `tests/magisk-trust.py`. The HTTPS fixture checked legacy sessions and stateless requests for root listings, device selection and subsequent structured browsing.
+
+The packaged Linux binaries passed the isolated resource, workload authorization and sharing suites against Meter. The terminal checks cover both MCP protocol modes and a structured directory listing following a text request. The Android ARM64 module was built with Kam 0.6.16 and NDK 30.0.16248370. The optional bundle includes the signed Android manager 0.2.1.
+
+All release files were checked against their GitHub SHA-256 digests. The [manifest](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.21.1/RELEASE-MANIFEST.json) records the frozen source and platform build identities. [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.21.1/SHA256SUMS) covers all other assets.
+
+| Published file | SHA-256 |
+| --- | --- |
+| `RELEASE-MANIFEST.json` | `5620aca8e7561489010fe973460cdc43a48530cda4677ed0d97a00bf3054c585` |
+| `SHA256SUMS` | `941f6cc77e4cfeef342aa95b11ac3948dc39c32416b202a0bf74597e27c49077` |
+| `install.ps1` | `afc47448e6326256b8d5d661dd8ead9ddf2b8134efd404d295fe1544112062b4` |
+| `install.sh` | `bb77e0a84dd6c6556f972c4afefa25ebd7c2e850011c8d9e46af5b83420522b6` |
+| `ssmcp` | `172667fc086f6a2c0e513655db08f9e9fa3bf50958c9b3464b54e01c65d618ec` |
+| `ssmcp-0.21.1-aur-recipes.tar.gz` | `29e35829087849374b866b128af05448c1b10c927e90ceaf4a47a2138263aa94` |
+| `ssmcp-0.21.1-source.tar.gz` | `40b723416c5b9e44ac7d0a9590fcfbe3d4c9e559c92b0a05d9ff385bc85ea472` |
+| `ssmcp-aarch64-apple-darwin.tar.gz` | `47023a3eef408685a5b894382bb32234b818d2d854a240c7f995d34fe6f52b22` |
+| `ssmcp-aarch64-pc-windows-msvc.zip` | `def3d07d1944bcb27e232811adc2f077d8bed6958c886cabd32f2fc7f7a8bb33` |
+| `ssmcp-aarch64-unknown-linux-gnu.tar.gz` | `a5dad61632e008c72d5136dde31cf7a2b7b9f23049a7527fe271d1463a844e18` |
+| `ssmcp-android-update.json` | `36cb835fe14bbe11d1cc893749a3b41019fc2a27412f8c1feee1597af725f2b2` |
+| `ssmcp-android.apk` | `17978b0cf47e2b979e12386fc68e92a8d872361c5362bc4d459c8c682d3cecde` |
+| `ssmcp-bin-0.21.1-1-x86_64.pkg.tar.zst` | `37c9678d8ee50e32cc88b75c5807f6c078402d7bca302c551da7826d04456a3d` |
+| `ssmcp-magisk-arm64-with-app.zip` | `8fa1fd17cd4cceb5b447b3c163f38e2d0981ade443864635598daf3e275f9bd3` |
+| `ssmcp-magisk-arm64.zip` | `ecf248321da08028858ef89c87df4a5e1d761be95f0153f28cafc90151819826` |
+| `ssmcp-magisk-changelog.md` | `8255b2d120511200279ff43dddf7ea5be4eaa80783b8cdf6d96d194c343f2f68` |
+| `ssmcp-magisk-update.json` | `2496423c849ae24959f8f016aedaa3851519f5403c2cd4cd390ec546ec4cec8f` |
+| `ssmcp-magisk-with-app-update.json` | `5d152f548575c1ce37e2ef5707c151cbd5d2afebdcf48f842a95020d037ce43c` |
+| `ssmcp-x86_64-apple-darwin.tar.gz` | `89c8be276e9b269476ea425f7bc36f0a7e3d82013041ff655f98396d58a1f747` |
+| `ssmcp-x86_64-pc-windows-msvc.zip` | `16ea41117d12ead9c894436fbae4628f4492ca7dc20cc67388660a0b8ed204d4` |
+| `ssmcp-x86_64-unknown-linux-gnu.tar.gz` | `a7494e9fed5375105e7e977cef4630ed9bda45f25ccf8d68caff752f7e64bfd2` |
+| `ssmcpd` | `d2b50058f7a11b19db96b61d71dcecc98596c0fd7a4334ef10a2d577db1f3c50` |
+
 ## Release verification for v0.21.0
 
 [Source `283c4f7`](https://github.com/LIghtJUNction/ssmcp/commit/283c4f7cb5ff40edec28c4841e1a0e481b4f7b01) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.21.0) · [Build 48678926447](https://github.com/LIghtJUNction/ssmcp/actions/runs/48678926447) · [Installers 48680486373](https://github.com/LIghtJUNction/ssmcp/actions/runs/48680486373)
