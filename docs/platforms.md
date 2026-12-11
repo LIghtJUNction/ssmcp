@@ -22,6 +22,45 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.21.0
+
+[Source `283c4f7`](https://github.com/LIghtJUNction/ssmcp/commit/283c4f7cb5ff40edec28c4841e1a0e481b4f7b01) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.21.0) · [Build 48678926447](https://github.com/LIghtJUNction/ssmcp/actions/runs/48678926447) · [Installers 48680486373](https://github.com/LIghtJUNction/ssmcp/actions/runs/48680486373)
+
+Linux, macOS and Windows each passed native builds and installation from the versioned release on x86-64 and ARM64. The installer jobs ran before promotion to latest.
+
+| Native runners | Rust tests passed per runner | Ignored per runner |
+| --- | ---: | ---: |
+| Linux | 226 | 2 |
+| macOS | 179 | 0 |
+| Windows | 170 | 0 |
+
+The two Linux tests that need local TLS peers passed separately in `tests/magisk-trust.py`. The ARM64 Magisk package was built using Kam 0.6.16 and NDK 30.0.16248370 from the tagged source archive. All 1,150 tracked files were compared with their Git blobs before and after the build. No rooted-device installation was performed.
+
+The isolated end-to-end suites passed with the packaged Linux x86-64 binaries and Meter. They covered 24 resource-access checks including approvals, demo invitations, team roles and revocation, 16 workload authorization checks and six public or cross-relay sharing checks.
+
+The [manifest](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.21.0/RELEASE-MANIFEST.json) ties native packages to the build run. All 18 release assets were checked against GitHub's SHA-256 digests. [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.21.0/SHA256SUMS) covers the 17 other files, including the manifest. The hashes below refer to published files. GitHub Actions wraps them in separate archives for transport.
+
+| Published file | SHA-256 |
+| --- | --- |
+| `install.ps1` | `afc47448e6326256b8d5d661dd8ead9ddf2b8134efd404d295fe1544112062b4` |
+| `install.sh` | `bb77e0a84dd6c6556f972c4afefa25ebd7c2e850011c8d9e46af5b83420522b6` |
+| `RELEASE-MANIFEST.json` | `b150039133102e590ce65e61d22f1f2550fa8dd191ee634705a44a1c3cdc7888` |
+| `SHA256SUMS` | `44233718d499cad986a682507dc28ddd7717bc67bd49e60a23f945879c5c5c5c` |
+| `ssmcp` | `551d9896a233013ea3eb185b9410678a4320f1b5244c1697406a066b0454d344` |
+| `ssmcp-0.21.0-aur-recipes.tar.gz` | `a2c043cf58a388221a0375120f39b63792cdebc4334e5e1024b99bda444e6ee2` |
+| `ssmcp-0.21.0-source.tar.gz` | `b98c739a7ef9a8a17af3340295277b3774bcab7c362f66c3ac36b900579ffaa1` |
+| `ssmcp-aarch64-apple-darwin.tar.gz` | `2d31eb66ced666b707a5dc2dbe5c3d2128453d639701b762d00a56dc85af12f8` |
+| `ssmcp-aarch64-pc-windows-msvc.zip` | `36ce6de0b8f808948dc253dd0a43e67c0e18d4dc061d4629c11134d1013ec63d` |
+| `ssmcp-aarch64-unknown-linux-gnu.tar.gz` | `67b5bd1ecdd1eac6bbf9fd4d66d4f4599a99dd10e2cfd52b90e46d247de618b2` |
+| `ssmcp-bin-0.21.0-1-x86_64.pkg.tar.zst` | `d09ff3685e69c94605aed50ee02eacb54b04263a9bb47c13011b04cd7279751b` |
+| `ssmcpd` | `92ffdbce12eba4b3948c8630acd42729a463ff7fe6d8cbb5ecd706efa84fb223` |
+| `ssmcp-magisk-arm64.zip` | `7e7d888cf7c983914a7a109b7708207d684dd6c902e66613f962b1693f28b008` |
+| `ssmcp-magisk-changelog.md` | `5ba46cb4158f3d325ed6b568d4b66403421ad0212c63fa64e778f6b141c96fbe` |
+| `ssmcp-magisk-update.json` | `ccd6d58b3a3fa8d0f9afeca5f1657e374a069f24e74beabddbeb4adef80277a7` |
+| `ssmcp-x86_64-apple-darwin.tar.gz` | `df0e937deacb91635d1dc53603103ab6b3aeef45c5987635619990201944b3b7` |
+| `ssmcp-x86_64-pc-windows-msvc.zip` | `3f6847b079bb3277ec5a8cad8c2998a65acd8a427359f3e3e9f98e0f960723c5` |
+| `ssmcp-x86_64-unknown-linux-gnu.tar.gz` | `7ca520cbfc444d439ef2a26eccb71e16f5029e6b058a3f5befa4e073fdfd3478` |
+
 ## Release verification: v0.13.4 — 2026-12-08 (Asia/Taipei)
 
 Frozen release source: [`9897483bb7725af8980fb35844622f3737948829`](https://github.com/LIghtJUNction/ssmcp/commit/9897483bb7725af8980fb35844622f3737948829), tag `v0.13.4`. Release binaries, the Android module and the source archive use this commit. The later AUR recipe and evidence update on `main` leaves the tag and the source identity in the published manifest unchanged.
