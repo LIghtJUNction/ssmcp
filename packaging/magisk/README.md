@@ -1,6 +1,15 @@
 # SSMCP for KernelSU and Magisk
 
-Install `ssmcp-magisk-arm64.zip` on an arm64 Android 8+ device. The module keeps the first-run guide at `/data/adb/ssmcp/FIRST-RUN.txt`.
+Choose one ZIP for your arm64 phone. Both use the module ID `ssmcp` and keep the first-run guide at `/data/adb/ssmcp/FIRST-RUN.txt`.
+
+| ZIP | Android | What happens when you flash it |
+| --- | --- | --- |
+| `ssmcp-magisk-arm64.zip` (default) | 8+ | Installs the core only. No APK is included. |
+| `ssmcp-magisk-arm64-with-app.zip` | 9+ | Also installs the [SSMCP app](../../apps/ssmcp-android/README.md) for the device owner. No network is needed. |
+
+The companion ZIP asks Android to install the APK while flashing. If Android is offline in recovery, installation waits for the next boot. An equal or newer app stays in place. Android rejects incompatible signatures. The installer never uninstalls an app to resolve a conflict. A failed app install leaves the core usable.
+
+Each variant has its own module update feed. Flash the other ZIP to switch. Switching to the core or removing the module leaves the app and its data on the phone. Remove the app separately in Android Settings. The app runs without root and can update itself independently.
 
 ## Configure the publisher
 
@@ -84,13 +93,25 @@ The background publisher retries both initial connection failures and interrupti
 
 Receivers with HTTP connection reuse keep completed requests on existing WSS channels, reducing repeated TLS handshakes. Each device has a bounded connection pool; a disconnected TCP connection still needs to be replaced. A complete request can finish its sending direction while continuing to receive the response. A fully interrupted request fails and is not replayed automatically, because the remote action may already have run. Check the result before manually repeating an action with side effects.
 
-Install the new `ssmcp-magisk-arm64.zip` over the existing module to preserve configuration and sign-in. Reboot after installation to activate the new module files, then open Action to check its status. Use **Reinitialize** only when you intend to erase the module's configuration, sign-in, trust records, and logs.
+Install the new ZIP for your chosen variant over the existing module to preserve configuration and sign-in. Reboot after installation to activate the new module files, then open Action to check its status. Use **Reinitialize** only when you intend to erase the module's configuration, sign-in, trust records, and logs.
 
 Version 0.12.20 adds the update feed used by Magisk and KernelSU. Install this ZIP once to enable future update checks in the module manager. The feed points to the exact release ZIP and changelog for each version.
 
 ## Build
 
 Use [Kam](https://github.com/MemDeco-WG/Kam), set `ANDROID_NDK_HOME` to the installed NDK, and install Rust's `aarch64-linux-android` target. Run `kam build packaging/magisk` from the SSMCP repository. The hook uses the NDK's Android API 26 compiler and produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`; `CARGO_TARGET_DIR` can point to an existing shared Cargo cache. The module version and version code must match `Cargo.toml`.
+
+To also build the companion ZIP, sign the Android app with the same key used for your previous APK. Run these commands from the repository root after the Kam build with Android SDK 36 configured.
+
+```sh
+apps/ssmcp-android/build.sh
+python3 scripts/release-artifacts.py bundle-android \
+  --core packaging/magisk/dist/ssmcp-magisk-arm64.zip \
+  --apk apps/ssmcp-android/build/ssmcp-android.apk \
+  --out packaging/magisk/dist
+```
+
+For a full release, pass `--apk apps/ssmcp-android/build/ssmcp-android.apk` to `scripts/release-artifacts.py assemble` before finalizing. Include the companion assets on every subsequent stable release so both update channels remain available. The original ZIP remains the default and its feed is unchanged. Assembly verifies the APK signature, package and version, then includes the standalone APK, companion ZIP, `ssmcp-android-update.json` and `ssmcp-magisk-with-app-update.json` in the release checksums. Increase the app version code whenever its APK changes.
 
 On a Linux development host, `make test-magisk` checks installation and upgrade preservation, the shipped menu handlers, authenticated approval routes, and real TLS connections to controlled discovery and relay endpoints. It requires Python 3.11+, Node.js, OpenSSL, and Cargo. These host checks do not replace installing the Android archive and testing Action, authorization, boot, and reconnect behavior on a rooted device.
 

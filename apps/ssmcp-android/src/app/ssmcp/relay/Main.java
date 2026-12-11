@@ -94,6 +94,7 @@ public final class Main extends Surface {
     @Override protected void onResume(){
         super.onResume();
         visible=true;
+        UpdateSheet.resumed(this);
         if(awaitingBrowser && retrySignIn!=null)retrySignIn.setVisibility(View.VISIBLE);
         clock.removeCallbacks(releaseConnection);
         if(returningFromAccess){returningFromAccess=false;invalidateAccess();return;}
@@ -155,6 +156,8 @@ public final class Main extends Surface {
         TextView word=type("SSMCP",18,ink,true);
         word.setLetterSpacing(.02f);
         put(bar,word,wrap,wrap,0);
+        fill(bar);
+        put(bar,button("应用更新",false,()->new UpdateSheet(this)),wrap,dp(48),0);
         if(!token){
             fill(page);
             put(page,new Mark(false),full,dp(102),0);
@@ -745,6 +748,7 @@ public final class Main extends Surface {
         });
         if(managed||Watch.running())row(l,"bell","审批通知",null,sub,()->{d.dismiss();notifySheet();});
         row(l,"web","打开中继网页",null,sub,()->{d.dismiss();browser(current.origin+"/");});
+        row(l,"refresh","应用更新",null,sub,()->{d.dismiss();new UpdateSheet(this);});
         row(l,"key","重新登录",null,sub,()->{d.dismiss();connect(current.endpoint,false);});
         row(l,"lock","移除此中继",null,red,()->{d.dismiss();remove();});
     }

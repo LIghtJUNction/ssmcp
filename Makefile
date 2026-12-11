@@ -28,6 +28,7 @@ test:
 test-magisk:
 	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" client::android::
 	python3 tests/magisk-startup.py
+	python3 tests/magisk-app.py
 	node tests/magisk-menu.js
 	python3 tests/magisk-trust.py --cargo "$(CARGO)" --target-dir "$(CARGO_TARGET_DIR)"
 
