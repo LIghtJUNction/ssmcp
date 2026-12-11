@@ -278,9 +278,116 @@ def package_native(args, repo):
     })
 
 
+APP_APK = "ssmcp-android.apk"
+APP_FEED = "ssmcp-android-update.json"
+BUNDLE_ZIP = "ssmcp-magisk-arm64-with-app.zip"
+BUNDLE_FEED = "ssmcp-magisk-with-app-update.json"
+COMPANION_FILES = {APP_APK, APP_FEED, BUNDLE_ZIP, BUNDLE_FEED}
+
+
+def app_metadata(manifest, tag, apk):
+    from xml.etree import ElementTree
+    root = ElementTree.fromstring(manifest)
+    ns = "{http://schemas.android.com/apk/res/android}"
+    code, name = int(root.attrib[ns + "versionCode"]), root.attrib[ns + "versionName"]
+    require(root.attrib["package"] == "app.ssmcp.relay" and 0 < code <= 2147483647 and
+            re.fullmatch(r"\d{1,5}\.\d{1,5}\.\d{1,5}", name), "invalid Android app identity")
+    require(0 < len(apk) <= 16 * 1024 * 1024, "invalid APK size")
+    return {"tag": tag, "versionCode": code, "versionName": name, "size": len(apk), "sha256": digest(apk)}
+
+
+def verify_apk(path, meta):
+    sdk = os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"]
+    tools = Path(sdk) / "build-tools" / os.environ.get("BUILD_TOOLS", "36.0.0")
+    signer = run([tools / "apksigner", "verify", "--print-certs", path]).decode()
+    fingerprints = re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", signer)
+    require(len(fingerprints) == 1, "a single verified APK signer is required")
+    badging = run([tools / "aapt2", "dump", "badging", path]).decode()
+    expected = f"package: name='app.ssmcp.relay' versionCode='{meta['versionCode']}' versionName='{meta['versionName']}' "
+    require(badging.startswith(expected) and "application-debuggable" not in badging and
+            "minSdkVersion:'28'" in badging, "wrong Android app, version, minSdk or fixture build")
+    return fingerprints[0]
+
+
+def companion_feed(feed):
+    return dict(feed, zipUrl=f"{RELEASES}/download/{feed['version']}/{BUNDLE_ZIP}")
+
+
+def companion_payload(core, apk, meta, installer):
+    require(not any(name.lower().endswith(".apk") or name == "app-install.sh" for name in core),
+            "core modules must not contain an app")
+    payload = core.copy()
+    prop = core["module.prop"].decode()
+    old = f"updateJson={RELEASES}/latest/download/{FEED}"
+    require(prop.splitlines().count(old) == 1 and "name=SSMCP" in prop.splitlines(), "unexpected module properties")
+    payload["module.prop"] = prop.replace(old, old.replace(FEED, BUNDLE_FEED)).replace(
+        "name=SSMCP\n", "name=SSMCP + App\n").encode()
+    script = installer.decode()
+    for field, key in (("HASH", "sha256"), ("SIZE", "size"), ("CODE", "versionCode"), ("NAME", "versionName")):
+        script = script.replace("@APK_" + field + "@", str(meta[key]))
+    payload["app-install.sh"] = script.encode()
+    payload[APP_APK] = apk
+    customize = core["customize.sh"]
+    anchor = b'ssmcp_init_locale\n'
+    require(customize.count(anchor) == 1, "review companion Android version guard")
+    payload["customize.sh"] = customize.replace(anchor, anchor +
+        b'[ "$API" -ge 28 ] || abort "SSMCP App requires Android 9+. Use the core ZIP for Android 8."\n') + (
+        b'\n. "$MODPATH/app-install.sh"\nssmcp_app "$MODPATH" flash || true\n')
+    service = core["service.sh"]
+    anchor = b'. "$MODDIR/state.sh"\n'
+    require(service.count(anchor) == 1, "review companion boot hook")
+    payload["service.sh"] = service.replace(anchor, anchor +
+        b'if [ -f "$MODDIR/ssmcp-android.apk" ]; then\n'
+        b'    . "$MODDIR/app-install.sh"\n    ssmcp_app "$MODDIR" boot &\nfi\n')
+    return payload
+
+
+def bundle_android(core_path, apk_path, output, manifest, feed, installer):
+    core = archive_files(core_path)
+    require(Path(apk_path).stat().st_size <= 16 * 1024 * 1024, "oversized APK")
+    apk = Path(apk_path).read_bytes()
+    props = core["module.prop"].decode().splitlines()
+    require("id=ssmcp" in props and f"version={feed['version']}" in props and
+            f"versionCode={feed['versionCode']}" in props, "wrong core ZIP version")
+    meta = app_metadata(manifest, feed["version"], apk)
+    signer = verify_apk(apk_path, meta)
+    payload = companion_payload(core, apk, meta, installer)
+    output.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output / BUNDLE_ZIP, "w", zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(core_path) as original:
+            for item in original.infolist():
+                if not item.is_dir():
+                    archive.writestr(item, payload.pop(item.filename))
+        for name, data in payload.items():
+            archive.writestr(name, data)
+    (output / APP_APK).write_bytes(apk)
+    write_json(output / APP_FEED, meta)
+    write_json(output / BUNDLE_FEED, companion_feed(feed))
+    verify_companion(output, core, manifest, feed, installer)
+    return {"apk_signer_sha256": signer, "versionCode": meta["versionCode"], "sha256": meta["sha256"]}
+
+
+def verify_companion(directory, core, manifest, feed, installer):
+    apk = (directory / APP_APK).read_bytes()
+    meta = app_metadata(manifest, feed["version"], apk)
+    require(read_json(directory / APP_FEED) == meta, "APK metadata or digest mismatch")
+    require(read_json(directory / BUNDLE_FEED) == companion_feed(feed), "companion update channel mismatch")
+    require(archive_files(directory / BUNDLE_ZIP) == companion_payload(core, apk, meta, installer),
+            "companion ZIP differs from the core, installer or standalone APK")
+
+
+def app_inputs(repo, sha=None):
+    def read(name):
+        return source_file(repo, sha, name) if sha else (repo / name).read_bytes()
+    return (read("apps/ssmcp-android/AndroidManifest.xml"),
+            json.loads(read("packaging/magisk/update.json")), read("packaging/magisk/app-install.sh"))
+
+
 def check_android(repo, sha, tag, path):
     files = archive_files(path)
     require("module.prop" in files and "bin/ssmcp" in files and "bin/ssmcpd" not in files, "invalid Android module payload")
+    require(not any(name.lower().endswith(".apk") or name == "app-install.sh" for name in files),
+            "core module contains an Android app")
     properties = dict(line.split("=", 1) for line in files["module.prop"].decode().splitlines() if "=" in line and not line.startswith("#"))
     kam = source_file(repo, sha, "packaging/magisk/kam.toml").decode()
     for name, value in {"id": "ssmcp", "version": tag, "versionCode": assignment(kam, "versionCode"), "updateJson": f"{RELEASES}/latest/download/{FEED}"}.items():
@@ -408,6 +515,8 @@ def assemble(args, repo):
         require(re.fullmatch(r"[0-9a-f]{64}", record.get(field, "")), f"missing Android {field}")
     require(record["cargo_lock_sha256"] == digest(source_file(repo, args.source_sha, "Cargo.lock")), "Android dependency lock differs from frozen source")
     shutil.copyfile(android, output / ANDROID_ZIP)
+    if args.apk:
+        record["app"] = bundle_android(android, args.apk, output, *app_inputs(repo, args.source_sha))
     for name in ("ssmcp", "ssmcpd"):
         (output / name).write_bytes(linux[name])
         (output / name).chmod(0o755)
@@ -454,8 +563,9 @@ def assemble(args, repo):
     print(f"Build ssmcp-bin with the generated recipe and the two verified Linux archives, then place ssmcp-bin-{version}-1-x86_64.pkg.tar.zst in {output} and run finalize.")
 
 
-def expected_assets(version):
-    return {native_name(target) for target in TARGETS} | {
+def expected_assets(version, manifest=None):
+    companion = COMPANION_FILES if (manifest or {}).get("android_build", {}).get("app") else set()
+    return companion | {native_name(target) for target in TARGETS} | {
         "ssmcp", "ssmcpd", "install.sh", "install.ps1", ANDROID_ZIP, FEED, CHANGELOG,
         f"ssmcp-{version}-source.tar.gz", f"ssmcp-{version}-aur-recipes.tar.gz",
         f"ssmcp-bin-{version}-1-x86_64.pkg.tar.zst", MANIFEST, "SHA256SUMS",
@@ -500,7 +610,7 @@ def finalize(args, repo):
         verify_directory(args.tag, args.source_sha, directory)
         print("Already finalized; verified without rewriting the manifest")
         return
-    required = expected_assets(version)
+    required = expected_assets(version, manifest)
     present = {path.name for path in directory.iterdir() if path.is_file()}
     require(present - {"SHA256SUMS"} == required - {"SHA256SUMS"}, f"release assets differ; missing={sorted(required - present - {'SHA256SUMS'})}, extra={sorted(present - required)}")
     for name in present:
@@ -512,7 +622,9 @@ def finalize(args, repo):
         require(manifest["assets"][name] == {"sha256": file_digest(directory / name), "size": (directory / name).stat().st_size}, f"assembled asset was replaced before finalize: {name}")
     for target in TARGETS:
         check_native(repo, args.source_sha, target, directory / native_name(target))
-    check_android(repo, args.source_sha, args.tag, directory / ANDROID_ZIP)
+    core = check_android(repo, args.source_sha, args.tag, directory / ANDROID_ZIP)
+    if manifest["android_build"].get("app"):
+        verify_companion(directory, core, *app_inputs(repo, args.source_sha))
     check_arch(repo, args.source_sha, version, directory)
     manifest["complete"] = True
     manifest["assets"][arch] = {"sha256": file_digest(directory / arch), "size": (directory / arch).stat().st_size}
@@ -538,7 +650,7 @@ def verify_manifest(tag, sha, manifest):
             and manifest.get("tag") == tag and manifest.get("version") == version
             and manifest.get("source_sha") == sha and manifest.get("complete") is True,
             "release manifest is incomplete or has the wrong source identity")
-    require(set(manifest.get("assets", {})) == expected_assets(version) - {MANIFEST, "SHA256SUMS"}, "manifest must cover the complete asset set")
+    require(set(manifest.get("assets", {})) == expected_assets(version, manifest) - {MANIFEST, "SHA256SUMS"}, "manifest must cover the complete asset set")
     records = manifest.get("native_builds", [])
     require(len(records) == len(TARGETS) and {record.get("target") for record in records} == set(TARGETS), "manifest must identify all six native builds")
     require(len({record.get("workflow_run_id") for record in records}) == 1, "native packages must come from one workflow run")
@@ -553,6 +665,9 @@ def verify_manifest(tag, sha, manifest):
     android = manifest.get("android_build", {})
     require(android.get("tag") == tag and android.get("source_sha") == sha
             and android.get("sha256") == manifest["assets"][ANDROID_ZIP]["sha256"], "Android provenance disagrees with final asset hashes")
+    if android.get("app"):
+        require(android["app"]["sha256"] == manifest["assets"][APP_APK]["sha256"] and
+                re.fullmatch(r"[0-9a-f]{64}", android["app"]["apk_signer_sha256"]), "app provenance mismatch")
     return version
 
 
@@ -560,7 +675,7 @@ def verify_directory(tag, sha, directory):
     directory = Path(directory)
     manifest = read_json(directory / MANIFEST)
     version = verify_manifest(tag, sha, manifest)
-    required = expected_assets(version)
+    required = expected_assets(version, manifest)
     files = {path.name for path in directory.iterdir() if path.is_file()}
     require(files == required, "release directory has missing or unexpected files")
     checksums = checksum_entries((directory / "SHA256SUMS").read_text())
@@ -587,7 +702,7 @@ def verify_published(tag, sha):
     manifest = json.loads(raw)
     version = verify_manifest(tag, sha, manifest)
     checksums = checksum_entries(public_file(tag, "SHA256SUMS").decode())
-    require(set(checksums) == expected_assets(version) - {"SHA256SUMS"}, "published checksum list is incomplete")
+    require(set(checksums) == expected_assets(version, manifest) - {"SHA256SUMS"}, "published checksum list is incomplete")
     require(checksums[MANIFEST] == digest(raw), "published manifest checksum mismatch")
     for name, asset in manifest["assets"].items():
         require(asset["sha256"] == checksums[name], f"published checksum metadata disagree: {name}")
@@ -596,12 +711,28 @@ def verify_published(tag, sha):
     feed = json.loads(feed_bytes)
     require(feed["version"] == tag and feed["zipUrl"] == f"{RELEASES}/download/{tag}/{ANDROID_ZIP}"
             and feed["changelog"] == f"{RELEASES}/download/{tag}/{CHANGELOG}", "published Android feed does not target this release")
+    if manifest["android_build"].get("app"):
+        for name in (BUNDLE_FEED, APP_FEED):
+            data = public_file(tag, name, 8192)
+            require(digest(data) == checksums[name], f"published {name} checksum mismatch")
+            parsed = json.loads(data)
+            if name == BUNDLE_FEED:
+                require(parsed == companion_feed(feed), "wrong companion update channel")
+            else:
+                require(parsed["tag"] == tag and parsed["sha256"] == checksums[APP_APK] and
+                        parsed["size"] == manifest["assets"][APP_APK]["size"] and
+                        parsed["versionCode"] == manifest["android_build"]["app"]["versionCode"],
+                        "wrong published APK metadata")
     print(f"Verified published manifest and feed for {tag} at {sha}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    bundle = commands.add_parser("bundle-android", help="Add a signed app alongside a local core ZIP")
+    bundle.add_argument("--repo", default=".")
+    for option in ("core", "apk", "out"):
+        bundle.add_argument("--" + option, required=True)
     for name in ("check-source", "package-native", "build-android", "assemble", "finalize", "verify", "verify-published"):
         command = commands.add_parser(name)
         command.add_argument("--tag", required=True)
@@ -616,13 +747,16 @@ def main():
             for option in ("kam", "ndk", "target-dir", "out"):
                 command.add_argument("--" + option, required=True)
         elif name == "assemble":
+            command.add_argument("--apk", help="Include the signed APK, companion ZIP and both update feeds")
             for option in ("native-dir", "android-dir", "out", "aur-dir", "notes"):
                 command.add_argument("--" + option, required=True)
         elif name in ("finalize", "verify"):
             command.add_argument("--directory", required=True)
     args = parser.parse_args()
     repo = Path(args.repo).resolve()
-    if args.command == "check-source":
+    if args.command == "bundle-android":
+        print(bundle_android(Path(args.core), args.apk, Path(args.out), *app_inputs(repo)))
+    elif args.command == "check-source":
         check_source(repo, args.tag, args.source_sha)
         print(f"Verified existing tag {args.tag} at {args.source_sha}")
     elif args.command == "package-native":

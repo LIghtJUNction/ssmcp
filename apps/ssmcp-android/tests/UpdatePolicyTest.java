@@ -1,0 +1,41 @@
+package app.ssmcp.relay;
+
+import java.io.IOException;
+import java.net.URL;
+import java.util.Collections;
+
+public final class UpdatePolicyTest {
+    private static final String hash = String.join("", Collections.nCopies(64, "f"));
+    private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    private static void reject(String tag, long code, long size, String sum) throws Exception {
+        try {
+            new UpdatePolicy(tag, "0.1.6", code, size, sum);
+            throw new AssertionError("accepted invalid metadata");
+        } catch (IOException expected) {}
+    }
+    public static void main(String[] args) throws Exception {
+        UpdatePolicy u = new UpdatePolicy("v0.21.0", "0.1.6", 7, 56789, hash);
+        check(u.url.equals(UpdatePolicy.ROOT + "download/v0.21.0/ssmcp-android.apk"));
+        byte[] key = {1, 2};
+        check(u.matches("app", "app", 6, 7, "0.1.6", key, key));
+        check(!u.matches("app", "other", 6, 7, "0.1.6", key, key));
+        check(!u.matches("app", "app", 7, 7, "0.1.6", key, key));
+        check(!u.matches("app", "app", 8, 7, "0.1.6", key, key));
+        check(!u.matches("app", "app", 6, 8, "0.1.6", key, key));
+        check(!u.matches("app", "app", 6, 7, "0.1.7", key, key));
+        check(!u.matches("app", "app", 6, 7, "0.1.6", key, new byte[]{2}));
+        check(!u.matches("app", "app", 6, 7, "0.1.6", null, null));
+        reject("../other", 7, 1, hash);
+        reject("v1.2.3-rc1", 7, 1, hash);
+        reject("v1.2.3", 0, 1, hash);
+        reject("v1.2.3", 2, 0, hash);
+        reject("v1.2.3", 2, UpdatePolicy.MAX_APK + 1, hash);
+        reject("v1.2.3", 7, 1, "bad");
+        check(UpdatePolicy.trusted(new URL(UpdatePolicy.FEED)));
+        check(UpdatePolicy.trusted(new URL("https://release-assets.githubusercontent.com/path")));
+        for (String url : new String[]{"http://github.com/", "https://github.com.example/",
+                "https://github.com@evil.example/", "https://github.com:444/"})
+            check(!UpdatePolicy.trusted(new URL(url)));
+        System.out.println("PASS update hosts, release metadata, package, signer and version checks");
+    }
+}

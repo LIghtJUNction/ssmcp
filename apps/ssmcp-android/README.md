@@ -12,6 +12,14 @@
 
 登录使用系统浏览器、OAuth PKCE S256 和随机本机回调端口。令牌由 Android Keystore 管理的密钥加密。移除中继会清除本机登录并停止该中继的提醒，服务器上其他客户端的授权仍然有效。
 
+## 应用更新
+
+在连接页右上角点「应用更新」，已登录时从右上角菜单进入。点「检查更新」查看 GitHub 正式版，发现新版后点「安装」。首次安装更新时，按系统提示允许 SSMCP 安装应用。系统需要确认时，点通知或回到更新页继续。
+
+「自动更新」默认关闭。开启后，Android 每天在非计费网络上检查一次，有新版就下载并请求安装。省电设置可能推迟执行。关闭开关会取消后续检查，已经交给系统的安装由系统处理。
+
+应用仅接受包名和签名与当前安装一致、版本号更高的 APK，并核对文件大小和 SHA-256。更新应用不会刷写 Magisk 模块。需要同时安装核心和应用时，请选用 [内置应用版](../../packaging/magisk/README.md)。
+
 ## 浏览和刷新
 
 切换页面优先显示已读内容。设备和目录列表会复用 30 秒，工具与资源列表共用两分钟的缓存。预览只在内存保留 10 秒。列表过期后再次访问时，应用在后台检查，只在内容有变化时更新界面。点右上角的刷新按钮可立即检查。
@@ -50,6 +58,8 @@ adb install -r build/ssmcp-android.apk
 以下命令仅针对测试模拟器。测试包使用独立应用 ID、合成数据与本机 HTTP 服务。普通构建不会编入测试授权。
 
 ```sh
+javac -d build/tests src/app/ssmcp/relay/UpdatePolicy.java tests/UpdatePolicyTest.java
+java -cp build/tests app.ssmcp.relay.UpdatePolicyTest
 javac -d build/tests src/app/ssmcp/relay/BrowseCache.java tests/BrowseCacheTest.java
 java -cp build/tests app.ssmcp.relay.BrowseCacheTest
 python3 tests/fixture.py &
