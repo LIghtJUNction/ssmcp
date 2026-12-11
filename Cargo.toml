@@ -23,6 +23,7 @@ include = [
     "/tests/mcpfs.py",
     "/tests/background-multi.py",
     "/tests/auth-cli.py",
+    "/tests/filesystem-help.py",
     "/tests/server-trust.py",
     "/tests/lan-tunnel.py",
     "/tests/portable-smoke.py",
