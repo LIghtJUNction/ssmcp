@@ -15,7 +15,7 @@ use super::{
 };
 use crate::proxy::{
     INTERNAL_FILESYSTEM_ENDPOINT, MOUNT_CATALOG_MEDIA_TYPE,
-    mcp::{PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header},
+    mcp::{self, PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header},
 };
 use axum::{
     body::Body,
@@ -108,7 +108,12 @@ impl Decoration {
                     let data = &mut rpc["result"]["structuredContent"];
                     if let Some(entries) = data["entries"].as_array_mut() {
                         entries.push(device_entry(PUBLISHERS_DIR, "_hosts"));
-                        rpc["result"] = output(data.take());
+                        let mut listing = output(data.take());
+                        if rpc["result"]["resultType"] == "complete" {
+                            listing["resultType"] = json!("complete");
+                            listing["_meta"] = rpc["result"]["_meta"].take();
+                        }
+                        rpc["result"] = listing;
                     }
                 }
                 Self::Help => {
@@ -259,8 +264,14 @@ impl Relay {
         billing: &Option<(&Meter, HeaderValue)>,
     ) -> ShellDispatch {
         let existing_catalog = self.empty_meta.has_meta_session(key, request.headers());
-        if (!bound && !existing_catalog)
-            || request.headers().get_all(MCP_SESSION_HEADER).iter().count() != 1
+        // Relay::forward has already checked all mirrored headers before routing.
+        let modern = request
+            .headers()
+            .get(PROTOCOL_HEADER)
+            .is_some_and(|v| v == mcp::MODERN);
+        if !modern
+            && ((!bound && !existing_catalog)
+                || request.headers().get_all(MCP_SESSION_HEADER).iter().count() != 1)
         {
             return ShellDispatch::Forward(None);
         }
@@ -272,7 +283,7 @@ impl Relay {
         let Ok(mut rpc) = serde_json::from_slice::<Value>(&bytes) else {
             return ShellDispatch::Forward(None);
         };
-        if !valid_protocol_header(request.headers())
+        if (!modern && !valid_protocol_header(request.headers()))
             || !request_id(&rpc).is_ok_and(|id| id.is_some())
         {
             return ShellDispatch::Forward(None);
@@ -286,10 +297,7 @@ impl Relay {
         let command = match super::transfer::shell_command(&rpc["params"]["arguments"]) {
             Ok(command) => command,
             Err(error) => {
-                let response = reply(
-                    Ok(Some(json!({"jsonrpc":"2.0","id":rpc["id"],"result":error}))),
-                    None,
-                );
+                let response = mcp::success(&rpc, error);
                 return ShellDispatch::Respond(public_response(response, billing.clone()).await);
             }
         };
@@ -323,12 +331,7 @@ impl Relay {
             } else {
                 tool_error("Network authorization context unavailable")
             };
-            let response = reply(
-                Ok(Some(
-                    json!({"jsonrpc":"2.0","id":rpc["id"],"result":result}),
-                )),
-                None,
-            );
+            let response = mcp::success(&rpc, result);
             return ShellDispatch::Respond(public_response(response, billing.clone()).await);
         }
         let transfer_command = super::transfer::command(command);
@@ -352,12 +355,7 @@ impl Relay {
             } else {
                 tool_error("Transfer authentication context unavailable")
             };
-            let response = reply(
-                Ok(Some(json!({
-                    "jsonrpc":"2.0","id":rpc["id"],"result":result
-                }))),
-                None,
-            );
+            let response = mcp::success(&rpc, result);
             return ShellDispatch::Respond(public_response(response, billing.clone()).await);
         }
         let target = match routing::route(command) {
@@ -372,7 +370,8 @@ impl Relay {
                 });
             }
         };
-        if !bound
+        if !modern
+            && !bound
             && !self
                 .empty_meta
                 .touch_meta_session(key, request.uri().path(), request.headers())
@@ -404,14 +403,12 @@ impl Relay {
                 }
                 None => routing::catalog(self.connected_devices(key).map(|(name, _)| name)),
             };
-            let response = reply(
-                Ok(Some(
-                    json!({"jsonrpc": "2.0", "id": rpc["id"], "result": response}),
-                )),
-                None,
-            );
+            let response = mcp::success(&rpc, response);
             ShellDispatch::Respond(public_response(response, billing.clone()).await)
         };
+        if modern {
+            return dispatch.await;
+        }
         let (completed, completion) = oneshot::channel();
         let dispatch = async {
             let response = dispatch.await;
@@ -608,20 +605,25 @@ async fn peek_shell_body(request: &mut Request) -> std::result::Result<Option<By
 fn catalog_filesystem_endpoint(
     content_type: &HeaderValue,
     bytes: &[u8],
-) -> Result<&'static str, &'static str> {
+) -> Result<(&'static str, bool), &'static str> {
     const UNAVAILABLE: &str = "Device filesystem catalog is unavailable; upgrade its publisher";
     if content_type != MOUNT_CATALOG_MEDIA_TYPE {
         return Err(UNAVAILABLE);
     }
     let catalog: Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
     if catalog["version"] == 2 && catalog["filesystem_endpoint"] == INTERNAL_FILESYSTEM_ENDPOINT {
-        Ok(INTERNAL_FILESYSTEM_ENDPOINT)
+        let modern = catalog["protocolVersions"]
+            .as_array()
+            .is_some_and(|versions| versions.iter().any(|v| v == mcp::MODERN));
+        Ok((INTERNAL_FILESYSTEM_ENDPOINT, modern))
     } else {
         Err(UNAVAILABLE)
     }
 }
 
-async fn device_filesystem_endpoint(publisher: &Publisher) -> Result<&'static str, &'static str> {
+async fn device_filesystem_endpoint(
+    publisher: &Publisher,
+) -> Result<(&'static str, bool), &'static str> {
     let request = Request::builder()
         .method(Method::OPTIONS)
         .uri("/")
@@ -656,8 +658,70 @@ pub(super) async fn send_shell_in(
     rpc: &Value,
     cwd: Option<&str>,
 ) -> Result<Value, &'static str> {
-    let endpoint = device_filesystem_endpoint(publisher).await?;
-    send_shell_at(endpoint, publisher, rpc, cwd).await
+    let (endpoint, modern) = device_filesystem_endpoint(publisher).await?;
+    negotiated_call(endpoint, publisher, rpc, cwd, modern).await
+}
+
+pub(super) async fn stateless_root(publisher: &Publisher, request: Request) -> Response {
+    let Ok(bytes) = to_bytes(request.into_body(), SHELL_LIMIT).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    let Ok(rpc) = serde_json::from_slice::<Value>(&bytes) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let result = match device_filesystem_endpoint(publisher).await {
+        Ok((_, modern)) => negotiated_call("/", publisher, &rpc, None, modern).await,
+        Err(error) => Err(error),
+    };
+    mcp::success(&rpc, result.unwrap_or_else(tool_error))
+}
+
+// The existing authenticated OPTIONS catalog doubles as discovery. No extra
+// round trip, and no speculative execution of commands against older devices.
+async fn negotiated_call(
+    endpoint: &str,
+    publisher: &Publisher,
+    rpc: &Value,
+    cwd: Option<&str>,
+    modern: bool,
+) -> Result<Value, &'static str> {
+    let mut rpc = rpc.clone();
+    if !modern {
+        if let Some(params) = rpc["params"].as_object_mut() {
+            params.remove("_meta");
+        }
+        return send_shell_at(endpoint, publisher, &rpc, cwd).await;
+    }
+    let mut meta = mcp::metadata("ssmcp-relay");
+    if let Some(cwd) = cwd {
+        meta["app.ssmcp/cwd"] = json!(cwd);
+    }
+    rpc["params"]["_meta"] = meta;
+    let mut request = device_request(endpoint, Method::POST, None, Some(&rpc));
+    let headers = request.headers_mut();
+    headers.insert(PROTOCOL_HEADER, HeaderValue::from_static(mcp::MODERN));
+    headers.insert(mcp::METHOD, HeaderValue::from_static("tools/call"));
+    headers.insert(mcp::NAME, HeaderValue::from_static("shell"));
+    let response = send_to_publisher(publisher, request)
+        .await
+        .map_err(|_| "Device shell unavailable")?;
+    if !response.status().is_success() {
+        return Err("Device rejected stateless shell request");
+    }
+    let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
+        .await
+        .map_err(|_| "Device shell response exceeded its limit")?;
+    let mut message: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid device shell response")?;
+    if message["jsonrpc"] != "2.0"
+        || message["id"] != rpc["id"]
+        || message["result"]["resultType"] != "complete"
+    {
+        return Err("Invalid device shell response");
+    }
+    let result = &mut message["result"];
+    mcp::unwrap_result(result);
+    Ok(result.take())
 }
 
 async fn send_shell_at(
@@ -702,11 +766,24 @@ async fn send_shell_at(
     {
         return Err("Device did not negotiate a supported MCP protocol");
     }
+    let version = HeaderValue::from_str(
+        initialized_result["result"]["protocolVersion"]
+            .as_str()
+            .expect("validated version"),
+    )
+    .map_err(|_| "Invalid device protocol")?;
+    let bound = |method, rpc: Option<&Value>| {
+        let mut request = device_request(endpoint, method, Some(&session), rpc);
+        request
+            .headers_mut()
+            .insert(PROTOCOL_HEADER, version.clone());
+        request
+    };
     let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
     let result = async {
         let notification = send_to_publisher(
             publisher,
-            device_request(endpoint, Method::POST, Some(&session), Some(&initialized)),
+            bound(Method::POST,Some(&initialized)),
         )
         .await
         .map_err(|_| "Device initialization failed")?;
@@ -720,7 +797,7 @@ async fn send_shell_at(
                 "params":{"name":"shell","arguments":{"command":format!("cd {}", json!({"path":cwd}))}}});
             let response = send_to_publisher(
                 publisher,
-                device_request(endpoint, Method::POST, Some(&session), Some(&change)),
+                bound(Method::POST,Some(&change)),
             ).await.map_err(|_| "Device working directory unavailable")?;
             if !response.status().is_success() {
                 return Err("Device rejected the working directory");
@@ -737,7 +814,7 @@ async fn send_shell_at(
         }
         let response = send_to_publisher(
             publisher,
-            device_request(endpoint, Method::POST, Some(&session), Some(rpc)),
+            bound(Method::POST,Some(rpc)),
         )
         .await
         .map_err(|_| "Device shell unavailable")?;
@@ -752,12 +829,7 @@ async fn send_shell_at(
         Ok(message["result"].take())
     }
     .await;
-    if let Ok(response) = send_to_publisher(
-        publisher,
-        device_request(endpoint, Method::DELETE, Some(&session), None),
-    )
-    .await
-    {
+    if let Ok(response) = send_to_publisher(publisher, bound(Method::DELETE, None)).await {
         let _ = to_bytes(response.into_body(), ROOT_KEEPALIVE_RESPONSE_LIMIT).await;
     }
     result
@@ -774,6 +846,7 @@ fn device_request(
         .uri(endpoint)
         .header(header::CONTENT_TYPE, "application/json")
         .header(PROTOCOL_HEADER, PROTOCOLS[0])
+        .header(header::ACCEPT, "application/json, text/event-stream")
         .body(rpc.map_or_else(Body::empty, |rpc| Body::from(rpc.to_string())))
         .expect("valid internal publisher request");
     if let Some(session) = session {
@@ -794,7 +867,10 @@ pub(super) fn device_program(
     let args = &rpc["params"]["arguments"];
     if size > SHELL_LIMIT
         || rpc["method"] != "tools/call"
-        || !valid_protocol_header(headers)
+        || (!valid_protocol_header(headers)
+            && !headers
+                .get(PROTOCOL_HEADER)
+                .is_some_and(|v| v == mcp::MODERN))
         || !request_id(rpc).is_ok_and(|id| id.is_some())
         || args.get("interpreter").is_some()
         || args.get("file").is_some()
@@ -841,7 +917,7 @@ mod tests {
         let current = json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT});
         assert_eq!(
             catalog_filesystem_endpoint(&vendor, current.to_string().as_bytes()).unwrap(),
-            INTERNAL_FILESYSTEM_ENDPOINT
+            (INTERNAL_FILESYSTEM_ENDPOINT, false)
         );
         for value in [
             json!({"version":1,"meta_endpoint":INTERNAL_FILESYSTEM_ENDPOINT}),

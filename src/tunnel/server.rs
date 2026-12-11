@@ -577,6 +577,7 @@ impl Relay {
         if !root {
             return StatusCode::NOT_FOUND.into_response();
         }
+        use crate::proxy::mcp;
         let mut device_list = None;
         if request.method() == Method::POST {
             let (parts, body) = request.into_parts();
@@ -588,6 +589,20 @@ impl Relay {
                 Ok(value) => value,
                 Err(_) => return StatusCode::BAD_REQUEST.into_response(),
             };
+            match mcp::modern(&parts.headers, &message) {
+                Err(response) => return *response,
+                Ok(true) if message["method"] != "tools/call" => {
+                    let result = if message["method"] == "server/discover" {
+                        mcp::discover()
+                    } else {
+                        let mut tool = crate::shell_program::tool();
+                        transfer::decorate_shell(&mut tool);
+                        serde_json::json!({"tools":[tool]})
+                    };
+                    return public_response(mcp::success(&message, result), billing).await;
+                }
+                _ => {}
+            }
             let allowed = message["jsonrpc"] == "2.0"
                 && match message["method"].as_str() {
                     Some("initialize" | "ping" | "tools/list" | "notifications/initialized") => {
@@ -681,12 +696,7 @@ impl Relay {
                     }
                 }
             };
-            let response = crate::proxy::mcp::reply(
-                Ok(Some(serde_json::json!({
-                    "jsonrpc":"2.0","id":rpc["id"],"result":result
-                }))),
-                None,
-            );
+            let response = mcp::success(&rpc, result);
             return public_response(response, None).await;
         }
         self.forward_locked(
@@ -817,6 +827,20 @@ impl Relay {
             return public_response(response, billing).await;
         }
         let publisher = publisher.expect("checked for a publisher or the catalog");
+        if request.method() == Method::POST
+            && request
+                .headers()
+                .get(crate::proxy::mcp::PROTOCOL_HEADER)
+                .is_some_and(|v| v == crate::proxy::mcp::MODERN)
+        {
+            let response = hosts::stateless_root(&publisher, request).await;
+            let response = if let Some(decoration) = decoration {
+                decoration.apply(response, None).await
+            } else {
+                response
+            };
+            return public_response(response, billing).await;
+        }
         let method = request.method().clone();
         if let Some(session) = &bound_session {
             request

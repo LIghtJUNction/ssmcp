@@ -382,11 +382,13 @@ public_url = "{self.origin}"
         return oauth(self.keys["ACCESS_TEST_RECEIVER"], subject, "mcp", self.origin + endpoint,
                      nonce=nonce or os.urandom(16).hex())
 
-    def request(self, method, endpoint, token, value=None, session=None):
+    def request(self, method, endpoint, token, value=None, session=None, routing=None):
         require(endpoint.startswith("/mcp"), "MCP fixture request escaped its endpoint prefix")
         connection = http.client.HTTPSConnection("localhost", self.tls_port, timeout=20, context=self.tls)
         headers = {"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream",
                    "MCP-Protocol-Version": PROTOCOL}
+        if routing:
+            headers.update(routing)
         if session is not None:
             headers["Mcp-Session-Id"] = session
         body = None if value is None else json.dumps(value).encode()
@@ -705,6 +707,34 @@ def check_action_boundaries(site, owner, checks):
     checks.append("real HTML human choice, identity, CSRF, Origin and replay without a publisher")
 
 
+def check_stateless(site, owner, guest, checks):
+    version = "2026-07-28"
+
+    def rpc(client, method, command=None):
+        headers = {"Mcp-Method": method, "MCP-Protocol-Version": version}
+        params = {"_meta": {"io.modelcontextprotocol/protocolVersion": version,
+                            "io.modelcontextprotocol/clientCapabilities": {}}}
+        if command:
+            headers["Mcp-Name"] = "shell"
+            params.update(name="shell", arguments={"command": command})
+        value = {"jsonrpc": "2.0", "method": method, "id": 17, "params": params}
+        status, response, body = site.request("POST", "/mcp", client.token, value, routing=headers)
+        require(status == 200 and "Mcp-Session-Id" not in response and body["id"] == 17,
+                "expected stateless MCP response")
+        require(body["result"]["resultType"] == "complete", "unexpected result type")
+        return body["result"]
+
+    require(version in rpc(owner, "server/discover")["supportedVersions"], "no modern MCP discovery")
+    require(rpc(owner, "tools/list")["cacheScope"] == "private", "public tools cache")
+    cd = rpc(owner, "tools/call", "cd /_hosts/light/docs/shared")
+    context = cd["structuredContent"]["context"]
+    require(rpc(owner, "tools/call", "pwd")["structuredContent"]["cwd"] == "/", "cwd leaked across requests")
+    command = f"resume {context} read report.txt"
+    require(rpc(owner, "tools/call", command)["structuredContent"]["text"] == REPORT, "explicit resume failed")
+    denied(rpc(guest, "tools/call", command), "stateless context belongs to a different caller")
+    checks.append("stateless MCP discovery, isolated cwd, explicit context resume and owner checks")
+
+
 def check_names_and_routes(site, owner, guest, stack, checks):
     names = {entry["name"] for entry in guest.structured("ls /_users")["entries"]}
     require(OWNER_NAME not in names, "private username was listed by default")
@@ -713,6 +743,7 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     names = {entry["name"] for entry in guest.structured("ls /_users")["entries"]}
     require(OWNER_NAME in names, "public username is absent")
     site.start_publishers(owner)
+    check_stateless(site, owner, guest, checks)
     denied(guest.command("ls /_users/" + OWNER_NAME), "public name without resource permission")
     denied(guest.command(f"read /_users/{OWNER_NAME}/~light/docs/shared/report.txt"), "ungranted cross-user file")
     expected = REPORT

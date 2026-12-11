@@ -20,7 +20,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::hosts::{output, send_shell, send_shell_in, tool_error};
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
-use crate::proxy::mcp::{PROTOCOLS, reply, request_id, valid_protocol_header};
+use crate::proxy::mcp::{self, protocol_version, reply, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
 
 #[path = "cloud.rs"]
@@ -284,6 +284,9 @@ fn directory_entry(name: &str, path: &str) -> Value {
 }
 
 fn rpc_result(rpc: &Value, result: Value, session: Option<String>) -> Response {
+    if session.is_none() {
+        return mcp::success(rpc, result);
+    }
     reply(
         Ok(Some(
             json!({"jsonrpc":"2.0","id":rpc["id"],"result":result}),
@@ -708,7 +711,9 @@ impl Relay {
         if first.is_some() && id.as_ref().is_none_or(|id| id.is_empty() || id.len() > 256) {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        if ids.next().is_some() || !valid_protocol_header(request.headers()) {
+        if ids.next().is_some()
+            || (request.method() != Method::POST && !valid_protocol_header(request.headers()))
+        {
             return StatusCode::BAD_REQUEST.into_response();
         }
         let session = id.as_ref().and_then(|id| {
@@ -760,11 +765,39 @@ impl Relay {
         if method == Method::POST && request_id(&rpc).is_err() {
             return StatusCode::BAD_REQUEST.into_response();
         }
+        let modern = if method == Method::POST {
+            match mcp::modern(request.headers(), &rpc) {
+                Ok(v) => v,
+                Err(response) => return *response,
+            }
+        } else {
+            false
+        };
         if let Some((meter, bearer)) = &billing
             && let Err(status) = meter.reserve(bearer, true, bytes.len()).await
         {
             return status.into_response();
         }
+        let new_session = || {
+            let home = endpoint
+                .strip_prefix("/_hosts/")
+                .and_then(|tail| tail.split('/').next())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .or_else(|| self.primary_device(key));
+            Session {
+                owner: key.to_owned(),
+                client: client.clone(),
+                endpoint: endpoint.clone(),
+                activity: Instant::now(),
+                shell: Arc::new(AsyncMutex::new(Shell {
+                    root: endpoint.clone(),
+                    cwd: endpoint.clone(),
+                    home,
+                })),
+            }
+        };
+        let session = if modern { Some(new_session()) } else { session };
         if let Some(session) = session {
             if rpc["method"] == "notifications/initialized" && rpc.get("id").is_none() {
                 return StatusCode::ACCEPTED.into_response();
@@ -773,6 +806,11 @@ impl Relay {
                 return StatusCode::ACCEPTED.into_response();
             }
             let result = match rpc["method"].as_str() {
+                Some("server/discover") if modern => {
+                    let mut result = mcp::discover();
+                    result["instructions"] = json!(cloud::INSTRUCTIONS);
+                    result
+                }
                 Some("ping") => json!({}),
                 Some("tools/list") => shell_tools(),
                 Some("tools/call") if rpc["params"]["name"] == "shell" => {
@@ -908,30 +946,11 @@ impl Relay {
                 if !make_session_room(&mut sessions, key) {
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
-                let home = endpoint
-                    .strip_prefix("/_hosts/")
-                    .and_then(|tail| tail.split('/').next())
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-                    .or_else(|| self.primary_device(key));
-                sessions.insert(
-                    id.clone(),
-                    Session {
-                        owner: key.to_owned(),
-                        client,
-                        endpoint: endpoint.clone(),
-                        activity: Instant::now(),
-                        shell: Arc::new(AsyncMutex::new(Shell {
-                            root: endpoint.clone(),
-                            cwd: endpoint,
-                            home,
-                        })),
-                    },
-                );
-                let version = rpc["params"]["protocolVersion"]
-                    .as_str()
-                    .filter(|v| PROTOCOLS.contains(v))
-                    .unwrap_or(PROTOCOLS[0]);
+                let Some(requested) = rpc["params"]["protocolVersion"].as_str() else {
+                    return rpc_failure(&rpc, "protocolVersion is required");
+                };
+                let version = protocol_version(requested);
+                sessions.insert(id.clone(), new_session());
                 return rpc_result(
                     &rpc,
                     json!({"protocolVersion":version,"instructions":cloud::INSTRUCTIONS,"capabilities":{"tools":{}},"serverInfo":{"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")}}),

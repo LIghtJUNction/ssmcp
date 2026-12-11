@@ -9,7 +9,195 @@ use crate::Result;
 
 pub(super) const SESSION_HEADER: &str = "mcp-session-id";
 pub(crate) const PROTOCOL_HEADER: &str = "mcp-protocol-version";
+// Only these revisions use initialize. Never negotiate a stateless revision in a handshake.
 pub(crate) const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+pub(crate) const MODERN: &str = "2026-07-28";
+pub(crate) const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+pub(crate) const METHOD: &str = "mcp-method";
+pub(crate) const NAME: &str = "mcp-name";
+const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+
+pub(crate) fn versions() -> Value {
+    json!(std::iter::once(MODERN).chain(PROTOCOLS).collect::<Vec<_>>())
+}
+
+pub(crate) fn metadata(client: &str) -> Value {
+    json!({
+        (VERSION_KEY): MODERN, (CAPABILITIES): {},
+        "io.modelcontextprotocol/clientInfo":{"name":client,"version":env!("CARGO_PKG_VERSION")}
+    })
+}
+
+pub(crate) fn encode_header(value: &str) -> String {
+    if value.trim() != value
+        || (value.starts_with("=?base64?") && value.ends_with("?="))
+        || !value
+            .bytes()
+            .all(|c| c.is_ascii_graphic() || c == b' ' || c == b'\t')
+    {
+        format!(
+            "=?base64?{}?=",
+            data_encoding::BASE64.encode(value.as_bytes())
+        )
+    } else {
+        value.to_owned()
+    }
+}
+
+fn matches_header(headers: &HeaderMap, key: &str, expected: &str) -> bool {
+    let mut values = headers.get_all(key).iter();
+    let Some(value) = values.next().and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    if key == NAME
+        && let Some(encoded) = value
+            .strip_prefix("=?base64?")
+            .and_then(|s| s.strip_suffix("?="))
+    {
+        return data_encoding::BASE64
+            .decode(encoded.as_bytes())
+            .is_ok_and(|v| v == expected.as_bytes());
+    }
+    value == expected
+}
+
+fn failure(rpc: &Value, code: i32, message: &str, data: Option<Value>) -> Box<Response> {
+    let mut error = json!({"code":code,"message":message});
+    if let Some(data) = data {
+        error["data"] = data;
+    }
+    let mut body = json!({"jsonrpc":"2.0","error":error});
+    if let Some(id) = rpc.get("id") {
+        body["id"] = id.clone();
+    }
+    let mut response = reply(Ok(Some(body)), None);
+    *response.status_mut() = if code == -32601 {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    Box::new(response)
+}
+
+/// Select the wire format before dispatch. An ordinary legacy _meta (e.g. a
+/// progress token) is not a modern request. Never attach a modern call to a
+/// legacy session or let metadata override that session's working directory.
+pub(crate) fn modern(headers: &HeaderMap, rpc: &Value) -> std::result::Result<bool, Box<Response>> {
+    let method = rpc["method"].as_str().unwrap_or_default();
+    let meta = &rpc["params"]["_meta"];
+    if method != "server/discover"
+        && !headers.contains_key(METHOD)
+        && !headers.contains_key(NAME)
+        && meta.get(VERSION_KEY).is_none()
+        && meta.get(CAPABILITIES).is_none()
+        && valid_protocol_header(headers)
+    {
+        return Ok(false);
+    }
+    let invalid = || failure(rpc, -32602, "Invalid MCP request metadata", None);
+    let mismatch = || {
+        failure(
+            rpc,
+            -32020,
+            "MCP headers missing or inconsistent with request",
+            None,
+        )
+    };
+    let version = meta[VERSION_KEY].as_str().ok_or_else(invalid)?;
+    if !meta[CAPABILITIES].is_object() {
+        return Err(invalid());
+    }
+    if !matches_header(headers, PROTOCOL_HEADER, version)
+        || !matches_header(headers, METHOD, method)
+    {
+        return Err(mismatch());
+    }
+    if version != MODERN {
+        return Err(failure(
+            rpc,
+            -32022,
+            "Unsupported protocol version",
+            Some(json!({"requested":version,"supported":versions()})),
+        ));
+    }
+    let field = match method {
+        "tools/call" | "prompts/get" => Some("name"),
+        "resources/read" => Some("uri"),
+        _ => None,
+    };
+    if let Some(field) = field {
+        let value = rpc["params"][field].as_str().ok_or_else(invalid)?;
+        if !matches_header(headers, NAME, value) {
+            return Err(mismatch());
+        }
+    } else if headers.contains_key(NAME) {
+        return Err(mismatch());
+    }
+    if headers.contains_key(SESSION_HEADER) || request_id(rpc).is_err() || rpc.get("id").is_none() {
+        return Err(failure(
+            rpc,
+            -32600,
+            "Expected a stateless JSON-RPC request",
+            None,
+        ));
+    }
+    match method {
+        "server/discover" | "tools/list" => Ok(true),
+        "tools/call" if rpc["params"]["name"] == "shell" => Ok(true),
+        "tools/call" => Err(failure(rpc, -32602, "Unknown tool", None)),
+        _ => Err(failure(rpc, -32601, "Method not found", None)),
+    }
+}
+
+pub(crate) fn discover() -> Value {
+    json!({"supportedVersions":versions(),"capabilities":{"tools":{}}})
+}
+
+// Remove only hop-specific fields. Tool-provided metadata must survive
+// both a version change and a second hop through the device relay.
+pub(crate) fn unwrap_result(result: &mut Value) {
+    if let Some(fields) = result.as_object_mut() {
+        fields.remove("resultType");
+        if let Some(meta) = fields.get_mut("_meta").and_then(Value::as_object_mut)
+            && meta.remove("io.modelcontextprotocol/serverInfo").is_some()
+            && meta.is_empty()
+        {
+            fields.remove("_meta");
+        }
+    }
+}
+
+pub(crate) fn success(rpc: &Value, mut result: Value) -> Response {
+    if rpc["params"]["_meta"][VERSION_KEY] == MODERN {
+        if !result.is_object() {
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+        if !result["_meta"].is_object() {
+            result["_meta"] = json!({});
+        }
+        result["resultType"] = json!("complete");
+        result["_meta"]["io.modelcontextprotocol/serverInfo"] = json!({
+            "name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")
+        });
+        if matches!(
+            rpc["method"].as_str(),
+            Some("server/discover" | "tools/list")
+        ) {
+            result["cacheScope"] = json!("private");
+            result["ttlMs"] = json!(0);
+        }
+    }
+    reply(
+        Ok(Some(
+            json!({"jsonrpc":"2.0","id":rpc["id"],"result":result}),
+        )),
+        None,
+    )
+}
 
 pub(crate) fn valid_protocol_header(headers: &HeaderMap) -> bool {
     let mut versions = headers.get_all(PROTOCOL_HEADER).iter();
@@ -19,7 +207,7 @@ pub(crate) fn valid_protocol_header(headers: &HeaderMap) -> bool {
         && versions.next().is_none()
 }
 
-pub(super) fn protocol_version(requested: &str) -> &'static str {
+pub(crate) fn protocol_version(requested: &str) -> &'static str {
     PROTOCOLS
         .into_iter()
         .find(|version| *version == requested)
@@ -90,5 +278,33 @@ pub(crate) fn reply(
         }
         Ok(None) => StatusCode::ACCEPTED.into_response(),
         Err(status) => status.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_handshake_never_returns_a_stateless_revision() {
+        for version in PROTOCOLS {
+            assert_eq!(protocol_version(version), version);
+        }
+        assert_eq!(protocol_version(MODERN), "2025-11-25");
+        assert_eq!(protocol_version("future"), "2025-11-25");
+        let rpc = json!({"method":"tools/list","params":{"_meta":{"progressToken":123}}});
+        assert!(!modern(&HeaderMap::new(), &rpc).unwrap());
+    }
+
+    #[test]
+    fn mirrored_names_are_decoded_once_and_duplicates_rejected() {
+        for value in ["shell", "资源/一", "=?base64?YQ==?=", " a "] {
+            let mut headers = HeaderMap::new();
+            let encoded = encode_header(value);
+            headers.insert(NAME, encoded.parse().unwrap());
+            assert!(matches_header(&headers, NAME, value));
+            headers.append(NAME, encoded.parse().unwrap());
+            assert!(!matches_header(&headers, NAME, value));
+        }
     }
 }
