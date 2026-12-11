@@ -17,11 +17,14 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** One authenticated, read-only MCP session per relay. All calls block. */
+/** One authenticated MCP session. Only access drafts can create pending requests. */
 final class Mcp implements AutoCloseable {
     static final class Unauthorized extends IOException {
         Unauthorized() { super("登录已失效，请重新登录"); }
     }
+
+    static final class Denied extends IOException { Denied(){super("当前账户无权访问此资源");} }
+    static final class Unavailable extends IOException { Unavailable(){super("中继或设备暂时不可用");} }
 
     static final class HumanAction extends IOException {
         final String url;
@@ -67,7 +70,7 @@ final class Mcp implements AutoCloseable {
     synchronized JSONObject initialize() throws Exception {
         if (closed) throw new IOException("已断开中继");
         if (info != null) return info;
-        JSONObject client = new JSONObject().put("name", "ssmcp-android").put("version", "0.1.3");
+        JSONObject client = new JSONObject().put("name", "ssmcp-android").put("version", "0.1.4");
         JSONObject params = new JSONObject().put("protocolVersion", VERSION)
                 .put("capabilities", new JSONObject()).put("clientInfo", client);
         try {
@@ -220,6 +223,50 @@ final class Mcp implements AutoCloseable {
         return data;
     }
 
+    private JSONObject shellRequest(String command) throws JSONException {
+        return new JSONObject().put("name","shell")
+                .put("arguments",new JSONObject().put("command",command));
+    }
+    // Only create a human-reviewed draft. Never retry a potentially mutating RPC.
+    synchronized JSONObject requestAccess(JSONObject item,JSONObject request) throws Exception {
+        requireFilesystem();
+        String path=item.getString("path");
+        if(!item.optBoolean("can_manage",false) || !managementLink(item.optString("access_url"),false)
+                || !"ssmcp-filesystem".equals(initialize().getJSONObject("serverInfo").optString("name"))
+                || !path.startsWith("/") || !path.equals(request.getString("path")))
+            throw new IOException("中继未开放此资源的权限管理");
+        String kind=request.getString("kind");
+        JSONObject draft=new JSONObject().put("kind",kind).put("path",path);
+        switch(kind){
+            case "permissions":draft.put("mode",request.getString("mode"));break;
+            case "grant":
+                draft.put("permissions",request.getString("permissions"))
+                        .put("expires_in",request.getLong("expires_in"))
+                        .put("user",request.getString("user"));
+                break;
+            case "revoke":draft.put("user",request.getString("user"));break;
+            default:throw new IOException("不支持此类权限请求");
+        }
+        JSONObject help=call("tools/call",shellRequest("help"));
+        JSONArray lines=help.optJSONArray("content");
+        String capabilities=lines==null||lines.optJSONObject(0)==null?"":lines.optJSONObject(0).optString("text");
+        if(help.optBoolean("isError")||!capabilities.contains("access JSON"))
+            throw new IOException("此中继暂不支持从应用发起共享");
+        JSONObject reply=post("tools/call",shellRequest("access "+draft));
+        JSONObject result=reply.optJSONObject("structuredContent");
+        if(result==null && !reply.optBoolean("isError")){
+            JSONArray parts=reply.optJSONArray("content");
+            if(parts!=null&&parts.optJSONObject(0)!=null)result=parse(parts.optJSONObject(0).optString("text"));
+        }
+        if(result==null||!"human_action_required".equals(result.optString("status")))
+            throw new IOException("未收到确认请求，请核对连接名和管理权限");
+        String id=result.optString("action_id"),url=result.optString("url");
+        if(!id.matches("[0-9a-f]{32}") || !managementLink(url,true) ||
+                !URI.create(url).getRawPath().endsWith("/"+id) || result.optLong("expires_at")<=Relay.now())
+            throw new IOException("中继返回的确认链接无效或已过期");
+        return result;
+    }
+
     private boolean managementLink(String url, boolean action) {
         try {
             URI link = URI.create(url);
@@ -278,9 +325,9 @@ final class Mcp implements AutoCloseable {
             int status = c.getResponseCode();
             if (status == 401) throw new Unauthorized();
             if (status == 402) throw new IOException("中继流量额度不足");
-            if (status == 403) throw new IOException("当前账户无权访问此资源");
+            if (status == 403) throw new Denied();
             if (status == 404 && session != null) throw new Expired();
-            if (status == 503) throw new IOException("中继或设备暂时不可用");
+            if (status == 503) throw new Unavailable();
             if (status < 200 || status >= 300) throw new IOException("中继请求失败 · HTTP " + status);
             if (notify) return null;
             if (method.equals("initialize")) {
