@@ -89,6 +89,22 @@ fn failure(rpc: &Value, code: i32, message: &str, data: Option<Value>) -> Box<Re
 /// progress token) is not a modern request. Never attach a modern call to a
 /// legacy session or let metadata override that session's working directory.
 pub(crate) fn modern(headers: &HeaderMap, rpc: &Value) -> std::result::Result<bool, Box<Response>> {
+    validate_modern(headers, rpc, false)
+}
+
+/// Only the relay can consume a platform file reference.
+pub(crate) fn modern_relay(
+    headers: &HeaderMap,
+    rpc: &Value,
+) -> std::result::Result<bool, Box<Response>> {
+    validate_modern(headers, rpc, true)
+}
+
+fn validate_modern(
+    headers: &HeaderMap,
+    rpc: &Value,
+    relay: bool,
+) -> std::result::Result<bool, Box<Response>> {
     let method = rpc["method"].as_str().unwrap_or_default();
     let meta = &rpc["params"]["_meta"];
     if method != "server/discover"
@@ -149,7 +165,12 @@ pub(crate) fn modern(headers: &HeaderMap, rpc: &Value) -> std::result::Result<bo
     }
     match method {
         "server/discover" | "tools/list" => Ok(true),
-        "tools/call" if rpc["params"]["name"] == "shell" => Ok(true),
+        "tools/call"
+            if rpc["params"]["name"] == "shell"
+                || (relay && rpc["params"]["name"] == "receive_file") =>
+        {
+            Ok(true)
+        }
         "tools/call" => Err(failure(rpc, -32602, "Unknown tool", None)),
         _ => Err(failure(rpc, -32601, "Method not found", None)),
     }

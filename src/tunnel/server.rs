@@ -578,6 +578,7 @@ impl Relay {
             return StatusCode::NOT_FOUND.into_response();
         }
         use crate::proxy::mcp;
+        let mut file_call = None;
         let mut device_list = None;
         let mut terminal = None;
         if request.method() == Method::POST {
@@ -590,7 +591,7 @@ impl Relay {
                 Ok(value) => value,
                 Err(_) => return StatusCode::BAD_REQUEST.into_response(),
             };
-            match mcp::modern(&parts.headers, &message) {
+            match mcp::modern_relay(&parts.headers, &message) {
                 Err(response) => return *response,
                 Ok(true) if message["method"] != "tools/call" => {
                     let result = if message["method"] == "server/discover" {
@@ -598,7 +599,7 @@ impl Relay {
                     } else {
                         let mut tool = crate::shell_program::tool();
                         transfer::decorate_shell(&mut tool);
-                        serde_json::json!({"tools":[tool]})
+                        serde_json::json!({"tools":[tool, transfer::receive_descriptor()]})
                     };
                     return public_response(mcp::success(&message, result), billing).await;
                 }
@@ -609,13 +610,16 @@ impl Relay {
                     Some("initialize" | "ping" | "tools/list" | "notifications/initialized") => {
                         true
                     }
-                    Some("tools/call") => message["params"]["name"] == "shell",
+                    Some("tools/call") => matches!(
+                        message["params"]["name"].as_str(),
+                        Some("shell" | "receive_file")
+                    ),
                     _ => false,
                 };
             if !allowed {
                 return crate::proxy::mcp::reply(
                     Ok(Some(
-                        serde_json::json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"only the filesystem shell is exposed"}}),
+                        serde_json::json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"unknown relay tool"}}),
                     )),
                     None,
                 );
@@ -631,7 +635,19 @@ impl Relay {
                 parts.headers.remove(header::CONTENT_LENGTH);
                 bytes = message.to_string().into();
             }
-            if let Some(program) = hosts::device_program(&parts.headers, &message, original_len) {
+            // A platform file reference belongs to the receiver. Keep it out
+            // of the publisher forwarding path, even for an invalid session.
+            if message["method"] == "tools/call" && message["params"]["name"] == "receive_file" {
+                if original_len > hosts::SHELL_LIMIT {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                }
+                if !mcp::request_id(&message).is_ok_and(|id| id.is_some()) {
+                    return StatusCode::BAD_REQUEST.into_response();
+                }
+                file_call = Some(message);
+            } else if let Some(program) =
+                hosts::device_program(&parts.headers, &message, original_len)
+            {
                 device_list = Some((message, program));
             }
             request = Request::from_parts(parts, Body::from(bytes));
@@ -672,6 +688,36 @@ impl Relay {
         let restricted = bound_session
             .as_ref()
             .is_some_and(|session| session.scope.restricted());
+        if let Some(mut rpc) = file_call {
+            let headers = request.headers();
+            let modern = headers
+                .get(mcp::PROTOCOL_HEADER)
+                .is_some_and(|v| v == mcp::MODERN);
+            if !modern {
+                if !mcp::valid_protocol_header(headers)
+                    || headers.get_all(MCP_SESSION_HEADER).iter().count() != 1
+                {
+                    return StatusCode::BAD_REQUEST.into_response();
+                }
+                if bound_session.is_none() && !self.empty_meta.has_meta_session(key, headers) {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
+            }
+            let result = if restricted {
+                hosts::tool_error(
+                    "receive_file requires the authenticated account root MCP endpoint",
+                )
+            } else if let (Some(audience), Some(bearer)) = (
+                request.extensions().get::<transfer::Audience>(),
+                headers.get(header::AUTHORIZATION),
+            ) {
+                self.receive_file(key, bearer, &audience.0, rpc["params"]["arguments"].take())
+                    .await
+            } else {
+                hosts::tool_error("Transfer authentication context unavailable")
+            };
+            return public_response(mcp::success(&rpc, result), billing).await;
+        }
         if !restricted && let Some((mut rpc, mut program)) = device_list {
             // Hold the original scope guard across the whole list. Every stage
             // goes through normal per-device dispatch and accounting exactly once.
@@ -849,6 +895,11 @@ impl Relay {
         }
         if let Some(catalog) = catalog {
             let response = self.empty_meta.serve_catalog(key, request, catalog).await;
+            let response = if let Some(tools @ hosts::Decoration::Tools { .. }) = decoration {
+                tools.apply(response, None).await
+            } else {
+                response
+            };
             return public_response(response, billing).await;
         }
         let publisher = publisher.expect("checked for a publisher or the catalog");

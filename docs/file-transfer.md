@@ -23,17 +23,22 @@ Source files need read permission. Uploads require the corresponding file permis
 
 ## Receive a ChatGPT file
 
-The root MCP catalog exposes one shell tool. Its optional file parameter uses the openai/fileParams declaration; pair it with a receive_file JSON command containing the destination. ChatGPT expands the selected file into a reference and temporary HTTPS download URL. The receiver fetches the bytes itself and delivers them through the existing publisher connection. The model sandbox does not need network access to SSMCP, and the destination device does not need an inbound port.
+The authenticated account root exposes `receive_file` alongside `shell`. Call `receive_file` with a selected `file` and an explicit mounted `destination`. If the client offers a file input on `shell`, pass the file separately and put the destination in the `receive_file JSON` command. Both tools declare `openai/fileParams` for `file`.
+
+ChatGPT expands the selection into a file reference and a temporary HTTPS URL. The receiver fetches the bytes and delivers them over the existing device connection. The model sandbox needs no network route to SSMCP, and the device needs no inbound port.
 
 Use the file input type advertised by the connected client. When the tool asks for an absolute local path, first materialize the selected conversation or Library file if necessary, then pass the existing filesystem path. A client that exposes a file picker or file-reference input supplies that selected reference instead. ChatGPT expands the client input into the object below before sending it to SSMCP.
 
 A bare file ID, `sandbox:` link or `sediment:` URI cannot replace a local path in a client that asks for a filesystem file. The receiver requires the expanded object; it does not read paths from the caller's filesystem. Never invent or reconstruct a signed URL. If the connected tool catalog is stale, refresh the connector's tool discovery.
 
-The following example shows the **raw MCP request received by SSMCP**, after client expansion:
+After client expansion, the arguments for the dedicated `receive_file` tool look like this.
 
 ```json
 {
-  "command": "receive_file {\"destination\":\"/_hosts/PHONE/files/video.mp4\",\"expected_size\":7875209,\"expected_sha256\":\"<known SHA-256 when available>\",\"overwrite\":false}",
+  "destination": "/_hosts/PHONE/files/video.mp4",
+  "expected_size": 7875209,
+  "expected_sha256": "<known SHA-256 when available>",
+  "overwrite": false,
   "file": {
     "download_url": "<platform-provided temporary HTTPS URL>",
     "file_id": "<platform-provided file ID>"

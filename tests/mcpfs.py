@@ -340,7 +340,7 @@ ca_file = {json.dumps(str(cert))}
             remote_echo("remote channel")
             with contextlib.closing(shared["Meta"](connect, consumer)) as meta:
                 tools = meta.request("tools/list")[2]["result"]["tools"]
-                assert [tool["name"] for tool in tools] == ["shell"], tools
+                assert [tool["name"] for tool in tools] == ["shell", "receive_file"], tools
             child_token = shared["oauth_fixture"](secret, "1", "mcp", origin + "/mcp/fixture")
             with contextlib.closing(connect()) as connection:
                 connection.request("POST", "/mcp/fixture", json.dumps({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}}), {

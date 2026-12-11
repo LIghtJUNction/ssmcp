@@ -148,7 +148,9 @@ A skill is an ordinary directory: read its SKILL.md using the listed path. Other
 
 ## Transfer large files
 
-For files selected from a ChatGPT conversation or Library, use the root shell's optional file parameter together with a receive_file JSON command containing the explicit destination. Follow the advertised file input: when it asks for an absolute local path, materialize the selected file and pass that existing path, not a file ID or sandbox link. A client that accepts a selected file reference can use that reference. The openai/fileParams adapter expands it into a file object; the receiver fetches the bytes and forwards them over the authorized device connection. No second public MCP tool is required.
+For a ChatGPT conversation or Library file, call `receive_file` at the authenticated account root with `file` and an explicit mounted `destination`. If only `shell` exposes a file input, pass `file` alongside `command` and use a command such as `receive_file {"destination":"/_hosts/PHONE/files/video.mp4"}`. Replace the example device and path with an existing writable mount.
+
+Follow the client’s advertised file input. For an absolute path, materialize the file and pass its existing path. For a file picker, select the file. The `openai/fileParams` adapter expands the selection into a file object. The receiver fetches the bytes and forwards them over the authorized device connection.
 
 Never fabricate a `download_url` from a file ID, `sandbox:` path or `sediment:` URI. Optional expected size and SHA-256 must come from actual file metadata. Keep `overwrite` false unless replacement is intended. Use `transfer status ID` until `complete`; `downloading` and `running` are progress states. Use `transfer list` after a lost receipt, and `transfer cancel ID` to stop it. Signed URLs never belong in user-facing output. A stale connector catalog may need tool discovery refreshed; an expired source URL needs a fresh platform reference. Both receiver and destination publisher need v0.17.0 or later for this tool. See [file transfer](docs/file-transfer.md#receive-a-chatgpt-file) for limits and recovery.
 

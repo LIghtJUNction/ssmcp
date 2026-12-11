@@ -268,7 +268,7 @@ fn redact_unreadable_descriptors(node: &mut Value) {
     }
 }
 
-fn shell_tools() -> Value {
+fn shell_tools(root: bool) -> Value {
     let mut tool = crate::shell_program::tool();
     super::transfer::decorate_shell(&mut tool);
     tool["description"] = json!(format!(
@@ -276,7 +276,11 @@ fn shell_tools() -> Value {
         cloud::INSTRUCTIONS,
         tool["description"].as_str().unwrap_or_default()
     ));
-    json!({"tools":[tool]})
+    let mut tools = vec![tool];
+    if root {
+        tools.push(super::transfer::receive_descriptor());
+    }
+    json!({"tools":tools})
 }
 
 fn directory_entry(name: &str, path: &str) -> Value {
@@ -766,7 +770,7 @@ impl Relay {
             return StatusCode::BAD_REQUEST.into_response();
         }
         let modern = if method == Method::POST {
-            match mcp::modern(request.headers(), &rpc) {
+            match mcp::modern_relay(request.headers(), &rpc) {
                 Ok(v) => v,
                 Err(response) => return *response,
             }
@@ -812,7 +816,29 @@ impl Relay {
                     result
                 }
                 Some("ping") => json!({}),
-                Some("tools/list") => shell_tools(),
+                Some("tools/list") => {
+                    shell_tools(endpoint == "/" && session.shell.lock().await.root == "/")
+                }
+                Some("tools/call") if rpc["params"]["name"] == "receive_file" => {
+                    let shell = session.shell.lock().await;
+                    if endpoint != "/" || shell.root != "/" {
+                        tool_error(
+                            "receive_file requires the authenticated account root MCP endpoint",
+                        )
+                    } else if let Some(audience) =
+                        request.extensions().get::<super::transfer::Audience>()
+                    {
+                        self.receive_file(
+                            key,
+                            bearer,
+                            &audience.0,
+                            rpc["params"]["arguments"].clone(),
+                        )
+                        .await
+                    } else {
+                        tool_error("Transfer authentication context unavailable")
+                    }
+                }
                 Some("tools/call") if rpc["params"]["name"] == "shell" => {
                     let command = match super::transfer::shell_command(&rpc["params"]["arguments"])
                     {
@@ -1605,10 +1631,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_filesystem_shell_is_advertised() {
-        let tools = shell_tools();
-        assert_eq!(tools["tools"].as_array().unwrap().len(), 1);
-        assert_eq!(tools["tools"][0]["name"], "shell");
+    fn receive_file_is_advertised_only_at_the_account_root() {
+        let root = shell_tools(true);
+        let scoped = shell_tools(false);
+        assert_eq!(scoped["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(scoped["tools"][0]["name"], "shell");
+        assert_eq!(root["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(root["tools"][1]["name"], "receive_file");
+        assert_eq!(
+            root["tools"][1]["_meta"]["openai/fileParams"],
+            json!(["file"])
+        );
     }
 
     #[test]
