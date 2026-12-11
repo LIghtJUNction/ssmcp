@@ -1,6 +1,8 @@
 //! Capability-scoped access to one configured file or directory.
 
 mod execute;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) mod media;
 mod permissions;
 pub(crate) mod transfer;
 
@@ -475,6 +477,9 @@ impl NativeMount {
         })();
         let _ = dir.remove_file(&temp_name);
         result?;
+        drop(_guard);
+        #[cfg(target_os = "android")]
+        media::published(&dir, name);
         Ok(())
     }
 }

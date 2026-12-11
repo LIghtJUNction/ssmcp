@@ -83,6 +83,19 @@ pub async fn run() -> Result<ExitCode> {
         return crate::server_trust::command(rest);
     }
     #[cfg(target_os = "android")]
+    if let [command, path, rest @ ..] = args.as_slice()
+        && command == "--android-media-scan"
+    {
+        use std::path::Path;
+        let old = match rest {
+            [] => None,
+            [flag, previous] if flag == "--moved-from" => Some(Path::new(previous)),
+            _ => return Err("usage: ssmcp --android-media-scan FILE [--moved-from OLD]".into()),
+        };
+        config::native::media::scan(Path::new(path), old)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(target_os = "android")]
     if let [command, path] = args.as_slice()
         && command == "--android-log"
     {
