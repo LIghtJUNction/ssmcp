@@ -13,11 +13,13 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** One authenticated MCP session. Only access drafts can create pending requests. */
+/** One authenticated MCP endpoint. Only access drafts can create pending requests. */
 final class Mcp implements AutoCloseable {
     static final class Unauthorized extends IOException {
         Unauthorized() { super("登录已失效，请重新登录"); }
@@ -37,7 +39,30 @@ final class Mcp implements AutoCloseable {
     private static final class Expired extends IOException {
         Expired() { super("会话已失效，请刷新"); }
     }
-    private static final String VERSION = "2025-11-25";
+    private static final String MODERN = "2026-07-28";
+    private static final String[] LEGACY = {"2025-11-25", "2025-06-18", "2025-03-26"};
+    private static final String MCP = "io.modelcontextprotocol/";
+    private static final String DISCOVER = "server/discover";
+
+    private static final class Handshake extends IOException {
+        final String version;
+        Handshake(String version) { this.version = version; }
+    }
+
+    private static String commonVersion(JSONArray versions) throws IOException {
+        Set<String> offered = new HashSet<>();
+        if (versions != null) {
+            for (int i = 0; i < versions.length(); i++) offered.add(versions.optString(i));
+        }
+        if (offered.contains(MODERN)) return MODERN;
+        for (String v : LEGACY) if (offered.contains(v)) return v;
+        throw new IOException("中继与应用没有共同支持的 MCP 版本");
+    }
+
+    private static JSONObject clientInfo() throws JSONException {
+        return new JSONObject().put("name", "ssmcp-android").put("version", "0.1.5");
+    }
+
     private static final int PREVIEW = 65536;
     private static final int MAX_REPLY = 2 * 1024 * 1024;
     private static final int MAX_ITEMS = 8192;
@@ -70,18 +95,28 @@ final class Mcp implements AutoCloseable {
     synchronized JSONObject initialize() throws Exception {
         if (closed) throw new IOException("已断开中继");
         if (info != null) return info;
-        JSONObject client = new JSONObject().put("name", "ssmcp-android").put("version", "0.1.5");
-        JSONObject params = new JSONObject().put("protocolVersion", VERSION)
-                .put("capabilities", new JSONObject()).put("clientInfo", client);
         try {
-            JSONObject result = post("initialize", params);
-            version = result.optString("protocolVersion");
-            if (!VERSION.equals(version) && !"2025-06-18".equals(version) && !"2025-03-26".equals(version)) {
+            JSONObject result;
+            try {
+                version = MODERN;
+                result = post(DISCOVER, new JSONObject());
+                String agreed = commonVersion(result.optJSONArray("supportedVersions"));
+                if (!MODERN.equals(agreed)) throw new Handshake(agreed);
+                JSONObject meta = result.optJSONObject("_meta");
+                JSONObject server = meta == null ? null : meta.optJSONObject(MCP + "serverInfo");
+                result.put("protocolVersion", agreed).put("serverInfo", server == null ? new JSONObject() : server);
+            } catch (Handshake legacy) {
                 version = null;
-                throw new IOException("中继使用的 MCP 版本暂不受支持");
+                result = post("initialize", new JSONObject().put("protocolVersion", legacy.version)
+                        .put("capabilities", new JSONObject()).put("clientInfo", clientInfo()));
+                String agreed = result.optString("protocolVersion");
+                if (!Arrays.asList(LEGACY).contains(agreed)) {
+                    throw new IOException("中继使用的 MCP 版本暂不受支持");
+                }
+                version = agreed;
             }
             result.getJSONObject("capabilities");
-            post("notifications/initialized", new JSONObject());
+            if (!MODERN.equals(version)) post("notifications/initialized", new JSONObject());
             info = result;
             return result;
         } catch (Exception error) {
@@ -309,9 +344,21 @@ final class Mcp implements AutoCloseable {
         return c;
     }
 
+    private static String headerValue(String name) {
+        if (name.matches("[ -~]+") && name.equals(name.trim())
+                && !(name.startsWith("=?base64?") && name.endsWith("?="))) return name;
+        return "=?base64?" + Base64.getEncoder().encodeToString(name.getBytes(StandardCharsets.UTF_8)) + "?=";
+    }
+
     private JSONObject post(String method, JSONObject params) throws Exception {
+        boolean modern = MODERN.equals(version);
+        boolean probe = DISCOVER.equals(method);
         boolean notify = method.equals("notifications/initialized");
         int id = ++serial;
+        if (modern) {
+            params.put("_meta", new JSONObject().put(MCP + "protocolVersion", version)
+                    .put(MCP + "clientInfo", clientInfo()).put(MCP + "clientCapabilities", new JSONObject()));
+        }
         JSONObject rpc = new JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params);
         if (!notify) rpc.put("id", id);
         byte[] body = rpc.toString().getBytes(StandardCharsets.UTF_8);
@@ -320,6 +367,11 @@ final class Mcp implements AutoCloseable {
         try {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json");
+            if (modern) {
+                c.setRequestProperty("Mcp-Method", method);
+                if ("tools/call".equals(method)) c.setRequestProperty("Mcp-Name", headerValue(params.getString("name")));
+                if ("resources/read".equals(method)) c.setRequestProperty("Mcp-Name", headerValue(params.getString("uri")));
+            }
             c.setFixedLengthStreamingMode(body.length);
             try (OutputStream stream = c.getOutputStream()) { stream.write(body); }
             int status = c.getResponseCode();
@@ -328,7 +380,8 @@ final class Mcp implements AutoCloseable {
             if (status == 403) throw new Denied();
             if (status == 404 && session != null) throw new Expired();
             if (status == 503) throw new Unavailable();
-            if (status < 200 || status >= 300) throw new IOException("中继请求失败 · HTTP " + status);
+            boolean refused = probe && (status == 400 || status == 404 || status == 405);
+            if (!refused && (status < 200 || status >= 300)) throw new IOException("中继请求失败 · HTTP " + status);
             if (notify) return null;
             if (method.equals("initialize")) {
                 String value = c.getHeaderField("Mcp-Session-Id");
@@ -337,15 +390,39 @@ final class Mcp implements AutoCloseable {
             }
             String type = c.getContentType();
             boolean sse = type != null && type.toLowerCase(Locale.ROOT).startsWith("text/event-stream");
+            InputStream stream = refused ? c.getErrorStream() : c.getInputStream();
+            if (refused && stream == null) throw new Handshake(LEGACY[0]);
+            if (stream == null) throw new IOException("中继没有返回 MCP 数据");
+            JSONObject reply;
             try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(new Limited(c.getInputStream()), StandardCharsets.UTF_8))) {
-                JSONObject reply = receive(reader, sse, id);
-                if (!"2.0".equals(reply.optString("jsonrpc")) || reply.optLong("id", -1) != id) {
-                    throw new IOException("MCP 响应与请求不匹配");
-                }
-                if (reply.has("error")) throw new IOException("中继未能完成 " + method);
-                return reply.getJSONObject("result");
+                    new InputStreamReader(new Limited(stream), StandardCharsets.UTF_8))) {
+                reply = receive(reader, sse, id);
+            } catch (JSONException bad) {
+                if (refused) throw new Handshake(LEGACY[0]);
+                throw bad;
             }
+            if ((!refused || !reply.isNull("id"))
+                    && (!"2.0".equals(reply.optString("jsonrpc")) || reply.optLong("id", -1) != id)) {
+                throw new IOException("MCP 响应与请求不匹配");
+            }
+            if (probe) {
+                JSONObject error = reply.optJSONObject("error");
+                int code = error == null ? 0 : error.optInt("code");
+                if (code == -32020 || code == -32021) throw new IOException("中继拒绝了 MCP 请求头或客户端能力");
+                if (code == -32022) {
+                    JSONObject data = error.optJSONObject("data");
+                    String agreed = commonVersion(data == null ? null : data.optJSONArray("supported"));
+                    if (MODERN.equals(agreed)) throw new IOException("中继返回的 MCP 版本不一致");
+                    throw new Handshake(agreed);
+                }
+                // Only discovery can switch protocols. A tool invocation is never replayed for negotiation.
+                if (refused || code == -32601 || code == -32600) throw new Handshake(LEGACY[0]);
+            }
+            if (reply.has("error")) throw new IOException("中继未能完成 " + method);
+            JSONObject result = reply.getJSONObject("result");
+            if (result.has("resultType") && !"complete".equals(result.optString("resultType")))
+                throw new IOException("中继尚未返回完整的 MCP 结果");
+            return result;
         } catch (JSONException bad) {
             throw new IOException("MCP 响应格式无效");
         } finally {
@@ -361,7 +438,7 @@ final class Mcp implements AutoCloseable {
         }
     }
 
-    private static JSONObject receive(BufferedReader reader, boolean sse, int id) throws IOException {
+    private static JSONObject receive(BufferedReader reader, boolean sse, int id) throws IOException, JSONException {
         StringBuilder data = new StringBuilder();
         String line;
         while ((line = reader.readLine()) != null) {
@@ -370,12 +447,12 @@ final class Mcp implements AutoCloseable {
             } else if (line.startsWith("data:")) {
                 data.append(line.substring(line.startsWith("data: ") ? 6 : 5)).append('\n');
             } else if (line.isEmpty() && data.length() > 0) {
-                JSONObject event = parse(data.toString());
+                JSONObject event = new JSONObject(data.toString());
                 if (!event.has("method") && event.optLong("id", -1) == id) return event;
                 data.setLength(0);
             }
         }
-        return parse(data.toString());
+        return new JSONObject(data.toString());
     }
 
     // Bound decompressed bytes before readLine allocates a potentially large line.
