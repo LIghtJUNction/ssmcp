@@ -1,6 +1,6 @@
 # SSMCP
 
-**[Download SSMCP for Android](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.1/ssmcp-android.apk)** · Android 9+ · [Release notes](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.1)
+**[Download SSMCP for Android](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.2/ssmcp-android.apk)** · Android 9+ · [Release notes](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.2)
 
 <!-- github-gif-gallery:start -->
 

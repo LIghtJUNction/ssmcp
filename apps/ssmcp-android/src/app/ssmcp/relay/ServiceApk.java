@@ -11,9 +11,10 @@ import java.util.Arrays;
 
 /** The system installer can read only the last verified companion APK. */
 public final class ServiceApk extends ContentProvider {
+    static final long VERSION_CODE=2;
     static final String PACKAGE="app.ssmcp.publisher",FILE="ssmcp-service.apk";
     static final String TYPE="application/vnd.android.package-archive";
-    private static final String URL=UpdatePolicy.ROOT+"download/android-v0.2.0/"+FILE;
+    private static final String URL=UpdatePolicy.ROOT+"download/android-v0.2.2/"+FILE;
 
     static Uri uri(Context c){return Uri.parse("content://"+c.getPackageName()+".serviceapk/"+FILE);}
     static boolean trusted(Context c,PackageInfo info) {
@@ -26,7 +27,7 @@ public final class ServiceApk extends ContentProvider {
         try {
             try(OutputStream out=new FileOutputStream(tmp)){Updates.fetch(URL,UpdatePolicy.MAX_APK,out);}
             PackageInfo info=c.getPackageManager().getPackageArchiveInfo(tmp.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
-            if(!trusted(c,info) || info.getLongVersionCode()<1)throw new SecurityException();
+            if(!trusted(c,info) || info.getLongVersionCode()!=VERSION_CODE)throw new SecurityException();
             if(!tmp.renameTo(new File(c.getCacheDir(),FILE)))throw new IOException();
         }finally{tmp.delete();}
     }
