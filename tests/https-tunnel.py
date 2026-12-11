@@ -105,7 +105,11 @@ def verify_modern(connect, token):
     assert request("tools/call", args)["structuredContent"]["entries"]
     discovery = request("server/discover")
     assert discovery["supportedVersions"] == [MODERN, "2025-11-25", "2025-06-18", "2025-03-26"]
-    assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell"]
+    assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell", "receive_file"]
+    direct = {"name": "receive_file", "arguments": {}}
+    bad = request("tools/call", direct, headers={"Mcp-Name": "receive_file"})
+    assert bad.get("isError") and "Missing file input" in json.dumps(bad), bad
+    request("tools/call", direct, status=400, code=-32020)
     err = request("tools/list", version="2099-01-01", status=400, code=-32022)
     assert err["data"] == {"requested": "2099-01-01", "supported": discovery["supportedVersions"]}
     request("tools/call", args, headers={"Mcp-Name": "other"}, status=400, code=-32020)
@@ -479,7 +483,7 @@ class Meta:
         self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
         self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
         assert self.request("notifications/initialized", notification=True)[0] == 202
-        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell"]
+        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell", "receive_file"]
         scope = endpoint.removeprefix("/mcp").rstrip("/") or "/"
         if scope != "/":
             self.structured("chroot " + json.dumps({"path": scope}))

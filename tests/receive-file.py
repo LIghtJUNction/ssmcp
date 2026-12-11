@@ -47,7 +47,7 @@ def command(meta, text):
 
 def catalog(meta):
     tools = rpc(meta, "tools/list")["tools"]
-    assert [tool["name"] for tool in tools] == ["shell"], tools
+    assert [tool["name"] for tool in tools] == ["shell", "receive_file"], tools
     tool = tools[0]
     assert tool["_meta"]["openai/fileParams"] == ["file"], tool
     schema = tool["inputSchema"]
@@ -57,6 +57,10 @@ def catalog(meta):
     assert set(file["required"]) == {"download_url", "file_id"}
     for field in ("download_url", "file_id", "mime_type", "file_name"):
         assert file["properties"][field]["type"] == "string"
+    direct = tools[1]
+    assert direct["_meta"]["openai/fileParams"] == ["file"], direct
+    assert direct["inputSchema"]["required"] == ["file", "destination"], direct
+    assert direct["inputSchema"]["properties"]["file"] == file, direct
     return tool
 
 
@@ -162,8 +166,26 @@ def verify(client, daemon, root):
         FIXTURE["wait_for_publisher"](control, publisher, "fixture-oauth:1")
         meta = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")))
         catalog(meta)
-        checks.append("one shell preserves the exact optional OpenAI file schema and fileParams metadata")
+        checks.append("both receiver entry points preserve OpenAI file schema and fileParams metadata")
         destination = PREFIX + "/files/"
+        direct = {"name": "receive_file", "arguments": {
+            "destination": destination + "direct.bin",
+            "file": {"download_url": SOURCE_URL, "file_id": "file_direct"},
+            "expected_size": SOURCE_SIZE, "expected_sha256": SOURCE_SHA,
+        }}
+        reply = rpc(meta, "tools/call", direct)
+        assert SOURCE_URL not in json.dumps(reply)
+        complete(meta, reply, files / "direct.bin", source_verified=True)
+        checks.append("dedicated receive_file transfers and verifies a file without exposing its URL")
+        with contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")) as scoped:
+            # An unqualified path narrows this session. A device-qualified path
+            # creates a separate, resumable context and leaves the caller at root.
+            scoped.structured("chroot /files")
+            assert scoped.structured("pwd")["root"] == "/files"
+            assert [t["name"] for t in rpc(scoped, "tools/list")["tools"]] == ["shell"]
+            refused = rpc(scoped, "tools/call", direct)
+            assert refused.get("isError") and "account root" in json.dumps(refused), refused
+        checks.append("chroot sessions neither list nor execute dedicated receive_file")
         target = files / "猫猫 license.txt"
         first = complete(meta, receive(meta, destination + target.name,
             expected_size=SOURCE_SIZE, expected_sha256=SOURCE_SHA), target, source_verified=True)

@@ -998,8 +998,12 @@ def check_shell_scripts(site, owner, guest, checks):
 
 def check_filesystem_execution(site, owner, guest, stack, checks):
     status, _, response = owner.rpc("tools/list")
-    require(status == 200 and [tool["name"] for tool in response["result"]["tools"]] == ["shell"],
-            "public endpoint exposed a tool other than shell")
+    require(status == 200 and [tool["name"] for tool in response["result"]["tools"]] == ["shell", "receive_file"],
+            "account root must expose shell and receive_file")
+    status, _, direct = owner.rpc("tools/call", {"name": "receive_file", "arguments": {}})
+    require(status == 200 and direct["result"].get("isError")
+            and "Missing file input" in json.dumps(direct["result"]),
+            "dedicated receive_file did not reach file input validation")
     require("interpreter" in response["result"]["tools"][0]["inputSchema"]["properties"],
             "shell tool omitted the interpreter argument")
     check_shell_scripts(site, owner, guest, checks)

@@ -36,7 +36,7 @@ use tokio::{
     time::{Instant, timeout},
 };
 
-const SHELL_LIMIT: usize = 1024 * 1024;
+pub(super) const SHELL_LIMIT: usize = 1024 * 1024;
 const RESULT_LIMIT: usize = 8 * 1024 * 1024;
 const ROOT_KEEPALIVE_RESPONSE_LIMIT: usize = 4096;
 const ACTIVE_SESSION_RENEWAL: Duration = Duration::from_secs(60);
@@ -78,7 +78,7 @@ pub(super) enum ShellDispatch {
 pub(super) enum Decoration {
     Terminal(mcp::terminal::Format),
     RootListing,
-    Tools,
+    Tools { root: bool },
     Help,
     Context,
 }
@@ -99,14 +99,17 @@ impl Decoration {
                         format.apply(result);
                     }
                 }
-                Self::Tools => {
+                Self::Tools { root } => {
                     if let Some(tools) = rpc["result"]["tools"].as_array_mut() {
                         tools.retain(|tool| tool["name"] == "shell");
-                        for tool in tools {
+                        for tool in tools.iter_mut() {
                             // The receiver can translate interpreter to exec for older publishers.
                             tool["inputSchema"]["properties"]["interpreter"] =
                                 crate::shell_program::tool()["inputSchema"]["properties"]["interpreter"].take();
                             super::transfer::decorate_shell(tool);
+                        }
+                        if root {
+                            tools.push(super::transfer::receive_descriptor());
                         }
                     }
                 }
@@ -295,7 +298,7 @@ impl Relay {
             return ShellDispatch::Forward(None);
         }
         if rpc["method"] == "tools/list" {
-            return ShellDispatch::Forward(Some(Decoration::Tools));
+            return ShellDispatch::Forward(Some(Decoration::Tools { root: !restricted }));
         }
         if rpc["method"] != "tools/call" || rpc["params"]["name"] != "shell" {
             return ShellDispatch::Forward(None);
@@ -873,6 +876,7 @@ pub(super) fn device_program(
     let args = &rpc["params"]["arguments"];
     if size > SHELL_LIMIT
         || rpc["method"] != "tools/call"
+        || rpc["params"]["name"] != "shell"
         || (!valid_protocol_header(headers)
             && !headers
                 .get(PROTOCOL_HEADER)
