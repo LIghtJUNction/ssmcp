@@ -33,6 +33,26 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     for args in (("--check-config",), ("config", "validate")):
         result = run(*args)
         assert result.returncode == 0 and not result.stderr, result
+        if args == ("config", "validate"):
+            assert json.loads(result.stdout)["valid"] is True, result
+
+    # The shared snapshot reader also supports fragment-only configurations.
+    # Exercise it via an isolated default path, never the real system path.
+    default = root / "xdg/ssmcp/config.toml"
+    default_fragments = default.with_suffix(".d")
+    default_fragments.mkdir(parents=True)
+    later = default_fragments / "20-name.toml"
+    earlier = default_fragments / "10-host.toml"
+    later.write_text('publisher_name = "fragment-only"\n')
+    earlier.write_text('[hosts."alice@example.test"]\nalias = "dev"\n')
+    result = run("config", "validate")
+    assert result.returncode == 0 and not result.stderr, result
+    assert json.loads(result.stdout) == {
+        "valid": True, "sources": [str(default), str(earlier), str(later)],
+    }, result
+    result = run("config", "get", "publisher_name")
+    assert result.returncode == 0 and json.loads(result.stdout) == "fragment-only", result
+    assert not default.exists()
 
     main = root / "custom.toml"
     main.write_text("")

@@ -26,6 +26,7 @@ include = [
     "/tests/server-trust.py",
     "/tests/lan-tunnel.py",
     "/tests/portable-smoke.py",
+    "/tests/config-selection.py",
     "/examples/quickstart.toml",
     "/examples/network.toml",
     "/examples/modular.toml",
