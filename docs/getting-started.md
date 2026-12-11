@@ -1,6 +1,6 @@
 # Getting started
 
-[简体中文](getting-started.zh-CN.md) · [README and configuration reference](../README.md)
+[简体中文](getting-started.zh-CN.md) · [Quick start](../README.md) · [Configuration reference](../README.ai.md#configuration-reference)
 
 SSMCP 0.20.0 organizes local sources as one tree of files, directories, and permission bits. Inspect it locally first, then log in to a receiver and publish the same paths. The online endpoint has one shell tool; Linux can also mount the local or remote tree through FUSE. This guide uses the matching client and receiver version.
 
@@ -151,7 +151,7 @@ In the PowerShell demo terminal, use:
 & $ssmcpExe -F $ssmcpDemoConfig your-name@mcp.example.com
 ```
 
-On first contact, verify the displayed [server public-key fingerprint](../README.md#server-identity). Then follow the authorization URL and device code shown in the terminal. `login` saves authorization and exits; `--device-code` explicitly chooses device authorization, while `--browser` requests the browser callback flow. Starting `ssmcp user@server` remains a direct way to log in and publish.
+On first contact, verify the displayed [server public-key fingerprint](../README.ai.md#server-identity). Then follow the authorization URL and device code shown in the terminal. `login` saves authorization and exits; `--device-code` explicitly chooses device authorization, while `--browser` requests the browser callback flow. Starting `ssmcp user@server` remains a direct way to log in and publish.
 
 `auth list` reads the identities and login history stored by this client. It includes logged-out records and does not query whether a server or another device is currently online. Use `auth list --json` for machine-readable output.
 
@@ -167,7 +167,9 @@ Use the configuration containing that target, or an explicit `user@server`. `log
 
 ## Read the published tree from an MCP client
 
-Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server and authorize the account that may consume this tree. Its single tool is `shell`. Pass a command as the tool's `command` argument:
+Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server and authorize the account that may consume this tree. Use the `command` argument of the `shell` tool. On a hosted relay, run `ls /_hosts` first. Substitute the listed device name for `laptop` in `read /_hosts/laptop/demo/hello.txt` and prefix the other demo paths the same way. See [hosted discovery](../README.ai.md#discover-the-device).
+
+For a single publisher with the demo tree at `/`, send this request.
 
 ```json
 {"command":"read /demo/hello.txt"}
@@ -211,7 +213,7 @@ Use `source` for a local path or an explicit `resource:` reference to an MCP con
 url = "http://127.0.0.1:3000/mcp"
 ```
 
-Create the local sources and start the HTTP MCP server before using those entries. Merge entries into existing TOML tables. A stdio resource instead keeps its existing `command` and `args` settings; SSMCP starts it when the backend is needed. See the [configuration reference](../README.md) for imports and upstream credentials.
+Create the local sources and start the HTTP MCP server before using those entries. Merge entries into existing TOML tables. A stdio resource instead keeps its existing `command` and `args` settings; SSMCP starts it when the backend is needed. See the [configuration reference](../README.ai.md#configuration-reference) for imports and upstream credentials.
 
 If the notes service advertises a `search` tool, the path is `/notes/search`. `read /notes/search` returns its description and input schema; `exec /notes/search {"query":"plan"}` calls it. A directory containing a skill is read using the same operations, such as `read /skills/review/SKILL.md`.
 
@@ -270,7 +272,7 @@ ssmcp -F ./generated.toml shell 'ls /'
 
 Use a real existing file in place of `existing-mcp.json`. With no paths, `scan` checks known local MCP configuration locations and returns its findings as JSON. `generate` writes TOML references to selected source files rather than copying credentials. `--mount` enables the imported entries; without it, imports are registered without automatic mounts. `--output` creates a new file atomically and rejects an existing destination unless `--force` is given. Omitting `--output` prints the TOML for review.
 
-The Linux JSON editor interface remains available for callers that need compare-and-save behavior: `config read` returns the original TOML as a JSON string, and `config save` accepts `{"original":…, "contents":…}` from stdin. A concurrent change causes the save to fail. `config mount` and `config resource` also accept JSON requests; `ssmcp config --help` lists the command interfaces. See [command-line behavior](../README.md#command-line-behavior) for output and exit codes.
+The Linux JSON editor interface remains available for callers that need compare-and-save behavior: `config read` returns the original TOML as a JSON string, and `config save` accepts `{"original":…, "contents":…}` from stdin. A concurrent change causes the save to fail. `config mount` and `config resource` also accept JSON requests; `ssmcp config --help` lists the command interfaces. See [command-line behavior](../README.ai.md#command-line-behavior) for output and exit codes.
 
 
 ## Run in the background
@@ -279,7 +281,7 @@ Run `ssmcp login` with the OS account, configuration, and state directory that t
 
 ### Linux
 
-Use the [systemd instructions](../README.md#background-publishing). The AUR packages include the units. A client installed by `install.sh` alone does not provide them. The systemd integration and Omarchy widget are Linux-specific; atomic configuration commands and the local shell do not require a service manager.
+Use the [systemd instructions](../README.ai.md#background-publishing). The AUR packages include the units. A client installed by `install.sh` alone does not provide them. The systemd integration and Omarchy widget are Linux-specific; atomic configuration commands and the local shell do not require a service manager.
 
 ### macOS: LaunchAgent
 
@@ -341,4 +343,4 @@ Stop the background job, rerun the installer, check `ssmcp --version`, and start
 
 If a command is missing, check the installation directory and `PATH`. If a mount fails, run its upstream program on that computer and check the configured path, extension, and arguments. If background authorization is missing, complete foreground authorization with the same user and state directory.
 
-Repeat the local and online demo reads after upgrading. The [account/config CLI integration test](../tests/auth-cli.py) covers identity and configuration operations; the [filesystem test](../tests/mcpfs.py) covers offline, local, remote, and FUSE behavior. See [Development](../README.md#development) and the [native build workflow](../.github/workflows/release.yml) for source and platform checks.
+Repeat the local and online demo reads after upgrading. The [account/config CLI integration test](../tests/auth-cli.py) covers identity and configuration operations; the [filesystem test](../tests/mcpfs.py) covers offline, local, remote, and FUSE behavior. See [Development](../README.ai.md#development) and the [native build workflow](../.github/workflows/release.yml) for source and platform checks.
