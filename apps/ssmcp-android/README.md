@@ -1,6 +1,6 @@
 # SSMCP Android
 
-**[下载管理应用 0.2.0](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.0/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.0)
+**[下载管理应用 0.2.1](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.1/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.1)
 
 一台手机管理多个中继。点左上角切换中继，左右滑动切换「设备」「资源」「授权」。登录后，点右上角菜单进入「账户与管理」「终端」或「本机服务」。
 
@@ -25,6 +25,8 @@
 ## 设备、终端与文件
 
 点设备查看挂载。长按设备打开会话、后台进程和访问权限。长按文件可管理共享，目录里可以上传文件或新建文本。编辑器支持 256 KiB 以内的 UTF-8 文件，下载用系统文件选择器。上传新文件不会覆盖同名文件。大文件上传需要中继和设备支持 HTTPS 文件传输。
+
+输入 `ls`，每行显示一个名称，目录以 `/` 结尾。输入 `stat 路径` 查看权限、类型和大小。`pwd` 只显示当前路径。命令成功后不显示退出码。应用保留命令输出和文件中的 JSON。
 
 终端默认使用 MCP shell。输入设备已挂载的解释器路径（例如 `/_hosts/light/bin/bash`）即可切换。已进入设备目录时也可以输入 `/bin/bash`，应用会加上当前设备前缀。也可以点实际挂载的 `bash` 或 `sh`。设备命令逐次执行，工作目录和环境变量可能不会跨命令保留。应用不会自动重发命令或写入。
 
@@ -111,6 +113,8 @@ wait "$fixture"
 | --- | --- | --- |
 | Meter | [b70f53e](https://github.com/LIghtJUNction/meter/commit/b70f53ed71a4315b576884356f1e2cfbd1ccf08a) | [从 4c51da4 应用补丁](adapters/meter.patch) |
 | CF Worker | [bdec6c9](https://github.com/LIghtJUNction/ssmcp-worker/commit/bdec6c9f2f2b8b78e37828fda606a9ac32fc7d9b) | [从 42846dc 应用补丁](adapters/worker.patch) |
+
+[CF Worker abaeaea](https://github.com/LIghtJUNction/ssmcp-worker/commit/abaeaea967c2de11dd61b2d5108f53bdf9305cfc) 支持精简输出。终端调用 `shell` 时在 `params._meta` 中设置 `"ssmcp.dev/terminal": "text"`，中继对常用命令只返回一份文本。其他中继由应用在本地整理显示。文件浏览和设备管理仍使用完整结果。
 
 客户端在授权服务器元数据中发现 `ssmcp_management_endpoint` 与 `ssmcp_account_management`。根资源 `/mcp` 的原生客户端使用 PKCE，并在授权页单独确认账户权限。审批和账户接口仅接收绑定到本站的管理授权。账户视图使用管理端点的 `?view=account`，GET 返回账户信息和可用操作，POST 提交明确的操作。管理员资格由服务器核验。
 

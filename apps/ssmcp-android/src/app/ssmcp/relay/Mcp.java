@@ -60,7 +60,7 @@ final class Mcp implements AutoCloseable {
     }
 
     private static JSONObject clientInfo() throws JSONException {
-        return new JSONObject().put("name", "ssmcp-android").put("version", "0.2.0");
+        return new JSONObject().put("name", "ssmcp-android").put("version", "0.2.1");
     }
 
     private static final int PREVIEW = 65536;
@@ -218,6 +218,14 @@ final class Mcp implements AutoCloseable {
         return post("tools/call",new JSONObject().put("name","shell").put("arguments",args));
     }
 
+    // Opt in only for interactive calls. Older relays ignore this display preference.
+    synchronized JSONObject terminal(JSONObject args) throws Exception {
+        requireFilesystem();
+        JSONObject params = new JSONObject().put("name", "shell").put("arguments", args)
+                .put("_meta", new JSONObject().put(TerminalOutput.FORMAT, "text"));
+        return post("tools/call", params);
+    }
+
     private void requireFilesystem() throws Exception {
         JSONArray tools = tools();
         boolean shell = false;
@@ -362,7 +370,9 @@ final class Mcp implements AutoCloseable {
         boolean notify = method.equals("notifications/initialized");
         int id = ++serial;
         if (modern) {
-            params.put("_meta", new JSONObject().put(MCP + "protocolVersion", version)
+            JSONObject meta = params.optJSONObject("_meta");
+            if (meta == null) meta = new JSONObject();
+            params.put("_meta", meta.put(MCP + "protocolVersion", version)
                     .put(MCP + "clientInfo", clientInfo()).put(MCP + "clientCapabilities", new JSONObject()));
         }
         JSONObject rpc = new JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params);

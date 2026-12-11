@@ -97,10 +97,11 @@ final class DeviceControl {
                     String verb=action.name().toLowerCase(java.util.Locale.ROOT);
                     String command=MountShell.exec(mount,new JSONArray().put(verb));
                     JSONObject result=m.shell(new JSONObject().put("command",command));
-                    String text=MountShell.render(result);
+                    String text=TerminalOutput.render(result,"");
                     JSONObject data=result.optJSONObject("structuredContent");
                     if (result.optBoolean("isError") || data==null || data.optInt("exitCode",-1)!=0)
                         text=t("设备未确认操作","Device did not confirm the action")+"\n"+text;
+                    else if (text.isEmpty()) text=t("已完成","Done");
                     show(text.length()>2048?text.substring(0,2048)+"…":text,true);
                 }
             } catch (Exception e) {
