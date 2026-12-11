@@ -60,7 +60,7 @@ final class Mcp implements AutoCloseable {
     }
 
     private static JSONObject clientInfo() throws JSONException {
-        return new JSONObject().put("name", "ssmcp-android").put("version", "0.1.10");
+        return new JSONObject().put("name", "ssmcp-android").put("version", "0.2.0");
     }
 
     private static final int PREVIEW = 65536;
@@ -212,6 +212,12 @@ final class Mcp implements AutoCloseable {
                 && name.indexOf('/') < 0 && name.indexOf(0) < 0;
     }
 
+    // Replaying an expired POST could duplicate a write or a command.
+    synchronized JSONObject shell(JSONObject args) throws Exception {
+        requireFilesystem();
+        return post("tools/call",new JSONObject().put("name","shell").put("arguments",args));
+    }
+
     private void requireFilesystem() throws Exception {
         JSONArray tools = tools();
         boolean shell = false;
@@ -233,7 +239,7 @@ final class Mcp implements AutoCloseable {
         requireFilesystem();
 
         // SSMCP treats a JSON object as a single argument even for operator-bearing filenames.
-        // Reading an executable shows its descriptor. There is deliberately no exec path.
+        // Reading an executable shows its descriptor. Execution requires a separate user action.
         JSONObject file = new JSONObject().put("path", path);
         if (read) file.put("offset", 0).put("limit", PREVIEW).put("encoding", "text");
         String command = (read ? "read " : "ls ") + file;

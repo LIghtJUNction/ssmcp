@@ -1,0 +1,12 @@
+#!/bin/sh
+# Mount as /ssmcpctl with mode 0500 only on a host using ssmcp.service in the user manager.
+set -eu
+[ "$#" -eq 1 ] || exit 64
+case "$1" in
+  status) exec /usr/bin/systemctl --user is-active ssmcp.service ;;
+  restart|stop)
+    # Let the publisher send its reply before systemd takes it offline.
+    exec /usr/bin/systemd-run --user --quiet --collect --on-active=2s \
+      /usr/bin/systemctl --user "$1" ssmcp.service ;;
+  *) exit 64 ;;
+esac

@@ -1,6 +1,6 @@
 # SSMCP
 
-**[下载 SSMCP 安卓版](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.1.10/ssmcp-android.apk)** · Android 9+ · [版本说明](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.1.10)
+**[下载 SSMCP 安卓版](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.0/ssmcp-android.apk)** · Android 9+ · [版本说明](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.0)
 
 <!-- github-gif-gallery:start -->
 
