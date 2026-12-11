@@ -926,6 +926,12 @@ impl Relay {
                 }
                 _ => return rpc_failure(&rpc, "unsupported MCP method"),
             };
+            // Bill the response actually sent to this terminal, after access checks
+            // and context creation. Internal device calls remain structured.
+            let mut result = result;
+            if let Some(format) = mcp::terminal::Format::requested(&rpc) {
+                format.apply(&mut result);
+            }
             return public_response(rpc_result(&rpc, result, None), billing).await;
         }
         if method == Method::POST && rpc["method"] == "initialize" && id.is_none() {

@@ -1,3 +1,5 @@
+pub(crate) mod terminal;
+
 use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},

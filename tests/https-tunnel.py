@@ -95,6 +95,14 @@ def verify_modern(connect, token):
 
     args = {"name": "shell", "arguments": {"command": "ls /_hosts"}}
     assert request("tools/call", args)["structuredContent"]["entries"]
+    for cmd in ["ls /_hosts", "ls /", "ls /_hosts/default"]:
+        call = {"name": "shell", "arguments": {"command": cmd}}
+        entries = request("tools/call", call)["structuredContent"]["entries"]
+        lines = "\n".join(e["name"] + ("/" if e["kind"] == "directory" else "") for e in entries)
+        call["_meta"] = {VERSION: MODERN, CAPABILITIES: {}, "ssmcp.dev/terminal": "text"}
+        compact = request("tools/call", call)
+        assert "structuredContent" not in compact and compact["content"] == [{"type":"text", "text":lines}], compact
+    assert request("tools/call", args)["structuredContent"]["entries"]
     discovery = request("server/discover")
     assert discovery["supportedVersions"] == [MODERN, "2025-11-25", "2025-06-18", "2025-03-26"]
     assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell"]
@@ -613,6 +621,12 @@ def verify_device_files(connect, token, device):
         assert shell.structured('ls {"path":""}') == shell.structured("ls /")
         assert shell.structured("ls " + json.dumps({"path": device})) == shell.structured(f"ls {device}")
         assert shell.structured('ls {"path":"/_hosts"}') == shell.structured("ls /_hosts")
+        status, _, message = shell.request("tools/call", {"name":"shell", "arguments":{"command":"ls /"},
+                                                       "_meta":{"ssmcp.dev/terminal":"text"}})
+        compact = message["result"]
+        assert status == 200 and "structuredContent" not in compact
+        assert "_hosts/" in compact["content"][0]["text"].splitlines(), compact
+        assert shell.structured("ls /")["entries"]
         assert shell.shell('ls {"path":"/_hosts","unexpected":true}')["isError"]
         note = f"{device}/native-files/device notes.txt"
         for verb, fields, status in (
