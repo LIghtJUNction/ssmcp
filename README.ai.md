@@ -48,6 +48,10 @@ Traversal requires `x` on every ancestor. A directory needs `r+x` for listing an
 
 Return a human-only confirmation link to the user. Check the resulting state before proceeding. Keep credentials, codes and private transfer URLs out of logs and responses. For shared resources, teams or workload identities, use [access rules](docs/access.md) and [WAG configuration](docs/workload-authorization.md).
 
+### Automatic relay selection (local CLI)
+
+`ssmcp route SOURCE DESTINATION` compares existing `[background].targets` receiver connections through separately authorized MCP consumer access; `ssmcp transfer SOURCE DESTINATION` starts one job on the selected eligible receiver. Optional `[routing].prefer_lan` defaults to `true`. Already trusted `.local` LAN receivers are preferred only when their remote IP is private/local; a public receiver can be selected if no LAN receiver sees both devices. This is *LAN receiver routing*, not direct P2P. The root MCP shell command `transfer` remains bound to its current receiver. See [routing guide](docs/routing.md) and [`40-routing.toml`](examples/modular.d/40-routing.toml). Use `ssmcp route login TARGET` to obtain a separate MCP consumer authorization; a publishing token is insufficient.
+
 ### Transfers
 
 Use the root shell and absolute paths in the account's own `/_hosts` tree. Both paths must be native mounts. These examples assume a readable source and a writable destination directory.

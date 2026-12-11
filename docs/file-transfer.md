@@ -118,6 +118,10 @@ This command requires the receiver and destination publisher to support this fil
 
 Official interface: [OpenAI file APIs](https://developers.openai.com/plugins/reference#file-apis). Protocol status: [MCP files extension draft](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/main/specification/draft/file-uploads.md).
 
+## Automatic relay choice from the CLI
+
+The local `ssmcp route SOURCE DESTINATION` command compares configured and authorized receivers; `ssmcp transfer SOURCE DESTINATION` submits a copy job on the selected receiver. An already trusted local LAN receiver can be preferred. **This is LAN receiver routing, not direct P2P**: file bytes still cross the selected receiver. See [routing and authorization](routing.md), including separate MCP consumer login and failover behavior.
+
 ## Copy between connected devices
 
 Both paths identify your own devices and native mounts. The source must be a regular file; the destination is a file path inside a writable mount. For example, copy a phone recording to a computer, or reverse the two device names to copy a computer file to the phone:

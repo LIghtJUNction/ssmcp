@@ -74,6 +74,10 @@ Editors validate the candidate main file together with its current fragments. Sa
 
 The [transfer example](../examples/modular.d/30-transfer.toml) shows publisher defaults. Multiple fragments may supply different `[transfer]` keys. Each key must have one owner. See [transfer configuration](file-transfer.md#configure-transfers) for relay options and restart requirements.
 
+## Automatic relay selection
+
+The optional `[routing]` table controls the local `ssmcp route` and `ssmcp transfer` commands. See [`40-routing.toml`](../examples/modular.d/40-routing.toml) and the [routing guide](routing.md). Different files may define different keys, but duplicate keys fail validation. The default is to prefer an existing, trusted LAN receiver. This does not open P2P listeners or modify the background publishing configuration.
+
 ## Apply changes
 
 Ordinary publishers and the Magisk module sample configuration every 500 ms and apply mount changes after two matching observations. Adding, removing, renaming, or editing a fragment participates in that check. Invalid fragments or conflicts leave the last valid mounts active and produce a reload diagnostic. Fix the file to retry.

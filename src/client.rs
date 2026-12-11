@@ -7,6 +7,7 @@ mod launch;
 #[cfg(target_os = "linux")]
 mod mcpfs;
 mod reload;
+mod route;
 #[cfg(target_os = "linux")]
 mod systemd;
 
@@ -161,6 +162,10 @@ pub async fn run() -> Result<ExitCode> {
         if command == "shell" || command == "mount" {
             return filesystem_command(command.to_str().expect("known command"), rest, launch)
                 .await;
+        }
+        if command == "route" || command == "transfer" {
+            let (config, _) = launch.load(false)?;
+            return route::run(&config, rest, command == "transfer").await;
         }
         if command == "config" {
             return config::commands::command(rest, launch.persistent()?);

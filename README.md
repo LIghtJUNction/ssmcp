@@ -6,7 +6,7 @@
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="A laptop sends a copy of beat.wav through a relay to a phone. Open the file transfer and resume guide." width="100%" /></a>
 
-For example, ask your AI to copy a recording from your laptop to your phone. Connect both devices to the same relay under one account. Share a readable file on the laptop and a writable folder on the phone. The relay streams the audio while the AI tracks progress. [Transfer files](docs/file-transfer.md) · [Share with others](docs/access.md)
+For example, ask your AI to copy a recording from your laptop to your phone. Connect both devices to the same relay under one account. Share a readable file on the laptop and a writable folder on the phone. The relay streams the audio while the AI tracks progress. [Transfer files](docs/file-transfer.md) · [Choose a relay](docs/routing.md) · [Share with others](docs/access.md)
 
 ## Download and install
 

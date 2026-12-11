@@ -779,6 +779,7 @@ mod tests {
             path: fixture.path(),
             lan_token_file: None,
             device_name: None,
+            scope: "publish",
             generation: Mutex::new(None),
         };
         session.bind(&saved).unwrap();

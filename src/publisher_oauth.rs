@@ -153,6 +153,7 @@ pub(crate) struct Session {
     path: PathBuf,
     lan_token_file: Option<PathBuf>,
     device_name: Option<String>,
+    scope: &'static str,
     generation: Mutex<Option<String>>,
 }
 
@@ -426,6 +427,24 @@ impl Session {
             host,
             state_directory(None, host.lan_token_file.is_none())?,
             browser,
+            false,
+        )
+        .await
+    }
+
+    /// MCP consumer credentials are a different OAuth resource from the
+    /// publisher's /tunnel/USERNAME capability. Never reuse publisher tokens.
+    pub(crate) async fn for_root(
+        destination: &str,
+        host: &Host,
+        browser: Option<Browser>,
+    ) -> Result<Self> {
+        Self::at(
+            destination,
+            host,
+            state_directory(None, host.lan_token_file.is_none())?,
+            browser,
+            true,
         )
         .await
     }
@@ -445,6 +464,7 @@ impl Session {
                 host.lan_token_file.is_none(),
             )?,
             Some(browser),
+            false,
         )
         .await?;
         // A direct discovery response may designate a separate relay. Show that
@@ -465,12 +485,18 @@ impl Session {
         host: &Host,
         directory: PathBuf,
         browser: Option<Browser>,
+        root: bool,
     ) -> Result<Self> {
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
         let requested = Url::parse(&format!(
             "https://{hostname}:{}/tunnel/{username}",
             host.server_port
         ))?;
+        let requested = if root && host.lan_token_file.is_none() {
+            requested.join("/mcp")?
+        } else {
+            requested
+        };
         let tls = Arc::new(tunnel::client_tls(host)?);
         let trust = Store::at(
             directory
@@ -480,7 +506,12 @@ impl Session {
         )?;
         let interactive = browser.is_some_and(Browser::is_terminal);
         let (resource, issuer, name) = if host.lan_token_file.is_some() {
-            (requested.clone(), requested.join("/")?, None)
+            let resource = if root {
+                requested.join("/mcp")?
+            } else {
+                requested.clone()
+            };
+            (resource, requested.join("/")?, None)
         } else {
             discover_publisher(&tls, &trust, interactive, &requested)
                 .await
@@ -504,7 +535,12 @@ impl Session {
             name,
             path: directory.join(format!("{key}.json")),
             lan_token_file: host.lan_token_file.clone(),
-            device_name: host.publisher_name.clone(),
+            device_name: if root {
+                Some("SSMCP Route".into())
+            } else {
+                host.publisher_name.clone()
+            },
+            scope: if root { "mcp" } else { "publish" },
             generation: Mutex::new(None),
         })
     }
@@ -624,7 +660,7 @@ impl Session {
         let redirect = format!("http://{}/callback", listener.local_addr()?);
         let registration: Registration = self.json(Method::POST, registration_endpoint,
             Some(("application/json", serde_json::json!({
-                "client_name":"SSMCP Publisher","redirect_uris":[redirect],
+                "client_name": if self.scope == "mcp" {"SSMCP Route"} else {"SSMCP Publisher"},"redirect_uris":[redirect],
                 "token_endpoint_auth_method":"none",
                 "grant_types":["authorization_code","refresh_token"],"response_types":["code"]
             }).to_string()))).await?;
@@ -641,7 +677,7 @@ impl Session {
             ("client_id", &registration.client_id),
             ("redirect_uri", &redirect),
             ("resource", self.resource.as_str()),
-            ("scope", "publish"),
+            ("scope", self.scope),
             ("state", &state),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),

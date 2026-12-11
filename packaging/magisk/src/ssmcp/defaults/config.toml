@@ -10,6 +10,10 @@
 # compression = "auto"       # "auto" or "off"
 # streaming_sha256 = true    # false computes SHA-256 before sending
 
+# Optional relay selection for the local CLI. Does not create a direct P2P link.
+# [routing]
+# prefer_lan = true
+
 # The phone model supplies publisher_name on first start; customize it here.
 # publisher_name = "my-phone"
 
