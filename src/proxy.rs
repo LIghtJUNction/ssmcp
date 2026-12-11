@@ -8,6 +8,8 @@ mod shell;
 pub(crate) use shell::SKILLS as DEFAULT_SKILLS;
 mod stdio;
 mod transfer;
+pub(crate) use shell::{ReadFile, render_read};
+pub(crate) use transfer::byte_range;
 
 pub(crate) use shell::{
     GUIDE_PATH, LEGACY_GUIDE_PATH, is_guide_file, is_guide_path, read_text_file,
@@ -317,7 +319,7 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if request.uri().path() == export::ENDPOINT {
+    if matches!(request.uri().path(), export::ENDPOINT | export::ACTION) {
         return export::forward(proxy, request).await;
     }
     if request.uri().path().starts_with("/_/network/") {

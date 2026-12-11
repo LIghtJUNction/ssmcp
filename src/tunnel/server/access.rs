@@ -59,7 +59,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it); use user@relay for named read-only shares\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -1106,11 +1106,53 @@ impl Relay {
                 {
                     return Err(tool_error("Only your own native files can be shared"));
                 }
-                self.access_check(bearer, client, &target, "read").await?;
-                let directory=self.export_directory(key,&target.device,&target.path).await.map_err(|_|tool_error("Select an online native directory or non-executable file on an updated publisher"))?;
-                action["directory"] = json!(directory);
+                let permissions = action["permissions"].as_str();
+                if matches!(permissions, Some("rw-" | "--x")) {
+                    if action.get("visibility").is_some()
+                        || !action["user"].as_str().is_some_and(|u| u.contains('@'))
+                    {
+                        return Err(tool_error("Active shares require a named relay user"));
+                    }
+                    let execute = permissions == Some("--x");
+                    if execute {
+                        self.access_check(bearer, client, &target, "exec").await?;
+                    } else {
+                        self.access_check(bearer, client, &target, "read").await?;
+                        self.access_check(bearer, client, &target, "write").await?;
+                        let mut parent = target.clone();
+                        parent.path = target
+                            .path
+                            .rsplit_once('/')
+                            .map_or("/", |(p, _)| if p.is_empty() { "/" } else { p })
+                            .to_owned();
+                        self.access_check(bearer, client, &parent, "create").await?;
+                    }
+                    let node = self.active_export(key, &target.device, &target.path, execute)
+                        .await.map_err(|_| tool_error("Select one writable native file or one directly mounted fixed binary"))?;
+                    if execute {
+                        if action
+                            .get("sha256")
+                            .is_some_and(|sha| *sha != node["sha256"])
+                        {
+                            return Err(tool_error("Executable fingerprint changed"));
+                        }
+                        action["sha256"] = node["sha256"].clone();
+                    }
+                    action["directory"] = json!(false);
+                } else {
+                    self.access_check(bearer, client, &target, "read").await?;
+                    let directory=self.export_directory(key,&target.device,&target.path).await.map_err(|_|tool_error("Select an online native directory or non-executable file on an updated publisher"))?;
+                    action["directory"] = json!(directory);
+                }
             }
-            let result=self.access_query(bearer,json!({"op":"action","owner":target.owner,"device":target.device,"path":target.path,"action":action}),client).await.map_err(|status|tool_error(if status==StatusCode::FORBIDDEN{"Permission denied"}else{"Action request failed"}))?;
+            let snapshot = action["snapshot"] == true;
+            if snapshot
+                && (action["directory"] != false
+                    || !matches!(action["permissions"].as_str(), None | Some("r--")))
+            {
+                return Err(tool_error("Offline snapshots require one read-only file"));
+            }
+            let result=self.access_query(bearer,json!({"op":"action","owner":target.owner,"device":target.device,"path":target.path,"action":action}),client).await.map_err(|status|tool_error(if status==StatusCode::FORBIDDEN{"Permission denied"}else if snapshot {"Snapshot request failed. Check the file, recipient and relay storage configuration."}else{"Action request failed"}))?;
             return Ok(output(result));
         }
         if verb == "pwd" && arg.is_empty() {
@@ -1150,10 +1192,29 @@ impl Relay {
                 .and_then(|v| v.split('/').next())
                 .is_some_and(|name| !name.starts_with('@') && name.contains('@'))
         {
-            if !matches!(verb, "read" | "stat" | "ls" | "cd" | "chroot") {
-                return Err(tool_error("Federated shares are read-only"));
+            if !matches!(
+                verb,
+                "read" | "stat" | "ls" | "cd" | "chroot" | "write" | "exec"
+            ) {
+                return Err(tool_error("Operation not supported on a relay share"));
             }
             let mut op = json_args.unwrap_or_else(|| json!({}));
+            if verb == "exec" && op != json!({}) {
+                return Err(tool_error(
+                    "Shared commands do not accept arguments or stdin",
+                ));
+            }
+            if verb == "write"
+                && (op.get("text").is_some() == op.get("base64").is_some()
+                    || op.as_object().is_none_or(|o| {
+                        o.keys()
+                            .any(|k| !matches!(k.as_str(), "path" | "text" | "base64"))
+                    }))
+            {
+                return Err(tool_error(
+                    "Shared writes require one file and either text or base64",
+                ));
+            }
             let enter = matches!(verb, "cd" | "chroot");
             op["op"] = json!(if enter { "stat" } else { verb });
             op["path"] = json!(path);

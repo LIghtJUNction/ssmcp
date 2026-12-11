@@ -182,13 +182,26 @@ share {"path":"/_hosts/light/Public","visibility":"public","expires_in":604800}
 access {"kind":"revoke_link","path":"/_hosts/light/transfers/report.pdf","share_id":"创建时返回的编号"}
 ```
 
-上面的新分享默认有效 24 小时，有限授权最长一年。显式指定 `expires_in: 0` 表示持续到撤销。授权绑定设备和挂载路径。用同名文件替换原文件后，链接会提供新内容。目录包含以后新增的可读子项。建议使用专门的发布目录。设备必须在线，文件下载流量计入资源所有者的账户，跨站调用还受接收站的常规用量策略约束。
+上面的新分享默认有效 24 小时，有限授权最长一年。显式指定 `expires_in: 0` 表示持续到撤销。默认使用实时分享，授权绑定设备和挂载路径。用同名文件替换原文件后，链接会提供新内容。目录包含以后新增的可读子项。建议使用专门的发布目录。设备必须在线，文件下载流量计入资源所有者的账户，跨站调用还受接收站的常规用量策略约束。
 
-只允许原生目录和普通非可执行文件。点号开头的路径、符号链接、嵌套挂载、被锁内容、网络资源和 MCP 工具均不提供。原生文件名相同不能证明内容不变。撤销或到期会拒绝新请求并在流式下载的后续权限检查时中止传输，已发送的字节不受影响。
+公开页和下载链接只允许原生目录和普通非可执行文件。点号开头的路径、符号链接、嵌套挂载、被锁内容、网络资源和 MCP 工具均不提供。原生文件名相同不能证明内容不变。撤销或到期会拒绝新请求并在流式下载的后续权限检查时中止传输，已发送的字节不受影响。
 
-## 跨中继只读分享
+### 离线文件快照
 
-两站管理员需先配置相互信任。假设资源在 a.example，接收人在 b.example。接收人可在本站公开连接名供精确解析，也可以提供本站稳定的账号 ID。发起分享时，单文件用 `r--`，目录用 `r-x`。跨站只允许目录查找、列举、读文件和查询元数据。
+临时交付一份固定版本时，在“分享链接”中选择“离线快照”，或在命令中加 `"snapshot":true`。来源设备在批准时须在线。上传成功后，设备离线、原文件更新或删除都不会改变已发布的内容。存放副本的私有对象存储和原站中继仍需在线。
+
+```text
+share {"path":"/_hosts/light/transfers/report.pdf","visibility":"unlisted","snapshot":true,"expires_in":86400}
+share {"path":"/_hosts/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","snapshot":true,"expires_in":3600}
+```
+
+每份快照限一个普通文件，最大 32 MiB。可选择 `public`、`unlisted`，或给跨站账号授予 `r--`。目录、覆盖和执行使用实时分享。审批成功后 `action ID` 返回 `snapshot` 和 `size`。上传失败不会发布链接，也不会改为实时分享。文件传入中继的流量按段计入账户，存储写入失败时已计入的流量仍会保留。下载也计入资源所有者的用量。
+
+下载时中继复核授权、口令锁与文件权限，按 1 MiB 分块校验内容。撤销或到期后停止提供读取，后台删除副本并对失败的删除重试。已下载的文件由接收人保管。
+
+## 跨中继指定账号分享
+
+两站管理员需先配置相互信任。假设资源在 a.example，接收人在 b.example。接收人可在本站公开连接名供精确解析，也可以提供本站稳定的账号 ID。发起分享时，单文件用 `r--`，目录用 `r-x`。这两种授权只允许查找、列举、读文件和查询元数据。旧授权继续按原范围生效。
 
 ```text
 share {"path":"/_hosts/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","expires_in":86400}
@@ -205,11 +218,31 @@ ls
 read guide.txt
 ```
 
-每次操作都回到来源站核对当前权限。跨站不支持执行、写入、二次转发授权和 WAG。大文件使用 `read` 的 `offset` 与 `limit` 分段读取，每次上限 256 KiB，二进制内容使用 `encoding: "base64"`。原站可以按分享 ID 撤销，也可以按接收人撤销对应的授权。
+每次操作都回到来源站核对当前权限。跨站不支持二次转发授权和 WAG。大文件使用 `read` 的 `offset` 与 `limit` 分段读取，每次上限 256 KiB，二进制内容使用 `encoding: "base64"`。原站可以按分享 ID 撤销，也可以按接收人撤销对应的授权。
 
 ```text
 access {"kind":"revoke","path":"/_hosts/light/Public","user":"alice@b.example"}
 ```
+
+### 覆盖单个文件或执行固定程序
+
+所有者在“权限”中选择“跨站写入或执行”，或对一个明确挂载的路径提交申请。确认页列出接收站点、账号 ID、操作和有效期。同一接收人和同一路径的新授权会替换旧授权。对方获得的路径以审批结果为准。
+
+```text
+share {"path":"/_hosts/light/docs/note.txt","user":"alice@b.example","permissions":"rw-","expires_in":3600}
+share {"path":"/_hosts/light/report-status","user":"alice@b.example","permissions":"--x","expires_in":600}
+```
+
+接收人在 b.example 上可以分别运行以下命令。示例假设来源账号为 `light`。
+
+```text
+write {"path":"/_users/light@a.example/~light/docs/note.txt","text":"已收到"}
+exec /_users/light@a.example/~light/report-status {}
+```
+
+- `rw-` 可读取并原子替换一个已有普通文件。每次最多 256 KiB，内容选用 `text` 或 `base64`。该授权无法新建、追加、删除文件或执行程序。仅授权可被完整覆盖的文件。
+- `--x` 允许重复执行一个直接挂载的 Linux 或 Android ELF 程序，文件最大 64 MiB。通过 shell 申请时，发布端计算 SHA-256 供所有者核对。网页申请需填写可信的摘要。调用方不能添加参数、环境变量或标准输入。工作目录为 `/`，运行超时为 3 秒。发布端以自身的系统权限执行，接收人能看到程序输出。只授权行为明确、输出不含隐私的程序。程序内容改变后需再次批准。
+- 授权只对指定账号和精确路径生效。目录的 `r-x` 仅用于浏览。撤销会阻止后续操作，已经覆盖的内容和执行产生的影响会保留。
 
 ### 管理员配置
 
@@ -229,10 +262,28 @@ METER_SHARE_PEERS={"a.example":"SHARE_A_B"}
 
 服务之间使用 HTTPS 和逐请求 HMAC-SHA256 签名。每个对端只能证明自己站点上的账号身份。请只与信任其账号管理的站点配对。两站时钟差须在 15 秒内。私有 CA 可通过 `METER_SHARE_CA` 指向 PEM 文件。撤销已有授权后再解除站点配对，以免日后恢复信任时复用未过期的授权。首条有效签名请求会建立有上限的防重放记录。升级后权限存储含有效分享时，旧版 Meter 无法读取新增字段。
 
+Cloudflare Worker 可以加入同一信任关系。把 Worker 的正式域名作为对端，并按 [Worker 联邦说明](https://github.com/LIghtJUNction/ssmcp-worker#4-与其他中继分享挂载资源) 配置。Worker 使用所有者的账号 ID，对外发出的分享由 `SSMCP_SHARE_GRANTS` 定义。撤销时移除对应项并重新部署。由 Meter 发出的授权可在“我的分享”中撤销。
+
+### 配置 R2 或 S3
+
+在来源站 Meter 的私有服务环境中设置以下变量。每个来源站选择一个私有桶，桶内使用 `ssmcp/v1/` 前缀。服务账号只需该前缀的 GetObject、PutObject 和 DeleteObject 权限。不要开放匿名桶访问。中继通过 HTTPS 进行 SigV4 签名请求，接收人只看到中继地址。
+
+| 环境变量 | R2 示例 | S3 示例 |
+| --- | --- | --- |
+| `METER_SNAPSHOT_ENDPOINT` | `https://ACCOUNT_ID.r2.cloudflarestorage.com` | `https://s3.us-west-2.amazonaws.com` |
+| `METER_SNAPSHOT_REGION` | `auto` | `us-west-2` |
+| `METER_SNAPSHOT_BUCKET` | 私有桶名 | 私有桶名 |
+| `METER_SNAPSHOT_ACCESS_KEY_ID` | R2 访问密钥 ID | AWS 访问密钥 ID |
+| `METER_SNAPSHOT_SECRET_ACCESS_KEY` | R2 私有访问密钥 | AWS 私有访问密钥 |
+| `METER_SNAPSHOT_SESSION_TOKEN` | 使用临时凭据时设置 | 使用临时凭据时设置 |
+
+更新配置后重启 Meter。来源站的 Meter 需要能访问自己的 `POST /mcp/_shares/capture`。该接口只接受批准时签发的一次性取件凭证。私有 CA 可分别用 `METER_SNAPSHOT_CA` 和 `METER_SNAPSHOT_RELAY_CA` 指定对象存储与本站证书链的 PEM 文件。存储端点使用 HTTPS 根地址，桶名单独配置。切换端点或桶之前先撤销旧快照并等待清理，旧对象不会自动迁移。启用对象版本控制时需配置非当前版本的生命周期。
+
 用隔离的两站测试检查实际行为。测试使用本机回环 TLS、临时目录和合成账号。
 
 ```sh
 python3 tests/share-e2e.py --bin-dir target/debug --meter ../meter/target/debug/meter
+python3 tests/snapshot-e2e.py --bin-dir target/debug --meter ../meter/target/debug/meter
 ```
 
 ## 口令锁

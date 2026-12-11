@@ -667,7 +667,7 @@ struct EditFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ReadFile {
+pub(crate) struct ReadFile {
     pub(super) path: String,
     #[serde(default)]
     encoding: ReadEncoding,
@@ -685,7 +685,7 @@ impl ReadFile {
         }
     }
 
-    pub(super) fn range(&self) -> Option<(u64, usize)> {
+    pub(crate) fn range(&self) -> Option<(u64, usize)> {
         (self.offset.is_some() || self.limit.is_some()).then(|| {
             (
                 self.offset.unwrap_or(0),
@@ -724,7 +724,7 @@ pub(crate) fn read_text_file(path: &str, args: Option<&Value>, text: &str) -> Re
     render_read(path, query, chunk)
 }
 
-pub(super) fn render_read(
+pub(crate) fn render_read(
     path: &str,
     query: ReadFile,
     mut chunk: native::ReadChunk,

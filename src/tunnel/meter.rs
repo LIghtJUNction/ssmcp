@@ -45,7 +45,9 @@ impl Meter {
         }
         Ok(Self {
             client: Client::builder(TokioExecutor::new())
-                .retry_canceled_requests(false)
+                // A Meter restart can invalidate an idle pooled socket.
+                // Hyper retries only a queued request that was never sent.
+                .retry_canceled_requests(true)
                 .build_http(),
             endpoint: format!("http://{}/internal/reserve", config.listen).parse()?,
             key: super::token(&config.key_env)?.parse()?,
@@ -69,7 +71,17 @@ impl Meter {
         &self,
         query: &serde_json::Value,
     ) -> std::result::Result<serde_json::Value, StatusCode> {
-        self.query("/internal/shares", None, query).await
+        let result = self.query("/internal/shares", None, query).await;
+        // A policy lookup or verified block read may race a Meter restart.
+        // Never replay a signed operation, capture ticket or usage reservation.
+        if matches!(result, Err(StatusCode::SERVICE_UNAVAILABLE))
+            && matches!(query["op"].as_str(), Some("check" | "snapshot" | "index"))
+            && query.get("bytes").is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            return self.query("/internal/shares", None, query).await;
+        }
+        result
     }
 
     async fn query(
@@ -90,7 +102,10 @@ impl Meter {
             .header("x-meter-key", &self.key)
             .body(Body::from(query.to_string()))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let wait = if query["op"] == "federate" || query["op"] == "action" {
+        let wait = if matches!(
+            query["op"].as_str(),
+            Some("federate" | "action" | "snapshot")
+        ) {
             20
         } else {
             5

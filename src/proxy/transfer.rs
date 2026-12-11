@@ -808,7 +808,7 @@ async fn upload(
     }
 }
 
-pub(super) fn byte_range(value: &str, size: u64) -> Option<(u64, u64)> {
+pub(crate) fn byte_range(value: &str, size: u64) -> Option<(u64, u64)> {
     let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
     let parse = |s: &str| -> Option<u64> {
         (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
