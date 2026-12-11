@@ -13,7 +13,12 @@ ORIGIN = "http://127.0.0.1:18777"
 
 def catalog(hosts):
     guide = "# SSMCP\n\n从 /_hosts 选择设备，浏览已授权的目录和文件。\n"
-    return {"SKILLS.md": guide, "_hosts": {
+    # Old relays interleave default mounts and devices in the account listing.
+    shared = {"SKILLS.md": guide, "bash": None, "transfers": {}}
+    for name in hosts:
+        shared["~" + name] = {"$$skills": {}, "SKILLS.md": guide, "bash": None,
+                              "p2mcp": {}, "transfers": {"SKILLS.md": "Project notes"}}
+    return {"AGENTS.md": guide, "_users": {"light": shared}, "_hosts": {
         name: {
             "projects": {
                 "notes": {"README.md": f"# {name}\n\n工作笔记与项目资料。\n",
@@ -21,7 +26,7 @@ def catalog(hosts):
                 "motion": {"timing.json": '{\n  "duration": 180,\n  "easing": "ease-out"\n}'},
             },
             "documents": {"日程.txt": "周一 10:00  设计评审\n周三 16:00  产品演示"},
-            "SKILLS.md": guide, "bash": None,
+            "AGENTS.md": guide, "_skills": {}, "bash": None,
         } for name in hosts}}
 
 
