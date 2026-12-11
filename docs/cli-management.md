@@ -92,6 +92,8 @@ ssmcp config list --system
 
 Place `-F FILE` before `config`. `--system` selects `/etc/ssmcp/config.toml` and requires the current user to have the necessary file permissions. Choose one of these selectors.
 
+For `config list`, `get`, and `validate`, `-F FILE` requires that file to exist and be readable. `--system` accepts a main file (including an empty file), or a fragment-only configuration with at least one enabled regular `*.toml` file directly in `/etc/ssmcp/config.d`. If neither exists, these commands report that no system configuration was found. Hidden, disabled, and nested files do not count; malformed enabled fragments produce the usual parse error. Without either selector, an absent default configuration remains a valid empty configuration. `config path` only prints the selected path, and editing commands can still create new configuration files.
+
 | Command | Output and behavior |
 | --- | --- |
 | `config path` | Print the selected main configuration path. |

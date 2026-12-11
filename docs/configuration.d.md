@@ -78,4 +78,6 @@ Restart the publisher after changing its receiving account, connection options, 
 
 The packaged system-level systemd services use `DynamicUser` and a private runtime snapshot of the main file and fragments. They read a fresh snapshot when the service starts; restart the relevant service after editing either source. Configuration files can remain private. User-level systemd publishers use the ordinary reload behavior.
 
+System snapshots support fragment-only configurations without `/etc/ssmcp/config.toml`. The read-only commands `config list --system`, `config get KEY --system`, and `config validate --system` also accept fragment-only configurations. They report absence if neither the main file nor an enabled direct TOML fragment exists; an empty main file or empty enabled TOML fragment counts as an explicitly configured source. This check does not change service snapshot preparation or implicit-default startup.
+
 The [Magisk guide](../packaging/magisk/README.md#configuration-fragments) covers the Android state directory and Action menu.

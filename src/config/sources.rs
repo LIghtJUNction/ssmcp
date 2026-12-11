@@ -377,6 +377,27 @@ ca_file = "ca.pem"
     }
 
     #[test]
+    fn missing_main_keeps_fragment_only_snapshot() {
+        // The config --system reader uses this same path-independent API.
+        // Keep this fixture isolated from the real system configuration.
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        let later = fixture.fragment("20-name.toml", "publisher_name = \"fixture\"\n");
+        let earlier = fixture.fragment(
+            "10-host.toml",
+            "[hosts.\"alice@example.test\"]\nalias = \"dev\"\n",
+        );
+        let snapshot = Snapshot::read(&path).unwrap();
+        assert!(snapshot.contents.is_empty());
+        assert_eq!(snapshot.paths(&path), vec![path.clone(), earlier, later]);
+        let config = Config::parse_snapshot(&path, &snapshot).unwrap();
+        let (destination, host) = config.host("dev").unwrap();
+        assert_eq!(destination, "alice@example.test");
+        assert_eq!(host.publisher_name.as_deref(), Some("fixture"));
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn custom_config_uses_its_own_directory_and_main_relative_paths() {
         let fixture = Fixture::new();
         fixture.fragment("10-ignored.toml", "invalid");
