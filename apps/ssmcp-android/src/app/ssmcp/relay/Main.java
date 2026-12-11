@@ -299,11 +299,11 @@ public final class Main extends Surface {
         space(page,16);
         String heading=top?new String[]{"设备","资源","授权"}[tab]:
                 "resource".equals(mode)?resourceName:"tools".equals(mode)?"可用工具":
-                "/".equals(location)?"挂载目录":location.substring(location.lastIndexOf('/')+1);
+                Directory.label(location);
         TextView header=title(page,heading);
         header.setMaxLines(3);header.setEllipsize(TextUtils.TruncateAt.END);
         if(!top && !"tools".equals(mode)){
-            space(page,8);TextView path=text(page,location,13,sub,false);
+            space(page,8);TextView path=text(page,"resource".equals(mode)?location:Directory.breadcrumb(location),13,sub,false);
             path.setTextIsSelectable(true);path.setMaxLines(4);
         }
         space(page,16);
@@ -436,7 +436,25 @@ public final class Main extends Surface {
         return "pc";
     }
     private void entries(LinearLayout l,Snapshot s,boolean home){
-        int count=s.items.length();
+        JSONArray visible=s.items;
+        if(!home || s.single){
+            String parent=home?"/":location;
+            boolean devices=false;
+            if(Directory.account(parent)){
+                for(int i=0;i<s.items.length();i++){
+                    JSONObject item=s.items.optJSONObject(i);
+                    if(item!=null && "directory".equals(item.optString("kind")) &&
+                            Directory.device(item.optString("path"))){devices=true;break;}
+                }
+            }
+            visible=new JSONArray();
+            for(int i=0;i<s.items.length();i++){
+                JSONObject item=s.items.optJSONObject(i);
+                if(item!=null && Directory.show(parent,item.optString("name"),devices))visible.put(item);
+            }
+        }
+        final JSONArray items=visible;
+        int count=items.length();
         if(home){
             LinearLayout summary=add(l,line(false));
             if(!s.single){
@@ -451,7 +469,7 @@ public final class Main extends Surface {
         }
         if(!home && !worker() && count>0){
             for(int i=0;i<count;i++){
-                JSONObject item=s.items.optJSONObject(i);
+                JSONObject item=items.optJSONObject(i);
                 if(item!=null&&item.has("access_url")){
                     text(l,"长按项目管理访问权限",13,sub,false);space(l,8);break;
                 }
@@ -465,11 +483,12 @@ public final class Main extends Surface {
             public void run(){
                 int until=Math.min(count,offset[0]+80);
                 while(offset[0]<until){
-                    JSONObject item=s.items.optJSONObject(offset[0]++);
+                    JSONObject item=items.optJSONObject(offset[0]++);
                     if(item==null)continue;
-                    String name=item.optString("name"),path=item.optString("path"),perms=item.optString("mode");
+                    String path=item.optString("path"),perms=item.optString("mode");
                     boolean dir="directory".equals(item.optString("kind"));
-                    boolean host=home&&!s.single || "/_hosts".equals(location);
+                    boolean host=home&&!s.single || "/_hosts".equals(location) || (dir && Directory.device(path));
+                    String name=Directory.label(path);
                     boolean executable=!dir && perms.matches("0?[1357][0-7]{2}");
                     String glyph=host?deviceIcon(name):dir?"folder":executable?"terminal":"doc";
                     String detail=host?null:dir?"目录":executable?"可执行挂载 · 仅查看信息":item.has("size")?
@@ -506,7 +525,7 @@ public final class Main extends Surface {
             return;
         }
         LinearLayout l=line(true);
-        text(l,item.optString("name"),23,ink,true);space(l,10);
+        text(l,Directory.label(item.optString("path")),23,ink,true);space(l,10);
         text(l,item.optString("path"),14,sub,false).setTextIsSelectable(true);
         space(l,12);text(l,"权限  "+item.optString("mode","—"),15,ink,false);
         if(!worker()){
