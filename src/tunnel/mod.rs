@@ -4,6 +4,9 @@ mod client;
 mod compression;
 mod meter;
 mod server;
+mod wire;
+
+use self::wire::{WireStats, WireTap};
 
 pub(crate) use accounts::{Accounts, read_token as read_lan_token};
 pub(crate) use auth::Credentials;
@@ -86,6 +89,19 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     T: AsyncRead + AsyncWrite + Unpin,
 {
+    bridge_with_stats(socket, tcp, codec, None).await
+}
+
+async fn bridge_with_stats<S, T>(
+    socket: WebSocketStream<S>,
+    tcp: T,
+    codec: Codec,
+    wire: Option<WireTap>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    T: AsyncRead + AsyncWrite + Unpin,
+{
     let (mut sink, mut stream) = socket.split();
     let (mut read, mut write) = tokio::io::split(tcp);
     let (sent_fin, mut finished_sending) = oneshot::channel();
@@ -102,7 +118,13 @@ where
                     let count = count?;
                     // An empty frame half-closes TCP while allowing the reply to finish.
                     let frame = encoder.encode(codec, &buffer[..count])?;
+                    // Keep the current request's counter across a pending flush.
+                    let leg = wire.as_ref().and_then(|tap| tap.leg(true));
+                    let payload = frame.len();
                     timeout(IO_TIMEOUT, sink.send(Message::binary(frame))).await??;
+                    if let Some(leg) = leg {
+                        leg.record(payload, count);
+                    }
                     if count == 0 && let Some(finished) = sent_fin.take() {
                         let _ = finished.send(());
                     }
@@ -132,6 +154,9 @@ where
                                 received_fin = true;
                             } else {
                                 let data = codec.decode(&bytes, &mut scratch)?;
+                                if let Some(leg) = wire.as_ref().and_then(|tap| tap.leg(false)) {
+                                    leg.record(bytes.len(), data.len());
+                                }
                                 timeout(IO_TIMEOUT, write.write_all(data)).await??;
                             }
                         }

@@ -41,9 +41,9 @@ use tokio_tungstenite::{
 
 use super::{
     Codec, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, PUBLISHER_ERROR, PUBLISHER_HEADER, PUBLISHERS_DIR,
-    RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER,
+    RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER, WireStats, WireTap,
     auth::{Credentials, Scope},
-    bridge_with_codec, compression,
+    bridge_with_stats, compression,
     meter::{Meter, MeterConfig},
     websocket_config,
 };
@@ -79,10 +79,12 @@ struct RootSession {
 struct Assignment {
     stream: DuplexStream,
     codec: Codec,
+    wire: Option<WireTap>,
 }
 
 #[derive(Default)]
 struct Publisher {
+    streaming: std::sync::atomic::AtomicBool,
     idle: Mutex<Vec<oneshot::Sender<Assignment>>>,
     http: keepalive::Pool,
     // A connection's framing is fixed at START. Never reuse a file channel for RPC.
@@ -149,8 +151,12 @@ impl Publisher {
         Ok(receive)
     }
 
-    async fn give(&self, stream: DuplexStream, codec: Codec) -> bool {
-        let mut assignment = Assignment { stream, codec };
+    async fn give(&self, stream: DuplexStream, codec: Codec, wire: Option<WireTap>) -> bool {
+        let mut assignment = Assignment {
+            stream,
+            codec,
+            wire,
+        };
         let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
         loop {
             let next = self.idle.lock().expect("idle tunnel pool poisoned").pop();
@@ -539,6 +545,16 @@ impl Relay {
             );
         }
         let name = name.to_owned();
+        if request
+            .headers()
+            .get("x-ssmcp-stream-sha256")
+            .is_some_and(|v| v == "v1")
+        {
+            lease
+                .0
+                .streaming
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let lz4 = request
             .headers()
             .get(compression::HEADER)
@@ -1025,15 +1041,21 @@ async fn send_to_publisher(
         Some(connection) => connection,
         None => {
             let (local, remote) = duplex(codec.capacity());
-            if !publisher.give(remote, codec).await {
+            // A legacy publisher may fall back to raw on this file channel.
+            let wire = (codec == Codec::Lz4).then(WireTap::default);
+            if !publisher.give(remote, codec, wire.clone()).await {
                 eprintln!("MCP request timed out waiting for a publisher channel");
                 return Err(StatusCode::SERVICE_UNAVAILABLE);
             }
-            keepalive::Connection::connect(local)
+            keepalive::Connection::connect(local, wire)
                 .await
                 .map_err(|_| StatusCode::BAD_GATEWAY)?
         }
     };
+    if let Some(wire) = &connection.wire {
+        let stats = request.extensions_mut().remove::<WireStats>();
+        wire.bind(stats, request.method() == Method::PUT);
+    }
     *request.version_mut() = Version::HTTP_11;
     let headers = request.headers_mut();
     strip_hop_headers(headers);
@@ -1099,7 +1121,11 @@ async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease, lz4: bool) ->
     )
     .await;
     let mut assignment = lease.0.park()?;
-    let Assignment { stream, codec } = loop {
+    let Assignment {
+        stream,
+        codec,
+        wire,
+    } = loop {
         tokio::select! {
             assigned = &mut assignment => break assigned?,
             frame = timeout(PEER_TIMEOUT, channel.next()) => {
@@ -1115,7 +1141,7 @@ async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease, lz4: bool) ->
     };
     let codec = if lz4 { codec } else { Codec::Raw };
     timeout(IO_TIMEOUT, channel.send(Message::text(codec.start()))).await??;
-    bridge_with_codec(channel, stream, codec).await
+    bridge_with_stats(channel, stream, codec, wire).await
 }
 
 #[cfg(test)]

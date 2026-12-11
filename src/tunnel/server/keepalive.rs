@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::{io::DuplexStream, task::JoinHandle, time::timeout_at};
 
-use super::ASSIGN_TIMEOUT;
+use super::{ASSIGN_TIMEOUT, WireTap};
 
 const MAX_IDLE_HTTP_CONNECTIONS: usize = 2;
 
@@ -22,16 +22,24 @@ pub(super) struct Pool(Arc<Mutex<Vec<Connection>>>);
 
 pub(super) struct Connection {
     pub(super) sender: SendRequest<Body>,
+    pub(super) wire: Option<WireTap>,
     driver: JoinHandle<()>,
 }
 
 impl Connection {
-    pub(super) async fn connect(stream: DuplexStream) -> Result<Self, hyper::Error> {
+    pub(super) async fn connect(
+        stream: DuplexStream,
+        wire: Option<WireTap>,
+    ) -> Result<Self, hyper::Error> {
         let (sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         let driver = tokio::spawn(async move {
             let _ = connection.await;
         });
-        Ok(Self { sender, driver })
+        Ok(Self {
+            sender,
+            driver,
+            wire,
+        })
     }
 }
 
@@ -59,6 +67,9 @@ impl Pool {
     }
 
     fn put(&self, connection: Connection) {
+        if let Some(wire) = &connection.wire {
+            wire.bind(None, false);
+        }
         if connection.sender.is_closed() || connection.driver.is_finished() {
             return;
         }
@@ -383,5 +394,55 @@ mod tests {
         for task in tasks {
             stopped(task).await;
         }
+    }
+
+    #[tokio::test]
+    async fn pooled_file_channels_rebind_stats_on_retries_and_untracked_requests() {
+        use crate::tunnel::WireStats;
+        let publisher = Publisher::default();
+        let assigned = publisher.park().unwrap();
+        let task = tokio::spawn(async move {
+            let assignment = assigned.await.unwrap();
+            let tap = assignment.wire.unwrap();
+            let mut stream = assignment.stream;
+            for (tracked, upload) in [(true, false), (true, false), (false, false), (true, true)] {
+                read_headers(&mut stream).await;
+                assert!(tap.leg(!upload).is_none());
+                let leg = tap.leg(upload);
+                assert_eq!(leg.is_some(), tracked);
+                if let Some(leg) = leg {
+                    leg.record(20, 30);
+                }
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await
+                    .unwrap();
+            }
+        });
+        let first = WireStats::default();
+        let second = WireStats::default();
+        let path = format!("/_/transfer/{}", "b".repeat(32));
+        for (method, job) in [
+            ("GET", Some(&first)),
+            ("GET", Some(&first)),
+            ("GET", None),
+            ("PUT", Some(&second)),
+        ] {
+            let mut request = Request::builder().method(method).uri(&path);
+            if let Some(stats) = job {
+                request = request.extension(stats.clone());
+            }
+            let response = send_to_publisher(&publisher, request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(finish(response).await, b"ok");
+        }
+        stopped(task).await;
+        let a = first.snapshot();
+        let b = second.snapshot();
+        assert_eq!(a["source"]["payload_bytes"], 40);
+        assert_eq!(a["destination"]["payload_bytes"], 0);
+        assert_eq!(b["destination"]["payload_bytes"], 20);
+        assert_eq!(b["source"]["payload_bytes"], 0);
     }
 }
