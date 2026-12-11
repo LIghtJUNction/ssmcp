@@ -19,7 +19,8 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 use super::{
     Proxy,
     mcp::{
-        new_id, protocol_version, reply, request_id, rpc_error, session_id, valid_protocol_header,
+        self, new_id, protocol_version, reply, request_id, rpc_error, session_id,
+        valid_protocol_header,
     },
 };
 use crate::{
@@ -108,7 +109,7 @@ impl Sessions {
         catalog: Option<&Arc<Mounts>>,
         shell_root: Option<&str>,
     ) -> Response {
-        if !valid_protocol_header(request.headers()) {
+        if request.method() != Method::POST && !valid_protocol_header(request.headers()) {
             return StatusCode::BAD_REQUEST.into_response();
         }
         let id = match session_id(request.headers()) {
@@ -144,7 +145,8 @@ impl Sessions {
         if method != Method::POST {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        let Ok(body) = to_bytes(request.into_body(), MESSAGE_LIMIT).await else {
+        let (parts, body) = request.into_parts();
+        let Ok(body) = to_bytes(body, MESSAGE_LIMIT).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         let Ok(message) = serde_json::from_slice::<Value>(&body) else {
@@ -156,6 +158,17 @@ impl Sessions {
         let method = message["method"].as_str().unwrap_or_default();
         let id = message["id"].clone();
 
+        let modern = match mcp::modern(&parts.headers, &message) {
+            Ok(value) => value,
+            Err(response) => return *response,
+        };
+        let shell = if modern {
+            Some(Arc::new(AsyncMutex::new(Shell::new(
+                shell_root.unwrap_or(&path).to_owned(),
+            ))))
+        } else {
+            shell
+        };
         let Some(shell) = shell else {
             if method != "initialize" || rpc_id.is_none() {
                 return StatusCode::BAD_REQUEST.into_response();
@@ -204,6 +217,7 @@ impl Sessions {
             return StatusCode::ACCEPTED.into_response();
         }
         let result = match method {
+            "server/discover" if modern => mcp::discover(),
             "ping" => json!({}),
             "tools/list" => json!({"tools": [crate::shell_program::tool()]}),
             "tools/call" => {
@@ -215,6 +229,18 @@ impl Sessions {
                     Ok(command) => command,
                     Err(error) => return rpc_error(id, -32602, error),
                 };
+                if modern
+                    && shell_root.is_some()
+                    && let Some(cwd) = params["_meta"]["app.ssmcp/cwd"].as_str()
+                {
+                    let cd = format!("cd {}", json!({"path":cwd}));
+                    let changed = shell.lock().await.run(proxy, &cd, catalog).await;
+                    if !changed.is_ok_and(|result| {
+                        result["isError"] != true && result["structuredContent"]["cwd"] == cwd
+                    }) {
+                        return rpc_error(id, -32602, "Device working directory unavailable");
+                    }
+                }
                 match self
                     .run_shell(proxy, owner, &path, shell, &command, catalog)
                     .await
@@ -228,10 +254,7 @@ impl Sessions {
             }
             _ => return rpc_error(id, -32601, "method not found"),
         };
-        reply(
-            Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))),
-            None,
-        )
+        mcp::success(&message, result)
     }
 
     fn reap(&self, entries: &mut HashMap<String, Entry>) {

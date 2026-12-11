@@ -387,8 +387,11 @@ fn insert_header(headers: &mut HeaderMap, name: HeaderName, value: &str) -> Resu
             | "upgrade"
             | "mcp-session-id"
             | "mcp-protocol-version"
+            | "mcp-method"
+            | "mcp-name"
             | "last-event-id"
-    ) {
+    ) || name.as_str().starts_with("mcp-param-")
+    {
         return Err("imported header conflicts with HTTP or MCP routing".into());
     }
     let mut value = HeaderValue::from_str(value)?;

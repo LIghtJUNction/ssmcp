@@ -63,6 +63,53 @@ def wait_for_listener(process, port):
     raise AssertionError(f"listener {port} unavailable")
 
 
+MODERN = "2026-07-28"
+VERSION = "io.modelcontextprotocol/protocolVersion"
+CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+
+
+def verify_modern(connect, token):
+    def request(method, params=None, version=MODERN, status=200, headers=None, code=None):
+        data = {"_meta": {VERSION: version, CAPABILITIES: {}}, **(params or {})}
+        msg = {"jsonrpc": "2.0", "method": method, "params": data, "id": "probe"}
+        routing = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                   "Accept": "application/json, text/event-stream",
+                   "Mcp-Method": method, "MCP-Protocol-Version": version}
+        if method == "tools/call":
+            routing["Mcp-Name"] = "shell"
+        with contextlib.closing(connect()) as connection:
+            connection.request("POST", "/mcp", json.dumps(msg), {**routing, **(headers or {})})
+            with connection.getresponse() as response:
+                body = response.read()
+                assert response.status == status and "Mcp-Session-Id" not in response.headers, (status, response.status, body)
+                result = json.loads(body)
+        assert result["jsonrpc"] == "2.0" and result["id"] == "probe"
+        if code is not None:
+            assert result["error"]["code"] == code, result
+            return result["error"]
+        data = result["result"]
+        assert data["resultType"] == "complete" and "io.modelcontextprotocol/serverInfo" in data["_meta"], data
+        if method != "tools/call":
+            assert data["cacheScope"] == "private" and data["ttlMs"] == 0
+        return data
+
+    args = {"name": "shell", "arguments": {"command": "ls /_hosts"}}
+    assert request("tools/call", args)["structuredContent"]["entries"]
+    discovery = request("server/discover")
+    assert discovery["supportedVersions"] == [MODERN, "2025-11-25", "2025-06-18", "2025-03-26"]
+    assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell"]
+    err = request("tools/list", version="2099-01-01", status=400, code=-32022)
+    assert err["data"] == {"requested": "2099-01-01", "supported": discovery["supportedVersions"]}
+    request("tools/call", args, headers={"Mcp-Name": "other"}, status=400, code=-32020)
+    request("tools/list", headers={"Mcp-Method": "server/discover"}, status=400, code=-32020)
+    request("tools/list", headers={"MCP-Protocol-Version": "2025-11-25"}, status=400, code=-32020)
+    request("tools/list", {"_meta": {VERSION: MODERN}}, status=400, code=-32602)
+    request("ping", status=404, code=-32601)
+    for cmd in ["ls /", "ls /_hosts/default", "ls /_hosts && ls /_hosts/default"]:
+        result = request("tools/call", {"name": "shell", "arguments": {"command": cmd}})
+        assert not result.get("isError"), result
+
+
 class Upstream(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -78,6 +125,19 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
     def meta_http(self, request):
         method = request["method"]
+        modern = self.path == "/codex"
+        if modern or method == "server/discover":
+            assert self.headers["MCP-Protocol-Version"] == MODERN
+            assert self.headers["Mcp-Method"] == method and "Mcp-Session-Id" not in self.headers
+            meta = request["params"]["_meta"]
+            assert meta[VERSION] == MODERN and meta[CAPABILITIES] == {}
+            if method == "tools/call":
+                assert self.headers["Mcp-Name"] == "echo" and self.headers["Mcp-Param-Hold"] == "false"
+        if not modern and method == "server/discover":
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if method == "notifications/initialized":
             assert self.headers["Mcp-Session-Id"] == "meta-http"
             assert self.headers["MCP-Protocol-Version"] == "2025-06-18"
@@ -85,11 +145,17 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if method == "initialize":
+        if method == "server/discover":
+            result = {"supportedVersions": [MODERN], "capabilities": {"tools": {}}}
+        elif method == "initialize":
             result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
         elif method == "tools/list":
-            assert self.headers["Mcp-Session-Id"] == "meta-http"
-            result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
+            if not modern:
+                assert self.headers["Mcp-Session-Id"] == "meta-http"
+            schema = {"type": "object"}
+            if modern:
+                schema["properties"] = {"hold": {"type": "boolean", "x-mcp-header": "Hold"}}
+            result = {"tools": [{"name": "echo", "inputSchema": schema}]}
         else:
             assert method == "tools/call" and request["params"]["name"] in ("echo", "/echo")
             arguments = request["params"]["arguments"]
@@ -102,6 +168,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                 if "probe" in arguments else
                 {"content": [{"type": "text", "text": arguments.get("text", "")}]}
             )
+        if modern:
+            result.update(resultType="complete")
+            if method != "tools/call":
+                result.update(ttlMs=0, cacheScope="private")
         reply = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result})
         self.send_response(200)
         if method == "initialize":
@@ -260,6 +330,11 @@ def verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
             assert self.headers["Authorization"] == "Bearer upstream-token"
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             method = request["method"]
+            if method == "server/discover":
+                self.send_response(400)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if method == "notifications/initialized":
                 self.send_response(202)
                 self.send_header("Content-Length","0")
@@ -1887,7 +1962,15 @@ for line in sys.stdin:
     request = json.loads(line)
     if "id" not in request:
         continue
-    if request["method"] == "initialize":
+    modern = len(sys.argv) > 2
+    if modern:
+        assert request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] == "2026-07-28"
+    if request["method"] == "server/discover":
+        if not modern:
+            print(json.dumps({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32601,"message":"legacy"}}), flush=True)
+            continue
+        result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
+    elif request["method"] == "initialize":
         result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "notes", "version": "1"}, "capabilities": {"tools": {}}}
     elif request["method"] == "tools/list":
         result = {"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in ("read_note", "code_mode")]}
@@ -1896,6 +1979,10 @@ for line in sys.stdin:
         params = request.get("params", {})
         text = params["arguments"]["code"] if params.get("name") == "code_mode" else "stdio note"
         result = {"content": [{"type": "text", "text": text}]}
+    if modern:
+        result["resultType"] = "complete"
+        if request["method"] != "tools/call":
+            result.update(ttlMs=0, cacheScope="private")
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 ''')
         (scratch / "codex.toml").write_text(f"""
@@ -2056,6 +2143,7 @@ ca_file = {ca_file}
                         if key not in ("MCP_UPSTREAM_TOKEN", "SSMCP_ENV_LOADED")}
             with running([client, "-F", config, "--background"], file_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
+                verify_modern(connect, alice)
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [
                         requests.submit(verify_mount, connect, alice, "/mcp/notes", 64 * 1024)

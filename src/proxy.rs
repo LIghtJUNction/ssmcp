@@ -303,7 +303,7 @@ fn mount_catalog(proxy: &Proxy) -> serde_json::Value {
             info
         })
         .collect();
-    serde_json::json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT,"entries":entries})
+    serde_json::json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT,"protocolVersions":mcp::versions(),"entries":entries})
 }
 
 async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {

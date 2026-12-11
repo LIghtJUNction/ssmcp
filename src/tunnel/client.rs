@@ -211,6 +211,12 @@ impl Client {
         request
             .headers_mut()
             .insert(SESSION_HEADER, self.session.clone());
+        // One-shot relays can select the stateless filesystem binding without
+        // opening an extra publisher channel for discovery.
+        request.headers_mut().insert(
+            "x-ssmcp-mcp-version",
+            HeaderValue::from_static(crate::proxy::mcp::MODERN),
+        );
         if let Some(name) = &self.publisher_name {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }

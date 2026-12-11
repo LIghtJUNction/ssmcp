@@ -96,7 +96,12 @@ impl Sessions {
                 };
                 match session {
                     Some(session) => reply(session.send(message, rpc_id).await, None),
-                    None if rpc_id.is_some() && message["method"] == "initialize" => {
+                    None if rpc_id.is_some()
+                        && matches!(
+                            message["method"].as_str(),
+                            Some("initialize" | "server/discover")
+                        ) =>
+                    {
                         self.start(config, path, message, rpc_id).await
                     }
                     None => StatusCode::BAD_REQUEST.into_response(),
@@ -148,10 +153,18 @@ impl Sessions {
                 return StatusCode::BAD_GATEWAY.into_response();
             }
         };
-        let result = timeout(INITIALIZE_TIMEOUT, session.send(message, rpc_id))
+        let probe = message["method"] == "server/discover";
+        let deadline = if probe {
+            Duration::from_secs(5)
+        } else {
+            INITIALIZE_TIMEOUT
+        };
+        let result = timeout(deadline, session.send(message, rpc_id))
             .await
             .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
-        if matches!(&result, Ok(Some(response)) if response.get("result").is_some()) {
+        // Private handle to the child process. Reuse the same pipes if a
+        // pre-initialize probe is rejected. No session header goes on stdio.
+        if matches!(&result, Ok(Some(response)) if probe || response.get("result").is_some()) {
             let mut entries = self.entries.lock().expect("session registry poisoned");
             entries.retain(|_, session| !session.closed());
             entries.insert(id.clone(), session);
