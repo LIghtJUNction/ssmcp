@@ -217,7 +217,11 @@ impl NativeMount {
             staged.dir.rename(&staged.temp, &staged.dir, &staged.target)
         } else {
             rename_new(&staged.dir, &staged.temp, &staged.target)
-        }
+        }?;
+        drop(_guard);
+        #[cfg(target_os = "android")]
+        media::published(&staged.dir, &staged.target);
+        Ok(())
     }
 }
 

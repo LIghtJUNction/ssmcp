@@ -21,6 +21,20 @@ The directory must already exist. Use `ls /_hosts/DEVICE` to find the device and
 
 Source files need read permission. Uploads require the corresponding file permission and parent directory write/search permission. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
 
+## Media visibility after a transfer
+
+Choose the final destination inside an approved mount before transferring the file. A completed transfer confirms the bytes on disk. It does not confirm that a gallery or music player has indexed them.
+
+On Android, the native publisher requests a media scan after a successful atomic write or upload of a supported photo, video or audio file. It resolves the mount to its real path on shared storage, targets the owning Android user for emulated storage and skips hidden paths, Android app directories and folders marked with `.nomedia`. Staged bytes and incremental appends do not trigger a scan. Requests use a bounded background queue. If the queue is full or Android denies the request, the file stays in place.
+
+A later move by a separate shell or file manager is outside the transfer. After a successful move, run this on the Android device with the **new** path. The Magisk module installs the executable at `/data/adb/modules/ssmcp/bin/ssmcp`.
+
+```sh
+ssmcp --android-media-scan "/sdcard/Download/演示 01.mp4" --moved-from "/sdcard/Download/SSMCP/Incoming/演示 01.mp4"
+```
+
+The optional `--moved-from` asks Android to refresh the missing old path so it can remove a stale index entry. The old directory must still exist. Omit this option to refresh a single existing file. If visibility matters, verify its final location in MediaStore or the target app. On Linux, macOS and Windows, SSMCP leaves file discovery to the OS and individual applications. It does not import files into a photo library.
+
 ## Receive a ChatGPT file
 
 The authenticated account root exposes `receive_file` alongside `shell`. Call `receive_file` with a selected `file` and an explicit mounted `destination`. If the client offers a file input on `shell`, pass the file separately and put the destination in the `receive_file JSON` command. Both tools declare `openai/fileParams` for `file`.

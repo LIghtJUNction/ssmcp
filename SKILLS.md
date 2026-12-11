@@ -146,6 +146,10 @@ Keep a unique message marker when retries matter. A failed or timed-out append m
 
 A skill is an ordinary directory: read its SKILL.md using the listed path. Other files in the package use the same read/ls commands.
 
+## Deliver media to the intended folder
+
+Choose a mounted final path when possible. On Android the native publisher requests a MediaStore scan for supported public media after publication. If a separate shell moves a file later, run `ssmcp --android-media-scan "$final_path" --moved-from "$old_path"` on Android after the move succeeds (Magisk binary: `/data/adb/modules/ssmcp/bin/ssmcp`). Check the final MediaStore path before claiming gallery visibility. Respect `.nomedia` and private directories. On desktop systems verify the destination file without running Android commands. See [media visibility](docs/file-transfer.md#media-visibility-after-a-transfer).
+
 ## Transfer large files
 
 For a ChatGPT conversation or Library file, call `receive_file` at the authenticated account root with `file` and an explicit mounted `destination`. If only `shell` exposes a file input, pass `file` alongside `command` and use a command such as `receive_file {"destination":"/_hosts/PHONE/files/video.mp4"}`. Replace the example device and path with an existing writable mount.
