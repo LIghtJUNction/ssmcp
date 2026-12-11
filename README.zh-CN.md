@@ -6,7 +6,7 @@
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="电脑上的 beat.wav 通过中继传到手机，电脑保留原文件。点击查看传输和断点续传示例。" width="100%" /></a>
 
-想把录音从电脑发到手机？用同一账号把两台设备连到同一中继。在电脑上共享可读的录音，在手机上共享可写的目录，就能让 AI 发起传输、查看进度。[文件传输](docs/file-transfer.md) · [分享给别人](docs/access.md)
+想把录音从电脑发到手机？用同一账号把两台设备连到同一中继。在电脑上共享可读的录音，在手机上共享可写的目录，就能让 AI 发起传输、查看进度。[文件传输](docs/file-transfer.md) · [自动选路](docs/routing.md) · [分享给别人](docs/access.md)
 
 ## 下载与安装
 

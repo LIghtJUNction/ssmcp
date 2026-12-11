@@ -1,0 +1,5 @@
+# Prefer an explicitly configured and verified LAN receiver if both devices
+# are online on it; otherwise use the lowest measured healthy relay latency.
+# This does not open network listeners or bypass authentication.
+[routing]
+prefer_lan = true

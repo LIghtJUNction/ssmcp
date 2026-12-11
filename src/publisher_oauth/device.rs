@@ -111,7 +111,7 @@ pub(super) async fn authorize(
             Some((
                 "application/json",
                 serde_json::json!({
-                    "client_name":"SSMCP Publisher", "redirect_uris":[],
+                    "client_name": if session.scope == "mcp" {"SSMCP Route"} else {"SSMCP Publisher"}, "redirect_uris":[],
                     "token_endpoint_auth_method":"none",
                     "grant_types":[GRANT_TYPE,"refresh_token"], "response_types":[]
                 })
@@ -141,7 +141,7 @@ pub(super) async fn authorize(
                 serde_urlencoded::to_string([
                     ("client_id", registration.client_id.as_str()),
                     ("resource", session.resource.as_str()),
-                    ("scope", "publish"),
+                    ("scope", session.scope),
                     ("device_name", device_name.as_str()),
                 ])?,
             )),

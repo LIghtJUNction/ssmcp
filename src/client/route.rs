@@ -1,0 +1,386 @@
+//! Select a trusted relay that can see both endpoints. File bytes remain on
+//! the relay's existing authenticated transfer data path.
+use crate::{
+    Result,
+    config::{Config, Host},
+    proxy::mcp,
+    publisher_oauth::{Browser, Session},
+    tunnel,
+};
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use futures_util::future::join_all;
+use hyper::client::conn::http1;
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    net::{IpAddr, SocketAddr},
+    process::ExitCode,
+    time::Duration,
+};
+use tokio::time::{Instant, timeout};
+
+const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_RESPONSE: usize = 128 * 1024;
+const MAX_CANDIDATES: usize = 12;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Endpoint {
+    device: String,
+}
+
+fn parse_path(path: &str) -> Result<Endpoint> {
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.len() < 5
+        || !parts[0].is_empty()
+        || parts[1] != "_hosts"
+        || parts[2].is_empty()
+        || parts[3].is_empty()
+        || parts[2..]
+            .iter()
+            .any(|s| *s == "." || *s == ".." || s.is_empty())
+        || path.len() > 4096
+    {
+        return Err(
+            "transfer requires an absolute /_hosts/DEVICE/MOUNT/FILE path without traversal".into(),
+        );
+    }
+    Ok(Endpoint {
+        device: parts[2].to_owned(),
+    })
+}
+
+#[derive(Debug, Clone)]
+struct Probe {
+    target: String,
+    relay: String,
+    online: bool,
+    lan: bool,
+    latency: Duration,
+    error: Option<String>,
+}
+
+impl Probe {
+    fn failed(target: &str, detail: &str) -> Self {
+        Self {
+            target: target.to_owned(),
+            relay: target.to_owned(),
+            online: false,
+            lan: false,
+            latency: Duration::ZERO,
+            error: Some(detail.to_owned()),
+        }
+    }
+    fn json(&self) -> Value {
+        json!({
+            "target": self.target,
+            "relay": self.relay,
+            "eligible": self.online,
+            "route": if self.lan { "lan-relay" } else { "relay" },
+            "latency_ms": self.online.then_some(self.latency.as_millis() as u64),
+            "reason": self.error,
+        })
+    }
+}
+
+fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_loopback(),
+    }
+}
+
+/// Modern stateless MCP: each request is independently authorized. No
+/// publisher session can be borrowed or recreated by this CLI.
+async fn shell(
+    session: &Session,
+    host: &Host,
+    command: &str,
+) -> Result<(Value, SocketAddr, Duration)> {
+    let mut url = session.tunnel_url();
+    url.set_scheme("https").map_err(|_| "invalid SSMCP URL")?;
+    url.set_path("/mcp");
+    url.set_query(None);
+    url.set_fragment(None);
+
+    let authorization = session.header(None).await?;
+    let start = Instant::now();
+    let stream = timeout(
+        QUERY_TIMEOUT,
+        tunnel::connect_tls(&session.tls(), &url, host.tunnel_connect.as_ref()),
+    )
+    .await??;
+    session.verify_tunnel_peer(stream.get_ref().1.peer_certificates(), None)?;
+    let peer = stream.get_ref().0.peer_addr()?;
+
+    let rpc = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "shell",
+            "arguments": {"command": command},
+            "_meta": mcp::metadata("ssmcp-route"),
+        },
+    });
+    let encoded = rpc.to_string();
+    let request = Request::post("/mcp")
+        .header(header::HOST, session.relay_authority())
+        .header(header::AUTHORIZATION, authorization)
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(mcp::PROTOCOL_HEADER, mcp::MODERN)
+        .header(mcp::METHOD, "tools/call")
+        .header(mcp::NAME, "shell")
+        .header(header::CONNECTION, "close")
+        .body(Body::from(encoded))?;
+    let response = timeout(QUERY_TIMEOUT, async {
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        let exchange = async {
+            let (parts, body) = sender.send_request(request).await?.into_parts();
+            let bytes = to_bytes(Body::new(body), MAX_RESPONSE).await?;
+            Ok::<_, crate::Error>((parts, bytes))
+        };
+        tokio::pin!(exchange);
+        tokio::select! {
+            biased;
+            result = &mut exchange => result,
+            result = connection => match result {
+                Ok(()) => exchange.await,
+                Err(error) if error.is_shutdown() => exchange.await,
+                Err(error) => Err(error.into()),
+            }
+        }
+    })
+    .await??;
+    let (parts, bytes) = response;
+    if !parts.status.is_success() {
+        return Err(format!("MCP returned HTTP {}", parts.status).into());
+    }
+    let value: Value = serde_json::from_slice(&bytes)?;
+    if value["id"] != 1 || !value["error"].is_null() {
+        return Err("MCP request rejected".into());
+    }
+    let result = &value["result"];
+    if result["isError"] == true || result.is_null() {
+        return Err("MCP shell did not authorize this operation".into());
+    }
+    let data = result["structuredContent"].clone();
+    if !data.is_object() {
+        return Err("MCP response has no structured content".into());
+    }
+    Ok((data, peer, start.elapsed()))
+}
+
+async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) -> Probe {
+    let check = async {
+        let (relay, host) = config.host(target)?;
+        let session = Session::for_root(relay, host, None).await?;
+        let (data, address, elapsed) = shell(&session, host, "ls /_hosts").await?;
+        let names: BTreeSet<_> = data["entries"]
+            .as_array()
+            .ok_or("missing device listing")?
+            .iter()
+            .filter(|entry| entry["kind"] == "directory")
+            .filter_map(|entry| entry["name"].as_str())
+            .collect();
+        let lan = host.lan_token_file.is_some()
+            && relay
+                .split_once('@')
+                .is_some_and(|(_, host)| host.ends_with(".local"))
+            && is_private_ip(address.ip());
+        Ok::<_, crate::Error>(Probe {
+            target: target.to_owned(),
+            relay: relay.to_owned(),
+            online: names.contains(src.device.as_str()) && names.contains(dst.device.as_str()),
+            lan,
+            latency: elapsed,
+            error: if !names.contains(src.device.as_str()) || !names.contains(dst.device.as_str()) {
+                Some("both devices are not available on this relay".to_owned())
+            } else {
+                None
+            },
+        })
+    };
+    match timeout(Duration::from_secs(16), check).await {
+        Ok(Ok(probe)) => probe,
+        Ok(Err(_)) => Probe::failed(target, "offline, unauthorized, or incompatible"),
+        Err(_) => Probe::failed(target, "probe timed out"),
+    }
+}
+
+fn choose(probes: &[Probe], prefer_lan: bool) -> Option<&Probe> {
+    probes.iter().filter(|p| p.online).min_by_key(|p| {
+        (
+            if prefer_lan { u8::from(!p.lan) } else { 0 },
+            p.latency.as_micros(),
+            p.target.as_str(),
+        )
+    })
+}
+
+pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> Result<ExitCode> {
+    let argv = args
+        .iter()
+        .map(|value| value.to_str())
+        .collect::<Option<Vec<_>>>()
+        .ok_or("transfer paths must be valid UTF-8")?;
+    if argv == ["--help"] || argv == ["-h"] {
+        println!(
+            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code]\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. This does not create direct P2P sockets."
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let ["login", target, options @ ..] = argv.as_slice() {
+        let browser = match options {
+            [] => Browser::Terminal,
+            ["--browser"] => Browser::Local,
+            ["--device-code"] => Browser::DeviceCode,
+            _ => {
+                return Err(
+                    "usage: ssmcp route login USER@RELAY [--browser | --device-code]".into(),
+                );
+            }
+        };
+        let (relay, host) = config.host(target)?;
+        let session = Session::for_root(relay, host, Some(browser)).await?;
+        let _ = session.header(Some(browser)).await?;
+        println!("Authorized MCP routing for {relay}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (source, destination, overwrite) = match argv.as_slice() {
+        [src, dst] => (*src, *dst, false),
+        [src, dst, "--overwrite"] if transfer => (*src, *dst, true),
+        _ => return Err(
+            "usage: ssmcp route SOURCE DESTINATION | ssmcp transfer SOURCE DESTINATION [--overwrite]"
+                .into()
+        ),
+    };
+    let src = parse_path(source)?;
+    let dst = parse_path(destination)?;
+    if source == destination {
+        return Err("source and destination must differ".into());
+    }
+    let targets = config.background_targets();
+    if targets.is_empty() {
+        return Err(
+            "configure [background].targets with authorized relays before automatic routing".into(),
+        );
+    }
+    if targets.len() > MAX_CANDIDATES {
+        return Err("automatic routing supports at most 12 configured relays".into());
+    }
+
+    let mut probes = join_all(
+        targets
+            .into_iter()
+            .map(|target| probe(config, target, &src, &dst)),
+    )
+    .await;
+    probes.sort_by(|a, b| a.target.cmp(&b.target));
+    let selected = choose(&probes, config.prefer_lan_route());
+    let view = json!({
+        "selected": selected.map(|p| p.target.as_str()),
+        "route": selected.map(|p| if p.lan {"lan-relay"} else {"relay"}),
+        "candidates": probes.iter().map(Probe::json).collect::<Vec<_>>(),
+    });
+    if !transfer {
+        println!("{}", serde_json::to_string_pretty(&view)?);
+        return Ok(if selected.is_some() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let Some(best) = selected else {
+        println!("{}", serde_json::to_string_pretty(&view)?);
+        return Err("no authorized relay currently sees both devices; no transfer started".into());
+    };
+    let (relay, host) = config.host(&best.target)?;
+    let session = Session::for_root(relay, host, None).await?;
+    // Do not replay an uncertain transfer request against a second relay: it
+    // may have started before the connection closed. Use transfer list/status.
+    let command = format!(
+        "transfer {}",
+        json!({
+            "source": source, "destination": destination, "overwrite": overwrite
+        })
+    );
+    let (receipt, _, _) = shell(&session, host, &command).await?;
+    let id = receipt["id"]
+        .as_str()
+        .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("no trustworthy transfer job id returned")?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "relay": best.relay,
+            "route": if best.lan {"lan-relay"} else {"relay"},
+            "job_id": id,
+            "status": receipt["status"],
+            "source": source,
+            "destination": destination,
+            "next": format!("run transfer status {id} on the selected relay"),
+        }))?
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validate_paths_and_modes() {
+        assert_eq!(
+            parse_path("/_hosts/phone/files/video.mp4").unwrap().device,
+            "phone"
+        );
+        for p in [
+            "/",
+            "/_hosts/x",
+            "/_hosts/x/file",
+            "/_hosts/x/../file",
+            "/_hosts//file/a",
+            "/_hosts/x/files/",
+            "foo",
+        ] {
+            assert!(parse_path(p).is_err(), "{p}");
+        }
+        assert!(is_private_ip("10.1.2.3".parse().unwrap()));
+        assert!(is_private_ip("127.0.0.1".parse().unwrap()));
+        assert!(!is_private_ip("8.8.8.8".parse().unwrap()));
+        assert!(!is_private_ip("2001:4860:4860::8888".parse().unwrap()));
+    }
+    #[test]
+    fn prioritize_authenticated_lan_then_latency() {
+        let mut a = Probe::failed("public-1", "offline");
+        a.online = true;
+        a.latency = Duration::from_millis(7);
+        let mut b = Probe::failed("lan", "offline");
+        b.online = true;
+        b.lan = true;
+        b.latency = Duration::from_millis(25);
+        let mut c = Probe::failed("public-2", "offline");
+        c.online = true;
+        c.latency = Duration::from_millis(4);
+        assert_eq!(
+            choose(&[a.clone(), b.clone(), c.clone()], true)
+                .unwrap()
+                .target,
+            "lan"
+        );
+        assert_eq!(
+            choose(&[a.clone(), b.clone(), c.clone()], false)
+                .unwrap()
+                .target,
+            "public-2"
+        );
+        b.online = false;
+        assert_eq!(choose(&[a.clone(), b, c], true).unwrap().target, "public-2");
+        assert!(choose(&[Probe::failed("x", "offline")], true).is_none());
+    }
+}

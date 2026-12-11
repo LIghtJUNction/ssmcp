@@ -98,6 +98,13 @@ impl Snapshot {
             if let Some(value) = part.publisher_name {
                 combined.publisher_name = Some(value);
             }
+            if fields
+                .get("routing")
+                .and_then(|value| value.get("prefer_lan"))
+                .is_some()
+            {
+                combined.routing.prefer_lan = part.routing.prefer_lan;
+            }
             if let Some(transfer) = fields.get("transfer") {
                 if transfer.get("compression").is_some() {
                     combined.transfer.compression = part.transfer.compression;
@@ -223,7 +230,7 @@ pub(super) fn record_fields(
                     }
                 }
             }
-            "mounts" | "resources" | "background" | "transfer" => {
+            "mounts" | "resources" | "background" | "transfer" | "routing" => {
                 if let Some(table) = value.as_table() {
                     keys.extend(table.keys().map(|key| vec![name.clone(), key.clone()]));
                 }
@@ -309,6 +316,34 @@ compression = "off"
         fixture.fragment("31-duplicate.toml", "[transfer]\ncompression = 'auto'\n");
         assert!(
             Config::parse_with_dropins(&fixture.path(), main)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("duplicate configuration")
+        );
+    }
+
+    #[test]
+    fn routing_dropins_override_only_declared_keys_and_reject_duplicates() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        fixture.fragment("40-routing.toml", "[routing]\nprefer_lan = false\n");
+        let config =
+            Config::parse_with_dropins(&path, "[background]\ntargets = ['alice@example.test']\n")
+                .unwrap();
+        assert!(!config.prefer_lan_route());
+        assert!(
+            Config::parse_with_dropins(&path, "[routing]\nprefer_lan=true\n")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("duplicate configuration")
+        );
+        assert!(Config::parse(&path, "[routing]\nprefer_lan = 'true'").is_err());
+        assert!(Config::parse(&path, "[routing]\nunsafe_peer = true").is_err());
+        fixture.fragment("41-conflict.toml", "[routing]\nprefer_lan=true\n");
+        assert!(
+            Config::parse_with_dropins(&path, "")
                 .err()
                 .unwrap()
                 .to_string()

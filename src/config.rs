@@ -29,6 +29,8 @@ pub(crate) struct Config {
     background: Option<Background>,
     #[serde(default)]
     transfer: Transfer,
+    #[serde(default)]
+    routing: Routing,
     mcpfs: Option<Mcpfs>,
     publisher_name: Option<String>,
     #[serde(skip, default = "default_host")]
@@ -118,6 +120,18 @@ impl Transfer {
 impl Default for Transfer {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+struct Routing {
+    prefer_lan: bool,
+}
+
+impl Default for Routing {
+    fn default() -> Self {
+        Self { prefer_lan: true }
     }
 }
 
@@ -685,6 +699,10 @@ impl Config {
             return Ok(None);
         }
         Ok(Some(mcpfs.directory.clone()))
+    }
+
+    pub(crate) fn prefer_lan_route(&self) -> bool {
+        self.routing.prefer_lan
     }
 
     pub(crate) fn background_targets(&self) -> Vec<&str> {

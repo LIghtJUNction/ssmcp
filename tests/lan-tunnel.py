@@ -64,12 +64,13 @@ accounts_dir = "accounts"
     token_file = root / "alice.token"
     token_file.write_text(alice + "\n")
     token_file.chmod(0o600)
+    (root / "fixture.txt").write_text("isolated LAN fixture\n")
     config = root / "publisher.toml"
 
     def configure(username):
         config.write_text(f'''
 [mounts]
-"/example" = "!printf"
+"/example" = {{ source = "fixture.txt", mode = "0400" }}
 
 [hosts."{username}@{host}"]
 server_port = {port}
