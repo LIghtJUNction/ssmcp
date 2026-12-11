@@ -1,6 +1,6 @@
 # SSMCP Android
 
-**[下载 Android 版 0.1.9](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.1.9/ssmcp-android.apk)** · [版本说明与校验文件](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.1.9) · Android 9 及以上
+**[下载 Android 版 0.1.10](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.1.10/ssmcp-android.apk)** · [版本说明与校验文件](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.1.10) · Android 9 及以上
 
 在手机上管理多个中继。应用可以浏览设备、挂载与 MCP 资源，发起共享请求并按你的决定提交审批。手机不会因此发布自己的文件或终端。
 
