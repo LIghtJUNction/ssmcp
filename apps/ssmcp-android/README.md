@@ -85,6 +85,8 @@ adb install -r build/ssmcp-android.apk
 以下命令仅针对测试模拟器。测试包使用独立应用 ID、合成数据与本机 HTTP 服务。普通构建不会编入测试授权。
 
 ```sh
+javac -d build/tests src/app/ssmcp/relay/UpdateStatus.java tests/UpdateStatusTest.java
+java -cp build/tests app.ssmcp.relay.UpdateStatusTest
 javac -d build/tests src/app/ssmcp/relay/UpdatePolicy.java tests/UpdatePolicyTest.java
 java -cp build/tests app.ssmcp.relay.UpdatePolicyTest
 javac -d build/tests src/app/ssmcp/relay/BrowseCache.java tests/BrowseCacheTest.java

@@ -139,7 +139,7 @@ final class UpdateSheet implements SharedPreferences.OnSharedPreferenceChangeLis
         if (busy) return;
         long latest = prefs.getLong("latest", 0);
         boolean newer = latest > installed;
-        String state = prefs.getString(Updates.STATUS, host.lang("从 GitHub 获取正式版本","Official releases on GitHub"));
+        String state = UpdateStatus.display(prefs.getString(Updates.STATUS, host.lang("从 GitHub 获取正式版本","Official releases on GitHub")), Words.english(host));
         if (prefs.getLong("base", installed) < installed && latest == installed) state = host.lang("已更新到当前版本","Updated");
         long time = prefs.getLong("checked", 0);
         if (time > 0) state += host.lang("\n上次检查  ","\nLast checked  ") + DateFormat.getDateTimeInstance(
