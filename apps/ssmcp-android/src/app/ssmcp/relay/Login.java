@@ -22,7 +22,9 @@ final class Login implements AutoCloseable {
     private volatile ServerSocket listener;
     private volatile boolean cancelled;
 
-    Login(String endpoint) { this.endpoint = endpoint; }
+    private final boolean preferPasskey;
+    Login(String endpoint) { this(endpoint,false); }
+    Login(String endpoint,boolean preferPasskey){ this.endpoint=endpoint;this.preferPasskey=preferPasskey; }
 
     @Override public synchronized void close() {
         cancelled = true;
@@ -200,6 +202,10 @@ final class Login implements AutoCloseable {
                 && (issuer + "/complete").equals(metadata.optString("ssmcp_completion_endpoint"));
         // Management consent covers the account and is unavailable on a scoped MCP resource.
         String management = path.equals("/mcp") ? management(base, metadata) : null;
+        boolean account=management!=null && metadata.optBoolean("ssmcp_account_management");
+        boolean providerPasskey="oidc".equals(metadata.optString("ssmcp_passkey_provider"));
+        if(preferPasskey&&!metadata.optBoolean("ssmcp_passkeys")&&!providerPasskey)
+            throw new IOException("此中继未声明通行密钥支持，请使用普通登录");
         String scope = management == null ? "mcp" : "mcp ssmcp.manage";
         String state = random(), verifier = random();
         String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
@@ -226,6 +232,8 @@ final class Login implements AutoCloseable {
             openBrowser.accept(authorize + "?" + form("response_type", "code", "client_id", client,
                     "redirect_uri", redirect, "state", state, "code_challenge", challenge,
                     "code_challenge_method", "S256", "scope", scope, "resource", endpoint)
+                    + (account ? "&ssmcp_account=1" : "")
+                    + (preferPasskey ? "&ssmcp_passkey=1&login_hint=passkey" : "")
                     + (handoff ? "&ssmcp_completion=loopback" : ""));
             try {
                 response = callback(socket, state, issuer, handoff);
@@ -246,6 +254,8 @@ final class Login implements AutoCloseable {
         JSONObject session = new JSONObject().put("resource", endpoint).put("issuer", issuer)
                 .put("client_id", client).put("token_endpoint", token);
         if (management != null) session.put(MANAGEMENT, management);
+        if (metadata.optBoolean("ssmcp_passkeys")) session.put("passkeys",true);
+        if (providerPasskey) session.put("delegated_passkeys",true);
         return exchange(session, form("grant_type", "authorization_code", "code", code,
                 "code_verifier", verifier, "redirect_uri", redirect));
     }

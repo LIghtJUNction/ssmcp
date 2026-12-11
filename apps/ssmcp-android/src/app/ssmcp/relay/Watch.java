@@ -50,7 +50,7 @@ public final class Watch extends JobService {
     }
     private static synchronized boolean schedule(Context c,boolean initial){
         if(!initial && !enabled(c))return false;
-        NotificationChannel channel=new NotificationChannel(APPROVALS,"授权请求",NotificationManager.IMPORTANCE_HIGH);
+        NotificationChannel channel=new NotificationChannel(APPROVALS,Words.get(c,"授权请求","Approval request"),NotificationManager.IMPORTANCE_HIGH);
         channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
         c.getSystemService(NotificationManager.class).createNotificationChannel(channel);
         if(!allowed(c))return false;
@@ -165,20 +165,20 @@ public final class Watch extends JobService {
         PendingIntent review=PendingIntent.getActivity(c,0,Review.intent(c,relay,request,key,false),
                 PendingIntent.FLAG_IMMUTABLE);
         // Numeric approvals never expose a device name, number or request body on a notification.
-        String subject=tap ? request.optString("title") : "新设备请求授权";
-        String detail=tap ? request.optString("detail") : "打开后核对设备上的数字";
+        String subject=tap ? request.optString("title") : Words.get(c,"新设备请求授权","New device request");
+        String detail=tap ? request.optString("detail") : Words.get(c,"打开后核对设备上的数字","Open to check the number on your device");
         Notification.Builder notification=new Notification.Builder(c,APPROVALS)
                 .setSmallIcon(R.drawable.mark).setVisibility(Notification.VISIBILITY_SECRET)
                 .setCategory(Notification.CATEGORY_STATUS).setLocalOnly(true)
                 .setContentTitle(subject).setSubText(relay.origin).setContentText(detail)
                 .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setContentIntent(review).setTimeoutAfter(ttl).setOnlyAlertOnce(true);
-        if(tap && subject.length()<=32 && detail.length()<=90 && detail.indexOf('\n')<0
+        if(!AppLock.enabled(c) && tap && subject.length()<=32 && detail.length()<=90 && detail.indexOf('\n')<0
                 && Build.VERSION.SDK_INT>=31 && !Review.locked(c)){
             PendingIntent approve=PendingIntent.getActivity(c,1,Review.intent(c,relay,request,key,true),
                     PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT);
             notification.addAction(new Notification.Action.Builder(Icon.createWithResource(c,R.drawable.mark),
-                    "批准",approve).setAuthenticationRequired(true).build());
+                    Words.get(c,"批准","Approve"),approve).setAuthenticationRequired(true).build());
         }
         manager.notify(prefix(relay)+key,REQUEST,notification.build());
     }

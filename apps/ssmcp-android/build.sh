@@ -26,7 +26,7 @@ esac
 if [[ ${1:-} == --fixture ]]; then
   # Isolated emulator build permits loopback HTTP. No cleartext in deliverables.
   manifest="$work/AndroidManifest.xml"
-  sed 's/usesCleartextTraffic="false"/usesCleartextTraffic="true"/;s/<application /<application android:debuggable="true" /' AndroidManifest.xml > "$manifest"
+  sed 's/app.ssmcp.relay.serviceapk/app.ssmcp.relay.fixture.serviceapk/;s/usesCleartextTraffic="false"/usesCleartextTraffic="true"/;s/<application /<application android:debuggable="true" /' AndroidManifest.xml > "$manifest"
   extra+=(--rename-manifest-package app.ssmcp.relay.fixture)
   out=build/fixture.apk
 fi

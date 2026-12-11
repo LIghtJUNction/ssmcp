@@ -27,7 +27,7 @@ final class Updates {
         }
     }
 
-    private static void fetch(String address, int limit, OutputStream out) throws IOException {
+    static void fetch(String address, int limit, OutputStream out) throws IOException {
         URL url = new URL(address);
         for (int n = 0; n < 5 && UpdatePolicy.trusted(url); n++) {
             HttpsURLConnection h = (HttpsURLConnection)url.openConnection();
@@ -89,7 +89,7 @@ final class Updates {
                 j.getLong("size"), j.getString("sha256"));
     }
 
-    private static byte[] signer(PackageInfo p) {
+    static byte[] signer(PackageInfo p) {
         if (p.signingInfo == null) return null;
         Signature[] keys = p.signingInfo.getApkContentsSigners();
         return keys != null && keys.length == 1 ? keys[0].toByteArray() : null;
@@ -116,17 +116,17 @@ final class Updates {
             boolean newer = u.code > code;
             p.edit().putLong("checked", System.currentTimeMillis()).putLong("latest", u.code)
                     .putString("name", u.name).putLong("base", code)
-                    .putString(STATUS, newer ? "发现新版本 " + u.name : "已是最新版本").apply();
+                    .putString(STATUS, newer ? Words.get(c,"发现新版本 ","Update available · ") + u.name : Words.get(c,"已是最新版本","Up to date")).apply();
             if (!newer || (!auto && selected != u.code)) return;
             if (!c.getPackageManager().canRequestPackageInstalls()) {
-                p.edit().putString(STATUS, "请允许 SSMCP 安装应用，再点安装更新").apply();
+                p.edit().putString(STATUS, Words.get(c,"请允许 SSMCP 安装应用，再点安装更新","Allow app installation, then tap Install again")).apply();
                 return;
             }
             int pending = p.getInt("session", -1);
             PackageInstaller installer = c.getPackageManager().getPackageInstaller();
             if (pending >= 0 && installer.getSessionInfo(pending) != null) {
                 if (auto || UpdateResult.confirmation != null) {
-                    p.edit().putString(STATUS, "系统正在等待安装确认").apply();
+                    p.edit().putString(STATUS, Words.get(c,"系统正在等待安装确认","Waiting for installation approval")).apply();
                     return;
                 }
                 // A manual retry after process death replaces our orphaned confirmation.
@@ -147,11 +147,11 @@ final class Updates {
                     apk.versionName, signer(current), signer(apk))) throw new SecurityException();
             if (!cancelled(c, auto)) install(c, file, auto);
         } catch (NoFeed e) {
-            p.edit().putString(STATUS, "当前正式版尚未发布应用更新清单").apply();
+            p.edit().putString(STATUS, Words.get(c,"当前正式版尚未发布应用更新清单","No update manifest available")).apply();
         } catch (SecurityException e) {
-            p.edit().putString(STATUS, "安装包校验失败或系统拒绝安装，已保留当前版本").apply();
+            p.edit().putString(STATUS, Words.get(c,"安装包校验失败或系统拒绝安装，已保留当前版本","Package rejected. The current version was kept.")).apply();
         } catch (Exception e) {
-            if (!cancelled(c, auto)) p.edit().putString(STATUS, "更新未完成，请检查网络和存储空间后重试").apply();
+            if (!cancelled(c, auto)) p.edit().putString(STATUS, Words.get(c,"更新未完成，请检查网络和存储空间后重试","Check network and storage, then try again")).apply();
         } finally {
             if (file != null) file.delete();
             running.set(false);
@@ -179,7 +179,7 @@ final class Updates {
             Intent result = new Intent(c, UpdateResult.class);
             PendingIntent reply = PendingIntent.getBroadcast(c, id, result,
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
-            prefs(c).edit().putString(STATUS, "已提交系统安装").putInt("session", id).commit();
+            prefs(c).edit().putString(STATUS, Words.get(c,"已提交系统安装","Submitted to Android for installation")).putInt("session", id).commit();
             session.commit(reply.getIntentSender());
             submitted = true;
         } finally {

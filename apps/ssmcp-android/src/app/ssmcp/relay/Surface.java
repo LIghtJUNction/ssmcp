@@ -18,12 +18,34 @@ import java.net.*;
 /** Layout primitives shared by the app and the notification review sheet. */
 abstract class Surface extends Activity {
     int bg,ink,sub,blue,tint,hair,panel,good,red,soft;
-    boolean dark;
+    boolean dark,english;
+    final AppLock gate=new AppLock(this);
+    String lang(String cn,String en){return english?en:cn;}
+    @Override protected void onStart(){super.onStart();gate.start();}
+    @Override protected void onResume(){super.onResume();gate.resume();}
+    @Override protected void onPause(){gate.pause();super.onPause();}
+    @Override protected void onStop(){gate.stop();super.onStop();}
+    @Override protected void onDestroy(){gate.destroy();super.onDestroy();}
+    void afterUnlock(){}
+    @Override protected void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);
+        gate.result(code,result);
+    }
     final int wrap=-2, full=-1;
     final PathInterpolator settle=new PathInterpolator(.2f,0,0,1);
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        SharedPreferences p=getSharedPreferences("appearance",0);
+        int theme=p.getInt("theme",0);
+        if(theme!=0)dark=theme==2;
+        english=Words.english(this);
+        if(AppLock.enabled(this))getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController bars=getWindow().getDecorView().getWindowInsetsController();
+            int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if(bars!=null)bars.setSystemBarsAppearance(dark?0:light,light);
+        }
         bg=color("FAFAF8","101114"); ink=color("14191F","F5F5F3"); sub=color("596471","ADB4C1");
         blue=color("215BE3","9ABBFF"); tint=color("E6EEFF","21355A");
         soft=color("EFF1F2","22252B"); hair=color("E3E6E9","2C3036"); panel=color("FFFFFF","191B20");
@@ -113,6 +135,7 @@ abstract class Surface extends Activity {
     Dialog sheet(LinearLayout inner){
         Dialog d=new Dialog(this,android.R.style.Theme_Material_Dialog_NoActionBar);
         Window w=d.getWindow();
+        if(AppLock.enabled(this))w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         w.setBackgroundDrawable(new ColorDrawable(0));w.setGravity(Gravity.BOTTOM);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         w.setDimAmount(.36f);
@@ -129,13 +152,13 @@ abstract class Surface extends Activity {
     }
     void note(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     String error(Throwable t){
-        if(t instanceof UnknownHostException)return "找不到中继，请检查地址和网络";
-        if(t instanceof SocketTimeoutException)return "连接超时，请稍后重试";
-        if(t instanceof javax.net.ssl.SSLException)return "无法验证中继证书";
-        if(t instanceof ConnectException)return "暂时连不上中继";
+        if(t instanceof UnknownHostException)return lang("找不到中继，请检查地址和网络","Check your network and relay address");
+        if(t instanceof SocketTimeoutException)return lang("连接超时，请稍后重试","Connection timed out");
+        if(t instanceof javax.net.ssl.SSLException)return lang("无法验证中继证书","Could not verify relay certificate");
+        if(t instanceof ConnectException)return lang("暂时连不上中继","Cannot reach the relay");
         String m=t.getMessage();
         if(t instanceof IOException && m!=null && m.length()<210 && !m.contains("Bearer ")) return m;
-        return "暂时无法完成，请刷新重试";
+        return lang("暂时无法完成，请刷新重试","Refresh to try again");
     }
 
     /** The same silhouette is used in the launcher, header, notifications and pending state. */
@@ -187,6 +210,10 @@ abstract class Surface extends Activity {
             float s=Math.min(dp(24),Math.min(getHeight(),getWidth()))/24f;
             c.translate(getWidth()/2f-12*s,getHeight()/2f-12*s);c.scale(s,s);
             switch(name){
+                case "user":c.drawCircle(12,8,4,p);c.drawArc(4,14,20,26,180,180,false,p);break;
+                case "chart":lines(c,4,4,4,20,21,20);lines(c,8,15,12,10,15,12,21,5);break;
+                case "power":c.drawArc(4,4,20,20,-58,296,false,p);lines(c,12,2,12,11);break;
+                case "settings":lines(c,4,7,8,7);lines(c,13,7,20,7);lines(c,4,17,12,17);lines(c,17,17,20,17);c.drawCircle(10,7,2.5f,p);c.drawCircle(14,17,2.5f,p);break;
                 case "down":lines(c,7,10,12,15,17,10);break;
                 case "next":lines(c,10,7,15,12,10,17);break;
                 case "back":lines(c,10,5,3,12,10,19);lines(c,3,12,21,12);break;

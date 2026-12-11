@@ -21,6 +21,45 @@ import java.util.function.Consumer;
 public final class Main extends Surface {
     private static final ExecutorService IO=Executors.newFixedThreadPool(4);
     private LinearLayout root,page,bar,nav;
+    private final Workbench desk=new Workbench(this,this::invalidateAccess);
+    private String username="";
+    private TextView announcement;
+    private float swipeX,swipeY;
+    private boolean swiping,eligible;
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        int action=event.getActionMasked();
+        float dx=event.getX()-swipeX,dy=event.getY()-swipeY;
+        if(action==MotionEvent.ACTION_DOWN){
+            swipeX=event.getX();swipeY=event.getY();swiping=false;
+            eligible=current!=null&&!adding&&!submitting&&"home".equals(mode)&&scroll!=null
+                    &&swipeX>dp(22)&&swipeX<root.getWidth()-dp(22)&&swipeY>scroll.getTop()&&swipeY<scroll.getBottom();
+        }else if(action==MotionEvent.ACTION_POINTER_DOWN)eligible=false;
+        else if(action==MotionEvent.ACTION_MOVE&&eligible&&!swiping){
+            if(Math.abs(dy)>dp(12)&&Math.abs(dy)>Math.abs(dx))eligible=false;
+            else if(Math.abs(dx)>dp(20)&&Math.abs(dx)>1.8f*Math.abs(dy)){
+                swiping=true; MotionEvent cancel=MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
+            }
+        }
+        if(swiping){
+            int target=tab+(dx<0?1:-1);
+            boolean valid=eligible&&target>=0&&target<3;
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                swiping=false;
+                if(action==MotionEvent.ACTION_UP&&valid&&Math.abs(dx)>dp(55)&&Math.abs(dx)>Math.abs(dy)*1.45f){
+                    home(target);
+                    scroll.setTranslationX(dx<0?dp(30):-dp(30));
+                }
+                scroll.animate().translationX(0).setDuration(185).setInterpolator(settle).start();
+            }else if(action==MotionEvent.ACTION_MOVE)scroll.setTranslationX(Math.max(-dp(55),Math.min(dp(55),dx*(valid?.28f:.06f))));
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+    @Override void afterUnlock(){desk.afterUnlock();}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);desk.result(request,result,data);
+    }
     private ScrollView scroll;
     private Relay current;
     private Login login;
@@ -115,11 +154,11 @@ public final class Main extends Surface {
     }
     @Override protected void onDestroy(){
         clock.removeCallbacks(releaseConnection);
-        reset();releaseConnection.run();super.onDestroy();
+        desk.close();reset();releaseConnection.run();super.onDestroy();
     }
     private void reset(){
         generation++;busy=false;queue=null;
-        refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
+        announcement=null;refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
         activePage=null;displayed=null;content=null;hint=null;inboxText=null;
         awaitingBrowser=false;retrySignIn=null;
         clock.removeCallbacks(refreshInbox);
@@ -153,9 +192,12 @@ public final class Main extends Surface {
     }
     private String pendingUrl="";
     private boolean byToken;
+    void reconnect(Relay owner){
+        if(current!=null&&current.id.equals(owner.id)&&!gate.blocked())connect(owner.endpoint,false);
+    }
     private void connect(String url,boolean token){
         layout();adding=true;pendingUrl=url;byToken=token;
-        if(current!=null)put(bar,icon("back",ink,"返回",this::onBackPressed),dp(48),dp(48),0);
+        if(current!=null)put(bar,icon("back",ink,lang("返回","Back"),this::onBackPressed),dp(48),dp(48),0);
         else space(bar,12);
         if(token){
             put(bar,new Mark(false),dp(27),dp(27),0);
@@ -165,39 +207,41 @@ public final class Main extends Surface {
         word.setLetterSpacing(.02f);
         put(bar,word,wrap,wrap,0);
         fill(bar);
-        put(bar,button("应用更新",false,()->new UpdateSheet(this)),wrap,dp(48),0);
+        put(bar,icon("settings",sub,lang("偏好设置","Preferences"),this::preferences),dp(48),dp(48),0);
+        put(bar,button(lang("应用更新","App updates"),false,()->new UpdateSheet(this)),wrap,dp(48),0);
         if(!token){
             fill(page);
             put(page,new Mark(false),full,dp(102),0);
             space(page,52);
         }else space(page,32);
-        title(page,current==null?"连接中继":"添加中继");
+        title(page,current==null?lang("连接中继","Connect to a relay"):lang("添加中继","Add a relay"));
         space(page,10);
-        text(page,token?"使用这个中继签发的 MCP 访问令牌。":"输入中继地址，在浏览器中登录。",15,sub,false);
+        text(page,token?lang("使用这个中继签发的 MCP 访问令牌。","Enter an MCP access token issued by this relay."):lang("输入中继地址，在浏览器中登录。","Enter the relay address to sign in with your browser."),15,sub,false);
         space(page,26);
         EditText address=add(page,input("relay.example.com"));
         address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        address.setContentDescription("中继地址");
+        address.setContentDescription(lang("中继地址","Relay address"));
         address.setText(url);address.setSelection(url.length());
-        EditText secret=input("MCP 访问令牌");
+        EditText secret=input(lang("MCP 访问令牌","MCP access token"));
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        secret.setContentDescription("MCP 访问令牌");
+        secret.setContentDescription(lang("MCP 访问令牌","MCP access token"));
         if(token){space(page,12);add(page,secret);}
         TextView err=text(page,"",14,red,false);
         err.setVisibility(View.GONE);err.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         space(page,16);
+        final boolean[] passkey={false};
         Runnable start=()->{
             if(busy || !address.isAttachedToWindow())return;
             try {
                 String typed=address.getText().toString().trim();
-                if(typed.isEmpty()){address.requestFocus();throw new java.io.IOException("请填写中继地址");}
+                if(typed.isEmpty()){address.requestFocus();throw new java.io.IOException(lang("请填写中继地址","Enter a relay address."));}
                 Relay draft=Relay.draft(this,typed,"");
                 String value=secret.getText().toString().trim();
-                if(token&&!value.matches("[!-~]+")){secret.requestFocus();throw new java.io.IOException("请填写有效的访问令牌");}
-                authenticate(draft,token?value:null);
+                if(token&&!value.matches("[!-~]+")){secret.requestFocus();throw new java.io.IOException(lang("请填写有效的访问令牌","Enter a valid access token."));}
+                authenticate(draft,token?value:null,passkey[0]);
             }catch(Exception ex){err.setVisibility(View.VISIBLE);err.setText(error(ex));}
         };
-        TextView signIn=add(page,button(token?"连接":"登录",true,start));
+        TextView signIn=add(page,button(token?lang("连接","Connect"):lang("登录","Sign in"),true,start));
         signIn.setTextColor(bg);
         hit(signIn,ink,28,start);
         (token?secret:address).setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -205,7 +249,12 @@ public final class Main extends Surface {
             if(ev==null||ev.getAction()==KeyEvent.ACTION_DOWN)start.run();
             return true;});
         space(page,6);
-        TextView alternative=add(page,button(token?"返回浏览器登录":"使用访问令牌",false,()->connect(address.getText().toString(),!token)));
+        if(!token){
+            add(page,button(lang("使用通行密钥","Sign in with a passkey"),false,()->{
+                passkey[0]=true;try{start.run();}finally{passkey[0]=false;}
+            }));
+        }
+        TextView alternative=add(page,button(token?lang("返回浏览器登录","Sign in with a browser"):lang("使用访问令牌","Use an access token"),false,()->connect(address.getText().toString(),!token)));
         hit(alternative,0,26,()->connect(address.getText().toString(),!token));
         if(token)alternative.setTextSize(14);else {alternative.setTextColor(sub);alternative.setTextSize(14);}
         fill(page);space(page,22);
@@ -213,7 +262,7 @@ public final class Main extends Surface {
     }
     private void browser(String url){
         try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}
-        catch(ActivityNotFoundException ex){note("未找到可用的浏览器");if(login!=null)login.close();}
+        catch(ActivityNotFoundException ex){note(lang("未找到可用的浏览器","No browser available"));if(login!=null)login.close();}
     }
     private void signInTab(Login attempt,String url){
         if(attempt!=login || isDestroyed() || isFinishing())return;
@@ -228,7 +277,7 @@ public final class Main extends Surface {
     }
     private void failedLoginTab(){
         connect(pendingUrl,false);
-        note("未找到可用的浏览器");
+        note(lang("未找到可用的浏览器","No browser available"));
     }
     private void receivedCallback(Login attempt){
         if(attempt!=login || isDestroyed() || isFinishing())return;
@@ -238,33 +287,33 @@ public final class Main extends Surface {
         if(!visible)startActivity(new Intent(this,Main.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
     }
-    private void authenticate(Relay draft,String token){
+    private void authenticate(Relay draft,String token,boolean preferKey){
         layout();adding=true;busy=true;pendingUrl=draft.endpoint;
-        put(bar,icon("back",ink,"取消",this::onBackPressed),dp(48),dp(48),0);
+        put(bar,icon("back",ink,lang("取消","Cancel"),this::onBackPressed),dp(48),dp(48),0);
         fill(page);put(page,new Mark(true),full,dp(86),0);space(page,26);
-        TextView heading=title(page,token==null?"等待登录":"正在连接");
+        TextView heading=title(page,token==null?lang("等待登录","Waiting for sign-in"):lang("正在连接","Connecting"));
         space(page,10);text(page,draft.origin,16,sub,false);space(page,24);
-        final Login auth=login=new Login(draft.endpoint);
+        final Login auth=login=new Login(draft.endpoint,preferKey);
         if(token==null){
             if(current==null)getSharedPreferences("relays",0).edit().putString("pending",draft.endpoint).apply();
-            retrySignIn=add(page,button("重新登录",true,()->{
-                if(auth==login && awaitingBrowser)authenticate(draft,null);
+            retrySignIn=add(page,button(lang("重新登录","Sign in again"),true,()->{
+                if(auth==login && awaitingBrowser)authenticate(draft,null,preferKey);
             }));
             retrySignIn.setVisibility(View.GONE);
         }
-        add(page,button("取消",false,()->connect(draft.endpoint,token!=null)));fill(page);
+        add(page,button(lang("取消","Cancel"),false,()->connect(draft.endpoint,token!=null)));fill(page);
         run(()->{
             JSONObject g;
             if(token==null)g=auth.signIn(url->runOnUiThread(()->signInTab(auth,url)),
                     ()->runOnUiThread(()->{
                         if(auth!=login)return;
-                        heading.setText("正在连接");
+                        heading.setText(lang("正在连接","Connecting"));
                         receivedCallback(auth);
                     }),
                     activation->runOnUiThread(()->{
                         if(auth!=login)return;
-                        heading.setText("等待 GitHub 确认");
-                        retrySignIn.setText("返回 GitHub");
+                        heading.setText(lang("等待 GitHub 确认","Waiting for GitHub"));
+                        retrySignIn.setText(lang("返回 GitHub","Return to GitHub"));
                         retrySignIn.setOnClickListener(v->{
                             if(auth==login && awaitingBrowser)signInTab(auth,activation);
                         });
@@ -286,12 +335,14 @@ public final class Main extends Surface {
     }
     private void failedLogin(Relay draft,boolean token,Exception ex){
         connect(draft.endpoint,token);
-        TextView reason=type(error(ex),14,red,false);pad(reason,0,10);
+        String message=error(ex);
+        if(english&&message.contains("通行密钥"))message="This relay does not offer passkeys. Use regular sign-in.";
+        TextView reason=type(message,14,red,false);pad(reason,0,10);
         page.addView(reason,Math.max(0,page.getChildCount()-4));
         reason.announceForAccessibility(reason.getText());
     }
     private void choose(Relay r){
-        current=r;approvals=0;lastBadge=0;managed=false;profile=new JSONObject();
+        username="";current=r;approvals=0;lastBadge=0;managed=false;profile=new JSONObject();
         if(r==null)connect("",false);
         else{
             getSharedPreferences("relays",0).edit().remove("pending").apply();
@@ -313,18 +364,18 @@ public final class Main extends Surface {
             put(selector,new Symbol("down",sub),dp(29),dp(24),0);
             hit(selector,0,18,this::switcher);
         }else{
-            put(bar,icon("back",ink,"返回",this::onBackPressed),dp(48),dp(48),0);
+            put(bar,icon("back",ink,lang("返回","Back"),this::onBackPressed),dp(48),dp(48),0);
             put(bar,trim(type(current.label,15,sub,true)),0,wrap,1);
         }
         refreshIcon=put(bar,new Symbol("refresh",ink),dp(48),dp(48),0);
-        refreshIcon.setContentDescription("刷新");
+        refreshIcon.setContentDescription(lang("刷新","Refresh"));
         hit(refreshIcon,0,24,this::refresh);
-        put(bar,icon("menu",ink,"中继设置",this::settings),dp(48),dp(48),0);
+        put(bar,icon("menu",ink,lang("中继设置","Relay settings"),this::settings),dp(48),dp(48),0);
         nav=add(root,line(false));
         navigation();
         space(page,16);
-        String heading=top?new String[]{"设备","资源","授权"}[tab]:
-                "resource".equals(mode)?resourceName:"tools".equals(mode)?"可用工具":
+        String heading=top?new String[]{lang("设备","Devices"),lang("资源","Resources"),lang("授权","Approvals")}[tab]:
+                "resource".equals(mode)?resourceName:"tools".equals(mode)?lang("可用工具","Tools"):
                 Directory.basename(location);
         TextView header=title(page,heading);
         header.setMaxLines(3);header.setEllipsize(TextUtils.TruncateAt.END);
@@ -333,15 +384,24 @@ public final class Main extends Surface {
             path.setTextIsSelectable(true);path.setMaxLines(4);
         }
         space(page,16);
+        if(top && tab==0){
+            announcement=text(page,"",14,sub,false);
+            announcement.setMaxLines(2);
+            announcement.setEllipsize(TextUtils.TruncateAt.END);
+            announcement.setPadding(0,0,0,dp(12));
+            announcement.setVisibility(View.GONE);
+            hit(announcement,0,8,()->RelayPanel.open(this,current));
+        }
+        if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
         content=add(page,line(true));
         activePage=new Page(current,tab,mode,location);
         sync(false);
     }
     private void refresh(){
         if(activePage==null || manual)return;
-        if(submitting){note("正在提交请求，请稍后刷新");return;}
+        if(submitting){note(lang("正在提交请求，请稍后刷新","Submitting a request. Refresh in a moment."));return;}
         manual=true;feedback++;badgeRequest++;lastBadge=0;
-        refreshIcon.change("refresh",blue,"正在刷新");
+        refreshIcon.change("refresh",blue,lang("正在刷新","Refreshing"));
         // A single acknowledgement on tap. Automatic reads leave the toolbar still.
         refreshIcon.animate().cancel();
         refreshIcon.setRotation(-75f);
@@ -355,11 +415,11 @@ public final class Main extends Surface {
         manual=false;
         Symbol icon=refreshIcon;
         int id=++feedback;
-        String message=ok?"已刷新":"刷新失败，点按重试";
+        String message=ok?lang("已刷新","Refreshed"):lang("刷新失败，点按重试","Refresh failed. Tap to retry");
         icon.animate().cancel();icon.setRotation(0f);
         icon.change(ok?"yes":"failed",ok?good:red,message);
         icon.announceForAccessibility(message);
-        clock.postDelayed(()->{if(icon==refreshIcon && id==feedback)icon.change("refresh",ink,"刷新");},ok?1400:2400);
+        clock.postDelayed(()->{if(icon==refreshIcon && id==feedback)icon.change("refresh",ink,lang("刷新","Refresh"));},ok?1400:2400);
     }
     private void invalidateAccess(){
         if(activePage==null)return;
@@ -385,7 +445,7 @@ public final class Main extends Surface {
             content.removeAllViews();
             clock.postDelayed(()->{
                 if(ticket==generation&&busy&&displayed==null&&content!=null&&content.getChildCount()==0)
-                    text(content,"正在读取…",14,sub,false);
+                    text(content,lang("正在读取…","Loading…"),14,sub,false);
             },650);
         }
         if(!force && hit==null && p.persistent()){
@@ -409,7 +469,7 @@ public final class Main extends Surface {
             busy=false;refreshed(false);
             if(displayed!=null && p.persistent() && BrowseStore.transientFailure(e) && store.peek(p)!=null){
                 if(hint==null){
-                    hint=type("暂时离线 · 显示上次内容",13,sub,false);
+                    hint=type(lang("暂时离线 · 显示上次内容","Offline · Last saved copy"),13,sub,false);
                     pad(hint,0,8);
                     page.addView(hint,page.indexOfChild(content));
                 }
@@ -448,6 +508,12 @@ public final class Main extends Surface {
         run(current::inbox,box->{
             if(request!=badgeRequest||!target.current())return;
             lastBadge=BrowseStore.now();
+            username=box.optString("account");
+            if(announcement!=null){
+                String notice=box.optString("announcement","").trim();
+                announcement.setVisibility(notice.isEmpty()?View.GONE:View.VISIBLE);
+                announcement.setText(notice);
+            }
             int count=0;
             JSONArray list=box.optJSONArray("requests");
             if(list!=null)Watch.reconcile(this,current,target.epoch,list);
@@ -457,7 +523,7 @@ public final class Main extends Surface {
     }
     private void navigation(){
         nav.removeAllViews();pad(nav,12,9);
-        String[] names={"设备","资源","授权"},icons={"pc","folder","shield"};
+        String[] names={lang("设备","Devices"),lang("资源","Resources"),lang("授权","Approvals")},icons={"pc","folder","shield"};
         for(int i=0;i<3;i++){
             final int n=i;int c=tab==i?blue:sub;
             LinearLayout tile=put(nav,line(true),0,wrap,1);tile.setGravity(Gravity.CENTER);
@@ -473,12 +539,12 @@ public final class Main extends Surface {
         space(body,22);
         text(body,error(e),16,sub,false);space(body,20);
         if(e instanceof Mcp.HumanAction){
-            add(body,button("打开授权页",true,()->openAccess(((Mcp.HumanAction)e).url)));
+            add(body,button(lang("打开授权页","Open approval page"),true,()->openAccess(((Mcp.HumanAction)e).url)));
             space(body,10);
         }
-        add(body,button("重试",false,this::refresh));
+        add(body,button(lang("重试","Retry"),false,this::refresh));
         space(body,10);
-        add(body,button("重新登录",false,()->connect(current.endpoint,false)));
+        add(body,button(lang("重新登录","Sign in again"),false,()->connect(current.endpoint,false)));
     }
     private String deviceIcon(String name){
         String n=name.toLowerCase(Locale.ROOT);
@@ -495,9 +561,9 @@ public final class Main extends Surface {
                 View dot=put(summary,new View(this),dp(8),dp(8),0);
                 dot.setBackground(box(good,5));space(summary,9);
             }
-            put(summary,type(s.single?"当前挂载":count+" 台在线",14,sub,true),wrap,wrap,0);
+            put(summary,type(s.single?lang("当前挂载","This mount"):count+lang(" 台在线"," online"),14,sub,true),wrap,wrap,0);
             fill(summary);
-            TextView action=put(summary,type("授权新设备",14,blue,true),wrap,dp(46),0);
+            TextView action=put(summary,type(lang("授权新设备","Authorize a device"),14,blue,true),wrap,dp(46),0);
             action.setGravity(Gravity.CENTER);pad(action,10,0);hit(action,0,18,this::code);
             space(l,12);
         }
@@ -505,12 +571,12 @@ public final class Main extends Surface {
             for(int i=0;i<count;i++){
                 JSONObject item=items.optJSONObject(i);
                 if(item!=null&&item.has("access_url")){
-                    text(l,"长按项目管理访问权限",13,sub,false);space(l,8);break;
+                    text(l,lang("长按项目管理访问权限","Press and hold to manage access"),13,sub,false);space(l,8);break;
                 }
             }
         }
         if(count==0){
-            text(l,home?"还没有设备在线":"此目录为空",16,sub,false);return;
+            text(l,home?lang("还没有设备在线","No devices online"):lang("此目录为空","Empty folder"),16,sub,false);return;
         }
         int[] offset={0};
         Runnable chunk=new Runnable(){
@@ -525,11 +591,13 @@ public final class Main extends Surface {
                     String name=Directory.name(item.optString("name"),path);
                     boolean executable=!dir && perms.matches("0?[1357][0-7]{2}");
                     String glyph=host?deviceIcon(name):dir?"folder":executable?"terminal":"doc";
-                    String detail=host?null:dir?"目录":executable?"可执行挂载 · 仅查看信息":item.has("size")?
-                            android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):"文件";
-                    Runnable click=dir?()->browse(path):executable?()->properties(item):()->file(path);
+                    String detail=host?null:dir?lang("目录","Folder"):executable?lang("可执行挂载","Executable"):item.has("size")?
+                            android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
+                    Runnable click=dir?()->browse(path):executable&&Workbench.interpreter(path)?()->desk.terminal(current,path):executable?()->properties(item):()->file(path);
                     LinearLayout r=row(l,glyph,name,detail,host||dir?blue:sub,click);
-                    r.setOnLongClickListener(v->{properties(item);return true;});
+                    r.setOnLongClickListener(v->{
+                        if(host&&dir)deviceSheet(item,name,path);else properties(item);return true;
+                    });
                     if(host){
                         r.setMinimumHeight(dp(76));
                         View status=new View(Main.this);status.setBackground(box(good,6));
@@ -537,7 +605,7 @@ public final class Main extends Surface {
                     }
                 }
                 if(offset[0]<count){
-                    TextView next=add(l,button("显示更多",false,()->{}));
+                    TextView next=add(l,button(lang("显示更多","Show more"),false,()->{}));
                     next.setOnClickListener(v->{l.removeView(v);run();});
                 }
             }
@@ -546,8 +614,14 @@ public final class Main extends Surface {
         if(home){
             space(l,24);
             View divider=put(l,new View(this),full,1,0);divider.setBackgroundColor(hair);space(l,10);
-            row(l,"folder","全部挂载","从根目录浏览",sub,()->browse("/"));
+            row(l,"folder",lang("全部挂载","All mounts"),lang("从根目录浏览","Browse from the root"),sub,()->browse("/"));
         }
+    }
+    private void deviceSheet(JSONObject item,String name,String path){
+        LinearLayout l=line(true);text(l,name,23,ink,true);space(l,14);Dialog d=sheet(l);
+        row(l,"pc",lang("设备与会话","Device and sessions"),null,blue,()->{d.dismiss();RelayPanel.device(this,current,name);});
+        row(l,"power",lang("后台进程","Background process"),null,sub,()->{d.dismiss();desk.device(current,path);});
+        row(l,"lock",lang("访问权限","Access"),null,sub,()->{d.dismiss();properties(item);});
     }
     private void properties(JSONObject item){
         String url=item.optString("access_url","");
@@ -561,15 +635,15 @@ public final class Main extends Surface {
         LinearLayout l=line(true);
         text(l,Directory.name(item.optString("name"),item.optString("path")),23,ink,true);space(l,10);
         text(l,item.optString("path"),14,sub,false).setTextIsSelectable(true);
-        space(l,12);text(l,"权限  "+item.optString("mode","—"),15,ink,false);
+        space(l,12);text(l,lang("权限  ","Permissions  ")+item.optString("mode","—"),15,ink,false);
         if(!worker()){
-            space(l,18);add(l,button("查看中继权限页",false,()->openAccess(current.portal(profile,"mounts"))));
+            space(l,18);add(l,button(lang("查看中继权限页","Open relay permissions"),false,()->openAccess(current.portal(profile,"mounts"))));
         }
         sheet(l);
     }
     private void requestAccess(JSONObject item,JSONObject request){
         final Relay relay=current;
-        if(busy || activePage==null || !activePage.current()){note("正在更新，请稍后再试");return;}
+        if(busy || activePage==null || !activePage.current()){note(lang("正在更新，请稍后再试","Updating. Try again in a moment."));return;}
         busy=true;submitting=true;
         run(()->{
             JSONObject g=relay.grant();
@@ -588,23 +662,23 @@ public final class Main extends Surface {
             JSONObject q=(JSONObject)result[0],action=(JSONObject)result[1];
             if(q!=null){returningFromAccess=true;Review.open(this,relay,q);return;}
             LinearLayout l=line(true);
-            text(l,"等待确认",22,ink,true);space(l,12);
+            text(l,lang("等待确认","Waiting for approval"),22,ink,true);space(l,12);
             text(l,action.optString("summary",item.optString("path")),15,ink,false);
-            space(l,12);text(l,"中继要求在本站确认。批准前不会修改权限。",14,sub,false);space(l,18);
-            TextView button=add(l,button("核对请求",true,()->{}));Dialog d=sheet(l);
+            space(l,12);text(l,lang("中继要求在本站确认。批准前不会修改权限。","Confirm on the relay site to apply this change."),14,sub,false);space(l,18);
+            TextView button=add(l,button(lang("核对请求","Review request"),true,()->{}));Dialog d=sheet(l);
             button.setOnClickListener(v->{d.dismiss();openAccess(action.optString("url"));});
         },e->{
             busy=false;submitting=false;
-            LinearLayout l=line(true);text(l,"未完成请求",22,ink,true);space(l,12);
+            LinearLayout l=line(true);text(l,lang("未完成请求","Request incomplete"),22,ink,true);space(l,12);
             text(l,error(e),15,sub,false);space(l,18);
-            TextView button=add(l,button("检查中继上的授权记录",false,()->{}));Dialog d=sheet(l);
+            TextView button=add(l,button(lang("检查中继上的授权记录","Review grants on the relay"),false,()->{}));Dialog d=sheet(l);
             button.setOnClickListener(v->{d.dismiss();openAccess(item.optString("access_url"));});
         });
     }
     private void openAccess(String url){
         // Meter keeps a first-party browser session independent of the app's MCP grant.
         // Let its browser own cookies, prompts and TLS. No token or JS bridge is injected.
-        if(!url.startsWith(current.origin+"/")){note("授权页面与当前中继不匹配");return;}
+        if(!url.startsWith(current.origin+"/")){note(lang("授权页面与当前中继不匹配","Approval address does not match the current relay"));return;}
         Intent tabIntent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
         Bundle options=new Bundle();
         options.putBinder("android.support.customtabs.extra.SESSION",null);
@@ -629,14 +703,14 @@ public final class Main extends Surface {
                 returningFromAccess=true;startActivity(tabIntent);return;
             }catch(ActivityNotFoundException|SecurityException unavailable){returningFromAccess=false;}
         }
-        new AlertDialog.Builder(this).setTitle("需要在中继确认")
+        new AlertDialog.Builder(this).setTitle(lang("需要在中继确认","Confirm on the relay"))
                 .setMessage("当前浏览器不支持应用内标签。可以选择在浏览器中打开 "+current.origin+"。")
-                .setNegativeButton("取消",null).setPositiveButton("打开浏览器",(d,i)->{
+                .setNegativeButton(lang("取消","Cancel"),null).setPositiveButton(lang("打开浏览器","Open browser"),(d,i)->{
                     returningFromAccess=true;browser(url);
                 }).show();
     }
     private void preview(LinearLayout l,String value){
-        TextView content=text(l,value.isEmpty()?"空文件":value,14,ink,false);
+        TextView content=text(l,value.isEmpty()?lang("空文件","Empty file"):value,14,ink,false);
         content.setTypeface(Typeface.MONOSPACE);content.setLineSpacing(dp(6),1);
         content.setTextIsSelectable(true);content.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
     }
@@ -647,14 +721,15 @@ public final class Main extends Surface {
             text(l,server.optString("name")+(version.isEmpty()?"":"  ·  "+version),14,sub,false);
         }
         space(l,20);
-        if(s.shell)row(l,"folder","挂载目录","设备与共享资源",blue,()->browse("/"));
-        if(s.tools.length()>0)row(l,"grid","可用工具",s.tools.length()+" 项",sub,()->{mode="tools";show();});
-        section(l,"MCP 资源");
+        if(s.shell)row(l,"terminal",lang("终端","Terminal"),"MCP Shell",blue,()->desk.terminal(current,""));
+        if(s.shell)row(l,"folder",lang("挂载目录","Mounts"),lang("设备与共享资源","Devices and shared resources"),blue,()->browse("/"));
+        if(s.tools.length()>0)row(l,"grid",lang("可用工具","Tools"),s.tools.length()+lang(" 项"," items"),sub,()->{mode="tools";show();});
+        section(l,lang("MCP 资源","MCP resources"));
         if(s.items.length()==0){
-            text(l,s.info.optJSONObject("capabilities").has("resources")?"暂无资源":
-                    s.shell?"此中继通过挂载目录提供资源。":"此中继没有提供资源列表。",15,sub,false);
+            text(l,s.info.optJSONObject("capabilities").has("resources")?lang("暂无资源","No resources"):
+                    s.shell?lang("此中继通过挂载目录提供资源。","Browse this relay through its mounts."):lang("此中继没有提供资源列表。","No resource list available."),15,sub,false);
         }else resourcePage(l,s.items,0);
-        section(l,"协议");
+        section(l,lang("协议","Protocol"));
         text(l,"MCP  "+s.info.optString("protocolVersion"),14,sub,false);
     }
     private void resourcePage(LinearLayout l,JSONArray data,int start){
@@ -666,23 +741,23 @@ public final class Main extends Surface {
                 mode="resource";location=uri;resourceName=name;show();
             });
         }
-        if(end<data.length())add(l,button("显示更多",false,()->{})).setOnClickListener(v->{
+        if(end<data.length())add(l,button(lang("显示更多","Show more"),false,()->{})).setOnClickListener(v->{
             l.removeView(v);resourcePage(l,data,end);
         });
     }
     private void tools(LinearLayout l,JSONArray data){
-        text(l,"查看中继提供的功能和参数。",14,sub,false);space(l,12);
+        text(l,lang("查看中继提供的功能和参数。","Inspect relay tools and their parameters."),14,sub,false);space(l,12);
         for(int i=0;i<Math.min(data.length(),150);i++){
             JSONObject item=data.optJSONObject(i);if(item==null)continue;
             String name=item.optString("name");
             row(l,"grid",name,item.optString("description"),sub,()->{
                 LinearLayout d=line(true);text(d,name,22,ink,true);space(d,12);
                 text(d,item.optString("description"),15,sub,false).setTextIsSelectable(true);
-                section(d,"输入参数");
+                section(d,lang("输入参数","Arguments"));
                 preview(d,item.optString("inputSchema","{}"));sheet(d);
             });
         }
-        if(data.length()>150)text(l,"已显示前 150 项",13,sub,false);
+        if(data.length()>150)text(l,lang("已显示前 150 项","Showing the first 150 items"),13,sub,false);
     }
     private boolean worker(){return profile.optString("issuer").endsWith("/client-oauth")
             || "worker".equals(profile.optString("kind"));}
@@ -690,13 +765,13 @@ public final class Main extends Surface {
         if(managed){
             queue=add(l,line(true));reloadInbox();
         }else{
-            text(l,"此中继需要在确认页完成审批。",15,sub,false);
+            text(l,lang("此中继需要在确认页完成审批。","This relay requires approval on its website."),15,sub,false);
         }
-        section(l,"访问管理");
-        row(l,"key","输入设备码","核对新设备上的短码",blue,this::code);
-        if(!worker())row(l,"folder","管理资源权限","选择挂载，长按查看或修改权限",sub,
+        section(l,lang("访问管理","Manage access"));
+        row(l,"key",lang("输入设备码","Enter device code"),lang("核对新设备上的短码","Check the code on the new device"),blue,this::code);
+        if(!worker())row(l,"folder",lang("管理资源权限","Manage resource access"),lang("选择挂载，长按查看或修改权限","Press and hold a mount to review access"),sub,
                 ()->{tab=0;browse("/_hosts");});
-        if(managed)row(l,"bell","审批通知",notificationState(),sub,this::notifySheet);
+        if(managed)row(l,"bell",lang("审批通知","Approval alerts"),notificationState(),sub,this::notifySheet);
     }
     private void reloadInbox(){
         if(queue==null||busy||!managed)return;
@@ -719,7 +794,10 @@ public final class Main extends Surface {
             if(signature.equals(inboxText))return;
             inboxText=signature;
             l.removeAllViews();approvals=0;
-            text(l,account.isEmpty()?r.label:account,14,sub,true);space(l,18);
+            username=account;
+            TextView owner=text(l,account.isEmpty()?r.label:account,14,sub,true);
+            if(!account.isEmpty())hit(owner,0,10,()->RelayPanel.copy(this,account));
+            space(l,18);
             if(items!=null)for(int i=0;i<items.length();i++){
                 JSONObject req=items.optJSONObject(i);
                 if(!Review.valid(req))continue;
@@ -727,35 +805,35 @@ public final class Main extends Surface {
                 boolean number="number".equals(req.optString("mode"));
                 row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
             }
-            if(approvals==0)row(l,"yes","暂无待审批请求",null,good,null);
+            if(approvals==0)row(l,"yes",lang("暂无待审批请求","No pending requests"),null,good,null);
             navigation();
         },e->{
             busy=false;refreshed(false);inboxText=null;l.removeAllViews();approvals=0;navigation();
             if(visible)clock.postDelayed(refreshInbox,30000);
-            row(l,"refresh",error(e),"点按重试",red,this::reloadInbox);
+            row(l,"refresh",error(e),lang("点按重试","Tap to retry"),red,this::reloadInbox);
         });
     }
     private void code(){
         LinearLayout l=line(true);
-        text(l,"授权新设备",23,ink,true);space(l,10);text(l,current.origin,14,sub,false);
+        text(l,lang("授权新设备","Authorize a device"),23,ink,true);space(l,10);text(l,current.origin,14,sub,false);
         space(l,22);
         EditText value=add(l,input("XXXX-XXXX"));
         value.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         value.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16),new InputFilter.AllCaps()});
         value.setTextSize(22);value.setTypeface(Typeface.MONOSPACE);value.setGravity(Gravity.CENTER);
-        space(l,10);text(l,"输入新设备显示的 8 位短码，核对设备名称后确认。",14,sub,false);
+        space(l,10);text(l,lang("输入新设备显示的 8 位短码，核对设备名称后确认。","Enter the eight-character code and confirm the device name."),14,sub,false);
         space(l,22);
-        TextView go=add(l,button("继续",true,()->{}));Dialog d=sheet(l);
+        TextView go=add(l,button(lang("继续","Continue"),true,()->{}));Dialog d=sheet(l);
         go.setOnClickListener(v->{
             String raw=value.getText().toString().replaceAll("[- ]","").toUpperCase(Locale.ROOT);
-            if(!raw.matches("[A-HJ-NP-Z2-9]{8}")){value.setError("请核对设备码");return;}
+            if(!raw.matches("[A-HJ-NP-Z2-9]{8}")){value.setError(lang("请核对设备码","Check the device code"));return;}
             d.dismiss();
             openAccess(current.portal(profile,"device")+"?user_code="+raw.substring(0,4)+"-"+raw.substring(4));
         });
         value.requestFocus();value.postDelayed(()->getSystemService(InputMethodManager.class).showSoftInput(value,0),190);
     }
     private void switcher(){
-        LinearLayout l=line(true);text(l,"切换中继",23,ink,true);space(l,16);
+        LinearLayout l=line(true);text(l,lang("切换中继","Switch relay"),23,ink,true);space(l,16);
         Dialog d=sheet(l);
         for(Relay r:Relay.all(this)){
             boolean selected=current.id.equals(r.id);
@@ -764,34 +842,73 @@ public final class Main extends Surface {
             });
         }
         space(l,18);
-        add(l,button("添加中继",true,()->{d.dismiss();connect("",false);}));
+        add(l,button(lang("添加中继","Add a relay"),true,()->{d.dismiss();connect("",false);}));
+    }
+    private void preferences(){
+        LinearLayout l=line(true);text(l,lang("偏好设置","Preferences"),23,ink,true);
+        Dialog d=sheet(l);
+        SharedPreferences prefs=getSharedPreferences("appearance",0);
+        section(l,lang("外观","Appearance"));
+        choices(l,d,prefs,"theme",new String[]{lang("跟随系统","System"),lang("浅色","Light"),lang("深色","Dark")});
+        section(l,lang("语言","Language"));
+        choices(l,d,prefs,"language",new String[]{lang("跟随系统","System"),"简体中文","English"});
+        space(l,20);
+        row(l,"lock",lang("指纹与应用锁","App lock"),AppLock.enabled(this)?lang("已开启","Enabled"):lang("指纹或锁屏密码","Biometrics or screen lock"),blue,()->{d.dismiss();gate.toggle();});
+    }
+    private void choices(LinearLayout l,Dialog d,SharedPreferences prefs,String key,String[] labels){
+        int selected=prefs.getInt(key,0);
+        LinearLayout group=add(l,line(false));group.setBackground(box(soft,22));pad(group,4,4);
+        for(int i=0;i<labels.length;i++){
+            final int value=i;
+            TextView t=put(group,type(labels[i],14,i==selected?blue:sub,true),0,dp(44),1);
+            t.setSelected(i==selected);t.setGravity(Gravity.CENTER);
+            hit(t,i==selected?panel:0,20,()->{
+                if(selected==value)return;
+                prefs.edit().putInt(key,value).apply();d.dismiss();recreate();
+            });
+        }
     }
     private void settings(){
         LinearLayout l=line(true);
         text(l,current.label,23,ink,true);space(l,8);
         text(l,current.endpoint,14,sub,false).setTextIsSelectable(true);space(l,18);
         Dialog d=sheet(l);
-        row(l,"relay","中继列表",null,blue,()->{d.dismiss();switcher();});
-        row(l,"doc","修改名称",null,sub,()->{
-            d.dismiss();LinearLayout edit=line(true);text(edit,"中继名称",22,ink,true);space(edit,18);
-            EditText name=add(edit,input("中继名称"));
+        if(!username.isEmpty()){
+            TextView account=text(l,username,16,blue,true);pad(account,0,8);
+            hit(account,0,10,()->RelayPanel.copy(this,username));
+        }
+        row(l,"user",lang("账户与管理","Account and management"),null,blue,()->{d.dismiss();RelayPanel.open(this,current);});
+        row(l,"terminal",lang("终端","Terminal"),null,sub,()->{d.dismiss();desk.terminal(current,"");});
+        row(l,"phone",lang("本机服务","Local service"),null,sub,()->{d.dismiss();new ServiceSheet(this,current);});
+        row(l,"settings",lang("偏好设置","Preferences"),null,sub,()->{d.dismiss();preferences();});
+        row(l,"key",lang("管理通行密钥","Manage passkeys"),null,sub,()->{
+            d.dismiss();Relay r=current;run(r::grant,g->{
+                if(g.optBoolean("passkeys"))browser(r.origin+("/client-oauth".equals(g.optString("issuer").replace(r.origin,""))?"/account/admin":"/account/passkeys"));
+                else if(g.optBoolean("delegated_passkeys"))note(lang("请在身份提供方的账户设置中管理通行密钥","Manage passkeys in your identity provider’s account settings"));
+                else note(lang("中继未声明此能力，请更新中继后重新登录","Update the relay and sign in again to manage passkeys"));
+            },e->note(error(e)));
+        });
+        row(l,"relay",lang("中继列表","Relays"),null,blue,()->{d.dismiss();switcher();});
+        row(l,"doc",lang("修改名称","Rename relay"),null,sub,()->{
+            d.dismiss();LinearLayout edit=line(true);text(edit,lang("中继名称","Relay name"),22,ink,true);space(edit,18);
+            EditText name=add(edit,input(lang("中继名称","Relay name")));
             name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(42)});
             name.setText(current.label);name.selectAll();
-            space(edit,18);TextView save=add(edit,button("保存",true,()->{}));Dialog dialog=sheet(edit);
+            space(edit,18);TextView save=add(edit,button(lang("保存","Save"),true,()->{}));Dialog dialog=sheet(edit);
             save.setOnClickListener(v->{
                 current.rename(name.getText().toString());current=Relay.find(this,current.id);dialog.dismiss();show();
             });
         });
-        if(managed||Watch.enabled(this))row(l,"bell","审批通知",notificationState(),sub,()->{d.dismiss();notifySheet();});
-        row(l,"web","打开中继网页",null,sub,()->{d.dismiss();browser(current.origin+"/");});
-        row(l,"refresh","应用更新",null,sub,()->{d.dismiss();new UpdateSheet(this);});
-        row(l,"key","重新登录",null,sub,()->{d.dismiss();connect(current.endpoint,false);});
-        row(l,"lock","移除此中继",null,red,()->{d.dismiss();remove();});
+        if(managed||Watch.enabled(this))row(l,"bell",lang("审批通知","Approval alerts"),notificationState(),sub,()->{d.dismiss();notifySheet();});
+        row(l,"web",lang("打开中继网页","Open relay website"),null,sub,()->{d.dismiss();browser(current.origin+"/");});
+        row(l,"refresh",lang("应用更新","App updates"),null,sub,()->{d.dismiss();new UpdateSheet(this);});
+        row(l,"key",lang("重新登录","Sign in again"),null,sub,()->{d.dismiss();connect(current.endpoint,false);});
+        row(l,"lock",lang("移除此中继","Remove relay"),null,red,()->{d.dismiss();remove();});
     }
     private void remove(){
-        new AlertDialog.Builder(this).setTitle("从手机移除 "+current.label+"？")
-            .setMessage("清除此中继的本机登录并停止接收它的通知。其他设备保持登录。")
-            .setNegativeButton("取消",null).setPositiveButton("移除",(d,n)->{
+        new AlertDialog.Builder(this).setTitle(lang("从手机移除 ","Remove from this phone · ")+current.label+"？")
+            .setMessage(lang("清除此中继的本机登录并停止接收它的通知。其他设备保持登录。","Remove this local sign-in and its notifications. Other devices stay signed in."))
+            .setNegativeButton(lang("取消","Cancel"),null).setPositiveButton(lang("移除","Remove"),(d,n)->{
                 Relay old=current;reset();
                 run(()->{store.invalidate(old,old.cacheEpoch());old.remove();Watch.clear(this,old);return Relay.all(this);},all->{
                     if(all.isEmpty())Watch.stop(this);
@@ -800,18 +917,18 @@ public final class Main extends Surface {
             }).show();
     }
     private String notificationState(){
-        return !Watch.enabled(this)?"已关闭":Watch.allowed(this)?"有新请求时提醒":"系统通知已关闭";
+        return !Watch.enabled(this)?lang("已关闭","Off"):Watch.allowed(this)?lang("有新请求时提醒","Notify me about new requests"):lang("系统通知已关闭","System notifications disabled");
     }
     private void enableNotifications(){
-        if(!Watch.start(this))note("未能开启提醒，请检查系统通知权限");
+        if(!Watch.start(this))note(lang("未能开启提醒，请检查系统通知权限","Check your system notification permissions"));
         delayedUpdate();
     }
     private void notifySheet(){
         boolean on=Watch.enabled(this);
-        LinearLayout l=line(true);text(l,"审批通知",23,ink,true);space(l,12);
-        text(l,"仅在有新审批请求时通知你。系统定期检查已授权的中继，短时请求可能在提醒前过期。",15,sub,false);
-        space(l,20);TextView toggle=add(l,button(on?"关闭通知":"开启通知",true,()->{}));
-        TextView settings=Watch.allowed(this)?null:add(l,button("系统通知设置",false,()->{}));
+        LinearLayout l=line(true);text(l,lang("审批通知","Approval alerts"),23,ink,true);space(l,12);
+        text(l,lang("仅在有新审批请求时通知你。系统定期检查已授权的中继，短时请求可能在提醒前过期。","Android checks periodically. Short requests may expire before you receive an alert."),15,sub,false);
+        space(l,20);TextView toggle=add(l,button(on?lang("关闭通知","Disable notifications"):lang("开启通知","Enable notifications"),true,()->{}));
+        TextView settings=Watch.allowed(this)?null:add(l,button(lang("系统通知设置","System notification settings"),false,()->{}));
         Dialog d=sheet(l);
         if(settings!=null)settings.setOnClickListener(v->{
             d.dismiss();
@@ -833,6 +950,6 @@ public final class Main extends Surface {
     @Override public void onRequestPermissionsResult(int id,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(id,permissions,grants);
         if(id==5 && grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED)enableNotifications();
-        else if(id==5)note("未开启通知，可在授权页查看请求");
+        else if(id==5)note(lang("未开启通知，可在授权页查看请求","Notifications off. Check the Approvals page."));
     }
 }
