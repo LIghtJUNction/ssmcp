@@ -36,6 +36,10 @@ final class Updates {
             h.setConnectTimeout(12000);
             h.setReadTimeout(20000);
             h.setRequestProperty("Accept-Encoding", "identity");
+            if (UpdatePolicy.FEED.equals(url.toExternalForm())) {
+                h.setRequestProperty("Accept", "application/vnd.github.raw+json");
+                h.setRequestProperty("User-Agent", "SSMCP-Android");
+            }
             try {
                 int status = h.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
@@ -44,7 +48,7 @@ final class Updates {
                     url = new URL(url, location);
                     continue;
                 }
-                if (status == 404 && (address.equals(UpdatePolicy.FEED) || address.equals(UpdatePolicy.CORE_FEED))) throw new NoFeed();
+                if (status == 404 && (address.equals(UpdatePolicy.FEED) || address.equals(UpdatePolicy.RAW_FEED) || address.equals(UpdatePolicy.CORE_FEED))) throw new NoFeed();
                 if (status != 200 || h.getContentLengthLong() > limit) break;
                 try (InputStream stream = h.getInputStream()) {
                     byte[] data = new byte[16384];
@@ -65,14 +69,21 @@ final class Updates {
 
     private static final class NoFeed extends IOException {}
     private static UpdatePolicy latest() throws Exception {
-        ByteArrayOutputStream data = new ByteArrayOutputStream();
-        try { fetch(UpdatePolicy.FEED, 8192, data); }
-        catch (IOException primary) {
-            if (Thread.currentThread().isInterrupted()) throw primary;
-            data.reset();
-            try { fetch(UpdatePolicy.CORE_FEED, 8192, data); }
-            catch (NoFeed absent) { throw primary; }
+        IOException failure = null;
+        for (String address : new String[]{UpdatePolicy.FEED, UpdatePolicy.RAW_FEED, UpdatePolicy.CORE_FEED}) {
+            try {
+                return readFeed(address);
+            } catch (IOException e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
+                if (!(e instanceof NoFeed)) failure = e;
+            }
         }
+        throw failure != null ? failure : new NoFeed();
+    }
+
+    private static UpdatePolicy readFeed(String address) throws Exception {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        fetch(address, 8192, data);
         JSONObject j = new JSONObject(new String(data.toByteArray(), StandardCharsets.UTF_8));
         return new UpdatePolicy(j.getString("tag"), j.getString("versionName"), j.getLong("versionCode"),
                 j.getLong("size"), j.getString("sha256"));

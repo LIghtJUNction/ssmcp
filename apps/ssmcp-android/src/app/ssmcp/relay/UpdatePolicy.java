@@ -8,7 +8,8 @@ import java.util.Locale;
 /** No relay configuration, cookies or authorization headers enter the updater. */
 final class UpdatePolicy {
     static final String ROOT = "https://github.com/LIghtJUNction/ssmcp/releases/";
-    static final String FEED = "https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/apps/ssmcp-android/update.json";
+    static final String FEED = "https://api.github.com/repos/LIghtJUNction/ssmcp/contents/apps/ssmcp-android/update.json?ref=main";
+    static final String RAW_FEED = "https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/apps/ssmcp-android/update.json";
     static final String CORE_FEED = ROOT + "latest/download/ssmcp-android-update.json";
     static final int MAX_APK = 16 * 1024 * 1024;
     final String name, sha256, url;
@@ -28,7 +29,8 @@ final class UpdatePolicy {
 
     static boolean trusted(URL url) {
         String host = url.getHost().toLowerCase(Locale.ROOT);
-        return FEED.equals(url.toExternalForm()) || ("https".equals(url.getProtocol()) && url.getUserInfo() == null &&
+        String address = url.toExternalForm();
+        return FEED.equals(address) || RAW_FEED.equals(address) || ("https".equals(url.getProtocol()) && url.getUserInfo() == null &&
                 (url.getPort() == -1 || url.getPort() == 443) &&
                 (host.equals("github.com") || host.equals("release-assets.githubusercontent.com") ||
                  host.equals("objects.githubusercontent.com")));
