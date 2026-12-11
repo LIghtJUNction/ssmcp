@@ -98,7 +98,14 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
             return editor::run_at(&OsString::from(action), &path);
         }
         "list" | "get" | "validate" => {
-            let snapshot = Snapshot::read(&path)?;
+            let snapshot = if explicit.is_some() {
+                // An explicitly selected file must exist, just as it must for
+                // --check-config and ordinary client startup.
+                let (_, contents) = super::read_config(Some(&path))?;
+                Snapshot::with_main(&path, &contents)?
+            } else {
+                Snapshot::read(&path)?
+            };
             let config = Config::parse_snapshot(&path, &snapshot)?;
             if action == "validate" {
                 println!(
