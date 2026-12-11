@@ -1,6 +1,6 @@
 # SSMCP Android
 
-**[下载管理应用 0.2.2](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.2/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.2)
+**[下载管理应用 0.2.3](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.3/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.3)
 
 一台手机管理多个中继。点左上角切换中继，左右滑动切换「设备」「资源」「授权」。登录后，点右上角菜单进入「账户与管理」「终端」或「本机服务」。
 
@@ -40,7 +40,7 @@
 
 ## 本机服务（可选）
 
-只管理其他设备时，安装上面的管理应用即可。要共享本机目录，在「本机服务」中下载安装 [ARM64 服务扩展](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.2/ssmcp-service.apk)。安装前应用会核对包名、版本和签名。已安装旧扩展时，停止共享后可点「更新服务扩展」。回到应用点刷新，选择连接当前中继，核对连接名、服务器指纹和设备授权。
+只管理其他设备时，安装上面的管理应用即可。要共享本机目录，在「本机服务」中下载安装 [ARM64 服务扩展](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.3/ssmcp-service.apk)。安装前应用会核对包名、版本和签名。已安装旧扩展时，停止共享后可点「更新服务扩展」。回到应用点刷新，选择连接当前中继，核对连接名、服务器指纹和设备授权。
 
 所有中继共用一份 `config.toml`。编辑器提供模板、挂载目录、权限枚举补全和错误行提示。配置限于扩展内的 `shared`、`inbox` 和 `notes` 目录。切换共享目标前请先停止当前共享。运行期间 Android 会显示共享服务通知。
 
@@ -120,4 +120,4 @@ wait "$fixture"
 
 Meter 通过 `[mobile_username_policy]` 的 `enabled`、`min`、`max` 控制改名。Worker 支持 `SSMCP_RENAME=disabled`、`SSMCP_USERNAME_MIN` 和 `SSMCP_USERNAME_MAX`，改名后保留部署时的原连接名以兼容现有设备。
 
-编译扩展时，设置和管理应用相同的签名环境，再将 `SSMCP_ANDROID_ZIP` 指向 [v0.21.1 官方 ARM64 模块](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.21.1/ssmcp-magisk-arm64.zip)，运行 `bash extension/build.sh --release`。脚本会先验证 ZIP 的 SHA-256。
+编译扩展时，设置和管理应用相同的签名环境，再将 `SSMCP_ANDROID_ZIP` 指向 [v0.22.0 官方 ARM64 模块](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.22.0/ssmcp-magisk-arm64.zip)，运行 `bash extension/build.sh --release`。脚本会先验证 ZIP 的 SHA-256。
