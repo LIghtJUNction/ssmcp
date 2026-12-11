@@ -7,7 +7,6 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import org.json.*;
-import java.io.IOException;
 
 /** Console for the current relay. Only an explicit Send issues a shell tool call. */
 final class MountShell {
@@ -78,6 +77,7 @@ final class MountShell {
         target.setText(relay.label+"   /   "+prompt);
         target.setContentDescription(prompt);
         input.setHint(path.isEmpty()?t("输入 MCP 命令","Enter an MCP command"):t("输入设备命令","Enter a device script"));
+        hint.setVisibility(View.VISIBLE);
         hint.setText(path.isEmpty()
                 ?t("输入 ls /_hosts 查看设备。单独输入 /bin/bash 切换已挂载的解释器。",
                    "Use ls /_hosts to list devices. Enter /bin/bash alone to select a mounted shell.")
@@ -128,6 +128,7 @@ final class MountShell {
         }
         String mount=interpreter;
         running=true;
+        hint.setVisibility(View.GONE);
         previous=command;
         input.setText("");
         send.setEnabled(false);
@@ -136,8 +137,8 @@ final class MountShell {
         desk.io.execute(()->{
             try {
                 JSONObject result=execute(command,mount);
-                String text=render(result);
-                if (result.optBoolean("isError")) text=t("执行失败","Command failed")+"\n"+text;
+                String text=TerminalOutput.render(result,mount.isEmpty()?command:"");
+                if (text.isEmpty() && result.optBoolean("isError")) text=t("执行失败","Command failed");
                 reply(text);
             } catch (Exception e) {
                 release();
@@ -170,30 +171,11 @@ final class MountShell {
             else args.put("command",exec(mount,new JSONArray().put("-c").put(command)));
         }
         if (closed || !relay.current(epoch)) throw new Mcp.Unauthorized();
-        return client.shell(args);
+        return client.terminal(args);
     }
 
     static String exec(String path,JSONArray args) throws JSONException {
         return "exec "+new JSONObject().put("path",path).put("args",new JSONObject().put("args",args));
-    }
-
-    static String render(JSONObject response) {
-        JSONObject data=response.optJSONObject("structuredContent");
-        if (data!=null && data.has("exitCode") && data.has("stdout")) {
-            String stdout=data.optString("stdout","");
-            String stderr=data.optString("stderr","");
-            return stdout+(stderr.isEmpty()?"":"\n"+stderr)+"\n[exit "+data.optString("exitCode","?")+"]";
-        }
-        JSONArray parts=response.optJSONArray("content");
-        StringBuilder out=new StringBuilder();
-        if (parts!=null) for (int i=0;i<parts.length();i++) {
-            JSONObject part=parts.optJSONObject(i);
-            if (part!=null && "text".equals(part.optString("type"))) {
-                if (out.length()>0) out.append('\n');
-                out.append(part.optString("text",""));
-            }
-        }
-        return out.length()>0 || data==null?out.toString():data.toString();
     }
 
     private void append(String line) {
@@ -212,7 +194,7 @@ final class MountShell {
             send.setEnabled(true);
             send.setText(t("执行","Run"));
             if (!relay.current(epoch)) {view.dismiss();return;}
-            append(text+"\n\n");
+            if (!text.isEmpty()) append(text.endsWith("\n")?text:text+"\n");
         });
     }
 

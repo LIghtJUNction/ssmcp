@@ -1,7 +1,7 @@
 {
-  "tag": "android-v0.2.0",
-  "versionCode": 12,
-  "versionName": "0.2.0",
+  "tag": "android-v0.2.1",
+  "versionCode": 13,
+  "versionName": "0.2.1",
   "size": 164378,
-  "sha256": "3cc0c30d9847c5bc66c7b69cd8f735057e0474f911db3bbbe818564676fbafa7"
+  "sha256": "17978b0cf47e2b979e12386fc68e92a8d872361c5362bc4d459c8c682d3cecde"
 }

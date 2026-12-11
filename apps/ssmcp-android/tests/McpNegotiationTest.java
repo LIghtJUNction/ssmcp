@@ -79,7 +79,14 @@ public final class McpNegotiationTest {
                     else {
                         assert method.equals("tools/call");
                         if (modern) assert "shell".equals(exchange.getRequestHeaders().getFirst("Mcp-Name"));
-                        result.put("structuredContent",new JSONObject().put("path","/").put("entries",new org.json.JSONArray()));
+                        JSONObject meta = params.optJSONObject("_meta");
+                        if ("ls".equals(params.getJSONObject("arguments").getString("command"))) {
+                            assert "text".equals(meta.getString("ssmcp.dev/terminal"));
+                            result.append("content", new JSONObject().put("type","text").put("text","foo/"));
+                        } else {
+                            assert meta == null || !meta.has("ssmcp.dev/terminal");
+                            result.put("structuredContent",new JSONObject().put("path","/").put("entries",new org.json.JSONArray()));
+                        }
                     }
                 }
                 if (modern) result.put("resultType","complete");
@@ -97,6 +104,8 @@ public final class McpNegotiationTest {
         try (Mcp client = new Mcp("http://127.0.0.1:" + server.getAddress().getPort() + "/mcp","fixture")) {
             assert client.initialize().getString("protocolVersion").equals(mode.equals("modern") ? VERSION : legacy);
             assert client.list("/").length() == 0;
+            JSONObject lines = client.terminal(new JSONObject().put("command","ls"));
+            assert TerminalOutput.render(lines,"ls").equals("foo/");
             assert !fail;
         } catch (IOException ex) {
             if (!fail) throw ex;
@@ -104,8 +113,8 @@ public final class McpNegotiationTest {
             server.stop(0);
         }
         List<String> expected = fail ? Arrays.asList("server/discover")
-                : mode.equals("modern") ? Arrays.asList("server/discover","tools/list","tools/call")
-                : Arrays.asList("server/discover","initialize","notifications/initialized","tools/list","tools/call","DELETE");
+                : mode.equals("modern") ? Arrays.asList("server/discover","tools/list","tools/call","tools/call")
+                : Arrays.asList("server/discover","initialize","notifications/initialized","tools/list","tools/call","tools/call","DELETE");
         assert methods.equals(expected) : methods;
         System.out.println(mode + " OK");
     }
