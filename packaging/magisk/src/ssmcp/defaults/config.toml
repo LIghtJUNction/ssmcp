@@ -5,6 +5,11 @@
 # Rename a fragment to *.toml.disabled to disable it; mounts reload automatically.
 # Restart the service after changing receiver connections or publisher_name.
 
+# Optional file transfer settings. Restart the publisher after changing them.
+# [transfer]
+# compression = "auto"       # "auto" or "off"
+# streaming_sha256 = true    # false computes SHA-256 before sending
+
 # The phone model supplies publisher_name on first start; customize it here.
 # publisher_name = "my-phone"
 

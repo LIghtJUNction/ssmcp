@@ -16,6 +16,7 @@ use super::*;
 
 const MAX_JOBS: usize = 1024;
 const MAX_OWNER_JOBS: usize = 64;
+#[cfg(test)]
 const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const PENDING_SHA: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
@@ -352,7 +353,7 @@ impl Relay {
         }
         // Capability is scoped to a publisher session. Recheck it on each
         // preparation in case one end has been replaced in the meantime.
-        let streaming = {
+        let streaming = self.transfers.policy.streaming_sha256 && {
             let accounts = self.accounts.lock().expect("accounts poisoned");
             [&args.source, &args.destination].into_iter().all(|path| {
                 let name = path.split('/').nth(2).expect("validated device");
@@ -389,7 +390,7 @@ impl Relay {
                 sha256: None,
                 retries: 0,
                 retry_at: None,
-                segment: SEGMENT_BYTES,
+                segment: self.transfers.policy.segment_bytes(),
                 offset: 0,
                 download: None,
                 upload: None,
@@ -620,6 +621,9 @@ impl Relay {
     }
 
     async fn copy_with_retries(&self, job: &Arc<Job>) -> Result<(), Failure> {
+        if !self.transfers.policy.auto_resume {
+            return self.copy_file(job).await;
+        }
         for seconds in RETRY_DELAYS {
             let failure = match self.copy_file(job).await {
                 Ok(()) => return Ok(()),
@@ -635,7 +639,9 @@ impl Relay {
                 state.status = "paused";
                 state.retry_at = Some(until);
                 state.error = Some(failure.message);
-                state.segment = (state.segment / 2).max(1 << 20);
+                if self.transfers.policy.adaptive_segments {
+                    state.segment = (state.segment / 2).max(1 << 20);
+                }
             }
             tokio::select! {
                 _ = job.cancel.cancelled() => return Err(Failure::terminal("Cancellation requested")),
@@ -874,7 +880,9 @@ impl Relay {
             {
                 let mut state = job.state.lock().expect("transfer job poisoned");
                 state.offset = next;
-                state.segment = next_segment(state.segment, started.elapsed());
+                if self.transfers.policy.adaptive_segments {
+                    state.segment = next_segment(state.segment, started.elapsed());
+                }
             }
             match receipt["status"].as_str() {
                 Some("complete") if next == size && !job.streaming => return Ok(()),

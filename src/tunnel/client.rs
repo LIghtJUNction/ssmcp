@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    config::{Host, TunnelConnect},
+    config::{Compression, Host, Transfer, TunnelConnect},
     proxy::PublisherProxy,
     publisher_oauth::{Browser, Session},
 };
@@ -125,6 +125,7 @@ pub(crate) struct Client {
     session: HeaderValue,
     publisher_name: Option<HeaderValue>,
     tunnel_connect: Option<TunnelConnect>,
+    transfer: Transfer,
     desktop: Option<Arc<crate::client::desktop::Publisher>>,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
@@ -134,6 +135,20 @@ struct NetworkLifetime(Arc<PublisherProxy>);
 impl Drop for NetworkLifetime {
     fn drop(&mut self) {
         self.0.invalidate_network();
+    }
+}
+
+fn offer_transfer(request: &mut Request<()>, transfer: Transfer) {
+    if transfer.compression == Compression::Auto {
+        request.headers_mut().insert(
+            compression::HEADER,
+            HeaderValue::from_static(compression::OFFER),
+        );
+    }
+    if transfer.streaming_sha256 {
+        request
+            .headers_mut()
+            .insert("x-ssmcp-stream-sha256", HeaderValue::from_static("v1"));
     }
 }
 
@@ -184,6 +199,7 @@ impl Client {
             session: HeaderValue::from_str(&session)?,
             publisher_name,
             tunnel_connect: config.tunnel_connect.clone(),
+            transfer: config.transfer,
             desktop: crate::client::desktop::Publisher::new(destination),
             #[cfg(target_os = "android")]
             status: None,
@@ -218,13 +234,7 @@ impl Client {
             "x-ssmcp-mcp-version",
             HeaderValue::from_static(crate::proxy::mcp::MODERN),
         );
-        request.headers_mut().insert(
-            compression::HEADER,
-            HeaderValue::from_static(compression::OFFER),
-        );
-        request
-            .headers_mut()
-            .insert("x-ssmcp-stream-sha256", HeaderValue::from_static("v1"));
+        offer_transfer(&mut request, self.transfer);
         if let Some(name) = &self.publisher_name {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }
@@ -356,7 +366,7 @@ impl Client {
             let connected_at = Instant::now();
             let was_connected = connected.is_ok();
             let result = match connected {
-                Ok(channel) => wait_for_start(channel).await,
+                Ok(channel) => wait_for_start(channel, self.transfer.compression).await,
                 Err(error) => Err(error),
             };
             match result {
@@ -379,7 +389,7 @@ impl Client {
     }
 }
 
-async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
+async fn wait_for_start(mut channel: Channel, compression: Compression) -> Result<Channel> {
     let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     let peer_deadline = sleep(PEER_TIMEOUT);
     tokio::pin!(peer_deadline);
@@ -389,7 +399,7 @@ async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
                 peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
                 match frame.transpose()? {
                     Some(Message::Text(message)) if message == START => return Ok(channel),
-                    Some(Message::Text(message)) if message == compression::LZ4_START => {
+                    Some(Message::Text(message)) if compression == Compression::Auto && message == compression::LZ4_START => {
                         channel.codec = Codec::Lz4;
                         return Ok(channel);
                     }
@@ -409,6 +419,46 @@ async fn wait_for_start(mut channel: Channel) -> Result<Channel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_settings_select_independent_tunnel_offers() {
+        use crate::config::Config;
+        let path = std::path::Path::new("config.toml");
+        for (input, lz4, streaming) in [
+            ("", true, true),
+            (
+                include_str!("../../examples/modular.d/30-transfer.toml"),
+                true,
+                true,
+            ),
+            ("[transfer]\ncompression = 'off'", false, true),
+            ("[transfer]\nstreaming_sha256 = false", true, false),
+            (
+                "[transfer]\ncompression = 'off'\nstreaming_sha256 = false",
+                false,
+                false,
+            ),
+        ] {
+            let config = Config::parse(path, input).unwrap();
+            let (_, host) = config
+                .resolve_publisher(path, "alice@example.test")
+                .unwrap();
+            let mut request = Request::new(());
+            offer_transfer(&mut request, host.transfer);
+            assert_eq!(request.headers().contains_key(compression::HEADER), lz4);
+            assert_eq!(
+                request.headers().contains_key("x-ssmcp-stream-sha256"),
+                streaming
+            );
+        }
+        for bad in [
+            "compression = 'zstd'",
+            "streaming_sha256 = 'off'",
+            "unknown = true",
+        ] {
+            assert!(Config::parse(path, &format!("[transfer]\n{bad}")).is_err());
+        }
+    }
 
     #[test]
     fn reconnect_delay_grows_and_stays_bounded() {

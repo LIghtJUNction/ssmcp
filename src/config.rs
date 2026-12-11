@@ -27,6 +27,8 @@ pub(crate) struct Config {
     #[serde(skip)]
     origins: BTreeMap<Vec<String>, PathBuf>,
     background: Option<Background>,
+    #[serde(default)]
+    transfer: Transfer,
     mcpfs: Option<Mcpfs>,
     publisher_name: Option<String>,
     #[serde(skip, default = "default_host")]
@@ -68,6 +70,8 @@ struct Mcpfs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Host {
+    #[serde(skip)]
+    pub(crate) transfer: Transfer,
     #[serde(default)]
     alias: Option<String>,
     pub(crate) token_env: Option<String>,
@@ -90,7 +94,35 @@ pub(crate) struct TunnelConnect {
     pub(crate) interface: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Compression {
+    Auto,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Transfer {
+    pub(crate) compression: Compression,
+    pub(crate) streaming_sha256: bool,
+}
+
+impl Transfer {
+    const DEFAULT: Self = Self {
+        compression: Compression::Auto,
+        streaming_sha256: true,
+    };
+}
+
+impl Default for Transfer {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 const DEFAULT_HOST: Host = Host {
+    transfer: Transfer::DEFAULT,
     alias: None,
     token_env: None,
     lan_token_file: None,
@@ -525,7 +557,9 @@ impl Config {
     fn finish(mut self) -> Result<Self> {
         let config = &mut self;
         config.default_host.publisher_name = config.publisher_name.clone();
+        config.default_host.transfer = config.transfer;
         for host in config.hosts.values_mut() {
+            host.transfer = config.transfer;
             if host.publisher_name.is_none() {
                 host.publisher_name = config.publisher_name.clone();
             }

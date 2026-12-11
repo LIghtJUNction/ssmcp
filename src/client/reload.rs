@@ -32,6 +32,7 @@ struct ReloadTarget {
     lan_token_file: Option<PathBuf>,
     publisher_name: Option<String>,
     tunnel_connect: Option<TunnelConnect>,
+    transfer: crate::config::Transfer,
 }
 
 impl ReloadTarget {
@@ -53,6 +54,7 @@ impl ReloadTarget {
             || host.lan_token_file != self.lan_token_file
             || host.publisher_name != self.publisher_name
             || host.tunnel_connect != self.tunnel_connect
+            || host.transfer != self.transfer
         {
             return Err("publisher connection settings changed; restart to apply them".into());
         }
@@ -80,6 +82,7 @@ impl ConfigFile {
             lan_token_file: host.lan_token_file.clone(),
             publisher_name: host.publisher_name.clone(),
             tunnel_connect: host.tunnel_connect.clone(),
+            transfer: host.transfer,
         });
         let path = Arc::new(self.path);
         let mut applied = self.snapshot;
