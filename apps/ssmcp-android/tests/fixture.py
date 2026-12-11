@@ -26,7 +26,7 @@ def catalog(hosts):
                 "motion": {"timing.json": '{\n  "duration": 180,\n  "easing": "ease-out"\n}'},
             },
             "documents": {"日程.txt": "周一 10:00  设计评审\n周三 16:00  产品演示"},
-            "AGENTS.md": guide, "_skills": {}, "bash": None,
+            "AGENTS.md": guide, "_skills": {}, "$$skills": {}, "skills": {}, "bash": None,
         } for name in hosts}}
 
 

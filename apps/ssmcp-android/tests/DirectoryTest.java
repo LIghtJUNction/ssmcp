@@ -5,24 +5,21 @@ public final class DirectoryTest {
         if (!value) throw new AssertionError();
     }
     public static void main(String[] args) {
-        String user = "/_users/light", device = user + "/~light";
-        check(Directory.show(user, "~light", true));
-        for (String name : new String[]{"SKILLS.md", "bash", "transfers"})
-            check(!Directory.show(user, name, true));
-        check(Directory.show(user, "docs", false));
-        check(Directory.show("/_users/@demo", "hello.txt", true));
-        check(Directory.show("/_users/me", "AGENTS.md", true));
-        check(Directory.show("/_users/user@site", "docs", true));
-        check(!Directory.show(device, "$$skills", false));
-        check(!Directory.show(device, "SKILLS.md", false));
-        check(!Directory.show("/_hosts/light", "SKILLS.md", false));
-        check(Directory.show("/_hosts/light", "AGENTS.md", false));
-        check(Directory.label(device).equals("light"));
-        check(Directory.breadcrumb(device + "/p2mcp").equals("用户  /  light 的设备  /  light  /  p2mcp"));
-        check(Directory.label("/_hosts/light/$$skills").equals("本地技能"));
-        for (String name : new String[]{"SKILLS.md", "$$skills", "_skills", "~light", "AGENTS.md"}) {
-            check(Directory.show(device + "/project", name, false));
-            check(Directory.label(device + "/project/" + name).equals(name));
+        check(Directory.basename("/").equals("/"));
+        check(Directory.device("/_users/light/~light"));
+        check(!Directory.device("/_users/me/~light"));
+        check(!Directory.device("/_users/light/~light/project"));
+        check(!Directory.device("/_users/light/bash"));
+        check(Directory.name("original", "/_hosts/light/alias").equals("original"));
+        for (String name : new String[]{"_skills", "$$skills", "skills", "SKILLS.md", "AGENTS.md",
+                "_hosts", "_host", "_users", "_teams", "_shared", "me", "~light", "项目 文件"}) {
+            for (String parent : new String[]{"", "/_users", "/_users/me", "/_hosts/light",
+                    "/_users/light", "/_users/light/~light", "/_hosts/light/project"}) {
+                String path = parent + "/" + name;
+                check(Directory.name(name, path).equals(name));
+                check(Directory.name("", path).equals(name));
+                check(Directory.basename(path).equals(name));
+            }
         }
         System.out.println("DirectoryTest passed");
     }
