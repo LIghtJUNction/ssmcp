@@ -74,7 +74,7 @@ wait "$fixture"
 
 选择「使用访问令牌」，依次添加 `http://127.0.0.1:18777/mcp` 和 `http://127.0.0.1:18777/mcp/other`。两者的测试值均为 `demo`。切换后应分别显示四台和两台设备。在设备首页打开 light 的 AGENTS.md，再预览「资源 → 使用指南」。
 
-从「全部挂载 → 用户 → light」进入旧版中继的测试目录，应只看到设备。点开 light 后应显示 bash、p2mcp 和 transfers。进入 transfers 后应能打开项目自己的 SKILLS.md。
+在「全部挂载」中打开 `/_users/light`，检查 `~light` 和 `SKILLS.md` 是否同时可见。进入 `~light/transfers`，打开项目的 `SKILLS.md`。在 `/_hosts/light` 下分别打开 `_skills`、`$$skills` 和 `skills`，核对页面显示的完整路径。
 
 第一个中继有两条合成请求。数字测试值为 `4827`。尝试错误数字后输入正确值，已批准的请求应消失。重启测试服务可恢复初始队列。
 
