@@ -99,6 +99,26 @@ def isolated(meta, identity):
     assert not any(entry["id"] == identity for entry in listing), listing
 
 
+def preparation_provenance(client, daemon):
+    repository = Path(__file__).resolve().parent.parent
+    paths = ["src/tunnel/server/transfer.rs", "src/tunnel/server/transfer/jobs.rs",
+             "tests/device-transfer.py"]
+    source_commit = subprocess.check_output(
+        ["git", "-C", str(repository), "rev-parse", "HEAD"], text=True).strip()
+    source_patch = subprocess.check_output(
+        ["git", "-C", str(repository), "diff", "--binary", "HEAD", "--", *paths])
+    return {
+        "source_commit": source_commit,
+        "source_has_local_changes": bool(source_patch),
+        "source_patch_sha256": BASE["digest"](source_patch),
+        "checks_invocation": ["python3", "tests/device-transfer.py", "--bin-dir",
+                              str(client.parent), "--preparation-only"],
+        "binary_sha256": {binary.name: BASE["digest"](binary.read_bytes())
+                          for binary in (client, daemon)},
+        "external_artifact_location": "not applicable: local cloud fixture; no external artifact produced",
+    }
+
+
 def preparation_recovery(meta, client, root, stack, publishers, files,
                          publisher_envs, control, checks):
     source = "/_hosts/source/files/"
@@ -241,7 +261,8 @@ ca_file = {json.dumps(str(cert))}
             evidence = preparation_recovery(meta, client, root, stack, publishers, files,
                                             publisher_envs, control, checks)
             print(json.dumps({"status": "passed", "checks": checks, "recovery": evidence,
-                              "scope": "Loopback TLS; normal temporary publisher outage; synthetic files"}, indent=2))
+                              "scope": "Loopback TLS; normal temporary publisher outage; synthetic files",
+                              "provenance": preparation_provenance(client, daemon)}, indent=2))
             return
         payload = bytes(range(256)) * (LARGE_BYTES // 256)
         (files["source"] / "large.bin").write_bytes(payload)

@@ -162,14 +162,6 @@ pub(super) struct Failure {
 }
 
 impl Failure {
-    pub(super) fn http(message: impl Into<String>, status: StatusCode) -> Self {
-        Self {
-            message: message.into(),
-            retryable: status.is_server_error()
-                || status == StatusCode::REQUEST_TIMEOUT
-                || status == StatusCode::TOO_MANY_REQUESTS,
-        }
-    }
     pub(super) fn terminal(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -203,7 +195,12 @@ async fn response_error(response: Response, operation: &str) -> Failure {
         Err(_) => None,
     }
     .unwrap_or_else(|| "No valid device receipt".to_owned());
-    Failure::http(format!("{operation}: HTTP {status}: {detail}"), status)
+    Failure {
+        message: format!("{operation}: HTTP {status}: {detail}"),
+        retryable: status.is_server_error()
+            || status == StatusCode::REQUEST_TIMEOUT
+            || status == StatusCode::TOO_MANY_REQUESTS,
+    }
 }
 
 async fn control_bytes(body: Body, limit: usize) -> Result<axum::body::Bytes, Failure> {
@@ -850,29 +847,6 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn temporary_http_failures_retry_but_permanent_rejections_do_not() {
-        for status in [
-            StatusCode::REQUEST_TIMEOUT,
-            StatusCode::TOO_MANY_REQUESTS,
-            StatusCode::BAD_GATEWAY,
-            StatusCode::SERVICE_UNAVAILABLE,
-            StatusCode::GATEWAY_TIMEOUT,
-        ] {
-            assert!(Failure::http("temporary device outage", status).retryable);
-        }
-        for status in [
-            StatusCode::BAD_REQUEST,
-            StatusCode::UNAUTHORIZED,
-            StatusCode::FORBIDDEN,
-            StatusCode::NOT_FOUND,
-            StatusCode::CONFLICT,
-            StatusCode::UNPROCESSABLE_ENTITY,
-        ] {
-            assert!(!Failure::http("permanent device rejection", status).retryable);
-        }
-    }
 
     #[test]
     fn copy_paths_are_explicit_and_never_identical() {
