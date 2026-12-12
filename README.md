@@ -85,7 +85,11 @@ transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
 transfer status ID
 ```
 
-A job ID means the relay accepted the request. Even at 100%, the file may still be temporary. Wait for `complete`, which confirms that the destination verified the size and SHA-256 and published the file. For a readable destination, check the contents with `read /_hosts/my-phone/files/hello.txt`. See [file transfers and recovery](docs/file-transfer.md).
+A job ID means the relay accepted the request. Each `transfer status ID` call shows one snapshot. While the status is `preparing`, `running` or `cancelling`, wait briefly and check again.
+
+- If the job is `paused`, [check for a scheduled retry or resume the copy](docs/file-transfer.md#resume-or-cancel-a-device-copy).
+- If the status is `failed`, [check the error and fix the cause](docs/file-transfer.md#copy-between-connected-devices) before starting a new copy. A `cancelled` job ended without publishing the file.
+- Even at 100%, the file may still be temporary. Only `complete` confirms that the destination verified the size and SHA-256 and published the file. If the destination is readable, check the contents with `read /_hosts/my-phone/files/hello.txt`.
 
 ## Stop or restart sharing
 

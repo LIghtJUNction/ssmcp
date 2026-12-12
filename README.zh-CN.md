@@ -85,7 +85,11 @@ transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
 transfer status ID
 ```
 
-收到任务编号只说明请求已受理。即使进度达到 100%，也可能只写入了临时文件。等到状态为 `complete`，才能确认目标端已核对文件大小和 SHA-256，并将文件写入目标路径。如果目标可读，可用 `read /_hosts/my-phone/files/hello.txt` 核对内容。详见[文件传输和断点续传](docs/file-transfer.md)。
+收到任务编号只说明请求已受理。每次运行 `transfer status ID` 只会显示当时的状态。只要状态仍为 `preparing`、`running` 或 `cancelling`，就稍等片刻再查一次。
+
+- 如果状态为 `paused`，请[查看是否已安排自动重试，或手动续传](docs/file-transfer.md#resume-or-cancel-a-device-copy)。
+- 如果状态为 `failed`，请先[根据报错解决问题](docs/file-transfer.md#copy-between-connected-devices)，再重新发起复制。`cancelled` 表示任务已取消，文件未发布。
+- 即使进度达到 100%，也可能只写入了临时文件。只有 `complete` 才能确认目标端已核对文件大小和 SHA-256，并将文件写入目标路径。如果目标可读，可用 `read /_hosts/my-phone/files/hello.txt` 核对内容。
 
 ## 停止或重新开始共享
 
