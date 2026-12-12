@@ -42,6 +42,7 @@ struct Lan {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct TransferPolicy {
+    pub(crate) lan_direct: bool,
     pub(crate) streaming_sha256: bool,
     pub(crate) auto_resume: bool,
     pub(crate) adaptive_segments: bool,
@@ -51,6 +52,7 @@ pub(crate) struct TransferPolicy {
 impl Default for TransferPolicy {
     fn default() -> Self {
         Self {
+            lan_direct: true,
             streaming_sha256: true,
             auto_resume: true,
             adaptive_segments: true,
@@ -162,8 +164,9 @@ pub async fn run() -> Result<()> {
         }
         let p = config.transfer;
         println!(
-            "Configuration parsed: {} (streaming_sha256={}, auto_resume={}, adaptive_segments={}, segment_mib={})",
+            "Configuration parsed: {} (lan_direct={}, streaming_sha256={}, auto_resume={}, adaptive_segments={}, segment_mib={})",
             path.display(),
+            p.lan_direct,
             p.streaming_sha256,
             p.auto_resume,
             p.adaptive_segments,
@@ -239,13 +242,13 @@ mod transfer_policy_tests {
     #[test]
     fn defaults_overrides_and_bounds() {
         let p: TransferPolicy = toml::from_str("").unwrap();
-        assert!(p.auto_resume && p.adaptive_segments && p.streaming_sha256);
+        assert!(p.lan_direct && p.auto_resume && p.adaptive_segments && p.streaming_sha256);
         assert_eq!(p.segment_bytes(), 8 << 20);
         let p: TransferPolicy = toml::from_str(
-            "auto_resume=false\nadaptive_segments=false\nstreaming_sha256=false\nsegment_mib=2",
+            "lan_direct=false\nauto_resume=false\nadaptive_segments=false\nstreaming_sha256=false\nsegment_mib=2",
         )
         .unwrap();
-        assert!(!p.auto_resume && !p.adaptive_segments && !p.streaming_sha256);
+        assert!(!p.lan_direct && !p.auto_resume && !p.adaptive_segments && !p.streaming_sha256);
         assert_eq!(p.segment_bytes(), 2 << 20);
         for value in [0, 33] {
             let p: TransferPolicy = toml::from_str(&format!("segment_mib={value}")).unwrap();

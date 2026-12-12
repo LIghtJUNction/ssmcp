@@ -47,7 +47,7 @@ If a receiver fails after a transfer may have started, **do not blindly replay t
 
 ## Scope and limits
 
-- This selects among existing native receivers; it does **not** create a direct P2P socket, hole-punch NATs, or discover new accounts.
+- Receiver selection determines which service authorizes the job. After selection, compatible publishers can [transfer file data over the LAN](file-transfer.md#copy-between-connected-devices) even when the receiver is public. No NAT traversal or account discovery is involved.
 - A mobile-data phone may be unable to reach a laptop LAN receiver. A configured public receiver is eligible if it sees both devices.
 - The CLI is separate from the root MCP shell's existing `transfer` tool; that tool remains bound to its current receiver.
 - Probe timing includes TLS and the authenticated directory listing; it is not a measured large-file throughput.

@@ -6,7 +6,7 @@
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="A laptop sends a copy of beat.wav through a relay to a phone. Open the file transfer and resume guide." width="100%" /></a>
 
-Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and check the result. The relay streams the file while the AI tracks progress. [Automatic relay selection in the CLI](docs/routing.md) · [Share with others](docs/access.md)
+Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and check the result. The relay authorizes the copy. Devices on the same private IPv4 subnet try an authenticated LAN connection first. If it fails, the relay carries the remaining bytes. [Automatic relay selection in the CLI](docs/routing.md) · [Share with others](docs/access.md)
 
 ## Download and install
 
@@ -84,6 +84,8 @@ In the relay’s root MCP `shell`, list the second device’s mounts with `ls /_
 transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
 transfer status ID
 ```
+
+The final receipt shows the path in `transport` (`lan`, `mixed` or `relay`) and the number of bytes copied directly in `lan_bytes`.
 
 A job ID means the relay accepted the request. Each `transfer status ID` call shows one snapshot. While the status is `preparing`, `running` or `cancelling`, wait briefly and check again.
 
