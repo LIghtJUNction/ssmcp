@@ -1,41 +1,34 @@
-  <h1>SSMCP user guide</h1>
-  <p class="intro">Publish MCP services from your machine to your SSMCP receiver.</p>
-  <nav class="sections" aria-label="Guide sections">
-    <a href="#self-hosted">Self-host</a>
-    <a href="#help">Troubleshooting</a>
-  </nav>
-  <section id="self-hosted">
-    <h2>Run a receiver and publish local MCP services</h2>
-    <p>The direct publisher uses <a href="https://github.com/LIghtJUNction/ssmcp/releases/latest">the latest stable release</a>. The resources run on the machine where you run <code>ssmcp</code>. The <code>host</code> in <code>user@host</code> selects the receiving <code>ssmcpd</code>, whether it is remote or on <code>localhost</code>.</p>
-    <h3>Install the client</h3>
-    <h4>Linux and macOS</h4>
-    <pre><code>$install_unix</code></pre>
-    <h4>Windows PowerShell</h4>
-    <pre><code>$install_windows</code></pre>
-    <p>Use your own receiver address in place of <code>mcp.example.com</code>. Pick an available connection name or find your existing name on the <a href="/account">Meter account page</a>.</p>
-    <h3>Install the receiver</h3>
-    <p>On the receiving machine, build from the source checkout and install the systemd unit.</p>
-    <pre><code>$build</code></pre>
-    <p>Create the signing key and write the receiving configuration to <code>/etc/ssmcpd/tunnel.toml</code>.</p>
-    <pre><code>$prepare_receiver
-$signing_key</code></pre>
-    <pre><code>$config</code></pre>
-    <p>Put the certificate chain and key in the configured paths. Use a certificate that matches the receiving hostname. After starting the service, follow its logs with <code>journalctl -u ssmcpd.service -f</code>.</p>
-    <pre><code>$systemd</code></pre>
-    <h3>Publish a local resource</h3>
-    <p>For a private deployment, configure GitHub OAuth and the shared internal signing key using the <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md">Meter deployment guide</a>.</p>
-    <p>On the machine running the MCP service, install <code>ssmcp</code> using the command above. Write <code>~/.config/ssmcp/config.toml</code> using your real host and local port.</p>
-    <pre><code>$mounts</code></pre>
-    <p>Run the connection command. On your first connection, approve it in your browser and SSMCP will start publishing.</p>
-    <pre><code>ssmcp github-12345678@mcp.example.com</code></pre>
-    <p>While publishing, connect your MCP client to <code>https://mcp.example.com/mcp/notes</code> and sign in via OAuth with the same account. Each account sees its own mounts at that URL. See the <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.md">configuration reference</a> for imports, stdio, and aliases.</p>
-  </section>
-  <section id="help">
-    <h2>Troubleshooting</h2>
-    <dl>
-      <dt>The client cannot connect to a local ssmcpd</dt>
-      <dd>This is the behavior of the <code>v0.12.0</code> binaries. Install the latest release using the commands above.</dd>
-      <dt>The shell runs a different ssmcp version</dt>
-      <dd>Run <code>type -a ssmcp</code> to check command resolution. The install commands put the latest client first on the current shell’s path.</dd>
-    </dl>
-  </section>
+<h1>SSMCP quickstart</h1>
+<p class="intro">SSMCP is a self-hostable Model Context Protocol (MCP) gateway. Its CLI publishes selected files, commands and local MCP services. An AI client connects to one relay URL to access authorized devices.</p>
+<section id="install">
+<h2>Install the CLI</h2>
+<h3>Linux / macOS</h3><pre><code>$install_unix</code></pre>
+<h3>Windows PowerShell</h3><pre><code>$install_windows</code></pre>
+<p><a href="$repo/blob/main/docs/getting-started.md">More installation options</a> · <a href="$repo/blob/main/apps/ssmcp-android/README.md">Android setup</a></p>
+</section>
+<section id="publish">
+<h2>How do I share just one file?</h2>
+<p>In an empty folder, save <code>Hello, SSMCP!</code> in <code>note.txt</code>. Save this configuration as <code>config.toml</code> beside it.</p>
+<pre><code>$mounts</code></pre>
+<p>This mounts only that file. Mode <code>0400</code> grants read-only access. From the same folder, validate the configuration and read the file offline.</p>
+<pre><code>$check</code></pre>
+<p>Once you see <code>Hello, SSMCP!</code>, replace <code>alice</code> and <code>mcp.example.com</code> with your connection name and relay domain. Verify the server fingerprint with the operator on first use, sign in and keep the terminal open.</p>
+<pre><code>$publish</code></pre>
+</section>
+<section id="connect">
+<h2>How do I connect an AI client?</h2>
+<p>Add <code>https://mcp.example.com/mcp</code> as a Streamable HTTP MCP server using your relay domain. Authorize access. Ask the AI to run these commands in the relay shell, replacing laptop with the device name from the first command.</p>
+<pre><code>ls /_hosts
+read /_hosts/laptop/hello.txt</code></pre>
+<p id="help">The reply should contain the original text. If the device is missing, check that the publisher is running and both sides use the same account and relay.</p>
+</section>
+<section id="transfer">
+<h2>Does file data pass through the relay?</h2>
+<p>The relay authorizes the copy. Devices on the same private IPv4 subnet try an authenticated LAN connection first. If it fails, the relay carries the remaining bytes. The destination directory must be writable. The read-only mount above can only serve as a source.</p>
+<a href="$repo/blob/main/docs/file-transfer.md">Copy and resume a transfer</a>
+</section>
+<section id="self-hosted">
+<h2>How do I host a relay?</h2>
+<p>On your own server, follow the <a href="$repo/blob/main/README.ai.md#run-the-server">ssmcpd setup guide</a> for DNS, TLS and service configuration. You can also deploy a <a href="${repo}-worker">Cloudflare Worker</a>. Use your relay domain when connecting.</p>
+<a href="$repo/blob/main/docs/getting-started.md#add-files-directories-and-mcp-connections">Local MCP services</a> · <a href="$repo/blob/main/docs/filesystem.md">Mount permissions</a>
+</section>

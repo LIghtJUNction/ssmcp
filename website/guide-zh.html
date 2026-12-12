@@ -1,33 +1,34 @@
-  <h1>SSMCP 使用指南</h1>
-  <p class="intro">把本机 MCP 服务发布到自己的 SSMCP 接收端。</p>
-
-  <section id="install">
-    <h2>安装</h2>
-    <details open>
-      <summary>Linux / macOS</summary>
-      <pre class="install-command"><code>$install_unix</code></pre>
-    </details>
-    <details>
-      <summary>Windows PowerShell</summary>
-      <pre class="install-command"><code>$install_windows</code></pre>
-    </details>
-  </section>
-
-  <section id="publish">
-    <h2>发布</h2>
-    <p>选择一个可用的连接名，或在 <a href="/account">Meter 账号页</a>查看已有的连接名。可在 <a href="/account/settings">个人设置</a>修改连接名。</p>
-    <p>创建 <code>~/.config/ssmcp/config.toml</code>。把示例账号和本机 MCP 地址换成你的实际值。</p>
-    <pre><code>$mounts</code></pre>
-    <p>直接运行连接命令。首次连接时在浏览器授权，SSMCP 会自动继续发布。</p>
-    <pre><code>ssmcp 连接名@mcp.example.com</code></pre>
-  </section>
-
-  <section id="connect">
-    <h2>连接</h2>
-    <p>在 MCP 客户端添加 <code>https://mcp.example.com/mcp/notes</code>，使用同一个账号完成 OAuth 授权。</p>
-  </section>
-
-  <nav class="guide-links" id="self-hosted" aria-label="完整文档">
-    <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/README.zh-CN.md">完整配置与自建</a>
-    <a href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/commercial.md">Meter 商业部署</a>
-  </nav>
+<h1>SSMCP 快速入门</h1>
+<p class="intro">SSMCP 是可自建的模型上下文协议（MCP）网关。电脑上的客户端发布你选定的文件、命令或本地 MCP 服务。AI 客户端通过中继的一个地址访问已授权的设备。</p>
+<section id="install">
+<h2>安装客户端</h2>
+<h3>Linux / macOS</h3><pre><code>$install_unix</code></pre>
+<h3>Windows PowerShell</h3><pre><code>$install_windows</code></pre>
+<p><a href="$repo/blob/main/docs/getting-started.md">其他安装方式</a> · <a href="$repo/blob/main/apps/ssmcp-android/README.md">Android 设置</a></p>
+</section>
+<section id="publish">
+<h2>怎样只分享一个文件？</h2>
+<p>在空目录中新建 <code>note.txt</code>，写入 <code>Hello, SSMCP!</code>。在同一目录保存以下配置为 <code>config.toml</code>。</p>
+<pre><code>$mounts</code></pre>
+<p><code>0400</code> 表示只读。这个配置只挂载该文件。进入这个目录，先离线检查配置并读取文件。</p>
+<pre><code>$check</code></pre>
+<p>看到 <code>Hello, SSMCP!</code> 后，把 <code>alice</code> 和 <code>mcp.example.com</code> 换成你的连接名和中继域名。首次连接时向运营者核对服务器指纹，按提示登录并保持终端运行。</p>
+<pre><code>$publish</code></pre>
+</section>
+<section id="connect">
+<h2>AI 客户端怎么连接？</h2>
+<p>用实际中继域名把 <code>https://mcp.example.com/mcp</code> 添加为 Streamable HTTP MCP 服务。授权后，请 AI 在中继的 shell 中执行以下命令，把 laptop 换成第一条命令列出的设备名。</p>
+<pre><code>ls /_hosts
+read /_hosts/laptop/hello.txt</code></pre>
+<p id="help">返回原文就连通了。看不到设备时，检查发布进程是否仍在运行，以及两端是否使用同一账号和中继。</p>
+</section>
+<section id="transfer">
+<h2>跨设备传文件会经过公网吗？</h2>
+<p>中继负责授权。两台设备位于同一私有 IPv4 子网时，客户端优先尝试经过认证的局域网直传。直传失败后，剩余数据通过中继传输。目标目录必须可写，前面的只读文件只能作为来源。</p>
+<a href="$repo/blob/main/docs/file-transfer.md">复制命令与断点续传</a>
+</section>
+<section id="self-hosted">
+<h2>怎样自建中继？</h2>
+<p>已有服务器可按 <a href="$repo/blob/main/README.ai.md#run-the-server">ssmcpd 部署指南</a>配置域名、证书和服务。也可以部署 <a href="${repo}-worker">Cloudflare Worker</a>。连接时使用自己的中继域名。</p>
+<a href="$repo/blob/main/README.zh-CN.md">中文说明</a> · <a href="$repo/blob/main/docs/filesystem.md">挂载与权限</a>
+</section>

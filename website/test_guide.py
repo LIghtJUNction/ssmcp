@@ -1,0 +1,36 @@
+"""Run with python3 -m unittest discover -s website."""
+import json
+import re
+import unittest
+from html import unescape
+from xml.etree import ElementTree
+
+import build_guide as site
+
+
+class PublicPages(unittest.TestCase):
+    def test_public_urls(self):
+        files = site.discovery_files()
+        urls = ElementTree.fromstring(files["sitemap.xml"])
+        self.assertEqual({node.text for node in urls.iterfind(".//{*}loc")},
+                         {site.SITE + path for path in ("/", "/guide/en", "/guide/zh")})
+        self.assertIn(site.SITE + "/sitemap.xml", files["robots.txt"])
+        self.assertIn("Disallow: /account", files["robots.txt"])
+        for path in site.PAGES:
+            head = site.metadata(path)
+            self.assertIn(f'rel="canonical" href="{site.SITE}{path}"', head)
+            data = json.loads(re.search(r'<script[^>]*>(.*?)</script>', head)[1])
+            self.assertEqual(data["url"], site.SITE + path)
+
+    def test_examples_match(self):
+        examples = []
+        for language in ("en", "zh-CN"):
+            page = site.guide(language)
+            for slug in ("en", "zh"):
+                self.assertIn(site.SITE + "/guide/" + slug, page)
+                self.assertIn(site.SITE + "/guide/" + slug, site.discovery_files()["llms.txt"])
+            blocks = re.findall(r"<pre><code>(.*?)</code></pre>", unescape(page), re.S)
+            self.assertIn('mode = "0400"', blocks[2])
+            self.assertIn("read /hello.txt", blocks[3])
+            examples.append(blocks)
+        self.assertEqual(*examples)
