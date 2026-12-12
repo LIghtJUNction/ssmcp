@@ -1,8 +1,17 @@
 # SSMCP Android
 
-**[下载管理应用 0.2.5](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.5)
+**[下载已发布的管理应用 0.2.5](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.5)
 
 一台手机管理多个中继。点左上角切换中继，左右滑动切换「设备」「资源」「授权」。登录后，点右上角菜单进入「账户与管理」「终端」或「本机服务」。
+
+## 0.2.6 首次启动
+
+首次使用 0.2.6 时，先选一种运行方式。旧版升级后也会出现选择页，原有中继和登录记录保留。
+
+- **普通模式**。点「安装 SSMCP CLI」，按系统提示允许安装来源，确认安装 SSMCP Publisher。管理应用内含单独签名的服务扩展，可离线安装。扩展以普通应用权限运行 CLI，支持 ARM64 和 x86-64。安装不会向 Termux 或系统目录写入命令。
+- **Root 模式**。先在 Magisk 或 KernelSU 中刷入 [SSMCP 模块](../../packaging/magisk/README.md) 并重启手机。已有模块可直接点「授权 Root 并识别模块」，在权限管理器中批准 SSMCP。应用会检查模块标识、启用状态和 CLI 版本，保留已有配置。
+
+普通模式会校验扩展签名，并运行 `ssmcp --version` 核对版本。取消安装、拒绝授权、模块尚未生效或检查失败都会停留在选择页。应用会记住通过检查的方式，冷启动时复查。登录前可点「切换运行方式」，登录后可从「本机服务」切换。
 
 ## 登录与应用锁
 
@@ -38,9 +47,9 @@
 
 脚本只接受 `status`、`restart` 和 `stop`。应用在重启或停止前要求输入设备名。停止会断开该设备的挂载，可能需要在设备上重新启动。
 
-## 本机服务（可选）
+## 本机服务
 
-只管理其他设备时，安装上面的管理应用即可。要共享本机目录，在「本机服务」中下载安装 [ARM64 服务扩展](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-service.apk)。安装前应用会核对包名、版本和签名。已安装旧扩展时，停止共享后可点「更新服务扩展」。回到应用点刷新，选择连接当前中继，核对连接名、服务器指纹和设备授权。
+普通模式下，在「本机服务」中点「连接当前中继」，核对连接名、服务器指纹和设备授权。安装扩展不会自动共享文件。
 
 所有中继共用一份 `config.toml`。编辑器提供模板、挂载目录、权限枚举补全和错误行提示。配置限于扩展内的 `shared`、`inbox` 和 `notes` 目录。切换共享目标前请先停止当前共享。运行期间 Android 会显示共享服务通知。
 
@@ -70,15 +79,21 @@ Android 12 及以上在手机已解锁且应用锁关闭时，可直接在通知
 
 ## 构建
 
-最低 Android 9，目标 Android 16。使用 JDK 17 或 21、Android SDK Platform 36、Build Tools 36.0.0、Bash 和 zip。无第三方 Android 运行库。
+最低 Android 9，目标 Android 16。使用 JDK 17 或 21、Android SDK Platform 36、Build Tools 36.0.0、Bash、readelf、zip 和 unzip。无第三方 Android 运行库。
 
 ```sh
+# 两个 CLI 均须使用同一版本的源码和 Android NDK 编译。
+# 将下列变量指向已核验的构建产物，构建时会复核这两个文件的 SHA-256。
+export SSMCP_ANDROID_CLI="$CARGO_TARGET_DIR/aarch64-linux-android/release/ssmcp"
+export SSMCP_ANDROID_X86_CLI="$CARGO_TARGET_DIR/x86_64-linux-android/release/ssmcp"
+export SSMCP_ANDROID_CLI_SHA256="$(sha256sum "$SSMCP_ANDROID_CLI" | cut -d' ' -f1)"
+export SSMCP_ANDROID_X86_CLI_SHA256="$(sha256sum "$SSMCP_ANDROID_X86_CLI" | cut -d' ' -f1)"
 cd apps/ssmcp-android
 ./build.sh
 adb install -r build/ssmcp-android.apk
 ```
 
-设置 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指向已安装的 SDK。默认使用本机 Android 调试签名。正式包使用 `./build.sh --release`，须指定 `SSMCP_KEYSTORE` 和 `SSMCP_STORE_PASS_FILE` 或 `SSMCP_STORE_PASS`。迁移签名时可通过 `SSMCP_SIGNING_LINEAGE` 传入 Android 签名历史文件。签名材料保存在仓库之外。正式包禁用调试、明文 HTTP 和备份。
+设置 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指向已安装的 SDK。构建脚本先签名扩展，再将扩展 APK 放入管理应用的 assets。默认使用本机 Android 调试签名。正式包使用 `./build.sh --release`，须指定 `SSMCP_KEYSTORE` 和 `SSMCP_STORE_PASS_FILE` 或 `SSMCP_STORE_PASS`。迁移签名时可通过 `SSMCP_SIGNING_LINEAGE` 传入 Android 签名历史文件。签名材料保存在仓库之外。正式包禁用调试、明文 HTTP 和备份。
 
 ## 本地验收
 
@@ -113,7 +128,7 @@ adb shell am start -n app.ssmcp.relay.fixture/app.ssmcp.relay.Main
 wait "$fixture"
 ```
 
-选择「使用访问令牌」，依次添加 `http://127.0.0.1:18777/mcp` 和 `http://127.0.0.1:18777/mcp/other`。两者的测试值均为 `demo`。切换后应分别显示四台和两台设备。在设备首页打开 light 的 AGENTS.md，再预览「资源 → 使用指南」。
+在未安装正式扩展的测试模拟器上，用普通模式完成引导。选择「使用访问令牌」，依次添加 `http://127.0.0.1:18777/mcp` 和 `http://127.0.0.1:18777/mcp/other`。两者的测试值均为 `demo`。切换后应分别显示四台和两台设备。在设备首页打开 light 的 AGENTS.md，再预览「资源 → 使用指南」。
 
 在「全部挂载」中打开 `/_users/light`，检查 `~light` 和 `SKILLS.md` 是否同时可见。进入 `~light/transfers`，打开项目的 `SKILLS.md`。在 `/_hosts/light` 下分别打开 `_skills`、`$$skills` 和 `skills`，核对页面显示的完整路径。
 
@@ -133,5 +148,3 @@ wait "$fixture"
 客户端在授权服务器元数据中发现 `ssmcp_management_endpoint` 与 `ssmcp_account_management`。根资源 `/mcp` 的原生客户端使用 PKCE，并在授权页单独确认账户权限。审批和账户接口仅接收绑定到本站的管理授权。账户视图使用管理端点的 `?view=account`，GET 返回账户信息和可用操作，POST 提交明确的操作。管理员资格由服务器核验。
 
 Meter 通过 `[mobile_username_policy]` 的 `enabled`、`min`、`max` 控制改名。Worker 支持 `SSMCP_RENAME=disabled`、`SSMCP_USERNAME_MIN` 和 `SSMCP_USERNAME_MAX`，改名后保留部署时的原连接名以兼容现有设备。
-
-编译扩展时，设置和管理应用相同的签名环境，再将 `SSMCP_ANDROID_ZIP` 指向 [v0.22.0 官方 ARM64 模块](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.22.0/ssmcp-magisk-arm64.zip)，运行 `bash extension/build.sh --release`。脚本会先验证 ZIP 的 SHA-256。

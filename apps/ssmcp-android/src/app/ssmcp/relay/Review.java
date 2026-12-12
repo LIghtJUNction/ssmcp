@@ -65,6 +65,10 @@ public final class Review extends Surface {
 
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        if(!Setup.configured(this)){
+            startActivity(new Intent(this,Main.class));
+            finish();return;
+        }
         Intent launch=getIntent();
         Uri data=launch.getData();
         List<String> parts=data==null ? Collections.emptyList() : data.getPathSegments();

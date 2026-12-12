@@ -11,10 +11,22 @@ import java.util.Arrays;
 
 /** The system installer can read only the last verified companion APK. */
 public final class ServiceApk extends ContentProvider {
-    static final long VERSION_CODE=5;
+    static final long VERSION_CODE=6;
     static final String PACKAGE="app.ssmcp.publisher",FILE="ssmcp-service.apk";
     static final String TYPE="application/vnd.android.package-archive";
-    private static final String URL=UpdatePolicy.ROOT+"download/android-v0.2.5/"+FILE;
+    static boolean supported(){
+        for(String abi:android.os.Build.SUPPORTED_ABIS)
+            if("arm64-v8a".equals(abi) || "x86_64".equals(abi))return true;
+        return false;
+    }
+    static boolean validCli(String version,String cli){
+        return version!=null && cli!=null && cli.matches("[0-9]+\\.[0-9]+\\.[0-9]+")
+                && version.startsWith(cli+".") && version.substring(cli.length()+1).matches("[0-9]+");
+    }
+    static Intent installIntent(Context c){
+        return new Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri(c),TYPE)
+                .putExtra(Intent.EXTRA_RETURN_RESULT,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    }
 
     static Uri uri(Context c){return Uri.parse("content://"+c.getPackageName()+".serviceapk/"+FILE);}
     static boolean trusted(Context c,PackageInfo info) {
@@ -22,10 +34,19 @@ public final class ServiceApk extends ContentProvider {
         byte[] own=Updates.signer(Updates.installed(c));
         return own!=null && own.length>0 && Arrays.equals(own,Updates.signer(info));
     }
-    static synchronized void download(Context c)throws Exception {
+    static void clear(Context c){new File(c.getCacheDir(),FILE).delete();}
+    static synchronized void prepare(Context c)throws Exception {
         File tmp=File.createTempFile("publisher-",".apk",c.getCacheDir());
         try {
-            try(OutputStream out=new FileOutputStream(tmp)){Updates.fetch(URL,UpdatePolicy.MAX_APK,out);}
+            try(InputStream in=c.getAssets().open(FILE); OutputStream out=new FileOutputStream(tmp)){
+                byte[] block=new byte[32768];
+                int total=0;
+                for(int n;(n=in.read(block))!=-1;){
+                    total+=n;
+                    if(total>UpdatePolicy.MAX_APK)throw new IOException();
+                    out.write(block,0,n);
+                }
+            }
             PackageInfo info=c.getPackageManager().getPackageArchiveInfo(tmp.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
             if(!trusted(c,info) || info.getLongVersionCode()!=VERSION_CODE)throw new SecurityException();
             if(!tmp.renameTo(new File(c.getCacheDir(),FILE)))throw new IOException();

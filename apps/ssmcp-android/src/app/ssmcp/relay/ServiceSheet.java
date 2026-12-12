@@ -6,17 +6,13 @@ import android.content.pm.*;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.*;
-import android.provider.Settings;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
-import java.io.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import org.json.JSONObject;
 
 /** Single configuration for every relay. Pairings stay separate for each login. */
 final class ServiceSheet implements ServiceConnection {
@@ -32,7 +28,7 @@ final class ServiceSheet implements ServiceConnection {
     private final Messenger inbox=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
     private Messenger service;
     private Bundle last;
-    private boolean bound,downloading,rootBusy,updateAvailable;
+    private boolean bound,rootBusy,updateAvailable;
     private String previous="",account="";
     private final Runnable poll=this::check;
     private String t(String zh,String en){return a.lang(zh,en);}
@@ -50,20 +46,21 @@ final class ServiceSheet implements ServiceConnection {
         status=a.text(page,"",15,a.ink,true);
         buttons=a.add(page,a.line(true));
         a.row(page,"doc",t("共享配置","Shared configuration"),t("所有中继共用 · config.toml","One config.toml for all relays"),a.sub,this::edit);
-        a.section(page,t("已有模块","Installed module"));
-        moduleState=a.text(page,t("仅在你点按并确认后请求 Root。","Root access is requested only after confirmation."),14,a.sub,false);
+        a.section(page,t("Magisk 或 KernelSU 模块","Magisk or KernelSU module"));
+        moduleState=a.text(page,t("授权后核对 SSMCP 模块版本和运行状态。","Grant root to check the SSMCP module version and status."),14,a.sub,false);
         module=a.add(page,a.line(true));
-        a.row(module,"shield",t("连接 Magisk 或 KernelSU","Connect Magisk or KernelSU"),null,a.blue,()->control("status"));
+        identifyModule();
+        a.row(page,"settings",t("切换运行方式","Change setup"),null,a.sub,this::sheetDismissForSetup);
         sheet=a.sheet(page);
         sheet.setOnDismissListener(d->{main.removeCallbacksAndMessages(null);detach();});
         attach();
     }
+    private void sheetDismissForSetup(){sheet.dismiss();Setup.choose(a);}
     private void detach(){
         if(bound){a.unbindService(this);bound=false;}
         service=null;
     }
     private void attach(){
-        if(downloading)return;
         detach();main.removeCallbacks(poll);previous="";last=null;
         buttons.removeAllViews();
         PackageManager pm=a.getPackageManager();
@@ -77,13 +74,11 @@ final class ServiceSheet implements ServiceConnection {
             bound=a.bindService(intent(),this,Context.BIND_AUTO_CREATE);
             if(!bound)offline();
         }catch(PackageManager.NameNotFoundException e){
-            if(!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a")){
-                status.setText(t("服务扩展需要 ARM64 设备","The extension requires ARM64"));return;
+            if(!ServiceApk.supported()){
+                status.setText(t("服务扩展需要 ARM64 或 x86-64 设备","The extension requires ARM64 or x86-64"));return;
             }
-            status.setText(t("可选扩展 · 独立运行，无需 Root","Optional extension · no root required"));
+            status.setText(t("未安装普通模式扩展","Standard extension not installed"));
             a.space(buttons,8);
-            hint(buttons,t("仅在你启动共享时显示服务通知。安装后回到这里点刷新。","Only active sharing uses a service notification. Refresh after installation."));
-            action(buttons,t("下载并安装服务","Download and install"),true,this::install);
         }catch(SecurityException e){offline();}
     }
     private void offline(){status.setText(t("暂时无法连接扩展，请刷新","Cannot connect. Tap refresh to retry."));}
@@ -92,36 +87,8 @@ final class ServiceSheet implements ServiceConnection {
         a.space(v,10);a.add(v,a.button(s,primary,r));
     }
     private void install(){
-        if(downloading)return;
-        if(!a.getPackageManager().canRequestPackageInstalls()){
-            try{a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}
-            catch(Exception e){a.note(t("请允许安装应用","Allow app installation"));}
-            return;
-        }
         if(last!=null && last.getBoolean("active"))return;
-        downloading=true;
-        buttons.removeAllViews();
-        detach();
-        main.removeCallbacks(poll);
-        status.setText(t("正在下载并核对签名","Downloading and checking signature"));
-        new Thread(()->{
-            boolean ready=false;
-            try{ServiceApk.download(a.getApplicationContext());ready=true;}catch(Exception ignored){}
-            boolean valid=ready;
-            a.runOnUiThread(()->{
-                downloading=false;
-                if(!sheet.isShowing() || a.isDestroyed())return;
-                if(!valid){
-                    status.setText(t("下载或签名校验失败","Download or signature check failed."));
-                    action(buttons,t("重试","Retry"),true,this::install);
-                    return;
-                }
-                status.setText(t("安装后点右上角刷新","Refresh after installing"));
-                try{a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(ServiceApk.uri(a),ServiceApk.TYPE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}
-                catch(Exception e){status.setText(t("找不到系统安装器","No package installer available"));}
-            });
-        },"Publisher-download").start();
+        sheetDismissForSetup();
     }
     @Override public void onServiceConnected(ComponentName c,IBinder b){
         service=new Messenger(b);check();
@@ -152,7 +119,7 @@ final class ServiceSheet implements ServiceConnection {
             status.setText("error".equals(phase)?t("连接失败，请核对连接名和网络","Check the connection name and network"):
                     "expired".equals(phase)?t("本次确认已过期","Confirmation expired"):t("已停止","Stopped"));
             action(buttons,t("连接当前中继","Connect to this relay"),true,this::pair);
-            if(updateAvailable) action(buttons,t("更新服务扩展","Update extension"),false,this::install);
+            if(updateAvailable) action(buttons,t("更新 CLI 扩展","Update CLI extension"),false,this::install);
             return true;
         }
         String label="online".equals(phase)?t("已连接","Connected"):
@@ -314,70 +281,41 @@ final class ServiceSheet implements ServiceConnection {
         editor.setSelection(Math.min(editor.length(),start+text.length()));
     }
 
+    private void identifyModule(){
+        a.row(module,"shield",t("授权 Root 并识别模块","Grant root and detect module"),null,a.blue,()->runModule("status"));
+    }
     private void control(String op){
         if(rootBusy)return;
         String label="start".equals(op)?t("启动模块","Start module"):"stop".equals(op)?t("停止模块","Stop module"):
-                "restart".equals(op)?t("重启模块","Restart module"):t("查看模块状态","Read module status");
-        String warning="status".equals(op)?t("仅请求 Root 读取已安装模块的运行状态。","Request root to read the installed module’s status."):
-                t("模块使用自己的配置和 Root 权限。停止或重启会断开该模块的现有连接。","The module uses its own configuration and root permissions. Stopping or restarting disconnects its clients.");
-        confirm(label,warning,label,()->{
-            if(rootBusy)return;
-            rootBusy=true;
-            moduleState.setText(t("等待 Root 授权","Waiting for root approval"));
-            new Thread(()->{
-                String state;
-                try{state=moduleStatus(op);}catch(Exception e){state="unavailable";}
-                String result=state;
-                a.runOnUiThread(()->{
-                    rootBusy=false;
-                    if(!sheet.isShowing())return;
-                    if("unavailable".equals(result)){
-                        moduleState.setText(t("未获授权、模块未安装或操作失败","Permission denied, module missing or action failed"));return;
-                    }
-                    String text;
-                    switch(result){
-                        case "connected":text=t("在线","Online");break;
-                        case "partial":text=t("部分在线","Partially connected");break;
-                        case "stopped":text=t("已停止","Stopped");break;
-                        case "connecting":text=t("连接中","Connecting");break;
-                        default:text=t("需要在模块中检查配置与授权","Check configuration and authorization in the module");
-                    }
-                    moduleState.setText(text);
-                    module.removeAllViews();
-                    a.row(module,"refresh",t("刷新状态","Refresh status"),null,a.sub,()->control("status"));
-                    if(result.equals("stopped")){
-                        a.row(module,"power",t("启动模块","Start module"),null,a.blue,()->control("start"));
-                    }else{
-                        a.row(module,"refresh",t("重启模块","Restart module"),null,a.blue,()->control("restart"));
-                        a.row(module,"power",t("停止模块","Stop module"),null,a.red,()->control("stop"));
-                    }
-                });
-            },"Module-control").start();
-        });
+                t("重启模块","Restart module");
+        String warning="start".equals(op)?
+                t("模块将使用已有配置和 Root 权限运行。","The module will run with root using its existing configuration."):
+                t("停止或重启会断开该模块的现有连接。","Stopping or restarting disconnects the module’s current clients.");
+        confirm(label,warning,label,()->runModule(op));
     }
-    // Every action is fixed. Neither relay data nor editor text reaches su.
-    private static String moduleStatus(String op)throws Exception {
-        String ctl="/system/bin/sh /data/adb/modules/ssmcp/control.sh ";
-        String check=ctl+"status",cmd;
-        switch(op){
-            case "status":cmd=check;break;
-            case "stop":cmd=ctl+"stop >/dev/null && "+check;break;
-            case "start":cmd=ctl+"start >/dev/null && sleep 1 && "+check;break;
-            case "restart":cmd=ctl+"stop >/dev/null && "+ctl+"start >/dev/null && sleep 1 && "+check;break;
-            default:throw new IllegalArgumentException();
-        }
-        java.lang.Process p=new ProcessBuilder("su","-c",cmd).redirectError(new File("/dev/null")).start();
-        try{
-            p.getOutputStream().close();
-            if(!p.waitFor(40,TimeUnit.SECONDS) || p.exitValue()!=0)throw new IOException();
-            try(InputStream in=p.getInputStream()){
-                ByteArrayOutputStream buf=new ByteArrayOutputStream();byte[] block=new byte[1024];
-                for(int n;(n=in.read(block))>0;){
-                    if(buf.size()+n>32768)throw new IOException();
-                    buf.write(block,0,n);
+    private void runModule(String op){
+        if(rootBusy || !sheet.isShowing())return;
+        rootBusy=true;
+        module.removeAllViews();
+        moduleState.setText(t("等待 Root 授权和模块响应","Waiting for root approval and module response"));
+        new Thread(()->{
+            ModuleControl.Result result=ModuleControl.run(op);
+            a.runOnUiThread(()->{
+                rootBusy=false;
+                if(!sheet.isShowing() || a.isDestroyed())return;
+                moduleState.setText(result.label(a));
+                if(!result.ready()){
+                    identifyModule();
+                    return;
                 }
-                return new JSONObject(buf.toString("UTF-8")).getString("state");
-            }
-        }finally{p.destroy();}
+                a.row(module,"refresh",t("刷新状态","Refresh status"),null,a.sub,()->runModule("status"));
+                if("stopped".equals(result.state)){
+                    a.row(module,"power",t("启动模块","Start module"),null,a.blue,()->control("start"));
+                }else{
+                    a.row(module,"refresh",t("重启模块","Restart module"),null,a.blue,()->control("restart"));
+                    a.row(module,"power",t("停止模块","Stop module"),null,a.red,()->control("stop"));
+                }
+            });
+        },"Module-control").start();
     }
 }

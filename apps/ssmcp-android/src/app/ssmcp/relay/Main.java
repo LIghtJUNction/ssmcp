@@ -22,6 +22,7 @@ import java.util.function.Consumer;
 public final class Main extends Surface {
     private static final ExecutorService IO=Executors.newFixedThreadPool(4);
     private LinearLayout root,page,bar,nav;
+    private Setup setup;
     private final Workbench desk=new Workbench(this,this::invalidateAccess);
     private String username="";
     private TextView announcement;
@@ -57,9 +58,11 @@ public final class Main extends Surface {
         }
         return super.dispatchTouchEvent(event);
     }
-    @Override void afterUnlock(){desk.afterUnlock();}
+    @Override void afterUnlock(){if(setup!=null)setup.resume();else desk.afterUnlock();}
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);desk.result(request,result,data);
+        super.onActivityResult(request,result,data);
+        if(setup!=null){setup.result(request);return;}
+        desk.result(request,result,data);
     }
     private ScrollView scroll;
     private Relay current;
@@ -101,7 +104,6 @@ public final class Main extends Surface {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        Watch.migrate(this);
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
         if(Build.VERSION.SDK_INT>=29){
@@ -120,6 +122,14 @@ public final class Main extends Surface {
             return in;
         });
         setContentView(root);
+        layout();
+        setup=new Setup(this,page,()->{
+            setup=null;
+            openRelay(state);
+        });
+    }
+    private void openRelay(Bundle state){
+        Watch.migrate(this);
         String id=getSharedPreferences("relays",0).getString("current","");
         current=Relay.find(this,id);
         List<Relay> all=Relay.all(this);
@@ -135,9 +145,11 @@ public final class Main extends Surface {
         state.putString("mode",adding?"home":mode);state.putString("location",location);
         state.putString("name",resourceName);state.putInt("tab",tab);
     }
+    boolean isResumedForSetup(){return visible;}
     @Override protected void onResume(){
         super.onResume();
         visible=true;
+        if(setup!=null){setup.resume();return;}
         UpdateSheet.resumed(this);
         if(awaitingBrowser && retrySignIn!=null)retrySignIn.setVisibility(View.VISIBLE);
         clock.removeCallbacks(releaseConnection);
@@ -155,6 +167,7 @@ public final class Main extends Surface {
     }
     @Override protected void onDestroy(){
         clock.removeCallbacks(releaseConnection);
+        if(setup!=null)setup.close();
         desk.close();reset();releaseConnection.run();super.onDestroy();
     }
     private void reset(){
@@ -177,6 +190,7 @@ public final class Main extends Surface {
     }
     @Override public void onBackPressed(){goBack();}
     private void goBack(){
+        if(setup!=null){finish();return;}
         if(adding){
             if(busy){connect(pendingUrl,byToken);return;}
             if(current==null){finish();return;}
@@ -258,6 +272,7 @@ public final class Main extends Surface {
         TextView alternative=add(page,button(token?lang("返回浏览器登录","Sign in with a browser"):lang("使用访问令牌","Use an access token"),false,()->connect(address.getText().toString(),!token)));
         hit(alternative,0,26,()->connect(address.getText().toString(),!token));
         if(token)alternative.setTextSize(14);else {alternative.setTextColor(sub);alternative.setTextSize(14);}
+        if(current==null)add(page,button(lang("切换运行方式","Change setup"),false,()->Setup.choose(this)));
         fill(page);space(page,22);
         enter(page);
     }

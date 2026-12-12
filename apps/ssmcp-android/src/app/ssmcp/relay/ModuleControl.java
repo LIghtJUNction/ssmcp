@@ -1,0 +1,126 @@
+package app.ssmcp.relay;
+
+import java.io.*;
+import java.util.concurrent.*;
+import org.json.JSONObject;
+
+/** Invoked on a worker thread, only after the user explicitly requests Root. */
+final class ModuleControl {
+    private ModuleControl(){}
+
+    static final class Result {
+        final String state,version;
+        private Result(String state,String version){this.state=state;this.version=version;}
+        private Result(String state){this(state,"");}
+
+        // A valid module can be offline, e.g. while the user is fixing a login.
+        boolean ready(){
+            switch(state){
+                case "connected":case "connecting":case "partial":case "stopped":case "failed":return true;
+                default:return false;
+            }
+        }
+        String label(Main a){
+            String title="SSMCP "+version+" · ";
+            switch(state){
+                case "connected":return title+a.lang("在线","Online");
+                case "partial":return title+a.lang("部分在线","Partially connected");
+                case "connecting":return title+a.lang("连接中","Connecting");
+                case "stopped":return title+a.lang("已停止","Stopped");
+                case "failed":return title+a.lang("连接失败，请检查模块配置与授权","Connection failed. Check module configuration and authorization.");
+                case "no_su":return a.lang("无法调用 su，请检查 Magisk 或 KernelSU","Cannot run su. Check Magisk or KernelSU.");
+                case "denied":return a.lang("未获得 Root 权限，请在 Magisk 或 KernelSU 中允许 SSMCP","Root denied. Allow SSMCP in Magisk or KernelSU.");
+                case "timeout":return a.lang("Root 授权或模块操作超时，请重试","Root approval or module operation timed out. Try again.");
+                case "missing":return a.lang("未安装 SSMCP 模块，请在 Magisk 或 KernelSU 中安装并重启手机","Install the SSMCP module in Magisk or KernelSU and restart the phone.");
+                case "reboot":return a.lang("SSMCP 模块等待生效，请重启手机后再识别","SSMCP module pending. Restart the phone and try again.");
+                case "removed":return a.lang("SSMCP 模块待移除，请在模块管理器中撤销移除","SSMCP is marked for removal. Undo removal in the module manager.");
+                case "disabled":return a.lang("SSMCP 模块已停用，请启用后重启手机","SSMCP is disabled. Enable the module and restart the phone.");
+                case "invalid":return a.lang("SSMCP 模块文件损坏或版本不符，请重新安装模块","SSMCP module files are damaged or versions differ. Reinstall the module.");
+                default:return a.lang("模块操作失败，请稍后重试或检查模块日志","Module operation failed. Try again or check the module log.");
+            }
+        }
+    }
+
+    // No relay, editor or intent data is ever interpolated into a root command.
+    // Check the installed module on every call, including after permission changes.
+    private static final String CHECK=
+        "export PATH=/system/bin:/system/xbin\n"+
+        "[ \"$(id -u)\" = 0 ] || exit 1\n"+
+        "m=/data/adb/modules/ssmcp\n"+
+        "[ ! -e \"$m/remove\" ] || exit 41\n"+
+        "[ ! -e \"$m/disable\" ] || exit 42\n"+
+        "[ ! -e \"$m/update\" ] && [ ! -d /data/adb/modules_update/ssmcp ] || exit 43\n"+
+        "[ -d \"$m\" ] || exit 44\n"+
+        "[ ! -L \"$m\" ] && [ ! -L \"$m/bin\" ] || exit 45\n"+
+        "for file in module.prop control.sh state.sh service.sh bin/ssmcp; do\n"+
+        "  [ -f \"$m/$file\" ] && [ ! -L \"$m/$file\" ] && [ -r \"$m/$file\" ] || exit 45\n"+
+        "done\n"+
+        "[ -x \"$m/bin/ssmcp\" ] || exit 45\n"+
+        "[ \"$(sed -n 's/^id=//p' \"$m/module.prop\")\" = ssmcp ] || exit 45\n"+
+        "version=$(sed -n 's/^version=v\\{0,1\\}//p' \"$m/module.prop\")\n"+
+        "case \"$version\" in ''|*[!0-9A-Za-z.+-]*) exit 45;; esac\n"+
+        "cli=$(\"$m/bin/ssmcp\" --version) || exit 45\n"+
+        "[ \"$cli\" = \"ssmcp $version\" ] || exit 45\n"+
+        "ctl() { /system/bin/sh \"$m/control.sh\" \"$1\"; }\n";
+    static String command(String op){
+        String action;
+        switch(op){
+            case "status":action="";break;
+            case "stop":action="ctl stop >/dev/null || exit 46\n";break;
+            case "start":action="ctl start >/dev/null || exit 46\nsleep 1\n";break;
+            case "restart":action="ctl stop >/dev/null && ctl start >/dev/null || exit 46\nsleep 1\n";break;
+            default:throw new IllegalArgumentException();
+        }
+        return CHECK+action+"printf '%s\\n' \"$version\"\nctl status || exit 46\n";
+    }
+
+    static Result parse(int code,String output){
+        switch(code){
+            case 41:return new Result("removed");
+            case 42:return new Result("disabled");
+            case 43:return new Result("reboot");
+            case 44:return new Result("missing");
+            case 45:return new Result("invalid");
+            case 46:return new Result("error");
+            case 0:break;
+            default:return new Result("denied");
+        }
+        int end=output.indexOf('\n');
+        if(end<1 || end>80)return new Result("invalid");
+        String version=output.substring(0,end);
+        if(!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?"))return new Result("invalid");
+        try{
+            String state=new JSONObject(output.substring(end+1)).getString("state");
+            Result result=new Result(state,version);
+            if(result.ready())return result;
+        }catch(org.json.JSONException ignored){}
+        return new Result("invalid");
+    }
+
+    static Result run(String op){
+        String cmd=command(op);
+        Process p;
+        try{
+            p=new ProcessBuilder("su","-c",cmd).redirectError(new File("/dev/null")).start();
+        }catch(IOException | SecurityException e){return new Result("no_su");}
+        // Drain while the process runs so a large status document cannot fill the pipe.
+        FutureTask<Result> read=new FutureTask<>(()->{
+            p.getOutputStream().close();
+            try(InputStream in=p.getInputStream()){
+                ByteArrayOutputStream buf=new ByteArrayOutputStream();
+                byte[] block=new byte[1024];
+                for(int n;(n=in.read(block))>0;){
+                    if(buf.size()+n>32768)return new Result("invalid");
+                    buf.write(block,0,n);
+                }
+                return parse(p.waitFor(),buf.toString("UTF-8"));
+            }
+        });
+        new Thread(read,"Module-status").start();
+        try{return read.get(40,TimeUnit.SECONDS);}
+        catch(TimeoutException e){return new Result("timeout");}
+        catch(InterruptedException e){Thread.currentThread().interrupt();return new Result("error");}
+        catch(ExecutionException e){return new Result("error");}
+        finally{read.cancel(true);if(p.isAlive())p.destroyForcibly();}
+    }
+}

@@ -30,6 +30,20 @@ if [[ ${1:-} == --fixture ]]; then
   extra+=(--rename-manifest-package app.ssmcp.relay.fixture)
   out=build/fixture.apk
 fi
+key=${SSMCP_KEYSTORE:-$HOME/.android/debug.keystore}
+if [[ -z ${SSMCP_KEYSTORE:-} ]]; then
+  export SSMCP_STORE_PASS=android
+  if [[ ! -e "$key" ]]; then
+    mkdir -p "$(dirname "$key")"
+    keytool -genkeypair -keystore "$key" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
+  fi
+fi
+# Package a separately signed companion, installed only after the user chooses it.
+service=build/ssmcp-service.apk
+if [[ ${1:-} != --release ]]; then service=build/ssmcp-service-debug.apk; fi
+SSMCP_KEYSTORE="$key" bash extension/build.sh "${1:---debug}"
+mkdir -p "$work/assets"
+cp "$service" "$work/assets/ssmcp-service.apk"
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$manifest" --java "$work/java" "${extra[@]}" -o "$work/base.apk" "$work/res.zip"
 find src "$work/java" -name '*.java' > "$work/files"
@@ -42,15 +56,8 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath "$jar" -d "
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --release --min-api 28 --lib "$jar" --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q ../base.apk classes*.dex)
+(cd "$work" && zip -q -0 base.apk assets/ssmcp-service.apk)
 "$tools/zipalign" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
-key=${SSMCP_KEYSTORE:-$HOME/.android/debug.keystore}
-if [[ -z ${SSMCP_KEYSTORE:-} ]]; then
-  export SSMCP_STORE_PASS=android
-  if [[ ! -e "$key" ]]; then
-    mkdir -p "$(dirname "$key")"
-    keytool -genkeypair -keystore "$key" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
-  fi
-fi
 pass=env:SSMCP_STORE_PASS
 if [[ -n ${SSMCP_KEYSTORE:-} && -n ${SSMCP_STORE_PASS_FILE:-} ]]; then
   pass=file:$SSMCP_STORE_PASS_FILE

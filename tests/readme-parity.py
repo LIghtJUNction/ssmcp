@@ -1,5 +1,6 @@
 """Check the two root quick starts offline with python3 tests/readme-parity.py."""
 
+import json
 import re
 from pathlib import Path
 from xml.etree import ElementTree
@@ -56,7 +57,15 @@ def quick_start(name):
     assert {"transfer status ID", "preparing", "running", "cancelling"} <= inline, name
     assert {"paused", "failed", "cancelled", "complete"} <= inline, name
     manifest = ElementTree.parse(ROOT / "apps/ssmcp-android/AndroidManifest.xml")
-    version = manifest.getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"]
+    # The source may be ahead of the publicly downloadable Android release.
+    feed = json.loads((ROOT / "apps/ssmcp-android/update.json").read_text(encoding="utf-8"))
+    version = feed["versionName"]
+    assert feed["tag"] == "android-v" + version
+    attrs = manifest.getroot().attrib
+    ns = "{http://schemas.android.com/apk/res/android}"
+    code = int(attrs[ns + "versionCode"])
+    assert code >= feed["versionCode"]
+    assert (code == feed["versionCode"]) == (attrs[ns + "versionName"] == version)
     # Check the download in the Android row, even if another link mentions the current APK.
     apk_links = re.findall(
         r"^\| *Android [^|\n]*\| *\[[^\]\n]*APK[^\]\n]*\]\(([^)\n]+)\)", text, re.M
