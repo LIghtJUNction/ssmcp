@@ -376,3 +376,15 @@ async fn android_menu_three_relays() {
     assert!(!status.to_string().contains("fixture-poll-secret"));
     fixture.menu.cancel_relays().await;
 }
+
+#[tokio::test]
+async fn app_action_requires_authorized_post_and_excludes_parallel_installers() {
+    let fixture = Fixture::new(None).await;
+    let lock = fs::File::open(&fixture.menu.status.state).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(fixture.request("GET", "/app", "", &[]).await.0, 405);
+    assert_eq!(fixture.request("POST", "/app", "", &[("Authorization", None)]).await.0, 401);
+    let (code, body) = fixture.request("POST", "/app", "", &[]).await;
+    assert_eq!(code, 409);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["key"], "app_busy");
+}

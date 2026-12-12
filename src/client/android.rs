@@ -9,7 +9,21 @@ use serde_json::{Value, json};
 
 use crate::{Result, config::sources::Snapshot};
 
+mod app;
 mod upgrade;
+
+#[cfg(target_os = "android")]
+pub(super) async fn app_action(state: &Path) -> bool {
+    let locale = Locale::for_tag(&std::env::var("SSMCP_LANG").unwrap_or_default());
+    let result = app::run(state).await;
+    let key = result["key"].as_str().unwrap_or("app_unknown");
+    let version = result["version"]
+        .as_str()
+        .map(|v| format!(" {v}"))
+        .unwrap_or_default();
+    println!("{}", locale.text(key).replace("{version}", &version));
+    matches!(key, "app_installed" | "app_current" | "app_available")
+}
 
 const STATUS_FILE: &str = "status.json";
 
@@ -1144,6 +1158,18 @@ mod runtime {
             }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
                 menu.save_config(&headers, &contents).await
             }))
+            .route("/app", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+                if !menu.authorized(&headers) {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                let outcome = app::run(&menu.status.state).await;
+                let status = match outcome["key"].as_str() {
+                    Some("app_busy") => StatusCode::CONFLICT,
+                    Some("app_check_failed" | "app_install_failed") => StatusCode::SERVICE_UNAVAILABLE,
+                    _ => StatusCode::OK,
+                };
+                json_response(status, outcome)
+            }))
             .route("/start", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.start(&headers)
             }))
@@ -1212,7 +1238,7 @@ mod runtime {
                 }
                 loop {
                     tokio::time::sleep(Duration::from_mins(5)).await;
-                    if !context.busy() {
+                    if !context.busy() && !app::in_progress(&context.status.state) {
                         break;
                     }
                 }

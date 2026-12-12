@@ -116,6 +116,13 @@ pub async fn run() -> Result<ExitCode> {
     }
     #[cfg(target_os = "android")]
     if let [command, module, state, rest @ ..] = args.as_slice() {
+        if command == "--android-app" && rest.is_empty() {
+            return Ok(if android::app_action(&PathBuf::from(state)).await {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
         if command == "--android-menu" && rest.is_empty() {
             android::menu(PathBuf::from(module), PathBuf::from(state)).await?;
             return Ok(ExitCode::SUCCESS);

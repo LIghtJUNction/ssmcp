@@ -11,6 +11,14 @@ The companion ZIP asks Android to install the APK while flashing. If Android is 
 
 Each variant has its own module update feed. Flash the other ZIP to switch. Switching to the core or removing the module leaves the app and its data on the phone. Remove the app separately in Android Settings. The app runs without root and can update itself independently.
 
+## Install or check the Android app
+
+Open **Action → Install or check app** in Magisk or KernelSU. The interactive terminal menu offers the same action as option 7. Opening the menu does not check for updates.
+
+- If `app.ssmcp.relay` is installed for the device owner, the button reads the [published release metadata](../../apps/ssmcp-android/update.json) and compares Android version codes. It skips the APK even when an update is available. To install an update, open **App updates** in SSMCP.
+- If the app is missing, the button downloads the listed GitHub release, verifies its size and SHA-256, then asks Android to install it for user 0. The action checks the installed version before reporting success. It never replaces an existing app or stores an APK on disk.
+- If Android cannot confirm the package state or the release check fails, retry after the problem is resolved. The publisher keeps running.
+
 ## Configure the publisher
 
 1. Open **Action → Edit configuration**. Uncomment `[background]` and set `target` to your connection name and receiver in `name@host` form, or use a `targets` list for several receivers. Save the configuration.
