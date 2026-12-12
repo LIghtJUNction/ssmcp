@@ -98,6 +98,8 @@ pub(crate) struct Program {
     stages: VecDeque<Stage>,
     stdout: String,
     stderr: String,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
     status: i64,
     pipe: Option<String>,
 }
@@ -293,6 +295,8 @@ impl Program {
 
     pub(crate) fn record(&mut self, command: &str, result: Value) -> Result<(), &'static str> {
         let data = &result["structuredContent"];
+        self.stdout_truncated |= data["stdoutTruncated"] == true;
+        self.stderr_truncated |= data["stderrTruncated"] == true;
         let failed = result["isError"] == true;
         self.status = if failed {
             data["exitCode"].as_i64().filter(|&n| n != 0).unwrap_or(1)
@@ -343,13 +347,29 @@ impl Program {
             stdout,
             stderr,
             status,
+            stdout_truncated,
+            stderr_truncated,
             ..
         } = self;
-        json!({
-            "content":[{"type":"text","text":format!("Exit status: {status}\n\nstdout:\n{stdout}\n\nstderr:\n{stderr}")}],
+        let marker = |truncated| {
+            if truncated {
+                " (truncated to 256 KiB)"
+            } else {
+                ""
+            }
+        };
+        let mut result = json!({
+            "content":[{"type":"text","text":format!("Exit status: {status}\n\nstdout{}:\n{stdout}\n\nstderr{}:\n{stderr}", marker(stdout_truncated), marker(stderr_truncated))}],
             "structuredContent":{"stdout":stdout,"stderr":stderr,"exitCode":status},
             "isError":status != 0
-        })
+        });
+        if stdout_truncated {
+            result["structuredContent"]["stdoutTruncated"] = json!(true);
+        }
+        if stderr_truncated {
+            result["structuredContent"]["stderrTruncated"] = json!(true);
+        }
+        result
     }
 }
 #[cfg(test)]

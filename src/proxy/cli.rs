@@ -163,23 +163,105 @@ mod execute {
         {
             group.0 = None;
         }
-        let text = format!("Exit status: {status}\n\nstdout:\n{stdout}\n\nstderr:\n{stderr}");
-        Ok(json!({
+        let marker = |truncated| {
+            if truncated {
+                " (truncated to 256 KiB)"
+            } else {
+                ""
+            }
+        };
+        let text = format!(
+            "Exit status: {status}\n\nstdout{}:\n{}\n\nstderr{}:\n{}",
+            marker(stdout.truncated),
+            stdout.text,
+            marker(stderr.truncated),
+            stderr.text
+        );
+        let mut result = json!({
             "content": [{"type": "text", "text": text}],
-            "structuredContent": {"exitCode": status.code(), "stdout": stdout, "stderr": stderr},
+            "structuredContent": {"exitCode": status.code(), "stdout": stdout.text, "stderr": stderr.text},
             "isError": !status.success()
-        }))
+        });
+        // Keep ordinary command responses compatible with existing consumers.
+        if stdout.truncated {
+            result["structuredContent"]["stdoutTruncated"] = json!(true);
+        }
+        if stderr.truncated {
+            result["structuredContent"]["stderrTruncated"] = json!(true);
+        }
+        Ok(result)
     }
 
-    async fn capture(output: impl AsyncRead + Unpin) -> io::Result<String> {
+    struct Captured {
+        text: String,
+        truncated: bool,
+    }
+
+    async fn capture(mut output: impl AsyncRead + Unpin) -> io::Result<Captured> {
         let mut bytes = Vec::new();
-        output
-            .take((OUTPUT_LIMIT + 1) as u64)
-            .read_to_end(&mut bytes)
-            .await?;
-        if bytes.len() > OUTPUT_LIMIT {
-            return Err(io::Error::other("output exceeds 256 KiB per stream"));
+        let mut truncated = false;
+        let mut chunk = [0; 8192];
+        loop {
+            let count = output.read(&mut chunk).await?;
+            if count == 0 {
+                break;
+            }
+            let retained = count.min(OUTPUT_LIMIT - bytes.len());
+            bytes.extend_from_slice(&chunk[..retained]);
+            truncated |= retained < count;
         }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        // Drain excess bytes without retaining them so output limits do not
+        // replace the process's real exit status with an output error.
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        while text.len() > OUTPUT_LIMIT {
+            text.pop();
+            truncated = true;
+        }
+        Ok(Captured { text, truncated })
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        use super::*;
+
+        #[tokio::test]
+        async fn bounded_output_keeps_exit_status_and_text_indicators() {
+            for (stdout_size, stderr_size, code) in [
+                (32, 32, 0),
+                (OUTPUT_LIMIT, OUTPUT_LIMIT, 7),
+                (OUTPUT_LIMIT + 1, 32, 0),
+                (32, OUTPUT_LIMIT + 1, 7),
+                (OUTPUT_LIMIT * 4, OUTPUT_LIMIT * 4, 7),
+            ] {
+                let result = call_command(
+                    Command::new("/bin/sh"),
+                    "fixture",
+                    &Semaphore::new(1),
+                    &json!({"args":["-c", format!(
+                        "printf '%0{stdout_size}d' 0; printf '%0{stderr_size}d' 0 >&2; exit {code}"
+                    )]}),
+                )
+                .await
+                .unwrap();
+                let data = &result["structuredContent"];
+                assert_eq!(data["exitCode"], code);
+                assert_eq!(result["isError"], code != 0);
+                let text = result["content"][0]["text"].as_str().unwrap();
+                for (stream, size) in [("stdout", stdout_size), ("stderr", stderr_size)] {
+                    assert_eq!(data[stream], "0".repeat(size.min(OUTPUT_LIMIT)));
+                    let truncated = size > OUTPUT_LIMIT;
+                    assert_eq!(
+                        data[format!("{stream}Truncated")]
+                            .as_bool()
+                            .unwrap_or(false),
+                        truncated
+                    );
+                    assert_eq!(
+                        text.contains(&format!("{stream} (truncated to 256 KiB):")),
+                        truncated
+                    );
+                }
+            }
+        }
     }
 }
