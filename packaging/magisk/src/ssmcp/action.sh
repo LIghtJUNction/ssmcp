@@ -12,7 +12,7 @@ if [ -t 0 ]; then
     while :; do
         printf '\nSSMCP\n'
         number=1
-        for key in guide start stop refresh recent_log reset; do
+        for key in guide start stop refresh recent_log reset app_action; do
             printf '%s) %s\n' "$number" "$(ssmcp_text "$key")"
             number=$((number + 1))
         done
@@ -34,6 +34,10 @@ if [ -t 0 ]; then
                 else
                     ssmcp_text reset_failure
                 fi
+                ;;
+            7)
+                ssmcp_text app_pending
+                "$MODDIR/bin/ssmcp" --android-app "$MODDIR" "$SSMCP_STATE"
                 ;;
             0) exit 0 ;;
             *) ssmcp_text invalid_option ;;

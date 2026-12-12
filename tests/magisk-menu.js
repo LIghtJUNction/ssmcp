@@ -47,6 +47,7 @@ async function fixture(initiallyConnected = true) {
   const requests = [];
   let config = 'publisher_name = "phone"';
   let hold;
+  let appReply;
   const confirms = [];
   const copies = [];
   let consent = true;
@@ -82,6 +83,7 @@ async function fixture(initiallyConnected = true) {
         return { ok: true, text: async () => config };
       }
       calls.push([path, options]);
+      if (path === "/app") return appReply;
       if (path === "/trust/approve" || path === "/trust/reject") {
         if (failure) return { ok: false, status: 409, json: async () => ({ key: "trust_stale" }) };
         view.trust = null;
@@ -98,6 +100,7 @@ async function fixture(initiallyConnected = true) {
   await new Promise(resolve => setImmediate(resolve));
   return { elements, calls, confirms, timers, copies, requests,
     visibility(hidden) { context.document.hidden = hidden; return context.document.onvisibilitychange(); },
+    replyToApp(reply) { appReply = reply; },
     holdStatus() {
       let release;
       hold = new Promise(resolve => { release = resolve; });
@@ -113,6 +116,70 @@ async function fixture(initiallyConnected = true) {
 }
 
 async function main() {
+  {
+    const app = await fixture();
+    const button = app.elements.get("#app");
+    const message = app.elements.get("#app-message");
+    assert.equal(button.disabled, false);
+    assert.equal(message.textContent, locales.en.app_hint);
+    assert.equal(app.calls.length, 0);
+    let complete;
+    app.replyToApp(new Promise(resolve => { complete = resolve; }));
+    const pending = button.onclick();
+    assert.equal(button.disabled, true);
+    assert.equal(message.textContent, locales.en.app_pending);
+    assert.equal(app.elements.get("#start").disabled, false);
+    assert.equal(app.elements.get("#trust-approve").disabled, false);
+    await app.elements.get("#refresh").onclick();
+    await button.onclick();
+    assert.deepEqual(app.calls.map(([path]) => path), ["/app"]);
+    const options = app.calls[0][1];
+    assert.equal(options.method, "POST");
+    assert.equal(options.body, undefined);
+    assert.equal(options.headers.Authorization, "Bearer private-menu-token");
+    assert.equal(message.textContent, locales.en.app_pending);
+    await app.elements.get("#start").onclick();
+    assert.equal(app.elements.get("#message").textContent, locales.en.start_pending);
+    complete({ ok: true, json: async () => ({ key: "app_available", installed: 16, latest: 17, version: "0.2.5" }) });
+    await pending;
+    assert.equal(button.disabled, false);
+    assert.equal(message.textContent, locales.en.app_available.replace("{version}", " 0.2.5"));
+    assert.equal(app.elements.get("#message").textContent, locales.en.start_pending);
+    const language = app.elements.get("#language");
+    language.value = "zh-CN";
+    language.onchange();
+    await app.visibility(true);
+    await app.visibility(false);
+    assert.equal(message.textContent, locales["zh-CN"].app_available.replace("{version}", " 0.2.5"));
+    assert.deepEqual(app.calls.map(([path]) => path), ["/app", "/start"]);
+    await app.disconnect();
+    assert.equal(button.disabled, true);
+    await button.onclick();
+    await app.reconnect();
+    assert.equal(button.disabled, false);
+    assert.equal(app.calls.length, 2);
+  }
+  {
+    const app = await fixture();
+    const button = app.elements.get("#app");
+    const message = app.elements.get("#app-message");
+    for (const [key, status, expected = key] of [
+      ["app_installed", 200], ["app_current", 200], ["app_busy", 409],
+      ["app_check_failed", 502], ["app_install_failed", 500],
+      ["start_success", 200, "app_unknown"], ["app_current", 500, "app_unknown"],
+    ]) {
+      app.replyToApp({ ok: status === 200, status, json: async () => ({ key }) });
+      await button.onclick();
+      assert.equal(message.textContent, locales.en[expected].replace("{version}", ""));
+      assert.equal(button.disabled, false);
+    }
+    app.replyToApp({ ok: false, json: async () => { throw new Error("no JSON"); } });
+    await button.onclick();
+    assert.equal(message.textContent, locales.en.app_unknown);
+    await app.expire();
+    assert.equal(button.disabled, true);
+    assert.deepEqual(app.calls.map(([path]) => path), Array(8).fill("/app"));
+  }
   {
     const app = await fixture();
     assert.equal(app.elements.get("#trust").hidden, false);
@@ -305,7 +372,7 @@ async function main() {
     assert.equal(editor.value, "updated");
     assert.ok(save.disabled);
   }
-  console.log("PASS Android menu trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
+  console.log("PASS Android menu app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

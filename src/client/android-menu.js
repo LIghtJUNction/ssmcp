@@ -8,6 +8,8 @@ const status = document.querySelector("#status");
 const logs = document.querySelector("#logs");
 const log = document.querySelector("#log");
 const message = document.querySelector("#message");
+const app = document.querySelector("#app");
+const appMessage = document.querySelector("#app-message");
 const config = document.querySelector("#config");
 const editor = document.querySelector("#config-text");
 const save = document.querySelector("#save");
@@ -32,6 +34,7 @@ let view;
 let messageKey;
 let messageDetail;
 let startFeedback;
+let appFeedback = { key: "app_hint" };
 let savedConfig;
 let disconnected = false;
 let expired = false;
@@ -152,7 +155,14 @@ function translate() {
   render();
 }
 
+function renderApp() {
+  const { key, version } = appFeedback;
+  sync(app, "disabled", !view || disconnected || expired || key === "app_pending");
+  sync(appMessage, "textContent", text(key).replace("{version}", () => version ? " " + version : ""));
+}
+
 function render() {
+  renderApp();
   const count = renderRelays();
   const feedback = view?.start;
   const redundant = count && ["start_pending", "start_success", "trust_required"].includes(feedback?.key);
@@ -233,6 +243,24 @@ function refresh() {
     if (!expired && !document.hidden) poll = setTimeout(refresh, retryDelay);
   });
   return refreshTask;
+}
+
+// Keep app installation independent from publisher controls and status polling.
+async function installOrCheckApp() {
+  if (app.disabled) return;
+  appFeedback = { key: "app_pending" };
+  renderApp();
+  try {
+    const response = await fetch("/app", { method: "POST", headers });
+    const { key, version } = await response.json();
+    const failure = ["app_check_failed", "app_install_failed", "app_busy"].includes(key);
+    const success = response.ok && ["app_current", "app_available", "app_installed"].includes(key);
+    appFeedback = failure || success ? { key, version } : { key: "app_unknown" };
+  } catch {
+    appFeedback = { key: "app_unknown" };
+  } finally {
+    renderApp();
+  }
 }
 
 async function control(action) {
@@ -414,6 +442,7 @@ cancel.onclick = () => {
 };
 save.onclick = saveConfig;
 edit.onclick = editConfig;
+app.onclick = installOrCheckApp;
 start.onclick = startPublisher;
 stop.onclick = () => control("stop");
 reload.onclick = refresh;
