@@ -5,6 +5,7 @@ const token = location.hash.slice(1);
 history.replaceState(null, "", "/");
 const language = document.querySelector("#language");
 const status = document.querySelector("#status");
+const logs = document.querySelector("#logs");
 const log = document.querySelector("#log");
 const message = document.querySelector("#message");
 const config = document.querySelector("#config");
@@ -16,7 +17,12 @@ const stop = document.querySelector("#stop");
 const relays = document.querySelector("#relays");
 const relayList = document.querySelector("#relay-list");
 const retrying = new Set();
-const buttons = Array.from(document.querySelectorAll("button"));
+const edit = document.querySelector("#edit");
+const cancel = document.querySelector("#cancel");
+const reset = document.querySelector("#reset");
+const reload = document.querySelector("#refresh");
+const approve = document.querySelector("#trust-approve");
+const reject = document.querySelector("#trust-reject");
 const headers = { Authorization: "Bearer " + token };
 const preferred = (navigator.languages || [navigator.language])
   .find(tag => /^(zh|en)([-_]|$)/i.test(tag));
@@ -30,12 +36,18 @@ let savedConfig;
 let disconnected = false;
 let expired = false;
 let refreshTask;
+let requestedLog = false;
 let poll;
 let retryDelay = 1500;
 let busy = false;
 
 function text(key) {
   return locales[language.value][key];
+}
+
+// Avoid replacing live regions or reapplying reflected attributes on every poll.
+function sync(node, property, value) {
+  if (node[property] !== value) node[property] = value;
 }
 
 function element(parent, tag, name, content) {
@@ -95,7 +107,7 @@ function renderRelays() {
     if (!rows.has(item.target)) rows.set(item.target, { target: item.target, state: "connecting" });
   }
   if (disconnected) rows.clear();
-  relays.hidden = !rows.size;
+  sync(relays, "hidden", !rows.size);
   let index = 0;
   for (const [target, item] of rows) {
     const state = online.has(target) ? "connected" : item.state;
@@ -128,51 +140,63 @@ function renderRelays() {
   return rows.size ? text("online_count").replace("{online}", online.size).replace("{total}", rows.size) : "";
 }
 
-function render() {
+function updateSave() {
+  sync(save, "disabled", !view || disconnected || busy || config.hidden || editor.value === savedConfig);
+}
+
+function translate() {
   document.documentElement.lang = language.value;
   for (const item of document.querySelectorAll("[data-i18n]")) {
     item.textContent = text(item.dataset.i18n);
   }
+  render();
+}
+
+function render() {
   const count = renderRelays();
   const feedback = view?.start;
   const redundant = count && ["start_pending", "start_success", "trust_required"].includes(feedback?.key);
-  message.textContent = describe(messageKey ? { key: messageKey, detail: messageDetail }
-    : startFeedback || (redundant ? null : feedback));
-  status.dataset.state = disconnected ? "failed" : view?.state || "";
-  if (disconnected) {
-    status.textContent = text(expired ? "menu_disconnected" : "menu_reconnecting");
-  } else if (view) {
-    const display = count || text("menu_" + view.state) || text("status_" + view.state) || view.description;
-    status.textContent = display.replace("{server}", () => view.server || "");
-  } else {
-    status.textContent = text("loading");
+  sync(message, "textContent", describe(messageKey ? { key: messageKey, detail: messageDetail }
+    : startFeedback || (redundant ? null : feedback)));
+  sync(status.dataset, "state", disconnected ? "failed" : view?.state || "");
+  const display = disconnected ? text(expired ? "menu_disconnected" : "menu_reconnecting")
+    : !view ? text("loading")
+    : count || text("menu_" + view.state) || text("status_" + view.state) || view.description;
+  sync(status, "textContent", display.replace("{server}", () => view?.server || ""));
+
+  if (logs.open && requestedLog) {
+    const content = view?.log || text(view?.logError ? "log_unreadable" : "no_log");
+    if (log.textContent !== content) {
+      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 32;
+      log.textContent = content;
+      if (atEnd) log.scrollTop = log.scrollHeight;
+    }
   }
 
-  const content = view?.log || text(view?.logError ? "log_unreadable" : "no_log");
-  if (log.textContent !== content) {
-    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 32;
-    log.textContent = content;
-    if (atEnd) log.scrollTop = log.scrollHeight;
-  }
-  const startPending = view?.start?.key === "start_pending";
-  for (const button of buttons) button.disabled = !view || disconnected || busy;
-  start.disabled ||= startPending;
-  stop.hidden = view?.state === "stopped" && !startPending;
-  start.hidden = !!count && (startPending || view?.state === "connected");
-  start.textContent = text(startPending ? "checking" : !view || stop.hidden ? "start" : "check_login");
-  document.querySelector("#reset").disabled ||= startPending;
-  document.querySelector("#refresh").disabled = expired;
-  save.disabled ||= config.hidden || editor.value === savedConfig;
-  editor.readOnly = busy;
+  const disabled = !view || disconnected || busy;
+  const startPending = feedback?.key === "start_pending";
+  sync(start, "disabled", disabled || startPending);
+  sync(stop, "disabled", disabled);
+  sync(edit, "disabled", disabled);
+  sync(edit, "hidden", !config.hidden);
+  sync(cancel, "disabled", busy);
+  sync(stop, "hidden", view?.state === "stopped" && !startPending);
+  sync(start, "hidden", !!count && (startPending || view?.state === "connected"));
+  sync(start, "textContent", text(startPending ? "checking" : !view || stop.hidden ? "start" : "check_login"));
+  sync(reset, "disabled", disabled || startPending);
+  sync(reload, "disabled", expired);
+  updateSave();
+  sync(editor, "readOnly", busy);
   const peer = view?.trust;
-  trust.hidden = !peer;
-  document.querySelector("#trust-target").textContent = peer?.target || "";
-  document.querySelector("#trust-target").hidden = !peer?.target;
-  document.querySelector("#trust-server").textContent = peer ? "https://" + peer.authority : "";
-  document.querySelector("#trust-fingerprint").textContent = peer?.fingerprint || "";
-  document.querySelector("#trust-purpose").textContent = peer?.purpose || "";
-  document.querySelector("#trust-approve").disabled ||= !peer;
-  document.querySelector("#trust-reject").disabled ||= !peer;
+  sync(trust, "hidden", !peer);
+  const target = document.querySelector("#trust-target");
+  sync(target, "textContent", peer?.target || "");
+  sync(target, "hidden", !peer?.target);
+  sync(document.querySelector("#trust-server"), "textContent", peer ? "https://" + peer.authority : "");
+  sync(document.querySelector("#trust-fingerprint"), "textContent", peer?.fingerprint || "");
+  sync(document.querySelector("#trust-purpose"), "textContent", peer?.purpose || "");
+  sync(approve, "disabled", disabled || !peer);
+  sync(reject, "disabled", disabled || !peer);
 }
 
 function describe(feedback) {
@@ -185,11 +209,13 @@ function refresh() {
   if (expired) return Promise.resolve();
   if (refreshTask) return refreshTask;
   clearTimeout(poll);
+  requestedLog = logs.open;
   refreshTask = (async () => {
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 5000);
     try {
-      const response = await fetch("/status", { headers, cache: "no-store", signal: controller.signal });
+      const path = requestedLog ? "/status" : "/status?log=0";
+      const response = await fetch(path, { headers, cache: "no-store", signal: controller.signal });
       if (response.status === 401 || response.status === 403) expired = true;
       if (!response.ok) throw new Error();
       view = await response.json();
@@ -204,7 +230,7 @@ function refresh() {
   })().finally(() => {
     refreshTask = null;
     render();
-    if (!expired) poll = setTimeout(refresh, retryDelay);
+    if (!expired && !document.hidden) poll = setTimeout(refresh, retryDelay);
   });
   return refreshTask;
 }
@@ -232,11 +258,6 @@ async function control(action) {
 }
 
 async function editConfig() {
-  if (!config.hidden) {
-    if (editor.value === savedConfig) config.hidden = true;
-    else editor.focus();
-    return;
-  }
   busy = true;
   messageKey = null;
   messageDetail = "";
@@ -246,12 +267,12 @@ async function editConfig() {
     if (!response.ok) throw new Error();
     editor.value = savedConfig = await response.text();
     config.hidden = false;
-    editor.focus();
   } catch {
     messageKey = "config_open_failure";
   } finally {
     busy = false;
     render();
+    if (!config.hidden) editor.focus();
   }
 }
 
@@ -371,19 +392,35 @@ async function decideTrust(approve) {
 }
 
 document.onvisibilitychange = () => {
-  if (!document.hidden) refresh();
+  if (document.hidden) clearTimeout(poll);
+  else return refresh();
 };
-language.onchange = render;
-editor.oninput = render;
+logs.ontoggle = async () => {
+  if (!logs.open || document.hidden) return;
+  // A pending compact response cannot populate newly expanded logs.
+  if (refreshTask && !requestedLog) await refreshTask;
+  if (logs.open && !document.hidden) await refresh();
+};
+language.onchange = translate;
+editor.oninput = updateSave;
+cancel.onclick = () => {
+  if (editor.value !== savedConfig && !window.confirm(text("discard_confirm"))) return;
+  editor.value = savedConfig;
+  config.hidden = true;
+  messageKey = null;
+  startFeedback = null;
+  render();
+  edit.focus();
+};
 save.onclick = saveConfig;
-document.querySelector("#edit").onclick = editConfig;
-document.querySelector("#start").onclick = startPublisher;
-document.querySelector("#stop").onclick = () => control("stop");
-document.querySelector("#refresh").onclick = refresh;
-document.querySelector("#trust-approve").onclick = () => decideTrust(true);
-document.querySelector("#trust-reject").onclick = () => decideTrust(false);
-document.querySelector("#reset").onclick = () => {
+edit.onclick = editConfig;
+start.onclick = startPublisher;
+stop.onclick = () => control("stop");
+reload.onclick = refresh;
+approve.onclick = () => decideTrust(true);
+reject.onclick = () => decideTrust(false);
+reset.onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };
-render();
-refresh();
+translate();
+if (!document.hidden) refresh();

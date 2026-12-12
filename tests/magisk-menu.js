@@ -44,6 +44,9 @@ async function fixture(initiallyConnected = true) {
   });
   let view = { state: "stopped", start: { key: "trust_required" }, trust: structuredClone(peer) };
   const calls = [];
+  const requests = [];
+  let config = 'publisher_name = "phone"';
+  let hold;
   const confirms = [];
   const copies = [];
   let consent = true;
@@ -67,7 +70,17 @@ async function fixture(initiallyConnected = true) {
     fetch: async (path, options) => {
       if (!connected) throw new Error("menu expired");
       assert.equal(options.headers.Authorization, "Bearer private-menu-token");
-      if (path === "/status") return { ok: statusCode === 200, status: statusCode, json: async () => structuredClone(view) };
+      if (path === "/status" || path === "/status?log=0") {
+        requests.push(path);
+        if (hold) await hold;
+        const snapshot = structuredClone(view);
+        if (path !== "/status") delete snapshot.log;
+        return { ok: statusCode === 200, status: statusCode, json: async () => snapshot };
+      }
+      if (path === "/config") {
+        if (options.method === "PUT") config = options.body;
+        return { ok: true, text: async () => config };
+      }
       calls.push([path, options]);
       if (path === "/trust/approve" || path === "/trust/reject") {
         if (failure) return { ok: false, status: 409, json: async () => ({ key: "trust_stale" }) };
@@ -83,7 +96,13 @@ async function fixture(initiallyConnected = true) {
   });
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
-  return { elements, calls, confirms, timers, copies,
+  return { elements, calls, confirms, timers, copies, requests,
+    visibility(hidden) { context.document.hidden = hidden; return context.document.onvisibilitychange(); },
+    holdStatus() {
+      let release;
+      hold = new Promise(resolve => { release = resolve; });
+      return () => { hold = null; release(); };
+    },
     async update(status) { view = structuredClone(status); await vm.runInContext("refresh()", context); },
     consent(value) { consent = value; }, failure() { failure = true; },
     async disconnect() { connected = false; await vm.runInContext("refresh()", context); },
@@ -223,7 +242,70 @@ async function main() {
     await app.expire();
     assert.equal(list.children.length, 0);
   }
-  console.log("PASS Android menu trust, relay status, isolated sign-in, code expiry, retry and draft recovery");
+  {
+    const app = await fixture();
+    assert.deepEqual(app.requests, ["/status?log=0"]);
+    await app.visibility(true);
+    assert.equal(app.timers.size, 0);
+    await app.visibility(false);
+    assert.equal(app.requests.length, 2);
+    assert.equal(app.timers.size, 1);
+
+    const release = app.holdStatus();
+    const pending = app.update({ state: "connected", log: "recent output" });
+    const logs = app.elements.get("#logs");
+    logs.open = true;
+    const expanded = logs.ontoggle();
+    assert.equal(app.requests.length, 3);
+    release();
+    await Promise.all([pending, expanded]);
+    assert.deepEqual(app.requests.slice(-2), ["/status?log=0", "/status"]);
+    assert.equal(app.elements.get("#log").textContent, "recent output");
+    logs.open = false;
+    await logs.ontoggle();
+    const resume = app.holdStatus();
+    const last = app.update({ state: "connected" });
+    await app.visibility(true);
+    resume();
+    await last;
+    assert.equal(app.requests.at(-1), "/status?log=0");
+    assert.equal(app.timers.size, 0);
+    await app.visibility(false);
+    assert.equal(app.timers.size, 1);
+    await app.expire();
+    await app.visibility(true);
+    await app.visibility(false);
+    assert.equal(app.timers.size, 0);
+  }
+  {
+    const app = await fixture();
+    const editor = app.elements.get("#config-text");
+    const save = app.elements.get("#save");
+    const cancel = app.elements.get("#cancel");
+    const edit = app.elements.get("#edit");
+    await edit.onclick();
+    assert.ok(edit.hidden && save.disabled);
+    const original = editor.value;
+    editor.value = "draft";
+    editor.oninput();
+    assert.equal(save.disabled, false);
+    app.consent(false);
+    cancel.onclick();
+    assert.equal(editor.value, "draft");
+    assert.equal(app.elements.get("#config").hidden, false);
+    app.consent(true);
+    cancel.onclick();
+    assert.equal(editor.value, original);
+    assert.equal(edit.hidden, false);
+    await edit.onclick();
+    editor.value = "updated";
+    editor.oninput();
+    await save.onclick();
+    await edit.onclick();
+    assert.equal(editor.value, "updated");
+    assert.ok(save.disabled);
+  }
+  console.log("PASS Android menu trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
