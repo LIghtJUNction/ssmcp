@@ -1,4 +1,6 @@
-# SSMCP 0.25.0
+# SSMCP 0.25.0 candidate
+
+This tag was not published. See the [v0.25.1 notes](release-notes-0.25.1.md) for the replacement candidate.
 
 ## English
 

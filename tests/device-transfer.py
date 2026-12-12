@@ -417,9 +417,22 @@ ca_file = {json.dumps(str(cert))}
             foreign = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, token)))
             isolated(foreign, large["id"])
         other = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:2")))
-        denied(other, source + "large.bin", destination + "foreign.bin")
-        assert not (files["destination"] / "foreign.bin").exists()
-        checks.append("job status, resume, cancel and list are isolated by owner and exact issuing bearer")
+        # In standalone mode these names are unavailable in the caller's
+        # namespace. The receiver must not distinguish an offline own device
+        # from an identical name published exclusively by another account.
+        scoped = start(other, source + "large.bin", destination + "foreign.bin")
+        for attempt in range(2):
+            unavailable = wait_job(other, scoped["id"], "paused")
+            assert unavailable["offset"] == unavailable["transferred_bytes"] == 0, unavailable
+            assert unavailable["size"] is None and unavailable["retry_in_ms"] is None, unavailable
+            assert unavailable["error"] == "download preparation: Device is offline or unavailable", unavailable
+            assert not (files["destination"] / "foreign.bin").exists()
+            if attempt == 0:
+                job(other, "transfer resume " + scoped["id"])
+        job(other, "transfer cancel " + scoped["id"])
+        wait_job(other, scoped["id"], "cancelled")
+        isolated(meta, scoped["id"])
+        checks.append("foreign device names remain unavailable with zero bytes before and after resume; jobs and receipts remain account- and credential-scoped")
 
         readonly_data = (root / "source" / "readonly" / "note.txt").read_bytes()
         completed(meta, start(meta, "/_hosts/source/readonly/note.txt", destination + "from-readonly.bin"),

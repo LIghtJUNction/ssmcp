@@ -2,7 +2,7 @@
 
 SSMCP can choose among the receivers you have already configured. `ssmcp route` compares their availability, while `ssmcp transfer` starts a normal, verified file-copy job on the selected receiver. Nothing is auto-enrolled or publicly exposed.
 
-**Receiver selection and file delivery are separate.** The devices must use the selected receiver for authorization and job control. From v0.25.0, compatible devices may then [transfer file bytes directly over a private IPv4 subnet](file-transfer.md#copy-between-connected-devices); the receiver handles the fallback. Older versions send the payload through the selected receiver.
+**Receiver selection and file delivery are separate.** The devices must use the selected receiver for authorization and job control. From v0.25.1, compatible devices may then [transfer file bytes directly over a private IPv4 subnet](file-transfer.md#copy-between-connected-devices); the receiver handles the fallback. Older versions send the payload through the selected receiver.
 
 ## Configure
 
