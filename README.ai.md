@@ -50,7 +50,7 @@ Return a human-only confirmation link to the user. Check the resulting state bef
 
 ### Automatic relay selection (local CLI)
 
-`ssmcp route SOURCE DESTINATION` compares existing `[background].targets` receiver connections through separately authorized MCP consumer access; `ssmcp transfer SOURCE DESTINATION` starts one job on the selected eligible receiver. Optional `[routing].prefer_lan` defaults to `true`. Already trusted `.local` LAN receivers are preferred only when their remote IP is private/local; a public receiver can be selected if no LAN receiver sees both devices. This is *LAN receiver routing*, not direct P2P. The root MCP shell command `transfer` remains bound to its current receiver. See [routing guide](docs/routing.md) and [`40-routing.toml`](examples/modular.d/40-routing.toml). Use `ssmcp route login TARGET` to obtain a separate MCP consumer authorization; a publishing token is insufficient.
+`ssmcp route SOURCE DESTINATION` compares existing `[background].targets` receiver connections through separately authorized MCP consumer access; `ssmcp transfer SOURCE DESTINATION` starts one job on the selected eligible receiver. Optional `[routing].prefer_lan` defaults to `true`. Already trusted `.local` LAN receivers are preferred only when their remote IP is private/local; a public receiver can be selected if no LAN receiver sees both devices. This chooses the authorizing receiver, not the path taken by the file bytes. From v0.25.0, a compatible receiver and publishers can then attempt [direct LAN delivery](docs/file-transfer.md#copy-between-connected-devices), even if the selected receiver is public. The root MCP shell command `transfer` remains bound to its current receiver. See [routing guide](docs/routing.md) and [`40-routing.toml`](examples/modular.d/40-routing.toml). Use `ssmcp route login TARGET` to obtain a separate MCP consumer authorization; a publishing token is insufficient.
 
 ### Transfers
 
@@ -67,7 +67,7 @@ For selected conversation files, follow the connector's advertised file input an
 
 ## Configuration reference
 
-Run `ssmcp config path` for the default path. Select a file with `-F FILE` before the subcommand. `config.toml` loads sibling `config.d/*.toml` fragments. Relative sources resolve from their declaring file. Merge keys into existing tables and check the active paths before publishing.
+Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative mount sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
 
 ```toml
 publisher_name = "laptop"

@@ -2,7 +2,7 @@
 
 SSMCP can choose among the receivers you have already configured. `ssmcp route` compares their availability, while `ssmcp transfer` starts a normal, verified file-copy job on the selected receiver. Nothing is auto-enrolled or publicly exposed.
 
-**LAN receiver routing is not yet direct peer-to-peer (P2P).** Source and destination both use the selected local receiver; its data path remains an authenticated SSMCP tunnel. No new listener or NAT traversal is started.
+**Receiver selection and file delivery are separate.** The devices must use the selected receiver for authorization and job control. From v0.25.0, compatible devices may then [transfer file bytes directly over a private IPv4 subnet](file-transfer.md#copy-between-connected-devices); the receiver handles the fallback. Older versions send the payload through the selected receiver.
 
 ## Configure
 

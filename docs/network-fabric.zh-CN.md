@@ -78,6 +78,8 @@ curl 使用明确的代理与 HTTP(S) 参数，拒绝外部配置文件和多个
 net run {"host":"light","via":"arch-dmit","cwd":"/home/user/project","command":["git","pull"],"ttl":300}
 ```
 
+`cwd` 要换成来源设备（`host`）上真实存在的绝对目录，不是 `/_hosts/light/...` 这样的中继路径。
+
 代理变量需要应用主动支持。这个入口不对任意进程提供操作系统级网络隔离；其他程序须在检查代理行为后显式传入 `"proxy_aware":true`。Git hooks、辅助程序或自行实现网络访问的应用也需要检查。需要对资源获取强制执行目标策略时，使用原生 `net fetch`。
 
 出口不可用时，SSMCP 返回失败，不会回落到来源设备的普通网络。TCP 中断后不重放。若 `net run` 的回复丢失，先检查命令是否已经执行，避免重复副作用。

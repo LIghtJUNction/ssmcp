@@ -2,7 +2,7 @@
 
 [简体中文](getting-started.zh-CN.md) · [Quick start](../README.md) · [Configuration reference](../README.ai.md#configuration-reference)
 
-SSMCP 0.20.0 organizes local sources as one tree of files, directories, and permission bits. Inspect it locally first, then log in to a receiver and publish the same paths. The online endpoint has one shell tool; Linux can also mount the local or remote tree through FUSE. This guide uses the matching client and receiver version.
+SSMCP organizes local sources as one tree of files, directories, and permission bits. Inspect it locally first, then log in to a receiver and publish the same paths. The online endpoint has one shell tool; Linux can also mount the local or remote tree through FUSE. This guide uses the matching client and receiver version.
 
 ## Install the client
 
@@ -53,7 +53,7 @@ The installer adds `%LOCALAPPDATA%\ssmcp\bin` to your user `PATH`. Open a new te
 
 Use `-Version v0.20.0` for a specific release and `-InstallDir 'C:\Tools\ssmcp'` for another directory. Update `$ssmcpExe` to match a custom directory. `-NoModifyPath` leaves `PATH` unchanged. To pin the installer too, use `releases/download/v0.20.0/install.ps1` in its URL.
 
-Arch users can choose the AUR source package `ssmcp` or binary package `ssmcp-bin`. Android has a separate [Magisk guide](../packaging/magisk/README.md). From a source checkout, `cargo install --path . --locked` installs both Rust executables; it does not install service units.
+Arch users can choose the AUR source package `ssmcp` or binary package `ssmcp-bin`. On Android, start with the [manager guide](../apps/ssmcp-android/README.md): ordinary mode installs its CLI service extension, not a Termux command; root mode authorizes an already installed [Magisk or KernelSU module](../packaging/magisk/README.md). From a source checkout, `cargo install --path . --locked` installs both Rust executables but not service units.
 
 ### Build from source
 
@@ -235,6 +235,8 @@ The receiver's `SSMCP_TOKEN_KEY` stays on the server. Upstream MCP credentials b
 | Saved OAuth authorization | `$HOME/.local/state/ssmcp/oauth` | `%USERPROFILE%\AppData\Local\ssmcp\oauth` |
 | Trusted server identities | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | Home used for `~/` | `HOME` | `USERPROFILE` |
+
+The system service, receiver and Magisk module use different paths; see the [path table](configuration.d.md#paths-and-loading-order). A remote `/_hosts/DEVICE/MOUNT` path is not an operating-system path on that device.
 
 `-F FILE` selects a configuration explicitly. A nonempty `XDG_CONFIG_HOME` changes the default to `ssmcp/config.toml` below that directory. An absolute `XDG_STATE_HOME` places authorization in `ssmcp/oauth` and server trust in `ssmcp/known_servers.json` below it. Windows configuration is under `.config`; the default authorization state is under `AppData\Local`.
 
