@@ -16,7 +16,7 @@ File sizes, SHA-256 digests, HTTP ranges, resume offsets, progress and traffic a
 
 ## Configure transfers
 
-The defaults work without a configuration change. Set these publisher options in `config.d/30-transfer.toml` beside `config.toml`. The same settings apply to all destinations of that publisher. Use `compression = "off"` to disable file compression on this connection. Set `streaming_sha256 = false` to require the original precomputed digest.
+The defaults work without a configuration change. Set these publisher options in the [fragment directory for the active TOML](configuration.d.md#paths-and-loading-order): for example, `config.d/30-transfer.toml` beside `config.toml`, or `work.d/30-transfer.toml` beside a selected `work.toml`. The same settings apply to all destinations of that publisher. Use `compression = "off"` to disable file compression on this connection. Set `streaming_sha256 = false` to require the original precomputed digest.
 
 ```toml
 [transfer]
@@ -172,6 +172,8 @@ The relay starts with 8 MiB segments. It doubles the next range below 750 ms and
 
 ### Resume or cancel a device copy
 
+If preparation stops before the device request was sent because a publisher or the access service is temporarily unavailable, use the same paused job after recovery. An authorization denial is terminal. If the relay sent the preparation request but did not get a usable receipt, it does not reissue that request automatically because the publisher may already have staged a file.
+
 After an upload ticket has been issued, transient delivery errors can trigger up to six automatic retries per run, waiting 1, 2, 4, 8, 16 and 30 seconds. `retry_count` counts retries started. `retry_in_ms` is null when none is scheduled. Manual resume can skip a pending delay. Cancellation stops automatic retries. An expired authorization, a changed publisher session or a failed digest check requires a new job.
 
 For a paused job, use the same issuing credential and job ID:
@@ -180,7 +182,7 @@ For a paused job, use the same issuing credential and job ID:
 transfer resume ID
 ```
 
-The receiver reads the destination's actual offset with HEAD and requests the corresponding source range. It checks the total length and hash before continuing. Keep the source unchanged until completion. The receiver does not restart the upload from zero after an uncertain response; an already completed upload is reported as complete.
+If the destination was already prepared, the receiver reads its actual offset with HEAD and requests the corresponding source range. A job paused before preparation instead starts with the unfinished preparation step. It checks the total length and hash before continuing. Keep the source unchanged until completion. The receiver does not restart the upload from zero after an uncertain response; an already completed upload is reported as complete.
 
 To stop a job:
 
@@ -190,7 +192,7 @@ transfer cancel ID
 
 Cancellation removes the unfinished staged upload through the existing transfer endpoint. If the destination has already committed, the job reports completion and retains the published file. Default `overwrite: false` protects an existing destination; explicit `overwrite: true` also checks for concurrent changes before replacing the prepared destination.
 
-For streaming device copies, the hard deadline is six hours. Each publisher discards its ticket after 15 minutes without data progress. The original authorization must remain valid. Legacy jobs, external transfer URLs and `receive_file` retain the 15-minute deadline. The receiver retains at most 1,024 job records overall and 64 per owner, evicting older terminal records when needed. These records are in memory. A receiver restart loses the job, and a publisher restart invalidates its prepared transfer; start a new job after either restart. The `resume` operation recovers interrupted HTTP attempts while the original services and tickets remain available.
+For streaming device copies, the hard deadline is six hours. Each publisher discards its ticket after 15 minutes without data progress. The original authorization must remain valid. Legacy jobs, external transfer URLs and `receive_file` retain the 15-minute deadline. The receiver retains at most 1,024 job records overall and 64 per owner, evicting older terminal records when needed. These records are in memory. A receiver restart loses the job. A publisher restart invalidates its prepared ticket; a job that already depended on that ticket needs a new job. If the receiver retained a job that paused before obtaining a ticket, recover the publisher and resume that same job. The `resume` operation recovers interrupted HTTP attempts while the original services and tickets remain available.
 
 ## Upload
 

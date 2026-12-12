@@ -28,6 +28,38 @@ mod cloud;
 #[path = "collaboration.rs"]
 mod collaboration;
 
+// Transport availability is separate from an authorization decision. Callers
+// that do not schedule resumable work still receive the original tool response.
+pub(super) struct AccessError {
+    pub(super) response: Value,
+    pub(super) retryable: bool,
+}
+
+impl From<Value> for AccessError {
+    fn from(response: Value) -> Self {
+        Self {
+            response,
+            retryable: false,
+        }
+    }
+}
+
+impl AccessError {
+    fn service(status: StatusCode, message: &str) -> Self {
+        Self {
+            response: tool_error(message),
+            retryable: matches!(
+                status,
+                StatusCode::REQUEST_TIMEOUT
+                    | StatusCode::TOO_MANY_REQUESTS
+                    | StatusCode::BAD_GATEWAY
+                    | StatusCode::SERVICE_UNAVAILABLE
+                    | StatusCode::GATEWAY_TIMEOUT
+            ),
+        }
+    }
+}
+
 const MAX_GUIDE: u64 = 64 * 1024;
 
 fn site_guide() -> std::io::Result<String> {
@@ -353,13 +385,26 @@ impl Relay {
         display: &str,
         home: Option<&str>,
     ) -> Result<Target, Value> {
+        self.access_target_typed(key, bearer, client, display, home)
+            .await
+            .map_err(|error| error.response)
+    }
+
+    async fn access_target_typed(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        client: &str,
+        display: &str,
+        home: Option<&str>,
+    ) -> Result<Target, AccessError> {
         let canonical = normalized("/", "/", display).map_err(tool_error)?;
         let display = canonical.as_str();
         let (owner, device, path, projection) = if let Some(rest) = display.strip_prefix("/_users/")
         {
             let (name, tail) = rest.split_once('/').unwrap_or((rest, ""));
             if name.is_empty() || name.starts_with('_') {
-                return Err(tool_error("user unavailable"));
+                return Err(tool_error("user unavailable").into());
             }
             let (device, tail) = if let Some(named) = tail.strip_prefix('~') {
                 let (device, tail) = named.split_once('/').unwrap_or((named, ""));
@@ -372,9 +417,7 @@ impl Relay {
                 .next()
                 .is_some_and(|part| part.starts_with('_'))
             {
-                return Err(tool_error(
-                    "reserved directories are outside user projections",
-                ));
+                return Err(tool_error("reserved directories are outside user projections").into());
             }
             (Some(name.to_owned()), device, format!("/{tail}"), true)
         } else if let Some(rest) = display.strip_prefix("/_hosts/") {
@@ -397,7 +440,7 @@ impl Relay {
                 .nth(1)
                 .is_some_and(|part| part.starts_with('_'))
             {
-                return Err(tool_error("reserved resource namespace"));
+                return Err(tool_error("reserved resource namespace").into());
             }
             (None, home.map(str::to_owned), display.to_owned(), false)
         };
@@ -405,19 +448,21 @@ impl Relay {
         let identity = self
             .access_query(bearer, json!({"op":"resolve","owner":owner}), client)
             .await
-            .map_err(|_| tool_error("user unavailable or access service unavailable"))?;
+            .map_err(|status| {
+                AccessError::service(status, "user unavailable or access service unavailable")
+            })?;
         let owner_key = identity["owner_key"]
             .as_str()
             .ok_or_else(|| tool_error("invalid account identity"))?
             .to_owned();
         if owner.is_none() && owner_key != key {
-            return Err(tool_error("account identity mismatch"));
+            return Err(tool_error("account identity mismatch").into());
         }
         let device = device
             .or_else(|| self.primary_device(&owner_key))
             .ok_or_else(|| tool_error("Device is offline or unavailable"))?;
         if !(device == DEFAULT_PUBLISHER || crate::config::valid_publisher(&device)) {
-            return Err(tool_error("invalid device name"));
+            return Err(tool_error("invalid device name").into());
         }
         Ok(Target {
             owner,
@@ -436,15 +481,27 @@ impl Relay {
         target: &Target,
         permission: &str,
     ) -> Result<(), Value> {
+        self.access_check_typed(bearer, client, target, permission)
+            .await
+            .map_err(|error| error.response)
+    }
+
+    async fn access_check_typed(
+        &self,
+        bearer: &HeaderValue,
+        client: &str,
+        target: &Target,
+        permission: &str,
+    ) -> Result<(), AccessError> {
         let decision = self.access_query(bearer, json!({"op":"check","owner":target.owner,"device":target.device,"path":target.path,"permission":permission}), client).await
-            .map_err(|_| tool_error("Access service unavailable; request was not executed"))?;
+            .map_err(|status| AccessError::service(status, "Access service unavailable; request was not executed"))?;
         if decision["owner_key"] != target.key {
-            return Err(tool_error("Resource owner changed; resolve the path again"));
+            return Err(tool_error("Resource owner changed; resolve the path again").into());
         }
         if decision["allowed"] == true {
             Ok(())
         } else {
-            Err(denied(decision))
+            Err(denied(decision).into())
         }
     }
 
@@ -480,21 +537,33 @@ impl Relay {
         path: &str,
         permission: &str,
     ) -> Result<(), Value> {
+        self.transfer_access_check_typed(key, bearer, client, device, path, permission)
+            .await
+            .map_err(|error| error.response)
+    }
+
+    pub(super) async fn transfer_access_check_typed(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        client: &str,
+        device: &str,
+        path: &str,
+        permission: &str,
+    ) -> Result<(), AccessError> {
         if !matches!(permission, "read" | "write" | "create") {
-            return Err(tool_error("Invalid transfer permission"));
+            return Err(tool_error("Invalid transfer permission").into());
         }
         let display = format!("/_hosts/{device}{path}");
         let target = self
-            .access_target(key, bearer, client, &display, None)
+            .access_target_typed(key, bearer, client, &display, None)
             .await?;
         if target.key != key
             || target.owner.is_some()
             || target.device != device
             || target.path != path
         {
-            return Err(tool_error(
-                "Transfer target changed; request a new transfer",
-            ));
+            return Err(tool_error("Transfer target changed; request a new transfer").into());
         }
         if permission != "read" {
             let mut parent = target.clone();
@@ -503,12 +572,14 @@ impl Relay {
                 .map(|(parent, _)| if parent.is_empty() { "/" } else { parent })
                 .unwrap_or("/")
                 .to_owned();
-            self.access_check(bearer, client, &parent, "create").await?;
+            self.access_check_typed(bearer, client, &parent, "create")
+                .await?;
         }
         if permission == "create" {
             Ok(())
         } else {
-            self.access_check(bearer, client, &target, permission).await
+            self.access_check_typed(bearer, client, &target, permission)
+                .await
         }
     }
 
@@ -1504,6 +1575,34 @@ fn location(shell: &Shell) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_temporary_access_service_failures_are_retryable() {
+        for status in [
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::GATEWAY_TIMEOUT,
+        ] {
+            assert!(
+                AccessError::service(status, "unavailable").retryable,
+                "{status}"
+            );
+        }
+        for status in [
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::NOT_IMPLEMENTED,
+        ] {
+            assert!(
+                !AccessError::service(status, "unavailable").retryable,
+                "{status}"
+            );
+        }
+        assert!(!AccessError::from(tool_error("Resource owner changed")).retryable);
+    }
 
     fn quota_session(owner: &str, age: u64) -> Session {
         Session {
