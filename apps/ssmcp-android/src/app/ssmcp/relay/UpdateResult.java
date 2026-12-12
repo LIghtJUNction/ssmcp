@@ -17,16 +17,17 @@ public final class UpdateResult extends BroadcastReceiver {
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm != null) {
                 confirmation = confirm;
-                p.edit().putString(Updates.STATUS, "等待系统确认，点按继续安装").apply();
+                p.edit().putString(Updates.STATUS, UpdateStatus.PENDING).apply();
                 if (UpdateSheet.showConfirmation()) return;
                 String channel = "app-updates";
-                notices.createNotificationChannel(new NotificationChannel(channel, "应用更新",
+                notices.createNotificationChannel(new NotificationChannel(channel, Words.get(c, "应用更新", "App updates"),
                         NotificationManager.IMPORTANCE_DEFAULT));
                 if (notices.areNotificationsEnabled()) {
                     PendingIntent open = PendingIntent.getActivity(c, id, confirm, PendingIntent.FLAG_IMMUTABLE);
                     notices.notify(NOTICE, new Notification.Builder(c, channel)
                             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                            .setContentTitle("SSMCP 更新已就绪").setContentText("点按确认安装")
+                            .setContentTitle(Words.get(c, "SSMCP 更新已就绪", "SSMCP update ready"))
+                            .setContentText(Words.get(c, "点按确认安装", "Tap to confirm installation"))
                             .setContentIntent(open).setAutoCancel(true).build());
                 }
                 return;
@@ -35,6 +36,6 @@ public final class UpdateResult extends BroadcastReceiver {
         confirmation = null;
         notices.cancel(NOTICE);
         p.edit().remove("session").putString(Updates.STATUS,
-                status == PackageInstaller.STATUS_SUCCESS ? "更新完成" : "安装未完成，可重新尝试").apply();
+                status == PackageInstaller.STATUS_SUCCESS ? UpdateStatus.SUCCESS : UpdateStatus.FAILURE).apply();
     }
 }
