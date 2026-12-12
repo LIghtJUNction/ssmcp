@@ -14,7 +14,7 @@
 
 | 你想做什么 | 选这个 |
 | --- | --- |
-| Android 9+ 管理设备 | [下载管理应用 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.4/ssmcp-android.apk)，填入中继地址并登录。无需 root。 |
+| Android 9+ 管理设备 | [下载管理应用 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-android.apk)，填入中继地址并登录。无需 root。 |
 | 共享手机文件 | 在管理应用的「本机服务」里安装 [ARM64 服务扩展](apps/ssmcp-android/README.md#本机服务可选)，可共享 `shared`、`inbox` 和 `notes`。已有的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md) 也可以直接管理。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
 | Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`，再打开一个终端。 |

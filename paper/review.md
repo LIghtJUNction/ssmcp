@@ -20,7 +20,7 @@ lightjunction · 2026-12-11
 
 ## E3 三中继故障隔离
 
-[运行记录](relay-validation.json)保存两次实验的构建基础、参与 Linux 构建的变更文件摘要、夹具与程序摘要、运行环境、命令及实际输出。旧版程序来自 [c9bd78a](https://github.com/LIghtJUNction/ssmcp/tree/c9bd78afbe52caca84298435ebb4184fa5eca70f)。两次均使用本次修订的 [三中继夹具](../tests/background-multi.py)和[工具探测逻辑](../tests/https-tunnel.py)。
+[运行记录](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/paper/relay-validation.json)保存两次实验的构建基础、参与 Linux 构建的变更文件摘要、夹具与程序摘要、运行环境、命令及实际输出。旧版程序来自 [c9bd78a](https://github.com/LIghtJUNction/ssmcp/tree/c9bd78afbe52caca84298435ebb4184fa5eca70f)。两次均使用本次修订的 [三中继夹具](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/tests/background-multi.py)和[工具探测逻辑](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/tests/https-tunnel.py)。
 
 | 论断 | 证据 | 状态与范围 |
 | --- | --- | --- |

@@ -30,6 +30,7 @@ use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, protocol::WebSocketConfig},
 };
+use tokio_util::bytes::{BufMut, Bytes, BytesMut};
 
 const CHUNK_SIZE: usize = 16 * 1024;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -92,6 +93,31 @@ where
     bridge_with_stats(socket, tcp, codec, None).await
 }
 
+// Leave room for the literal tag before reading. After a flushed send drops
+// the frame, reserve reclaims its storage for the next read on this channel.
+async fn read_frame<R: AsyncRead + Unpin>(
+    read: &mut R,
+    buffer: &mut BytesMut,
+    encoder: &mut Encoder,
+    codec: Codec,
+) -> Result<(Bytes, usize)> {
+    buffer.clear();
+    buffer.reserve(CHUNK_SIZE);
+    if codec == Codec::Lz4 {
+        buffer.put_u8(0);
+    }
+    let count = read.read_buf(&mut buffer.limit(codec.capacity())).await?;
+    if count == 0 {
+        return Ok((Bytes::new(), 0));
+    }
+    if codec == Codec::Lz4
+        && let Some(frame) = encoder.compress(&buffer[1..])?
+    {
+        return Ok((Bytes::copy_from_slice(frame), count));
+    }
+    Ok((buffer.split().freeze(), count))
+}
+
 async fn bridge_with_stats<S, T>(
     socket: WebSocketStream<S>,
     tcp: T,
@@ -110,14 +136,13 @@ where
     let outgoing = async {
         let mut sent_fin = Some(sent_fin);
         let mut encoder = Encoder::default();
-        let mut buffer = vec![0; codec.capacity()];
+        let mut buffer = BytesMut::with_capacity(CHUNK_SIZE);
         let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
         loop {
             tokio::select! {
-                count = read.read(&mut buffer), if sent_fin.is_some() => {
-                    let count = count?;
+                frame = read_frame(&mut read, &mut buffer, &mut encoder, codec), if sent_fin.is_some() => {
                     // An empty frame half-closes TCP while allowing the reply to finish.
-                    let frame = encoder.encode(codec, &buffer[..count])?;
+                    let (frame, count) = frame?;
                     // Keep the current request's counter across a pending flush.
                     let leg = wire.as_ref().and_then(|tap| tap.leg(true));
                     let payload = frame.len();
@@ -182,6 +207,36 @@ mod tests {
     use super::*;
     use tokio::io::duplex;
     use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test]
+    async fn outbound_frames_match_the_worker_codec_and_reuse_literal_storage() {
+        let mut seed = 9_u32;
+        let noise: Vec<u8> = (0..CHUNK_SIZE)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        for codec in [Codec::Raw, Codec::Lz4] {
+            let mut buffer = BytesMut::with_capacity(CHUNK_SIZE);
+            let start = buffer.as_ptr();
+            let mut encoder = Encoder::default();
+            let mut reference = Encoder::default();
+            let text = vec![42; codec.capacity()];
+            let block = &noise[..codec.capacity()];
+            for data in [block, block, &noise[..64], &text, block, &[]] {
+                let mut input = data;
+                let (frame, count) = read_frame(&mut input, &mut buffer, &mut encoder, codec)
+                    .await
+                    .unwrap();
+                assert_eq!(count, data.len());
+                assert_eq!(frame, reference.encode(codec, data).unwrap());
+                if !data.is_empty() && frame.len() >= count {
+                    assert_eq!(frame.as_ptr(), start);
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn stalled_local_reader_does_not_block_outbound_tunnel_bytes() {

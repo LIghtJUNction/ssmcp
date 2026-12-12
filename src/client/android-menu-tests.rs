@@ -99,6 +99,25 @@ fn decision(peer: &Value) -> String {
 }
 
 #[tokio::test]
+async fn compact_status_skips_log_but_keeps_the_same_relay_state() {
+    let fixture = Fixture::new(None).await;
+    let peer = fixture.record(1);
+    let log = fixture.menu.status.state.join("service.log");
+    let contents = "a".repeat(16 * 1024);
+    fs::write(&log, &contents).unwrap();
+    assert_eq!(fixture.request("GET", "/status?log=0", "", &[("Authorization", None)]).await.0, 401);
+    let (code, full) = fixture.request("GET", "/status", "", &[]).await;
+    assert_eq!(code, 200);
+    let (code, compact) = fixture.request("GET", "/status?log=0", "", &[]).await;
+    assert_eq!(code, 200);
+    assert!(full.len() >= compact.len() + contents.len());
+    let mut view = serde_json::from_str::<Value>(&full).unwrap();
+    assert_eq!(view.as_object_mut().unwrap().remove("log"), Some(Value::String(contents)));
+    assert_eq!(view["trust"], peer);
+    assert_eq!(view, serde_json::from_str::<Value>(&compact).unwrap());
+}
+
+#[tokio::test]
 async fn android_start_requires_a_configured_target() {
     let fixture = Fixture::new(None).await;
     let error = fixture.menu.start_flow().await.unwrap_err();

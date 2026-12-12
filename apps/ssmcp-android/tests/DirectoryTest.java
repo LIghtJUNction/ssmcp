@@ -4,7 +4,23 @@ public final class DirectoryTest {
     private static void check(boolean value) {
         if (!value) throw new AssertionError();
     }
+
+    private static void pages(int count) {
+        int[] expected = {0};
+        int start = 0;
+        do {
+            int end = Directory.appendPage(start, count, i -> check(i == expected[0]++));
+            check(end == expected[0]);
+            check(end - start == Math.min(24, count - start));
+            start = end;
+        } while (start < count);
+        check(expected[0] == count);
+    }
+
     public static void main(String[] args) {
+        for (int count : new int[]{0, 1, 23, 24, 25, 48, 60, 80, 150, 151, 1025}) pages(count);
+        for (String mode : new String[]{"0500", "755", "100", "0301"}) check(Directory.executable(mode));
+        for (String mode : new String[]{"", "644", "0400", "178", "0755 "}) check(!Directory.executable(mode));
         check(Directory.basename("/").equals("/"));
         check(Directory.device("/_users/light/~light"));
         check(!Directory.device("/_users/me/~light"));

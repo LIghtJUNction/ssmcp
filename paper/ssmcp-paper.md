@@ -758,7 +758,7 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 
 [26] lightjunction. **SSMCP and Meter workload authorization validation record**. 验证日期：2026-12-09. [WAG 增量验证记录](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/validation/wag-2026-12-09.json). 记录受控签名、授权服务与 MCP 资源接收端的隔离联动检查，源码和运行产物按该记录固定。
 
-[27] lightjunction. **SSMCP 三中继故障隔离验证记录**. 2026-12-11. [运行记录](https://github.com/LIghtJUNction/ssmcp/blob/main/paper/relay-validation.json)与[测试夹具](https://github.com/LIghtJUNction/ssmcp/blob/main/tests/background-multi.py). 发布任务与隧道重连分别见 `src/client.rs` 和 `src/tunnel/client.rs`。
+[27] lightjunction. **SSMCP 三中继故障隔离验证记录**. 2026-12-11. [运行记录](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/paper/relay-validation.json)、[三中继夹具](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/tests/background-multi.py)与 [TLS 辅助脚本](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/tests/https-tunnel.py). 发布任务与隧道重连分别见 `src/client.rs` 和 `src/tunnel/client.rs`。
 
 ## 版本与许可
 
