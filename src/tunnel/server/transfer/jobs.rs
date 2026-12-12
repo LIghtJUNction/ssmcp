@@ -1,5 +1,7 @@
-//! Receiver-local copies. Only receipts cross MCP; file bodies stay in the tunnel.
+//! Device copies. The relay authorizes each range and coordinates LAN or tunneled delivery.
 mod receive;
+#[derive(Clone)]
+pub(super) struct LanControl;
 
 pub(super) fn receive_descriptor() -> Value {
     receive::descriptor()
@@ -65,7 +67,29 @@ struct Job {
     state: Mutex<State>,
 }
 
+#[derive(Default)]
+struct LanState {
+    disabled: bool,
+    pending: Option<(u64, u64)>,
+    bytes: u64,
+}
+
+impl State {
+    fn confirm_lan(&mut self, job: &Job, offset: u64) -> Result<(), Failure> {
+        if let Some((start, end)) = self.lan.pending.take() {
+            if !(start..=end).contains(&offset) {
+                return Err(Failure::terminal("Invalid LAN offset"));
+            }
+            self.lan.bytes += offset - start;
+            job.sent.fetch_add(offset - start, Ordering::Relaxed);
+        }
+        self.offset = offset;
+        Ok(())
+    }
+}
+
 struct State {
+    lan: LanState,
     status: &'static str,
     active: bool,
     size: Option<u64>,
@@ -102,6 +126,8 @@ impl Job {
             "retry_count": state.retries,
             "retry_in_ms": state.retry_at.map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
             "wire": self.wire.snapshot(),
+            "lan_bytes": state.lan.bytes,
+            "transport": if state.lan.bytes==0 {"relay"} else if state.lan.bytes==state.offset {"lan"} else {"mixed"},
             "transferred_bytes": self.sent.load(Ordering::Relaxed),
             "error": state.error,
             "expires_in": self.expires.saturating_duration_since(Instant::now()).as_secs(),
@@ -384,6 +410,7 @@ impl Relay {
             received: AtomicU64::new(0),
             import: None,
             state: Mutex::new(State {
+                lan: LanState::default(),
                 status: "preparing",
                 active: true,
                 size: None,
@@ -591,7 +618,10 @@ impl Relay {
                     "Destination metadata changed; start a new transfer",
                 ));
             }
-            job.state.lock().expect("transfer job poisoned").offset = offset;
+            job.state
+                .lock()
+                .expect("transfer job poisoned")
+                .confirm_lan(job, offset)?;
             let status = headers
                 .get("ssmcp-transfer-status")
                 .and_then(|value| value.to_str().ok());
@@ -726,6 +756,79 @@ impl Relay {
         Ok(())
     }
 
+    async fn lan_control(
+        &self,
+        job: &Job,
+        token: &str,
+        command: Value,
+    ) -> Result<Option<Value>, Failure> {
+        let encoded = command.to_string();
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{PUBLIC_PREFIX}{token}"))
+            .header(header::AUTHORIZATION, job.bearer.clone())
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_LENGTH, encoded.len())
+            .extension(LanControl)
+            .body(Body::from(encoded))
+            .expect("validated transfer request");
+        let Ok(response) = tokio::time::timeout(REQUEST_IDLE, self.serve_transfer(request)).await
+        else {
+            return Ok(None);
+        };
+        match response.status() {
+            StatusCode::UNAUTHORIZED
+            | StatusCode::FORBIDDEN
+            | StatusCode::PAYMENT_REQUIRED
+            | StatusCode::NOT_FOUND
+            | StatusCode::GONE
+            | StatusCode::TOO_MANY_REQUESTS => {
+                return Err(Failure::terminal(format!(
+                    "Transfer authorization or ticket unavailable ({})",
+                    response.status()
+                )));
+            }
+            status if !status.is_success() => return Ok(None),
+            _ => {}
+        }
+        let Ok(bytes) = control_bytes(response.into_body(), 4096).await else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
+    async fn lan_segment(
+        &self,
+        job: &Job,
+        download: &str,
+        upload: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(offer) = self
+            .lan_control(
+                job,
+                download,
+                json!({"op":"offer","offset":offset,"length":length}),
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        if job.cancel.is_cancelled() {
+            return Err(Failure::terminal("Cancellation requested"));
+        }
+        // Keep only the range in memory. HEAD resolves a lost or interrupted reply.
+        job.state.lock().expect("transfer job poisoned").lan.pending =
+            Some((offset, offset + length));
+        self.lan_control(
+            job,
+            upload,
+            json!({"op":"pull","offset":offset,"length":length,"offer":offer}),
+        )
+        .await
+    }
+
     async fn copy_file(&self, job: &Arc<Job>) -> Result<(), Failure> {
         if job.cancel.is_cancelled() {
             return Err(Failure::terminal("Cancellation requested"));
@@ -763,6 +866,13 @@ impl Relay {
             download.expect("prepared download"),
             upload.expect("prepared upload"),
         );
+        let allow_lan = self.transfers.policy.lan_direct
+            && job.source.split('/').nth(2) != job.destination.split('/').nth(2)
+            && [&download, &upload].iter().all(|token| {
+                self.transfers
+                    .get(token)
+                    .is_some_and(|ticket| ticket.lan_v1)
+            });
         let mut offset = match self.destination_head(job, &upload).await? {
             Destination::Complete => return Ok(()),
             Destination::Partial(offset) => offset,
@@ -778,6 +888,49 @@ impl Relay {
             let started = Instant::now();
             let count =
                 (size - offset).min(job.state.lock().expect("transfer job poisoned").segment);
+            if count > 0
+                && allow_lan
+                && !job
+                    .state
+                    .lock()
+                    .expect("transfer job poisoned")
+                    .lan
+                    .disabled
+            {
+                let direct = tokio::select! {
+                    _ = job.cancel.cancelled() => return Err(Failure::terminal("Cancellation requested")),
+                    response = self.lan_segment(job,&download,&upload,offset,count) => response?,
+                };
+                let next = offset + count;
+                let complete = next == size && !job.streaming;
+                if direct.is_some_and(|receipt| {
+                    receipt["size"] == size
+                        && receipt["offset"] == next
+                        && receipt["sha256"] == sha
+                        && receipt["status"] == if complete { "complete" } else { "partial" }
+                }) {
+                    let mut state = job.state.lock().expect("transfer job poisoned");
+                    state.confirm_lan(job, next)?;
+                    if self.transfers.policy.adaptive_segments {
+                        state.segment = next_segment(state.segment, started.elapsed());
+                    }
+                    if complete {
+                        return Ok(());
+                    }
+                    offset = next;
+                } else {
+                    job.state
+                        .lock()
+                        .expect("transfer job poisoned")
+                        .lan
+                        .disabled = true;
+                    offset = match self.destination_head(job, &upload).await? {
+                        Destination::Complete => return Ok(()),
+                        Destination::Partial(resume) => resume,
+                    };
+                }
+                continue;
+            }
             // For an already accepted last byte, probe one source byte before the
             // empty finalizing PUT. It also revalidates the source snapshot.
             let probe = count == 0 && size > 0;

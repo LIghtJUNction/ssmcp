@@ -542,6 +542,7 @@ impl Relay {
             received: AtomicU64::new(0),
             import: Some(import),
             state: Mutex::new(State {
+                lan: LanState::default(),
                 status: "preparing",
                 active: true,
                 size: None,
@@ -1046,6 +1047,7 @@ mod tests {
                 expected_sha256,
             }),
             state: Mutex::new(State {
+                lan: LanState::default(),
                 status: "downloading",
                 active: true,
                 size: None,

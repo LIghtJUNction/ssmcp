@@ -99,23 +99,83 @@ def isolated(meta, identity):
     assert not any(entry["id"] == identity for entry in listing), listing
 
 
-def verify(client, daemon, root):
+def lan_network(stack):
+    # Require a fresh namespace so the fixture cannot modify host networking.
+    child, _ = stack.enter_context(FIXTURE["running"](["unshare", "-n", "sleep", "180"], os.environ))
+    for _ in range(100):
+        if os.stat(f"/proc/{child.pid}/ns/net").st_ino != os.stat("/proc/self/ns/net").st_ino:
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError("second network namespace unavailable")
+    peer = ["nsenter", "-t", str(child.pid), "-n"]
+    subprocess.run(peer + ["ip", "link", "set", "lo", "up"], check=True)
+    for name, subnet in [("ctrl", "198.18.1"), ("lan", "192.168.75")]:
+        subprocess.run(["ip", "link", "add", name + "0", "type", "veth", "peer",
+                        "name", name + "1", "netns", str(child.pid)], check=True)
+        for index, prefix in enumerate([[], peer]):
+            dev = name + str(index)
+            subprocess.run(prefix + ["ip", "address", "add", f"{subnet}.{index+1}/24", "dev", dev], check=True)
+            subprocess.run(prefix + ["ip", "link", "set", dev, "up"], check=True)
+    return peer
+
+
+def verify_lan(meta, files, source, destination, payload, large):
+    assert large["transport"] == "lan" and large["lan_bytes"] == len(payload), large
+    for leg in large["wire"].values():
+        assert leg["uncompressed_bytes"] < 4096, large
+    assert "192.168.75" not in json.dumps(large)
+    returned = completed(meta, start(meta, destination + "large.bin", source + "returned.bin"),
+                         files["source"] / "returned.bin", payload)
+    assert returned["transport"] == "lan" and returned["lan_bytes"] == len(payload), returned
+    # Remove only the data link during a segment. Keep both control tunnels alive.
+    subprocess.run(["tc", "qdisc", "add", "dev", "lan0", "root", "netem", "rate", "40mbit"], check=True)
+    def tx():
+        info = json.loads(subprocess.check_output(["ip", "-s", "-j", "link", "show", "lan0"]))
+        return info[0]["stats64"]["tx"]["bytes"]
+    before = tx()
+    item = start(meta, source + "large.bin", destination + "mixed.bin")
+    deadline = time.monotonic() + 12
+    while tx() - before < 2 * 1024 * 1024:
+        assert time.monotonic() < deadline, job(meta, "transfer status " + item["id"])
+        time.sleep(0.01)
+    subprocess.run(["ip", "link", "set", "lan0", "down"], check=True)
+    mixed = completed(meta, item, files["destination"] / "mixed.bin", payload)
+    assert mixed["transport"] == "mixed" and 0 < mixed["lan_bytes"] < len(payload), mixed
+    for leg in mixed["wire"].values():
+        assert len(payload) - mixed["lan_bytes"] <= leg["uncompressed_bytes"] < len(payload), mixed
+    relay = completed(meta, start(meta, source + "large.bin", destination + "relay.bin"),
+                      files["destination"] / "relay.bin", payload)
+    assert relay["transport"] == "relay" and relay["lan_bytes"] == 0, relay
+    print(json.dumps({"status":"passed", "transfers":[
+        {key: info[key] for key in ("size","transport","lan_bytes","wire","sha256")}
+        for info in (large, returned, mixed, relay)
+    ]}, indent=2))
+
+
+def verify(client, daemon, root, lan=False):
     cert, key = root / "cert.pem", root / "key.pem"
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "ec",
         "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
-        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:198.18.1.1",
         "-addext", "basicConstraints=critical,CA:FALSE",
         "-keyout", key, "-out", cert,
     ], check=True, capture_output=True)
+    if lan:
+        links = json.loads(subprocess.check_output(["ip", "-j", "link"]))
+        if [link["ifname"] for link in links] != ["lo"]:
+            raise RuntimeError("LAN tests require an isolated network namespace")
+        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     port, = FIXTURE["reserve_ports"](1)
-    origin = f"https://localhost:{port}"
+    host = "198.18.1.1" if lan else "localhost"
+    origin = f"https://{host}:{port}"
     tls = ssl.create_default_context(cafile=cert)
     secret = "device-transfer-loopback-key-" + os.urandom(16).hex()
     environment = BASE["isolated_environment"](root)
     server = root / "server.toml"
     server.write_text(f'''[server]
-listen = "127.0.0.1:{port}"
+listen = "{'0.0.0.0' if lan else '127.0.0.1'}:{port}"
 cert = {json.dumps(str(cert))}
 key = {json.dumps(str(key))}
 token_key_env = "SSMCP_TOKEN_KEY"
@@ -123,11 +183,12 @@ public_url = {json.dumps(origin)}
 ''')
 
     def control():
-        connection = http.client.HTTPSConnection("localhost", port, timeout=15, context=tls)
+        connection = http.client.HTTPSConnection(host, port, timeout=15, context=tls)
         return FIXTURE["oauth_fixture_connection"](connection, secret, origin)
 
     checks = []
     with contextlib.ExitStack() as stack:
+        peer = lan_network(stack) if lan else []
         receiver, _ = stack.enter_context(FIXTURE["running"](
             [daemon, "-F", server], dict(environment, SSMCP_TOKEN_KEY=secret)))
         FIXTURE["wait_for_listener"](receiver, port)
@@ -151,13 +212,14 @@ public_url = {json.dumps(origin)}
 [mounts]
 "/files" = {json.dumps(str(files[device]))}
 "/readonly" = {{ source = {json.dumps(str(readonly))}, mode = "0555" }}
-[hosts."github-1@localhost"]
+[hosts."github-1@{host}"]
 alias = "fixture"
 server_port = {port}
 ca_file = {json.dumps(str(cert))}
 ''')
+            wrapper = peer if device == "destination" else []
             publishers[device], _ = stack.enter_context(FIXTURE["running"](
-                [client, "-F", config, "--background", "fixture"], env))
+                wrapper + [client, "-F", config, "--background", "fixture"], env))
             FIXTURE["wait_for_publisher"](control, publishers[device], "fixture-oauth:1",
                                           prefix="/mcp/_hosts/" + device)
         meta = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")))
@@ -169,6 +231,8 @@ ca_file = {json.dumps(str(cert))}
         large = completed(meta, job(meta, "transfer " + source + "large.bin " + destination + "large.bin"),
                           files["destination"] / "large.bin", payload)
         assert large["stream_sha256"] and large["expires_in"] > 900, large
+        if lan:
+            return verify_lan(meta, files, source, destination, payload, large)
         for leg in ("source", "destination"):
             counters = large["wire"][leg]
             assert counters["compressed_blocks"] > 0, counters
@@ -374,15 +438,20 @@ operations = ["create", "write", "inspect", "traverse"]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", required=True, type=Path)
+    parser.add_argument("--lan", action="store_true", help="exercise LAN and failover inside isolated Linux network namespaces")
     parser.add_argument("--meter", type=Path, help="also check real isolated WAG and parent-directory permissions")
     args = parser.parse_args()
+    if args.lan and os.environ.get("SSMCP_LAN_TEST_PID") != str(os.getpid()):
+        import sys
+        os.environ["SSMCP_LAN_TEST_PID"] = str(os.getpid())
+        os.execvp("unshare", ["unshare", "--user", "--map-root-user", "--net", sys.executable, *sys.argv])
     directory = args.bin_dir.resolve()
     scratch = Path(".ssmcp/tmp")
     scratch.mkdir(parents=True, exist_ok=True)
     suffix = ".exe" if os.name == "nt" else ""
     with tempfile.TemporaryDirectory(prefix="device-transfer-", dir=scratch) as name:
         root = Path(name).resolve()
-        verify(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix), root)
+        verify(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix), root, args.lan)
         if args.meter:
             verify_access(directory / ("ssmcp" + suffix), directory / ("ssmcpd" + suffix),
                           args.meter.resolve(), root / "meter-access")

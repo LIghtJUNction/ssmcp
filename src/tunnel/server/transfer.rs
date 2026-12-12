@@ -193,6 +193,7 @@ struct Ticket {
     expires: Instant,
     upstream_id: Option<String>,
     publisher_session: Option<HeaderValue>,
+    lan_v1: bool,
 }
 
 #[derive(Default)]
@@ -245,7 +246,7 @@ impl Transfers {
             .cloned()
     }
 
-    fn ready(&self, token: &str, id: String, session: HeaderValue) -> bool {
+    fn ready(&self, token: &str, id: String, session: HeaderValue, lan_v1: bool) -> bool {
         let Ok(mut entries) = self.entries.lock() else {
             return false;
         };
@@ -257,6 +258,7 @@ impl Transfers {
         };
         entry.upstream_id = Some(id);
         entry.publisher_session = Some(session);
+        entry.lan_v1 = lan_v1;
         true
     }
 
@@ -359,6 +361,7 @@ impl Relay {
             expires: Instant::now() + if streaming { JOB_LIMIT } else { TTL },
             upstream_id: None,
             publisher_session: None,
+            lan_v1: false,
         };
         let token = match self.transfers.insert(ticket) {
             Ok(token) => token,
@@ -401,7 +404,7 @@ impl Relay {
             {
                 return Err("Invalid device transfer receipt".to_owned());
             }
-            if !self.transfers.ready(&token, id.to_owned(), publisher_session) {
+            if !self.transfers.ready(&token, id.to_owned(), publisher_session, receipt["lan_v1"] == true) {
                 return Err("Transfer expired while preparing; request a new transfer".to_owned());
             }
             let remaining = self.transfers.get(&token).map(|ticket|
@@ -474,7 +477,12 @@ impl Relay {
                 );
             }
         }
-        if !ticket.direction.allows(request.method()) {
+        // POST negotiates one range. Only the job runner can attach this
+        // extension. Public upload and download URLs never accept LAN commands.
+        let lan = request.method() == Method::POST
+            && ticket.lan_v1
+            && request.extensions().get::<jobs::LanControl>().is_some();
+        if !lan && !ticket.direction.allows(request.method()) {
             return failure(
                 StatusCode::METHOD_NOT_ALLOWED,
                 "Method not allowed for this transfer",
@@ -612,6 +620,7 @@ mod tests {
             expires: Instant::now() + TTL,
             upstream_id: None,
             publisher_session: None,
+            lan_v1: false,
         }
     }
 
@@ -669,7 +678,8 @@ mod tests {
         assert!(transfers.ready(
             &token,
             "a".repeat(32),
-            HeaderValue::from_static("publisher")
+            HeaderValue::from_static("publisher"),
+            false
         ));
         assert!(transfers.get(&token).is_some());
         tokio::time::advance(TTL).await;
@@ -677,7 +687,8 @@ mod tests {
         assert!(!transfers.ready(
             &token,
             "b".repeat(32),
-            HeaderValue::from_static("publisher")
+            HeaderValue::from_static("publisher"),
+            false
         ));
     }
 
@@ -765,6 +776,7 @@ mod tests {
                 &token,
                 "a".repeat(32),
                 HeaderValue::from_static("publisher"),
+                false,
             );
             let response = relay
                 .serve_transfer(
@@ -790,6 +802,16 @@ mod tests {
             &token,
             "a".repeat(32),
             HeaderValue::from_static("publisher"),
+            true,
+        );
+        let external = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{PUBLIC_PREFIX}{token}"))
+            .body(Body::from(r#"{"op":"offer","offset":0,"length":1}"#))
+            .unwrap();
+        assert_eq!(
+            relay.serve_transfer(external).await.status(),
+            StatusCode::METHOD_NOT_ALLOWED
         );
         for request in [
             Request::builder()

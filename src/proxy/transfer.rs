@@ -1,4 +1,5 @@
 //! Bounded-memory binary transfer over the existing publisher HTTP tunnel.
+mod lan;
 use super::{Proxy, mcp};
 use crate::config::native::{
     NativeMount,
@@ -377,6 +378,9 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
     if entry.lifecycle.load(Ordering::Acquire) == CANCELLED || entry.expired() {
         return failure(StatusCode::GONE, "transfer expired or cancelled");
     }
+    if request.method() == Method::POST {
+        return lan::control(proxy, &entry, phase, request).await;
+    }
     if request.method() == Method::HEAD {
         let offset = match &*phase {
             Phase::Upload(upload) => upload.offset,
@@ -730,6 +734,9 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
         entries.insert(id.clone(), entry);
     }
     let mut receipt = json!({"id":id, "size":size, "sha256":sha256, "offset":0, "status":"ready", "expires_in":ttl.as_secs()});
+    if size > 0 && lan::available() {
+        receipt["lan_v1"] = json!(true);
+    }
     if stream_sha256 {
         receipt["stream_sha256"] = json!(true);
     }

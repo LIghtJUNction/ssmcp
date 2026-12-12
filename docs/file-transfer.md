@@ -1,6 +1,6 @@
 # Transfer files between devices and HTTP clients
 
-Use `transfer` in the root MCP shell to copy a file between your connected devices. The receiver reads the source and writes the destination through their existing publisher connections, while MCP carries only the job's metadata. Use `upload` or `download` when an HTTP client supplies or receives the file bytes. Both workflows support files up to 8 GiB and require explicitly configured native mounts.
+Use `transfer` in the root MCP shell to copy a file between your connected devices. The receiver authorizes both paths. Compatible publishers try a direct LAN connection and use their existing relay tunnels if necessary. MCP carries only job metadata. Use `upload` or `download` when an HTTP client supplies or receives the file bytes. Both workflows support files up to 8 GiB and require explicitly configured native mounts.
 
 For ordinary OAuth sessions, a transfer URL is a temporary capability: possession of it permits the specific upload or download. It lasts for at most 15 minutes and stops working sooner if its original authorization expires or access is revoked. Keep it private and use the exact returned URL. The original MCP bearer token is never returned with it.
 
@@ -8,7 +8,7 @@ WAG workload sessions return `requires_authorization: true`. Every request to th
 
 ## Automatic compression
 
-The native relay and publisher automatically negotiate LZ4 for file data on each device connection. This covers uploads, downloads, both legs of a device copy and delivery from `receive_file`. A peer without support uses the original protocol. HTTP clients keep sending and receiving the original bytes. No configuration changes are needed.
+The native relay and publisher automatically negotiate LZ4 for file data on each device connection. This covers uploads, downloads, both tunnel legs of a relayed copy and delivery from `receive_file`. Direct LAN segments carry the original bytes over TLS. A peer without support uses the original protocol. HTTP clients keep sending and receiving the original bytes. No configuration changes are needed.
 
 The sender checks the actual data and sends a compressed block only if it saves at least 5%. Blocks smaller than 1 KiB go through unchanged. After a poor result the sender skips up to seven blocks before sampling again, limiting CPU use on archives and media. A literal block carries a one-byte tag on a negotiated connection.
 
@@ -30,6 +30,7 @@ On a native relay, add the following table to the active `ssmcpd` TOML file. The
 [transfer]
 streaming_sha256 = true
 auto_resume = true
+lan_direct = true
 adaptive_segments = true
 segment_mib = 8
 ```
@@ -120,7 +121,7 @@ Official interface: [OpenAI file APIs](https://developers.openai.com/plugins/ref
 
 ## Automatic relay choice from the CLI
 
-The local `ssmcp route SOURCE DESTINATION` command compares configured and authorized receivers; `ssmcp transfer SOURCE DESTINATION` submits a copy job on the selected receiver. An already trusted local LAN receiver can be preferred. **This is LAN receiver routing, not direct P2P**: file bytes still cross the selected receiver. See [routing and authorization](routing.md), including separate MCP consumer login and failover behavior.
+The local `ssmcp route SOURCE DESTINATION` command compares configured and authorized receivers; `ssmcp transfer SOURCE DESTINATION` submits a copy job on the selected receiver. An already trusted local LAN receiver can be preferred. Receiver selection and LAN delivery are independent. A public receiver can coordinate a LAN copy. See [routing and authorization](routing.md), including separate MCP consumer login and failover behavior.
 
 ## Copy between connected devices
 
@@ -136,7 +137,13 @@ Use JSON for paths containing spaces or when replacing an existing file is inten
 transfer {"source":"/_hosts/COMPUTER/files/演示 视频.mp4","destination":"/_hosts/PHONE/files/演示 视频.mp4","overwrite":false}
 ```
 
-When both publishers and the relay advertise streaming support, the source hashes each new byte as it is read. The destination keeps the file private until the source snapshot is rechecked and both SHA-256 values match. Empty files use the same final check. With an older publisher, the source computes SHA-256 before transfer. The receiver streams the source GET body into a staged destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
+SSMCP 0.25 tries direct delivery by default for copies between distinct devices. The public relay checks the original credential, both publisher sessions and mount permissions for each range. The source binds a temporary listener on a private IPv4 interface. Only on-link peers on the same subnet are eligible. The relay sends the destination a fresh certificate and a one-use key through the authenticated tunnel. The destination pins the certificate and proves possession of the key over TLS 1.3. The source can send only the selected range. No permanent listening port or local relay is required.
+
+If either device lacks support, the LAN is isolated, or a segment is interrupted, the relay checks the staged offset and forwards the remaining bytes over the existing tunnels. A failed direct connection is not retried for the same job. Set `lan_direct = false` on the native receiver to force tunnel delivery. External URLs and `receive_file` keep their existing routes.
+
+Check the completed job's `transport` field. The values `lan`, `mixed` and `relay` indicate all, some or none of the file bytes traveled directly. `lan_bytes` counts direct bytes acknowledged by the destination. Control traffic, including the final digest, still crosses the relay. The meter accounts for bytes passing through the relay.
+
+When both publishers and the relay advertise streaming support, the source hashes each new byte as it is read. The destination keeps the file private until the source snapshot is rechecked and both SHA-256 values match. Empty files use the same final check. With an older publisher, the source computes SHA-256 before transfer. For relayed segments, the receiver streams the source GET body into a staged destination PUT. It connects the existing authenticated tunnel streams without making an HTTP request to the receiver's own public URL. File bytes stay out of MCP JSON. The original credential, current permissions, password locks, read-only restrictions, and traffic accounting apply to both sides. A source needs read permission; the destination needs the corresponding create or write permission and permission to create in its parent directory.
 
 The initial result contains an `id` and a job `status`. It acknowledges a background task, not a completed file copy. Query that ID to obtain the result:
 
@@ -150,14 +157,14 @@ transfer list
 | Status | Meaning |
 | --- | --- |
 | `preparing` | The receiver is checking the source and preparing the destination. |
-| `running` | File bytes are being forwarded. |
+| `running` | Devices are copying file data. |
 | `paused` | An attempt was interrupted. Check `retry_in_ms` for a scheduled retry or resume manually. |
 | `cancelling` | Cancellation has been requested and its result is being resolved. |
 | `complete` | The destination confirmed the full length, SHA-256, and publication. |
 | `failed` | The job cannot continue; correct the reported cause before starting a new job. |
 | `cancelled` | The unfinished destination upload was cancelled. |
 
-The result includes `source`, `destination`, `overwrite`, `size`, `sha256`, `offset`, `transferred_bytes`, `error`, and `expires_in`. When `stream_sha256` is true, the digest stays null until final verification. An offset equal to the file length can still indicate a staged file. `offset` is a destination-confirmed byte count from a receipt or HEAD response; it can lag behind an active stream. `transferred_bytes` accumulates bytes read by the forwarding stream, including any bytes retransmitted during recovery. It is not a disk-write or completion receipt. Treat only `complete` as successful publication.
+The result includes `source`, `destination`, `overwrite`, `size`, `sha256`, `offset`, `transferred_bytes`, `error`, and `expires_in`. When `stream_sha256` is true, the digest stays null until final verification. An offset equal to the file length can still indicate a staged file. `offset` is a destination-confirmed byte count from a receipt or HEAD response; it can lag behind an active stream. `transferred_bytes` includes acknowledged direct bytes and bytes read by the forwarding stream, including any bytes retransmitted during recovery. It is not a disk-write or completion receipt. Treat only `complete` as successful publication.
 
 Each leg in `wire.source` and `wire.destination` records `uncompressed_bytes`, `payload_bytes` and `compressed_blocks`. These count the data direction of GET and PUT WebSocket payloads, including internal HTTP headers and retries. They exclude WebSocket framing, TLS and reverse traffic. The external HTTPS fetch in `receive_file` has no source WebSocket leg. Compare payload and uncompressed counts on the same leg. Quota accounting is unchanged.
 
@@ -318,7 +325,10 @@ On Linux, build the client and receiver, then run:
 ```sh
 python3 tests/file-transfer.py --bin-dir /path/to/debug
 python3 tests/device-transfer.py --bin-dir /path/to/debug
+python3 tests/device-transfer.py --bin-dir /path/to/debug --lan
 ```
+
+The Linux `--lan` fixture uses unprivileged network namespaces, iproute2 and netem. It checks both directions, breaks the data link mid-range and verifies the relayed remainder and final SHA-256.
 
 The device-copy fixture starts two real publishers and an isolated TLS receiver. It exercises bidirectional 17 MiB copies, empty files, Unicode paths, destination protection, credential isolation, lost initial responses, and cancellation. Supply `--meter /path/to/meter` to exercise WAG policy and workload isolation with the real authorization service.
 

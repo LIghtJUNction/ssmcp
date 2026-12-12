@@ -6,7 +6,7 @@
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="电脑上的 beat.wav 通过中继传到手机，电脑保留原文件。点击查看传输和断点续传示例。" width="100%" /></a>
 
-你可以让 AI [在设备之间复制文件](#在设备之间复制文件)并核对结果。中继负责传输文件，AI 可以查看进度。[命令行自动选路](docs/routing.md) · [分享给别人](docs/access.md)
+AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结果。中继负责授权，同一私有 IPv4 子网内的设备优先尝试经过认证的局域网直传。连接失败时，中继接着传输剩余数据。[命令行自动选路](docs/routing.md) · [分享给别人](docs/access.md)
 
 ## 下载与安装
 
@@ -76,7 +76,7 @@ ssmcp -F ./config.toml alice@mcp.example.com
 
 ## 在设备之间复制文件
 
-让电脑保持在线，用同一账号把第二台设备连到同一中继。两端都要使用原生文件系统挂载，源文件要可读，目标目录要可写。Android 服务扩展的配置模板将 `shared` 挂载到 `/files`。
+电脑保持在线，用同一账号把第二台设备连到同一中继。两端都要使用原生文件系统挂载，源文件要可读，目标目录要可写。Android 服务扩展的配置模板将 `shared` 挂载到 `/files`。
 
 在中继的 MCP 根 `shell` 中用 `ls /_hosts/my-phone` 查看目标设备的挂载点。请按实际设备名和挂载路径替换示例中的名称，选择尚未使用的目标文件名，再把第二条命令中的 `ID` 换成第一条返回的任务编号。
 
@@ -84,6 +84,8 @@ ssmcp -F ./config.toml alice@mcp.example.com
 transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
 transfer status ID
 ```
+
+最终回执的 `transport` 字段显示传输方式，`lan`、`mixed` 和 `relay` 分别表示全程直传、部分直传和全程中继。`lan_bytes` 是直传字节数。
 
 收到任务编号只说明请求已受理。每次运行 `transfer status ID` 只会显示当时的状态。只要状态仍为 `preparing`、`running` 或 `cancelling`，就稍等片刻再查一次。
 
