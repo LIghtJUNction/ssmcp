@@ -22,14 +22,15 @@ release_version=${SSMCP_VERSION:-latest}
 install_dir=${SSMCP_INSTALL_DIR:-"$HOME/.local/bin"}
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --version)
-            [ "$#" -ge 2 ] || fail '--version requires a value'
-            release_version=$2
-            shift 2
-            ;;
-        --dir)
-            [ "$#" -ge 2 ] || fail '--dir requires a value'
-            install_dir=$2
+        --version|--dir)
+            [ "$#" -ge 2 ] || fail "$1 requires a value"
+            case "$2" in
+                -h|--*) fail "$1 requires a value" ;;
+            esac
+            case "$1" in
+                --version) release_version=$2 ;;
+                --dir) install_dir=$2 ;;
+            esac
             shift 2
             ;;
         -h|--help) usage; exit 0 ;;

@@ -65,6 +65,24 @@ cp "$FIXTURES/$asset" "$output"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(contents, payload)
 
+    def test_missing_values_stop_before_platform_detection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # No external commands are needed to diagnose incomplete arguments.
+            env = {'HOME': directory, 'PATH': directory}
+            for args in [
+                ('--dir',), ('--version',),
+                ('--dir', '--help'), ('--version', '-h'),
+                ('--dir', '--version', 'v1.2.3'), ('--version', '--dir', 'bin'),
+            ]:
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        ['/bin/sh', str(INSTALLER), *args], cwd=directory, env=env,
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(result.stderr, f'ssmcp install: {args[0]} requires a value\n')
+
     def test_checksum_failure_preserves_installation(self):
         result, contents, _ = self.run_install(checksum_ok=False)
         self.assertNotEqual(result.returncode, 0)
