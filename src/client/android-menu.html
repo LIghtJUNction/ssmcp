@@ -7,13 +7,13 @@
   :root {
     color-scheme: light dark;
     font: 16px/1.5 system-ui, sans-serif;
-    --bg: #fafbfc; --ink: #191c20; --muted: #59636e; --soft: #eef1f4;
+    --bg: #fff; --ink: #171a1c; --muted: #576164; --soft: #f3f5f5; --line: #e3e8e8;
     --accent: #006c59; --warning: #86550d; --error: #b12d3d;
     --mono: ui-monospace, "Roboto Mono", monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0c0e11; --ink: #f0f2f4; --muted: #a3acb6; --soft: #191d23;
+      --bg: #0d1011; --ink: #f0f4f4; --muted: #a1acae; --soft: #191e20; --line: #272e30;
       --accent: #6adfc3; --warning: #f0bb60; --error: #ff8a95;
     }
   }
@@ -24,9 +24,11 @@
   header, nav, footer, .line, .choices { display: flex; align-items: center; gap: .55rem; }
   header, footer, .line { justify-content: space-between; }
   h1, h2, p, pre { margin: 0; }
-  h1 { font: 700 1.16rem var(--mono); letter-spacing: .06em; }
+  h1 { font: 700 1.1rem var(--mono); letter-spacing: .04em; }
   h1::before { content: ">_"; color: var(--accent); margin-right: .55rem; }
-  h2 { font-size: 1.04rem; }
+  h2 { font-size: 1rem; }
+  header label { display: inline-flex; align-items: center; gap: .4rem; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   a, button, select, summary { cursor: pointer; touch-action: manipulation; font: inherit;
     color: inherit; border: 0; background: transparent; min-height: 44px; font-size: .88rem; }
   a, button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
@@ -35,50 +37,72 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   button:enabled:active, a:active { opacity: .65; }
   label, select, summary, footer, #message, #trust p, .detail { color: var(--muted); font-size: .88rem; }
+  select { color: var(--ink); max-width: 100%; }
   option { background: var(--bg); }
   .flat { padding-inline: 0; }
   .primary { color: var(--bg); background: var(--ink); }
+  #stop, #reset { color: var(--muted); }
   .secondary, textarea, pre, #trust { background: var(--soft); }
-  #status { font-size: 1.45rem; font-weight: 550; line-height: 1.35; letter-spacing: -.02em; }
+  #status { font-size: clamp(1.32rem, 6.6vw, 1.85rem); font-weight: 600; line-height: 1.3;
+    letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+  #status[data-state="connected"] { color: var(--accent); }
   #status[data-state="failed"] { font-size: 1rem; color: var(--error); }
-  .overview { margin: 2rem 0 1.25rem; }
+  .overview { margin: 1.75rem 0 1rem; }
+  #refresh { gap: .4rem; }
   .overview button { color: var(--muted); flex-shrink: 0; }
   nav, .choices { flex-wrap: wrap; }
-  nav button { flex: auto; }
+  nav button { flex: 1 0 auto; }
+  #save { flex: 1 0 auto; }
   #message { margin: .9rem 0; white-space: pre-line; }
-  #trust, #config, #relays, details { margin-top: 1.5rem; }
+  #trust, #config, #relays, details { margin-top: 1.75rem; }
+  #relays h2 { color: var(--muted); font-size: .85rem; font-weight: 500; }
+  #relay-list { margin-top: .25rem; }
+  .relay + .relay, details { border-top: 1px solid var(--line); }
+  #config label { display: block; }
+  #trust-fingerprint { user-select: all; -webkit-user-select: all; }
   #trust, textarea, pre { border-radius: .8rem; padding: 1rem; }
   #trust p, #trust code { display: block; margin: .45rem 0 1rem; }
   #trust span, .hint { font-size: .8rem; color: var(--muted); }
   textarea { display: block; width: 100%; min-height: 18rem; border: 0; margin: .85rem 0;
     font: .88rem/1.6 var(--mono); color: inherit; tab-size: 2; }
-  .relay { padding: .85rem 0; }
-  .relay-name { font: 550 .86rem/1.5 var(--mono); }
+  .relay { padding: 1rem 0; }
+  .relay:last-child { padding-bottom: 0; }
+  .relay-name { min-width: 0; font: 550 .86rem/1.5 var(--mono); }
   .relay-name bdi { display: inline-block; max-width: 100%; }
-  .relay-state { color: var(--muted); font-size: .82rem; flex-shrink: 0; }
+  .relay-state { color: var(--muted); font-size: .82rem; flex-shrink: 0; max-width: 44%; text-align: end; }
   .relay-state::before { content: ""; display: inline-block; width: .45rem; height: .45rem;
     border-radius: 50%; background: currentColor; margin-inline-end: .4rem; vertical-align: .09em; }
   .relay-state[data-state="connected"], .copy { color: var(--accent); }
   .relay-state[data-state="failed"] { color: var(--error); }
   .relay-state[data-state="authorizing"], .relay-state[data-state="trust"] { color: var(--warning); }
   .detail { margin-top: .45rem; }
-  .hint button { color: var(--muted); font-size: .8rem; }
+  .hint { margin-top: .55rem; }
+  .hint button, .relay > button { flex-shrink: 0; max-width: 44%; color: var(--accent); }
+  .hint button { font-size: .8rem; }
   .device-code { font: 600 clamp(1.2rem, 6vw, 1.6rem)/1.5 var(--mono);
     letter-spacing: .045em; user-select: all; -webkit-user-select: all; }
-  .copy { flex-shrink: 0; }
-  .sign-in { color: var(--bg); background: var(--accent); flex: auto; gap: .45rem; }
+  .copy { flex-shrink: 0; max-width: 46%; }
+  .sign-in { color: var(--bg); background: var(--accent); flex: auto; min-width: 0; }
   .sign-in::after, footer a::after { content: ""; margin-left: .35em; width: .75em; height: .75em;
     background: currentColor; flex: none;
     clip-path: polygon(18% 0,100% 0,100% 82%,86% 82%,86% 24%,10% 100%,0 90%,76% 14%,18% 14%); }
   .choices { margin-top: .5rem; }
-  summary { padding-block: .7rem; font-weight: 550; }
+  summary { padding-block: 1rem; font-weight: 550; }
+  @media (max-width: 25rem) {
+    nav button { padding-inline: .55rem; }
+    #start:not([hidden]) + #stop:not([hidden]) + #edit { flex-basis: 100%; }
+    .choices button { flex-grow: 1; }
+  }
+  @media (hover: hover) {
+    a:hover, button:enabled:hover { text-decoration: underline; text-underline-offset: .2em; }
+  }
   pre { max-height: 42vh; overflow: auto; white-space: pre-wrap; font: .8rem/1.55 var(--mono); }
-  footer { margin-top: 2.5rem; }
+  footer { margin-top: 1.5rem; }
   #reset { font-weight: 400; }
 </style>
 <header>
   <h1>SSMCP</h1>
-  <label><span data-i18n="language"></span>
+  <label><span class="sr-only" data-i18n="language"></span>
     <select id="language">
       <option value="en" lang="en">English</option>
       <option value="zh-CN" lang="zh-CN">简体中文</option>
@@ -88,7 +112,13 @@
 <main>
   <div class="line overview">
     <p id="status" role="status"></p>
-    <button class="flat" id="refresh" data-i18n="refresh_now" disabled></button>
+    <button class="flat" id="refresh" disabled>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 11a8 8 0 1 1-2.3-4.7L20 9M20 4v5h-5"/>
+      </svg>
+      <span data-i18n="refresh_now"></span>
+    </button>
   </div>
   <nav aria-label="SSMCP">
     <button class="primary" id="start" data-i18n="start" disabled></button>
@@ -99,7 +129,10 @@
   <section id="config" hidden>
     <label for="config-text" data-i18n="config_help"></label>
     <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
-    <button class="primary" id="save" data-i18n="save_config" disabled></button>
+    <div class="choices">
+      <button class="primary" id="save" data-i18n="save_config" disabled></button>
+      <button id="cancel" data-i18n="cancel_edit" disabled></button>
+    </div>
   </section>
   <section id="trust" aria-labelledby="trust-title" hidden>
     <h2 id="trust-title" data-i18n="trust_title"></h2>
@@ -117,7 +150,7 @@
     <h2 id="relay-title" data-i18n="relays"></h2>
     <div id="relay-list"></div>
   </section>
-  <details>
+  <details id="logs">
     <summary data-i18n="recent_log"></summary>
     <pre id="log" tabindex="0"></pre>
   </details>

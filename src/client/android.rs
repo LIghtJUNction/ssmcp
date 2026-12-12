@@ -394,7 +394,7 @@ mod runtime {
     use crate::server_trust::{Store, UntrustedServer};
     use axum::{
         Router,
-        extract::{DefaultBodyLimit, State},
+        extract::{DefaultBodyLimit, RawQuery, State},
         http::{HeaderMap, StatusCode, header},
         response::{Html, IntoResponse, Response},
         routing::{get, post},
@@ -790,6 +790,33 @@ mod runtime {
             }
         }
 
+        fn status_view(&self, include_log: bool) -> Value {
+            let mut status = self.status.read();
+            status["start"] = self.start.lock().expect("Android start status").clone();
+            let mut trust = Value::Null;
+            let relays: Vec<_> = self
+                .relays
+                .lock()
+                .expect("Android relays")
+                .iter()
+                .map(|relay| relay.view(&mut trust))
+                .collect();
+            status["trust"] = trust;
+            status["relays"] = Value::Array(relays);
+            if self.busy() {
+                status["start"] = json!({"key": "start_pending"});
+            }
+            if include_log {
+                let log = self.status.state.join("service.log");
+                match latest_log(&log) {
+                    Ok(text) => status["log"] = Value::String(text),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    _ => status["logError"] = json!(true),
+                }
+            }
+            status
+        }
+
         fn config(&self, headers: &HeaderMap) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
@@ -1100,27 +1127,15 @@ mod runtime {
                 ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("android-menu.js").replace("SSMCP_LOCALES", &locales.to_string())).into_response()
             }))
-            .route("/status", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+            .route("/status", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap, RawQuery(query): RawQuery| async move {
                 if !menu.authorized(&headers) {
                     return StatusCode::UNAUTHORIZED.into_response();
                 }
-                let mut status = menu.status.read();
-                status["start"] = menu.start.lock().expect("Android start status").clone();
-                let mut trust = Value::Null;
-                let relays: Vec<_> = menu.relays.lock().expect("Android relays").iter()
-                    .map(|relay| relay.view(&mut trust)).collect();
-                status["trust"] = trust;
-                status["relays"] = Value::Array(relays);
-                if menu.busy() {
-                    status["start"] = json!({"key": "start_pending"});
-                }
-                let log = menu.status.state.join("service.log");
-                let recent = tokio::task::spawn_blocking(move || latest_log(&log)).await;
-                match recent {
-                    Ok(Ok(text)) => status["log"] = json!(text),
-                    Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => {},
-                    _ => status["logError"] = json!(true),
-                }
+                // Older menus expect the log unless explicitly omitted.
+                let include_log = query.as_deref() != Some("log=0");
+                let Ok(status) = tokio::task::spawn_blocking(move || menu.status_view(include_log)).await else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
                 ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
                     status.to_string()).into_response()
             }))
