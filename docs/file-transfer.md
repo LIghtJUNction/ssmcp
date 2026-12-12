@@ -172,7 +172,7 @@ The relay starts with 8 MiB segments. It doubles the next range below 750 ms and
 
 ### Resume or cancel a device copy
 
-If preparation stops before the device request was sent because a publisher or the access service is temporarily unavailable, use the same paused job after recovery. An authorization denial is terminal. If the relay sent the preparation request but did not get a usable receipt, it does not reissue that request automatically because the publisher may already have staged a file.
+If preparation stops before the device request was sent because a publisher or the access service is temporarily unavailable, use the same paused job after recovery. An explicit authorization denial is terminal. In standalone mode, a device absent from the issuing account's namespace is reported as unavailable; a paused job cannot see or copy files from another account just because it has a device with the same name. If the relay sent the preparation request but did not get a usable receipt, it does not reissue that request automatically because the publisher may already have staged a file.
 
 After an upload ticket has been issued, transient delivery errors can trigger up to six automatic retries per run, waiting 1, 2, 4, 8, 16 and 30 seconds. `retry_count` counts retries started. `retry_in_ms` is null when none is scheduled. Manual resume can skip a pending delay. Cancellation stops automatic retries. An expired authorization, a changed publisher session or a failed digest check requires a new job.
 
