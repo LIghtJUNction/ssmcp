@@ -4,14 +4,16 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
-import tomllib
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', required=True, type=Path)
+    parser.add_argument('--help-only', action='store_true',
+                        help='run only standalone shell and mount help cases')
     args = parser.parse_args()
     binary = args.binary.resolve()
     with tempfile.TemporaryDirectory(prefix='ssmcp-help-') as directory:
@@ -19,20 +21,32 @@ def main():
         env = dict(os.environ, HOME=directory,
                    XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_STATE_HOME=str(root / 'state'))
-        # No configuration exists. Help must avoid loading an explicitly
-        # missing file or parsing invalid text supplied through stdin.
+
+        def check_help(command, flag, launch, **stdin):
+            result = subprocess.run(
+                [str(binary), *launch, command, flag], env=env, cwd=root,
+                capture_output=True, text=True, timeout=5, **stdin)
+            assert result.returncode == 0, (command, flag, launch, result)
+            assert result.stdout.startswith(f'Usage: ssmcp {command} '), result
+            assert 'a local or remote filesystem tree' in result.stdout, result
+            assert not result.stderr, result
+
+        # Help must not load a missing file or parse malformed configuration.
+        launches = ([], ['-F', str(root / 'missing.toml')], ['-F', '-'],
+                    ['--config-toml', 'not TOML'])
         for command in ('shell', 'mount'):
             for flag in ('--help', '-h'):
-                for launch in ([], ['-F', str(root / 'missing.toml')], ['-F', '-']):
-                    result = subprocess.run(
-                        [str(binary), *launch, command, flag], env=env,
-                        cwd=root, input='not TOML', capture_output=True,
-                        text=True, timeout=5)
-                    assert result.returncode == 0, (command, flag, launch, result)
-                    assert f'Usage: ssmcp {command} ' in result.stdout, result
-                    assert 'a local or remote filesystem tree' in result.stdout, result
-                    assert not result.stderr, result
+                for launch in launches:
+                    check_help(command, flag, launch, input='not TOML')
+                # Keeping the writer open catches a read that waits for EOF
+                # even if the CLI would later discard the input.
+                reader, writer = os.pipe()
+                with os.fdopen(reader, 'rb') as stream, os.fdopen(writer, 'wb'):
+                    check_help(command, flag, ['-F', '-'], stdin=stream)
         assert not list(root.iterdir()), list(root.iterdir())
+        print('PASS: 20 filesystem help cases')
+        if args.help_only:
+            return
 
         def run(*arguments):
             return subprocess.run([str(binary), *arguments], env=env, cwd=root,
@@ -65,7 +79,9 @@ def main():
         assert 'ordinary fixture contents' in result.stdout, result
         assert not result.stderr, result
 
-        expected = tomllib.loads((Path(__file__).resolve().parents[1] / 'Cargo.toml').read_text())['package']['version']
+        # Match portable-smoke.py on Python 3.10, which lacks tomllib.
+        manifest = Path(__file__).resolve().parents[1] / 'Cargo.toml'
+        expected = re.search(r'^version = "([^"]+)"', manifest.read_text(), re.M)[1]
         for flag in ('--version', '-V'):
             result = run(flag)
             assert result.returncode == 0, result
@@ -76,7 +92,7 @@ def main():
             assert result.returncode == 0, result
             assert 'Usage: ssmcp ' in result.stdout, result
             assert not result.stderr, result
-    print('PASS: 12 filesystem help cases; 11 normal parsing, usage and version cases')
+    print('PASS: 11 normal parsing, usage and version cases')
 
 
 if __name__ == '__main__':
