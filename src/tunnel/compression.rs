@@ -61,10 +61,8 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub(super) fn encode(&mut self, codec: Codec, bytes: &[u8]) -> Result<Vec<u8>> {
-        if codec == Codec::Raw || bytes.is_empty() {
-            return Ok(bytes.to_vec());
-        }
+    // The standalone tunnel can send literal blocks from the read buffer.
+    pub(super) fn compress(&mut self, bytes: &[u8]) -> Result<Option<&[u8]>> {
         debug_assert!(bytes.len() <= MAX_BLOCK);
         if bytes.len() < MIN_BLOCK {
             self.skip = 0;
@@ -76,12 +74,24 @@ impl Encoder {
             if size * 100 <= bytes.len() * 95 {
                 self.scratch[0] = 1;
                 self.scratch[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
-                return Ok(self.scratch[..size].to_vec());
+                return Ok(Some(&self.scratch[..size]));
             }
             // Already compressed media needs only an occasional probe.
             self.skip = 7;
         } else {
             self.skip -= 1;
+        }
+        Ok(None)
+    }
+
+    // The Worker receiver shares this file and needs an owned, contiguous block.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(super) fn encode(&mut self, codec: Codec, bytes: &[u8]) -> Result<Vec<u8>> {
+        if codec == Codec::Raw || bytes.is_empty() {
+            return Ok(bytes.to_vec());
+        }
+        if let Some(frame) = self.compress(bytes)? {
+            return Ok(frame.to_vec());
         }
         let mut frame = Vec::with_capacity(bytes.len() + 1);
         frame.push(0);
