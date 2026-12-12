@@ -2,11 +2,11 @@
 
 [English](README.md) · **简体中文** · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md)
 
-**让 AI 读你指定的文件、调用你选定的工具。** 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 接着用电脑上的 Codex 和 Claude Code。
+**让 AI 读你指定的文件、调用你选定的工具。** 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="电脑上的 beat.wav 通过中继传到手机，电脑保留原文件。点击查看传输和断点续传示例。" width="100%" /></a>
 
-想把录音从电脑发到手机？用同一账号把两台设备连到同一中继。在电脑上共享可读的录音，在手机上共享可写的目录，就能让 AI 发起传输、查看进度。[文件传输](docs/file-transfer.md) · [自动选路](docs/routing.md) · [分享给别人](docs/access.md)
+你可以让 AI [在设备之间复制文件](#在设备之间复制文件)并核对结果。中继负责传输文件，AI 可以查看进度。[命令行自动选路](docs/routing.md) · [分享给别人](docs/access.md)
 
 ## 下载与安装
 
@@ -15,7 +15,7 @@
 | 你想做什么 | 选这个 |
 | --- | --- |
 | Android 9+ 管理设备 | [下载管理应用 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.4/ssmcp-android.apk)，填入中继地址并登录。无需 root。 |
-| 共享手机文件 | 在管理应用的「本机服务」里安装 [ARM64 服务扩展](apps/ssmcp-android/README.md#本机服务可选)，可共享 `shared`、`inbox` 和 `notes`。已有 [Magisk 模块](packaging/magisk/README.md) 也可以直接管理。 |
+| 共享手机文件 | 在管理应用的「本机服务」里安装 [ARM64 服务扩展](apps/ssmcp-android/README.md#本机服务可选)，可共享 `shared`、`inbox` 和 `notes`。已有的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md) 也可以直接管理。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
 | Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`，再打开一个终端。 |
 | Linux / macOS | 运行下方命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以运行 `paru -S ssmcp-bin`。 |
@@ -35,7 +35,7 @@ Linux 需要内核 5.8+ 和 glibc 2.35+，macOS 需要 12+。新终端找不到 
 
 ## 只读分享一个文件
 
-<a href="examples/quickstart.toml"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-mount.gif" alt="本地 note.txt 映射成只读的 /hello.txt，权限是 0400。点击查看文件和目录的配置示例。" width="100%" /></a>
+<a href="examples/quickstart.toml"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-mount.gif" alt="本地 note.txt 映射成只读的 /hello.txt，权限是 0400。点击查看另一份包含多个挂载点的示例。" width="100%" /></a>
 
 先在电脑上建一个空文件夹，在里面新建 `note.txt`，写入 `Hello, SSMCP!`。再把下面的内容保存到同一目录下的 `config.toml`。
 
@@ -46,7 +46,7 @@ publisher_name = "laptop"
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`laptop` 是设备名。左边的 `/hello.txt` 是 AI 看到的路径，`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
+`laptop` 是设备名。左边的 `/hello.txt` 是这台设备上的挂载路径，`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
 
 在终端里进入这个文件夹，先离线试读。
 
@@ -55,7 +55,7 @@ ssmcp -F ./config.toml config validate
 ssmcp -F ./config.toml shell 'read /hello.txt'
 ```
 
-看到 `Hello, SSMCP!` 就说明配置生效了。`-F` 只为本次命令指定配置文件。日常使用可把配置放到 `ssmcp config path` 显示的默认位置，通常是 `~/.config/ssmcp/config.toml`。
+看到 `Hello, SSMCP!` 就说明配置生效了。`-F` 只为本次命令指定配置文件。运行 `ssmcp config path` 查看默认配置位置，通常是 `~/.config/ssmcp/config.toml`。移动配置文件时，把 `note.txt` 一起移到同一目录，或将 `source` 改为绝对路径。
 
 [挂载目录与 MCP 工具](docs/getting-started.zh-CN.md#添加文件目录与-mcp-连接) · [拆分配置](docs/configuration.d.md) · [文件权限](docs/filesystem.zh-CN.md) · [完整配置参考](README.ai.md#configuration-reference)
 
@@ -63,7 +63,7 @@ ssmcp -F ./config.toml shell 'read /hello.txt'
 
 <a href="docs/getting-started.zh-CN.md#从-mcp-客户端读取已发布的树"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="AI 读取 /_hosts/laptop/hello.txt，收到文件内容。点击查看 MCP 接入示例。" width="100%" /></a>
 
-把 `alice` 换成你的连接名，把两处 `mcp.example.com` 换成中继域名。在刚才的目录运行下面的命令。
+把 `alice` 换成你的连接名，把下列示例里的 `mcp.example.com` 都换成中继域名。在刚才的目录运行下面的命令。
 
 ```sh
 ssmcp -F ./config.toml alice@mcp.example.com
@@ -71,11 +71,25 @@ ssmcp -F ./config.toml alice@mcp.example.com
 
 1. 首次连接时，向中继管理员核对服务器指纹，确认一致后输入 `yes`。按终端提示完成授权，保持终端运行。
 2. 在 AI 客户端添加 Streamable HTTP 类型的 MCP 服务，地址填 `https://mcp.example.com/mcp`，再授权它访问这个设备。
-3. 对 AI 说「请用 SSMCP 读取 laptop 上的 /hello.txt」。收到 `Hello, SSMCP!` 就接通了。
+3. 让 AI 在中继的 MCP `shell` 中运行 `ls /_hosts`，查看当前可见的设备。如果找不到设备，先确认发布命令仍在运行。
+4. 把 `laptop` 换成实际设备名。用 `ls /_hosts/laptop` 查看挂载点，再运行 `read /_hosts/laptop/hello.txt`。收到 `Hello, SSMCP!` 才能确认 AI 读到了这个文件。
 
-用完按 `Ctrl+C` 停止本次共享。找不到设备时，先确认发布命令仍在运行，再让 AI 用 `ls /_hosts` 查看实际设备名。
+## 在设备之间复制文件
 
-要准备无人值守的发布进程，先停止前台发布，再在同一目录运行：
+让电脑保持在线，用同一账号把第二台设备连到同一中继。两端都要使用原生文件系统挂载，源文件要可读，目标目录要可写。Android 服务扩展的配置模板将 `shared` 挂载到 `/files`。
+
+在中继的 MCP 根 `shell` 中用 `ls /_hosts/my-phone` 查看目标设备的挂载点。请按实际设备名和挂载路径替换示例中的名称，选择尚未使用的目标文件名，再把第二条命令中的 `ID` 换成第一条返回的任务编号。
+
+```text
+transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
+transfer status ID
+```
+
+收到任务编号只说明请求已受理。即使进度达到 100%，也可能只写入了临时文件。等到状态为 `complete`，才能确认目标端已核对文件大小和 SHA-256，并将文件写入目标路径。如果目标可读，可用 `read /_hosts/my-phone/files/hello.txt` 核对内容。详见[文件传输和断点续传](docs/file-transfer.md)。
+
+## 停止或重新开始共享
+
+按 `Ctrl+C` 停止前台共享。要准备无人值守发布，接着在同一目录运行以下命令。
 
 ```sh
 ssmcp -F ./config.toml login alice@mcp.example.com
