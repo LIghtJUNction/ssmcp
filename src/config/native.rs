@@ -4,6 +4,8 @@ mod execute;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) mod media;
 mod permissions;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod replacement_metadata;
 pub(crate) mod transfer;
 
 #[cfg(test)]
@@ -430,6 +432,11 @@ impl NativeMount {
             let permissions = file.metadata()?.permissions();
             Some((file, permissions))
         };
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let security = original
+            .as_ref()
+            .map(|(file, _)| replacement_metadata::Snapshot::capture(file))
+            .transpose()?;
         let edited;
         let bytes = match action {
             WriteAction::Create(bytes) | WriteAction::Replace(bytes) => bytes,
@@ -451,6 +458,11 @@ impl NativeMount {
         let mut temp = new_file(&dir, Path::new(&temp_name))?;
         let result = (|| -> io::Result<()> {
             temp.write_all(bytes)?;
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            if let Some(security) = &security {
+                security.apply(&temp)?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
             if let Some((_, permissions)) = original {
                 #[cfg(unix)]
                 let permissions = {
@@ -458,7 +470,8 @@ impl NativeMount {
                     cap_std::fs::Permissions::from_mode(permissions.mode() & 0o777)
                 };
                 temp.set_permissions(permissions)?;
-            } else if let Some(mode) = mode {
+            }
+            if create && let Some(mode) = mode {
                 #[cfg(unix)]
                 {
                     use cap_std::fs::PermissionsExt as _;
@@ -468,6 +481,16 @@ impl NativeMount {
                 let _ = mode;
             }
             temp.sync_all()?;
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            if let Some((file, _)) = &original {
+                if replacement_metadata::Snapshot::capture(file)?
+                    != *security.as_ref().expect("existing file snapshot")
+                {
+                    return Err(io::Error::other(
+                        "file security metadata changed; inspect before retrying",
+                    ));
+                }
+            }
             drop(temp);
             if create {
                 transfer::rename_new(&dir, &temp_name, name)
