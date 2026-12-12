@@ -85,6 +85,7 @@ jobs:
         with:
           name: ssmcp-${{ matrix.target }}
           path: dist/*
+          retention-days: 14
           compression-level: 0
           if-no-files-found: error
 
