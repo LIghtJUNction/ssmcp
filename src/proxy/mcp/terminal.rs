@@ -59,8 +59,14 @@ impl Format {
     fn render(self, data: &Value, failed: bool) -> Option<String> {
         if let (Some(stdout), Some(code)) = (data["stdout"].as_str(), data["exitCode"].as_i64()) {
             let mut text = stdout.to_owned();
+            if data["stdoutTruncated"] == true {
+                add(&mut text, "[stdout truncated to 256 KiB]");
+            }
             if let Some(stderr) = data["stderr"].as_str() {
                 add(&mut text, stderr);
+            }
+            if data["stderrTruncated"] == true {
+                add(&mut text, "[stderr truncated to 256 KiB]");
             }
             if code != 0 {
                 add(&mut text, &format!("[exit {code}]"));

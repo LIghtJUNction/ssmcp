@@ -816,6 +816,11 @@ fn output(value: Value) -> Value {
 }
 
 #[cfg(test)]
+#[cfg(target_os = "linux")]
+#[path = "shell_output_tests.rs"]
+mod output_tests;
+
+#[cfg(test)]
 mod filesystem_tests {
     use super::*;
     use crate::config::native::NativeMount;
