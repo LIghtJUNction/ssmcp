@@ -13,9 +13,11 @@ import android.widget.*;
 import java.io.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /** Per-activity tools. A picker can only finish the action for the login that opened it. */
 final class Workbench {
+    private static final Pattern INTERPRETER=Pattern.compile(".*/!?(?:ba|da|z|a|k|mk|fi)?sh");
     final Main host;
     final ExecutorService io = Executors.newFixedThreadPool(2);
     private final Runnable changed;
@@ -36,7 +38,7 @@ final class Workbench {
     }
 
     static boolean interpreter(String path) {
-        return path.matches(".*/!?(?:ba|da|z|a|k|mk|fi)?sh");
+        return INTERPRETER.matcher(path).matches();
     }
 
     void terminal(Relay relay,String path) {

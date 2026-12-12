@@ -15,6 +15,7 @@ import android.widget.*;
 import org.json.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Each navigation change invalidates any earlier asynchronous render. */
@@ -552,6 +553,29 @@ public final class Main extends Surface {
         if(n.contains("server")||n.contains("relay")||n.contains("dmit"))return "relay";
         return "pc";
     }
+    // Keep later batches in their section, ahead of All mounts or Protocol.
+    private void paged(LinearLayout parent,JSONArray data,BiConsumer<LinearLayout,JSONObject> render){
+        LinearLayout rows=data.length()>Directory.PAGE_SIZE?add(parent,line(true)):parent;
+        appendRows(rows,data,0,render);
+    }
+    private void appendRows(LinearLayout rows,JSONArray data,int start,BiConsumer<LinearLayout,JSONObject> render){
+        int end=Directory.appendPage(start,data.length(),i->{
+            JSONObject item=data.optJSONObject(i);
+            if(item!=null)render.accept(rows,item);
+        });
+        int left=data.length()-end;
+        if(left==0)return;
+        TextView more=add(rows,type(lang("显示更多 · 剩余 "+left+" 项","Show more · "+left+" left"),15,blue,true));
+        more.setGravity(Gravity.CENTER);more.setMinHeight(dp(48));pad(more,8,10);
+        hit(more,0,18,()->{
+            int index=rows.indexOfChild(more);
+            if(index<0)return;
+            boolean keyboard=more.isFocused()&&!more.isInTouchMode();
+            rows.removeViewAt(index);
+            appendRows(rows,data,end,render);
+            if(keyboard && index<rows.getChildCount())rows.getChildAt(index).requestFocus();
+        });
+    }
     private void entries(LinearLayout l,Snapshot s,boolean home){
         final JSONArray items=s.items;
         int count=items.length();
@@ -578,39 +602,26 @@ public final class Main extends Surface {
         if(count==0){
             text(l,home?lang("还没有设备在线","No devices online"):lang("此目录为空","Empty folder"),16,sub,false);return;
         }
-        int[] offset={0};
-        Runnable chunk=new Runnable(){
-            public void run(){
-                int until=Math.min(count,offset[0]+80);
-                while(offset[0]<until){
-                    JSONObject item=items.optJSONObject(offset[0]++);
-                    if(item==null)continue;
-                    String path=item.optString("path"),perms=item.optString("mode");
-                    boolean dir="directory".equals(item.optString("kind"));
-                    boolean host=home&&!s.single || "/_hosts".equals(location) || (dir && Directory.device(path));
-                    String name=Directory.name(item.optString("name"),path);
-                    boolean executable=!dir && perms.matches("0?[1357][0-7]{2}");
-                    String glyph=host?deviceIcon(name):dir?"folder":executable?"terminal":"doc";
-                    String detail=host?null:dir?lang("目录","Folder"):executable?lang("可执行挂载","Executable"):item.has("size")?
-                            android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
-                    Runnable click=dir?()->browse(path):executable&&Workbench.interpreter(path)?()->desk.terminal(current,path):executable?()->properties(item):()->file(path);
-                    LinearLayout r=row(l,glyph,name,detail,host||dir?blue:sub,click);
-                    r.setOnLongClickListener(v->{
-                        if(host&&dir)deviceSheet(item,name,path);else properties(item);return true;
-                    });
-                    if(host){
-                        r.setMinimumHeight(dp(76));
-                        View status=new View(Main.this);status.setBackground(box(good,6));
-                        r.addView(status,r.getChildCount()-1,new LinearLayout.LayoutParams(dp(7),dp(7)));
-                    }
-                }
-                if(offset[0]<count){
-                    TextView next=add(l,button(lang("显示更多","Show more"),false,()->{}));
-                    next.setOnClickListener(v->{l.removeView(v);run();});
-                }
+        paged(l,items,(rows,item)->{
+            String path=item.optString("path"),perms=item.optString("mode");
+            boolean dir="directory".equals(item.optString("kind"));
+            boolean host=home&&!s.single || "/_hosts".equals(location) || (dir && Directory.device(path));
+            String name=Directory.name(item.optString("name"),path);
+            boolean executable=!dir && Directory.executable(perms);
+            String glyph=host?deviceIcon(name):dir?"folder":executable?"terminal":"doc";
+            String detail=host?null:dir?lang("目录","Folder"):executable?lang("可执行挂载","Executable"):item.has("size")?
+                    android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
+            Runnable click=dir?()->browse(path):executable&&Workbench.interpreter(path)?()->desk.terminal(current,path):executable?()->properties(item):()->file(path);
+            LinearLayout r=row(rows,glyph,name,detail,host||dir?blue:sub,click);
+            r.setOnLongClickListener(v->{
+                if(host&&dir)deviceSheet(item,name,path);else properties(item);return true;
+            });
+            if(host){
+                r.setMinimumHeight(dp(76));
+                View status=new View(Main.this);status.setBackground(box(good,6));
+                r.addView(status,r.getChildCount()-1,new LinearLayout.LayoutParams(dp(7),dp(7)));
             }
-        };
-        chunk.run();
+        });
         if(home){
             space(l,24);
             View divider=put(l,new View(this),full,1,0);divider.setBackgroundColor(hair);space(l,10);
@@ -728,36 +739,26 @@ public final class Main extends Surface {
         if(s.items.length()==0){
             text(l,s.info.optJSONObject("capabilities").has("resources")?lang("暂无资源","No resources"):
                     s.shell?lang("此中继通过挂载目录提供资源。","Browse this relay through its mounts."):lang("此中继没有提供资源列表。","No resource list available."),15,sub,false);
-        }else resourcePage(l,s.items,0);
+        }else paged(l,s.items,(rows,item)->{
+            String uri=item.optString("uri"),name=item.optString("name",uri);
+            row(rows,"doc",name,item.optString("mimeType",uri),blue,()->{
+                mode="resource";location=uri;resourceName=name;show();
+            });
+        });
         section(l,lang("协议","Protocol"));
         text(l,"MCP  "+s.info.optString("protocolVersion"),14,sub,false);
     }
-    private void resourcePage(LinearLayout l,JSONArray data,int start){
-        int end=Math.min(start+60,data.length());
-        for(int i=start;i<end;i++){
-            JSONObject item=data.optJSONObject(i);if(item==null)continue;
-            String uri=item.optString("uri"),name=item.optString("name",uri);
-            row(l,"doc",name,item.optString("mimeType",uri),blue,()->{
-                mode="resource";location=uri;resourceName=name;show();
-            });
-        }
-        if(end<data.length())add(l,button(lang("显示更多","Show more"),false,()->{})).setOnClickListener(v->{
-            l.removeView(v);resourcePage(l,data,end);
-        });
-    }
     private void tools(LinearLayout l,JSONArray data){
         text(l,lang("查看中继提供的功能和参数。","Inspect relay tools and their parameters."),14,sub,false);space(l,12);
-        for(int i=0;i<Math.min(data.length(),150);i++){
-            JSONObject item=data.optJSONObject(i);if(item==null)continue;
+        paged(l,data,(rows,item)->{
             String name=item.optString("name");
-            row(l,"grid",name,item.optString("description"),sub,()->{
+            row(rows,"grid",name,item.optString("description"),sub,()->{
                 LinearLayout d=line(true);text(d,name,22,ink,true);space(d,12);
                 text(d,item.optString("description"),15,sub,false).setTextIsSelectable(true);
                 section(d,lang("输入参数","Arguments"));
                 preview(d,item.optString("inputSchema","{}"));sheet(d);
             });
-        }
-        if(data.length()>150)text(l,lang("已显示前 150 项","Showing the first 150 items"),13,sub,false);
+        });
     }
     private boolean worker(){return profile.optString("issuer").endsWith("/client-oauth")
             || "worker".equals(profile.optString("kind"));}
