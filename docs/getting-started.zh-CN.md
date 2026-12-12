@@ -2,7 +2,7 @@
 
 [English](getting-started.md) · [快速入门](../README.zh-CN.md) · [配置参考](../README.ai.md#configuration-reference)
 
-SSMCP 0.20.0 把本地来源组织成一棵只有文件、目录和权限位的树。先在本机通过 shell 读取，再登录接收端发布相同路径。在线只需一个 shell 工具，Linux 还可通过 FUSE 挂载本地或远端树。本指南使用对应版本的客户端与接收端。
+SSMCP 把本地来源组织成一棵只有文件、目录和权限位的树。先在本机通过 shell 读取，再登录接收端发布相同路径。在线只需一个 shell 工具，Linux 还可通过 FUSE 挂载本地或远端树。本指南使用对应版本的客户端与接收端。
 
 ## 安装客户端
 
@@ -53,7 +53,7 @@ $ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
 
 使用 `-Version v0.20.0` 指定版本，使用 `-InstallDir 'C:\Tools\ssmcp'` 指定其他目录，并同步修改 `$ssmcpExe`。`-NoModifyPath` 会保留现有 `PATH`。如需同时固定安装脚本版本，把下载地址改为 `releases/download/v0.20.0/install.ps1`。
 
-Arch 用户可选 AUR 源码包 `ssmcp` 或预编译包 `ssmcp-bin`。Android 请看独立的 [Magisk 指南](../packaging/magisk/README.md)。在源码目录运行 `cargo install --path . --locked` 会安装两个 Rust 程序，不会安装服务单元。
+Arch 用户可选 AUR 源码包 `ssmcp` 或预编译包 `ssmcp-bin`。Android 请先看[管理应用指南](../apps/ssmcp-android/README.md)：普通模式安装 CLI 服务扩展（不会写入 Termux），Root 模式授权并识别事先刷入的 [Magisk / KernelSU 模块](../packaging/magisk/README.md)。在源码目录运行 `cargo install --path . --locked` 会安装两个 Rust 程序，不会安装服务单元。
 
 ### 从源码构建
 
@@ -235,6 +235,8 @@ Windows TOML 路径可使用正斜杠，例如 `"C:/Users/Alice/Documents"`，�
 | 已保存的 OAuth 授权 | `$HOME/.local/state/ssmcp/oauth` | `%USERPROFILE%\AppData\Local\ssmcp\oauth` |
 | 受信任的服务器身份 | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | `~/` 使用的家目录 | `HOME` | `USERPROFILE` |
+
+系统服务、接收端、Magisk 的位置与桌面用户配置不同，请查[路径对照](configuration.d.md#paths-and-loading-order)。远程 `/_hosts/DEVICE/挂载名` 不是该设备的系统绝对路径。
 
 `-F FILE` 明确指定配置文件。非空的 `XDG_CONFIG_HOME` 会把默认配置改为该目录下的 `ssmcp/config.toml`。绝对路径的 `XDG_STATE_HOME` 会把授权状态和服务器信任分别放在该目录下的 `ssmcp/oauth` 与 `ssmcp/known_servers.json`。Windows 默认配置在 `.config`，默认授权状态在 `AppData\Local`。
 

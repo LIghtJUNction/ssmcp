@@ -90,6 +90,8 @@ The fixed listener accepts connections only on `127.0.0.1` and always connects t
 net run {"host":"light","via":"arch-dmit","cwd":"/home/user/project","command":["git","pull"],"ttl":300}
 ```
 
+Replace `cwd` with an existing absolute directory on the source device (`host`), not a relay path such as `/_hosts/light/...`.
+
 This interface controls proxy-aware applications. It does not place an arbitrary process in an operating-system network sandbox. Other executables require `"proxy_aware":true` after their proxy behavior has been checked. Applications, Git hooks and helpers that implement their own networking require separate review; use native `net fetch` when an enforced destination policy is needed for resource retrieval.
 
 Do not retry `net run` merely because its response was lost: the command may have executed. Inspect its effects first. TCP requests are never replayed after a disconnect. An unavailable exit produces an error; SSMCP does not retry through the source's ordinary network.

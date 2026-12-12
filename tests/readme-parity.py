@@ -25,6 +25,10 @@ def references(page, text):
     # Compare translated sections by position, while checking each actual anchor.
     for link in re.findall(r'\]\(([^)]+)\)|(?:src|href)="([^"]+)"', text):
         url = link[0] or link[1]
+        guides = {"README.md": "en", "README.zh-CN.md": "zh"}
+        if url == f"https://ssmcp.lmm.best/guide/{guides.get(page.name)}":
+            yield "hosted localized quick start"
+            continue
         if url.startswith("https://"):
             yield url
             continue
