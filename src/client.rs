@@ -415,6 +415,19 @@ async fn filesystem_command(
     args: &[std::ffi::OsString],
     launch: launch::Launch,
 ) -> Result<ExitCode> {
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        if command == "mount" {
+            println!(
+                "Usage: ssmcp mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME]\n\nExpose a local or remote filesystem tree through FUSE on Linux."
+            );
+        } else {
+            println!(
+                "Usage: ssmcp shell [--target ALIAS | --remote URL --token-env NAME] COMMAND\n\nOperate a local or remote filesystem tree. Use shell help for filesystem commands."
+            );
+        }
+        println!("Put launch options such as -F FILE before {command}.");
+        return Ok(ExitCode::SUCCESS);
+    }
     let values: Vec<&str> = args
         .iter()
         .map(|arg| arg.to_str().ok_or("arguments must be UTF-8"))
