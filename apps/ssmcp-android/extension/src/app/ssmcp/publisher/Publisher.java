@@ -16,6 +16,10 @@ import org.json.JSONObject;
 /** Companion with its own UID. Only structured v1 events return to the manager. */
 public final class Publisher extends Service {
     private static final String MANAGER="app.ssmcp.relay",CHANNEL="publishing";
+    private static final int CHECK_CLI=25;
+    private static final String CLI_VERSION="0.25.0";
+    // Publishing blocks its executor until the relay disconnects.
+    private final ExecutorService checks=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final String session=UUID.randomUUID().toString();
@@ -37,6 +41,17 @@ public final class Publisher extends Service {
             Signature[] other=pm.getPackageInfo(MANAGER,flags).signingInfo.getApkContentsSigners();
             Signature[] own=pm.getPackageInfo(getPackageName(),flags).signingInfo.getApkContentsSigners();
             if(other.length!=1 || !Arrays.equals(other,own))return true;
+            if(m.what==CHECK_CLI){
+                Messenger recipient=m.replyTo;
+                checks.execute(()->{
+                    Bundle result=new Bundle();
+                    result.putString("cliVersion",checkCli());
+                    Message reply=Message.obtain(null,CHECK_CLI);
+                    reply.setData(result);
+                    try{recipient.send(reply);}catch(RemoteException ignored){}
+                });
+                return true;
+            }
             Message reply=Message.obtain();
             Bundle data=new Bundle(state);
             data.putString("session",session);
@@ -47,6 +62,27 @@ public final class Publisher extends Service {
             m.replyTo.send(reply);
         } catch(Exception ignored){}
         return true;
+    }
+    private String executable(){
+        return new File(getApplicationInfo().nativeLibraryDir,"libssmcp.so").getAbsolutePath();
+    }
+    private String checkCli(){
+        // Never pass IPC arguments or relay configuration to the probe.
+        Process probe=null;
+        try {
+            probe=new ProcessBuilder(executable(),"--version").redirectErrorStream(true).start();
+            probe.getOutputStream().close();
+            try(InputStream in=probe.getInputStream()){
+                if(!probe.waitFor(3,TimeUnit.SECONDS) || probe.exitValue()!=0)return "";
+                byte[] expected=("ssmcp "+CLI_VERSION+"\n").getBytes(StandardCharsets.US_ASCII);
+                for(byte b:expected)if(in.read()!=b)return "";
+                return in.read()==-1 ? CLI_VERSION : "";
+            }
+        }catch(InterruptedException e){
+            Thread.currentThread().interrupt();
+            return "";
+        }catch(IOException | RuntimeException e){return "";}
+        finally{if(probe!=null && probe.isAlive())probe.destroyForcibly();}
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
         String action=i==null?"":i.getAction();
@@ -109,13 +145,14 @@ public final class Publisher extends Service {
             if(core!=null){core.destroy();core=null;}
         }
         main.removeCallbacksAndMessages(null);
+        checks.shutdownNow();
         executor.shutdownNow();
         super.onDestroy();
     }
     private synchronized Process start(int ticket,File home,String... args)throws Exception {
         if(ticket!=generation)throw new InterruptedException();
         List<String> cmd=new ArrayList<>();
-        cmd.add(new File(getApplicationInfo().nativeLibraryDir,"libssmcp.so").getAbsolutePath());
+        cmd.add(executable());
         Collections.addAll(cmd,args);
         ProcessBuilder pb=new ProcessBuilder(cmd).directory(home).redirectErrorStream(true);
         pb.environment().put("HOME",home.getAbsolutePath());

@@ -14,8 +14,8 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 
 | What you want to do | What to install |
 | --- | --- |
-| Android 9+ manager | [Download the Android APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-android.apk), enter your relay address and sign in. No root required. |
-| Android file sharing | Install the [ARM64 service extension](apps/ssmcp-android/README.md#本机服务可选) from **Local service** to share files in `shared`, `inbox` or `notes`. The app can also manage an existing [Magisk or KernelSU module](packaging/magisk/README.md). |
+| Android 9+ manager | [Download the 0.2.5 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-android.apk), enter your relay address and sign in. No root required. |
+| Android 0.2.6 setup | Choose the [CLI extension](apps/ssmcp-android/README.md#本机服务) or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
 | Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
 | Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`, then open a new terminal. |
 | Linux / macOS | Run the commands below. The installer selects x86_64 or ARM64. On Arch, you can also run `paru -S ssmcp-bin`. |

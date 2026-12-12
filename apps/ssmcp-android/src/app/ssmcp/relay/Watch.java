@@ -99,6 +99,7 @@ public final class Watch extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters params){
+        if(!Setup.configured(this))return false;
         if(!enabled(this) || !allowed(this))return false;
         Context c=getApplicationContext();
         int ticket=generation.get();
