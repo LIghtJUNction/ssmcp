@@ -3,7 +3,7 @@ DESTDIR ?=
 CARGO ?= cargo
 CARGO_TARGET_DIR ?= target
 
-.PHONY: all build check test test-config test-magisk install install-built install-systemd
+.PHONY: all build check test test-cli test-config test-magisk install install-built install-systemd
 all: build
 
 build:
@@ -16,6 +16,7 @@ check:
 test:
 	$(CARGO) test --locked --target-dir "$(CARGO_TARGET_DIR)"
 	$(CARGO) build --locked --bins --target-dir "$(CARGO_TARGET_DIR)"
+	$(MAKE) test-cli
 	python3 tests/config-selection.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 	python3 tests/portable-smoke.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/server-trust.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
@@ -25,6 +26,11 @@ test:
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/file-transfer.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/network-fabric.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
+
+# Isolated public CLI regressions; no services or network fixtures are started.
+test-cli:
+	$(CARGO) build --locked --bin ssmcp --target-dir "$(CARGO_TARGET_DIR)"
+	python3 tests/filesystem-help.py --binary "$(CARGO_TARGET_DIR)/debug/ssmcp"
 
 # Offline configuration gate; uses only synthetic paths and local fixtures.
 test-config:

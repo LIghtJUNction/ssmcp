@@ -29,6 +29,8 @@ jobs:
         run: cargo test --locked --all-targets
       - name: Build Linux binaries
         run: cargo build --locked --bins
+      - name: Check filesystem subcommand help and argument parsing
+        run: python3 tests/filesystem-help.py --binary target/debug/ssmcp
       - name: Exercise multiple targets over real TLS
         timeout-minutes: 5
         run: python3 tests/background-multi.py --bin-dir target/debug
