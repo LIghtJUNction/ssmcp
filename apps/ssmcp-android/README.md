@@ -82,13 +82,27 @@ adb install -r build/ssmcp-android.apk
 
 ## 本地验收
 
-以下命令仅针对测试模拟器。测试包使用独立应用 ID、合成数据与本机 HTTP 服务。普通构建不会编入测试授权。
+### 独立 JVM 测试
+
+以下测试只需 JDK 17 或 21，不需要 Android SDK、模拟器或网络。从仓库根目录运行：
 
 ```sh
+cd apps/ssmcp-android
+mkdir -p build/tests
+javac -d build/tests src/app/ssmcp/relay/UpdateStatus.java tests/UpdateStatusTest.java
+java -cp build/tests app.ssmcp.relay.UpdateStatusTest
 javac -d build/tests src/app/ssmcp/relay/UpdatePolicy.java tests/UpdatePolicyTest.java
 java -cp build/tests app.ssmcp.relay.UpdatePolicyTest
 javac -d build/tests src/app/ssmcp/relay/BrowseCache.java tests/BrowseCacheTest.java
 java -cp build/tests app.ssmcp.relay.BrowseCacheTest
+```
+
+### 模拟器 fixture
+
+以下命令仅针对测试模拟器，需要上述 Android 构建依赖及 adb。测试包使用独立应用 ID、合成数据与本机 HTTP 服务。普通构建不会编入测试授权。从仓库根目录运行：
+
+```sh
+cd apps/ssmcp-android
 python3 tests/fixture.py &
 fixture=$!
 trap 'kill "$fixture"' EXIT

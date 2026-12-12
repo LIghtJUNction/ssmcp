@@ -126,7 +126,7 @@ final class Updates {
             PackageInstaller installer = c.getPackageManager().getPackageInstaller();
             if (pending >= 0 && installer.getSessionInfo(pending) != null) {
                 if (auto || UpdateResult.confirmation != null) {
-                    p.edit().putString(STATUS, Words.get(c,"系统正在等待安装确认","Waiting for installation approval")).apply();
+                    p.edit().putString(STATUS, UpdateStatus.PENDING).apply();
                     return;
                 }
                 // A manual retry after process death replaces our orphaned confirmation.
