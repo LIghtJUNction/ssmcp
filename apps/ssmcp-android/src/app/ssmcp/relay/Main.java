@@ -864,8 +864,10 @@ public final class Main extends Surface {
         LinearLayout l=line(true);text(l,lang("偏好设置","Preferences"),23,ink,true);
         Dialog d=sheet(l);
         SharedPreferences prefs=getSharedPreferences("appearance",0);
-        section(l,lang("外观","Appearance"));
-        choices(l,d,prefs,"theme",new String[]{lang("跟随系统","System"),lang("浅色","Light"),lang("深色","Dark")});
+        space(l,14);
+        row(l,"palette",lang("主题","Theme"),AppTheme.current(this).description(this),blue,()->{
+            d.dismiss();new ThemeSheet(this);
+        });
         section(l,lang("语言","Language"));
         choices(l,d,prefs,"language",new String[]{lang("跟随系统","System"),"简体中文","English"});
         space(l,20);
