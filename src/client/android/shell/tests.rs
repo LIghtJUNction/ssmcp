@@ -1,0 +1,146 @@
+use super::*;
+use std::os::{
+    fd::AsRawFd,
+    unix::{fs::symlink, net::UnixDatagram},
+};
+
+#[test]
+fn matches_exact_arguments_only_and_deny_wins() {
+    let mut policy =
+        Policy::parse("path='/system/bin'\nauth='device'\nnopasswd=[['/system/bin/id','-u']]")
+            .unwrap();
+    let exact = ["/system/bin/id".into(), "-u".into()];
+    assert_eq!(policy.decision(&exact).unwrap(), None);
+    for argv in [
+        vec!["/system/bin/id".into()],
+        vec!["/system/bin/id".into(), "-u".into(), "root".into()],
+        vec!["/system/bin/id".into(), "-u;id".into()],
+        vec!["/vendor/bin/id".into(), "-u".into()],
+    ] {
+        assert_eq!(policy.decision(&argv).unwrap(), Some("device"));
+    }
+    policy.auth = Auth::Deny;
+    assert!(policy.decision(&exact).is_err());
+}
+
+#[test]
+fn rejects_bad_rules_without_changing_an_existing_policy() {
+    let state = std::env::temp_dir().join(nonce().unwrap());
+    fs::create_dir(&state).unwrap();
+    let ok = "path='/a:/b'\nauth='credential'\n";
+    save_config(&state, ok).unwrap();
+    for bad in [
+        "path='/a'",
+        "path=':/a'\nauth='none'",
+        "path='/a:.'\nauth='none'",
+        "path='/a'\nauth='off'",
+        "path='/a'\nauth='none'\nunknown=1",
+        "path='/a'\nauth='device'\nnopasswd=[['id']]",
+        "path='/a'\nauth='device'\nnopasswd=[['/system/bin/../id']]",
+        "path='/a'\nauth='device'\nnopasswd=[['/data/local/tmp/id']]",
+    ] {
+        assert!(save_config(&state, bad).is_err(), "{bad}");
+        assert_eq!(read_config(&state).unwrap(), ok);
+    }
+    fs::rename(state.join("shell.toml"), state.join("copy")).unwrap();
+    assert!(Policy::load(&state).is_err());
+    symlink(state.join("copy"), state.join("shell.toml")).unwrap();
+    assert!(Policy::load(&state).is_err());
+    fs::remove_dir_all(state).unwrap();
+}
+
+#[tokio::test]
+async fn sudo_streams_and_exit_codes_stay_with_each_request() {
+    let (server, child) = UnixDatagram::pair().unwrap();
+    server.set_nonblocking(true).unwrap();
+    let server = tokio::net::UnixDatagram::from_std(server).unwrap();
+    let null = fs::File::open("/dev/null").unwrap();
+    let n = null.as_raw_fd();
+    let mut clients = vec![];
+    for i in 0..8 {
+        let (client, reply) = UnixDatagram::pair().unwrap();
+        ipc::send(child.as_raw_fd(), &[i], [n, n, n, reply.as_raw_fd()]).unwrap();
+        clients.push(client);
+    }
+    let mut data = [0; 32];
+    let mut replies = vec![];
+    for _ in 0..8 {
+        let (len, [_, _, _, reply]) = ipc::next(&server, &mut data).await.unwrap();
+        assert_eq!(len, 1);
+        replies.push((data[0], reply));
+    }
+    for (code, reply) in replies.into_iter().rev() {
+        ipc::reply(reply, code, "");
+    }
+    for (i, client) in clients.iter().enumerate() {
+        client
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        assert_eq!(client.recv(&mut data).unwrap(), 1);
+        assert_eq!(data[0], i as u8);
+    }
+}
+
+// Run this test explicitly under unshare --map-auto --map-root-user. The
+// child test executable stands in for the sudo multicall entry point.
+#[tokio::test]
+#[ignore = "requires a Linux user namespace mapping UID 9999"]
+async fn shell_identity_and_sudo() {
+    use std::{env, os::unix::fs::PermissionsExt, process::ExitCode};
+    if env::var_os("SSMCP_SUDO_FD").is_some() {
+        let argv: Vec<String> = serde_json::from_str(&env::var("TEST_ARGS").unwrap()).unwrap();
+        let expected = env::var("TEST_CODE").unwrap().parse::<u8>().unwrap();
+        assert_eq!(sudo(argv).unwrap(), ExitCode::from(expected));
+        return;
+    }
+    let dir = env::temp_dir().join(nonce().unwrap());
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o711)).unwrap();
+    let probe = dir.join("probe");
+    fs::copy(env::current_exe().unwrap(), &probe).unwrap();
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o555)).unwrap();
+    let root = dir.join("state");
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let policy = "path='/usr/bin:/bin'\nauth='none'\n";
+    save_config(&root, policy).unwrap();
+    let mut command = Command::new("/bin/bash");
+    let launch = session::configure(
+        &mut command,
+        root.clone(),
+        &Policy::load(&root).unwrap(),
+        true,
+    )
+    .unwrap()
+    .unwrap();
+    let child = command.process_group(0).current_dir(&dir)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .args(["-ec",r#"
+            test "$(id -u)" = 9999
+            test "$(id -G)" = "9999 3003"
+            test ! -r state/shell.toml
+            grep -Eq '^NoNewPrivs:[[:space:]]+1' /proc/self/status
+            grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
+            run() {
+                TEST_ARGS="$1" TEST_CODE="$2" ./probe --ignored --exact client::android::shell::tests::shell_identity_and_sudo --nocapture
+            }
+            run '["/usr/bin/id","-u"]' 0
+            printf "stream-test\n" | run '["/usr/bin/cat"]' 0
+            run '["/bin/bash","-c","echo stderr-test >&2; exit 17"]' 17
+            test "$(id -u)" = 9999
+        "#]).spawn().unwrap();
+    let _broker = launch.start(child.id().unwrap());
+    let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success()
+            && stdout.lines().any(|s| s == "0")
+            && stdout.contains("stream-test")
+            && stderr.contains("stderr-test"),
+        "{stdout}\n{stderr}"
+    );
+}

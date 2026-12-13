@@ -4,5 +4,5 @@ SSMCP first connection
 3. Under Relays, open the sign-in link for each pending relay. Verify the device and code. Use Copy code if the page asks for it.
 4. Return to Action to check the online count. Retry works on one relay at a time.
 
-The module runs /bin/sh with its own Android privileges.
+Action → Bash & sudo opens shell.toml. Bash starts without root. By default, explicit sudo requests run as root without confirmation.
 https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

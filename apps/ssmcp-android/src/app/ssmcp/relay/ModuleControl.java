@@ -2,6 +2,7 @@ package app.ssmcp.relay;
 
 import java.io.*;
 import java.util.concurrent.*;
+import java.util.function.*;
 import org.json.JSONObject;
 
 /** Invoked on a worker thread, only after the user explicitly requests Root. */
@@ -98,29 +99,39 @@ final class ModuleControl {
     }
 
     static Result run(String op){
-        String cmd=command(op);
+        return root(command(op),ModuleControl::parse,Result::new);
+    }
+    static SudoRequest sudoRequest(String id,String mode){
+        return root(SudoRequest.readCommand(id,mode),
+                (code,body)->code==0?SudoRequest.parse(id,mode,body):null,error->null);
+    }
+    static boolean sudoReply(SudoRequest request,boolean approved){
+        return root(request.replyCommand(approved),(code,body)->code==0,error->false);
+    }
+
+    private static <T> T root(String cmd,BiFunction<Integer,String,T> parse,Function<String,T> failure){
         Process p;
         try{
             p=new ProcessBuilder("su","-c",cmd).redirectError(new File("/dev/null")).start();
-        }catch(IOException | SecurityException e){return new Result("no_su");}
+        }catch(IOException | SecurityException e){return failure.apply("no_su");}
         // Drain while the process runs so a large status document cannot fill the pipe.
-        FutureTask<Result> read=new FutureTask<>(()->{
+        FutureTask<T> read=new FutureTask<>(()->{
             p.getOutputStream().close();
             try(InputStream in=p.getInputStream()){
                 ByteArrayOutputStream buf=new ByteArrayOutputStream();
                 byte[] block=new byte[1024];
                 for(int n;(n=in.read(block))>0;){
-                    if(buf.size()+n>32768)return new Result("invalid");
+                    if(buf.size()+n>32768)return failure.apply("invalid");
                     buf.write(block,0,n);
                 }
-                return parse(p.waitFor(),buf.toString("UTF-8"));
+                return parse.apply(p.waitFor(),buf.toString("UTF-8"));
             }
         });
         new Thread(read,"Module-status").start();
         try{return read.get(40,TimeUnit.SECONDS);}
-        catch(TimeoutException e){return new Result("timeout");}
-        catch(InterruptedException e){Thread.currentThread().interrupt();return new Result("error");}
-        catch(ExecutionException e){return new Result("error");}
+        catch(TimeoutException e){return failure.apply("timeout");}
+        catch(InterruptedException e){Thread.currentThread().interrupt();return failure.apply("error");}
+        catch(ExecutionException e){return failure.apply("error");}
         finally{read.cancel(true);if(p.isAlive())p.destroyForcibly();}
     }
 }

@@ -42,7 +42,7 @@ case "$action" in
         "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" stopped
         ;;
     reset)
-        for file in start.sh config.toml ssmcp.env FIRST-RUN.txt; do
+        for file in start.sh config.toml ssmcp.env shell.toml FIRST-RUN.txt; do
             template=$(ssmcp_template "$file")
             [ -f "$template" ] && [ -r "$template" ] || exit 1
         done
@@ -62,7 +62,7 @@ case "$action" in
             esac
             rm -rf -- "$entry" || exit 1
         done
-        prepare_ssmcp_state || exit 1
+        prepare_ssmcp_state install || exit 1
         "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" stopped
         ;;
     status)

@@ -37,7 +37,8 @@
 # env = { MODE = "local" }
 #
 [mounts]
-"/bin/sh" = { source = "/system/bin/sh", mode = "0755" }
+"/bash" = { source = "/data/local/ssmcp/bin/bash", mode = "0555" }
+"/bin/sh" = { source = "/data/local/ssmcp/bin/bash", mode = "0555" }
 # "/files/notes.txt" = { source = "/sdcard/Documents/notes.txt", mode = "0644" }
 # "/files/project" = { source = "/sdcard/Documents/project", mode = "0755" }
 # "/notes" = "resource:/local/notes"

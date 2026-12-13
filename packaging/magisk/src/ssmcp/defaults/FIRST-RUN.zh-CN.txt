@@ -4,5 +4,5 @@ SSMCP 首次连接
 3. 在「中继」列表中，点各自的登录链接，核对设备名和短码后确认。如果网页要求输入短码，可回到原标签页点「复制设备码」。
 4. 返回「操作」查看在线数量。点「重试」只会重新连接该中继。
 
-/bin/sh 使用 Android 模块用户的权限运行 shell。
+「操作」→「Bash 与 sudo」可编辑 shell.toml。Bash 以普通用户运行，显式调用 sudo 时默认免验证取得 root 权限。
 https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md

@@ -79,8 +79,8 @@ final class MountShell {
         input.setHint(path.isEmpty()?t("输入 MCP 命令","Enter an MCP command"):t("输入设备命令","Enter a device script"));
         hint.setVisibility(View.VISIBLE);
         hint.setText(path.isEmpty()
-                ?t("输入 ls /_hosts 查看设备。单独输入 /bin/bash 切换已挂载的解释器。",
-                   "Use ls /_hosts to list devices. Enter /bin/bash alone to select a mounted shell.")
+                ?t("输入 ls /_hosts 查看设备。单独输入 /bash 切换已挂载的解释器。",
+                   "Use ls /_hosts to list devices. Enter /bash alone to select a mounted shell.")
                 :t("每次执行独立脚本，多行命令可一起运行。","Each run starts a separate script. Enter multiple lines for one run."));
     }
 
@@ -90,7 +90,7 @@ final class MountShell {
         host.text(body,t("执行方式","Run with"),22,host.ink,true);
         host.space(body,10);
         EditText field=host.input(t("挂载的解释器路径","Mounted interpreter path"));
-        field.setText(interpreter.isEmpty()?device+"/bin/bash":interpreter);
+        field.setText(interpreter.isEmpty()?device+"/bash":interpreter);
         TextView use=host.button(t("使用设备 Shell","Use device shell"),true,()->{});
         Dialog[] d={null};
         host.row(body,"terminal","MCP shell",relay.label,host.blue,()->{d[0].dismiss();select("");});

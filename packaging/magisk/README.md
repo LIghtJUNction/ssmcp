@@ -25,7 +25,44 @@ Open **Action → Install or check app** in Magisk or KernelSU. The interactive 
 2. Select **Start service**. For each new server, the menu shows its exact host, port, and TLS public-key fingerprint. Verify that fingerprint with the server operator, then select **Trust and continue** and confirm the displayed identity. If discovery names a separate relay, review its identity separately. For each relay marked **Sign in**, check the device code and tap the sign-in link on the same row. The relay opens in a separate tab. Confirm the matching code and device, then return to Action. If the page asks you to enter a code, use **Copy code** in that row. A relay that only supports browser sign-in shows a link without a code.
 3. Check the online count. Signed-in receivers can connect while another relay awaits approval. The publisher also starts at boot unless paused from the menu.
 
-The bundled config mounts Android's `/system/bin/sh` at `/bin/sh` with mode `0755`. From the account's root shell, run `exec /_hosts/my-phone/bin/sh {"args":["-c","id"]}`, replacing `my-phone` with the device name. This program runs with the module user's root privileges.
+### Bash and sudo
+
+Open **Action → Bash & sudo** to view or edit `/data/adb/ssmcp/shell.toml`. The next command receives the saved PATH. Each sudo request reads the latest policy.
+
+Both `/bash` and the compatibility path `/bin/sh` start the bundled Bash. To check the identities, replace `my-phone` in this command with the published device name.
+
+```sh
+exec /_hosts/my-phone/bash -- id -u; sudo id -u; id -u
+```
+
+With the default policy, the expected IDs are 9999, 0 and 9999. **Anyone allowed to run this shell can run arbitrary commands as root with sudo by default.** Enable verification before sharing the shell if you need to approve commands on the phone.
+
+```toml
+path = "/data/local/ssmcp/bin:/system/bin:/system/xbin:/vendor/bin"
+auth = "device"
+nopasswd = [
+    ["/system/bin/id", "-u"],
+    ["/system/bin/getprop", "ro.build.version.release"],
+]
+```
+
+| `auth` | Behavior |
+| --- | --- |
+| `none` | Every explicit sudo request runs without confirmation. This is the installation default. |
+| `device` | Require a strong biometric or the system screen lock. |
+| `biometric` | Require a strong biometric, such as an enrolled fingerprint. |
+| `credential` | Require the phone's PIN, pattern or password. |
+| `deny` | Block every sudo request, including exceptions. |
+
+Verification needs Android 11 or later and SSMCP Android 0.2.7 or later in Root mode. Review the full command on the phone. Approval applies once. A rejection, unavailable verifier, changed policy or 45-second timeout cancels the request. `sudo -n` returns immediately if approval would be required.
+
+Each `nopasswd` entry matches the exact executable path and all arguments. For example, the first rule allows `sudo id -u` and still prompts for `sudo id`. Arguments are literal, with no wildcard expansion by the policy. Only allow commands whose inputs you trust. Granting an interpreter, a command that runs other programs or a tool that reads commands from standard input can effectively grant unrestricted root access.
+
+Bash uses `/data/local/ssmcp/home` and `/data/local/ssmcp/tmp`. Keep `/data/local/ssmcp/bin` on PATH for sudo and the bundled Unix tools. Root commands start in `/` with a fresh environment. Use absolute paths for files. Sudo looks up program names in `/system/bin`, `/system/xbin`, `/vendor/bin` and `/data/local/ssmcp/bin`, in that order. Only direct children of those directories can appear as the program in an exception.
+
+The module supervisor still needs root to manage the private state and the configured file mounts. Review writable mounts separately. Keep the module, its policy and its runtime binaries outside writable shares. The ordinary Android CLI extension runs under its own app identity.
+
+Every installation checks stock shell mounts and generated tools. The installer retains edited policies, custom mounts, disabled fragments, login data and trusted servers. It removes obsolete BusyBox links and archives an unused, verified legacy Bash installation as `/data/adb/ssmcp/.shell-before-bundled-bash`. Reboot to activate the new publisher before relying on the new execution policy.
 
 An upgrade converts the old path prefixes and empty-directory syntax in `config.toml` and its fragments, validates the combined configuration, and atomically replaces each changed file. Environment and startup commands are preserved. Legacy `read_only` settings and native resource declarations need explicit migration before installation; the upgrader leaves all configuration files unchanged when it detects one. A directory's mode controls that directory and does not make its existing child files read-only.
 
@@ -91,7 +128,7 @@ Action opens a local browser menu with the GitHub guide, service controls, and *
 
 The action menu supports English and Simplified Chinese. The browser follows its preferred language and has a language selector. The terminal menu and setup guide follow Android's language. Set `SSMCP_LANG=en` or `SSMCP_LANG=zh-CN` to override the language when running `action.sh` from a terminal.
 
-Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, trusted server identities, saved OAuth sign-in, and logs. It restores `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module and creates an empty `config.d` directory. The service stays stopped until you configure it, select **Start service**, review server identities, and authorize the connection again.
+Reinitializing stops the publisher and clears the contents of `/data/adb/ssmcp`, including custom configuration, trusted server identities, saved OAuth sign-in, and logs. It restores `shell.toml` with passwordless sudo, `config.toml`, `start.sh`, `ssmcp.env`, and `FIRST-RUN.txt` from the installed module and creates an empty `config.d` directory. The service stays stopped until you configure it, select **Start service**, review server identities, and authorize the connection again.
 
 The service log is `/data/adb/ssmcp/service.log`. The current file and two rotated copies are each capped at 256 KiB. Use `service.log.1` for the most recent previous portion. The local Action menu shows recent logs and refreshes them while the menu is open.
 
@@ -109,6 +146,8 @@ Version 0.12.20 adds the update feed used by Magisk and KernelSU. Install this Z
 
 Use [Kam](https://github.com/MemDeco-WG/Kam), set `ANDROID_NDK_HOME` to the installed NDK, and install Rust's `aarch64-linux-android` target. Run `kam build packaging/magisk` from the SSMCP repository. The hook uses the NDK's Android API 26 compiler and produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`; `CARGO_TARGET_DIR` can point to an existing shared Cargo cache. The module version and version code must match `Cargo.toml`.
 
+The Unix tool build requires an AArch64 GNU cross compiler, binutils, Linux headers, Make, patch, curl and standard host build tools. The hook verifies the sources in `packaging/magisk/unix/sources.lock` and caches the static PIE binaries. Distribute `$CARGO_TARGET_DIR/magisk-unix/ssmcp-magisk-unix-sources.tar.gz` alongside the ZIP. The default target directory is `target`.
+
 To also build the companion ZIP, sign the Android app with the same key used for your previous APK. Run these commands from the repository root after the Kam build with Android SDK 36 configured.
 
 ```sh
@@ -122,6 +161,14 @@ python3 scripts/release-artifacts.py bundle-android \
 For a full release, pass `--apk apps/ssmcp-android/build/ssmcp-android.apk` to `scripts/release-artifacts.py assemble` before finalizing. Include the companion assets on every subsequent stable release so both update channels remain available. The original ZIP remains the default and its feed is unchanged. Assembly verifies the APK signature, package and version, then includes the standalone APK, companion ZIP, `ssmcp-android-update.json` and `ssmcp-magisk-with-app-update.json` in the release checksums. Increase the app version code whenever its APK changes.
 
 On a Linux development host, `make test-magisk` checks installation and upgrade preservation, the shipped menu handlers, authenticated approval routes, and real TLS connections to controlled discovery and relay endpoints. It requires Python 3.11+, Node.js, OpenSSL, and Cargo. These host checks do not replace installing the Android archive and testing Action, authorization, boot, and reconnect behavior on a rooted device.
+
+## Bash 与 sudo
+
+打开模块的「操作」→「Bash 与 sudo」，可直接编辑 `/data/adb/ssmcp/shell.toml`。默认挂载 `/bash`，旧入口 `/bin/sh` 也使用 Bash。普通命令以 UID 9999 运行。默认配置 `auth = "none"` 允许能执行 Shell 的用户通过 `sudo` 免验证运行任意 root 命令。
+
+如需逐次验证，可复制[上面的配置示例](#bash-and-sudo)。`device` 允许强生物识别或系统锁屏凭据，`biometric` 仅允许强生物识别，`credential` 仅允许锁屏 PIN、图案或密码。验证需要 Android 11 及以上，并在 0.2.7 及以上管理应用中选择 Root 模式。每条 `nopasswd` 规则按程序绝对路径和全部参数精确匹配。设为 `deny` 后，免密规则也会停用。
+
+普通命令使用自定义 PATH，建议保留 `/data/local/ssmcp/bin`。root 命令使用固定 PATH，工作目录为 `/`。升级后请重启使新服务生效。安装会保留自定义配置、登录和信任记录，移除失效的工具链接，对确认无引用的旧版 Bash 做归档。
 
 ## 设备码登录
 

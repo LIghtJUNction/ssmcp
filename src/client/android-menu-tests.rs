@@ -240,6 +240,47 @@ async fn android_trust_rejects_added_changed_renamed_or_removed_dropins() {
 }
 
 #[tokio::test]
+async fn android_menu_protects_shell_policy_and_preserves_relay_login() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new(None).await;
+    let state = &fixture.menu.status.state;
+    fs::set_permissions(state, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = state.join("shell.toml");
+    let old = "path = '/system/bin'\nauth = 'none'\nnopasswd = []\n";
+    atomic_write(&path, old.as_bytes(), 0o600).unwrap();
+    let new = "path = '/system/bin'\nauth = 'device'\nnopasswd = [['/system/bin/id', '-u']]\n";
+    let peer = fixture.record(8);
+    for headers in [
+        [("Authorization", None)],
+        [("Authorization", Some("Bearer wrong"))],
+        [("Host", Some("example.test"))],
+        [("Origin", Some("https://example.test"))],
+    ] {
+        assert_eq!(fixture.request("GET", "/shell", "", &headers).await.0, 401);
+        assert_eq!(fixture.request("PUT", "/shell", new, &headers).await.0, 401);
+    }
+    assert_eq!(fixture.request("GET", "/shell", "", &[]).await, (200, old.into()));
+    assert_eq!(fixture.request("POST", "/shell", new, &[]).await.0, 405);
+    {
+        let _operation = fixture.menu.operation.lock().await;
+        assert_eq!(fixture.request("PUT", "/shell", new, &[]).await.0, 409);
+    }
+    let invalid = new.replace("device", "unknown");
+    assert_eq!(fixture.request("PUT", "/shell", &invalid, &[]).await.0, 400);
+    let large = "#".repeat(shell::CONFIG_LIMIT + 1);
+    assert_eq!(fixture.request("PUT", "/shell", &large, &[]).await.0, 413);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    assert_eq!(fixture.request("PUT", "/shell", new, &[]).await, (200, new.into()));
+    assert_eq!(fixture.request("GET", "/shell", "", &[]).await, (200, new.into()));
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_to_string(state.join("config.toml")).unwrap(), "[mounts]\n");
+    let (code, view) = fixture.request("GET", "/status?log=0", "", &[]).await;
+    assert_eq!(code, 200);
+    assert_eq!(serde_json::from_str::<Value>(&view).unwrap()["trust"], peer);
+    assert!(!view.contains("nopasswd"));
+}
+
+#[tokio::test]
 async fn android_menu_validates_dropins_without_expanding_them_into_main() {
     let fixture = Fixture::new(None).await;
     let main = fixture.menu.status.state.join("config.toml");

@@ -34,6 +34,20 @@ def main():
         state = base / "state"
         shutil.copytree(MODULE, module, ignore=shutil.ignore_patterns("bin"))
         (module / "bin").mkdir()
+        # Run the actual installer as the test user in a private filesystem.
+        runtime = base / "runtime"
+        shell = module / "shell.sh"
+        identity = f"{os.getuid()}:{os.getgid()}"
+        script = shell.read_text()
+        assert script.count("root=/data/local/ssmcp") == 1
+        shell.write_text(
+            script.replace("root=/data/local/ssmcp", 'root="$SSMCP_STATE/../runtime"')
+            .replace("owner=0:0", f"owner={identity}")
+            .replace("agent=9999:9999", f"agent={identity}")
+        )
+        (module / "bin/bash").write_text("#!/bin/sh\nexit 0\n")
+        busybox = module / "bin/busybox"
+        busybox.write_text("#!/bin/sh\n[ \"$1\" = --list ] && echo 'awk cat printf test true false'\n")
         for locale in ("en", "zh-CN"):
             shutil.copyfile(
                 Path(f"src/client/android-{locale}.txt"), module / "bin" / f"locale-{locale}.txt"
@@ -75,7 +89,65 @@ def main():
         def install():
             return subprocess.check_output(["sh", "-c", INSTALLER, "installer", module], env=env, text=True)
 
+        def reject_install():
+            result = subprocess.run(
+                ["sh", "-c", INSTALLER, "installer", module], env=env, capture_output=True
+            )
+            assert result.returncode != 0, "unsafe installation accepted"
+
         assert "first connection" in install()
+        policy = state / "shell.toml"
+        assert policy.stat().st_mode & 0o777 == 0o600
+        assert tomllib.loads(policy.read_text())["auth"] == "none"
+        custom = 'path = "/system/bin"\nauth = "device"\nnopasswd = [["/system/bin/id", "-u"]]\n'
+        policy.write_text(custom)
+        tools = runtime / "bin"
+        for directory in (runtime, tools):
+            assert directory.stat().st_mode & 0o777 == 0o755
+        for directory in (runtime / "home", runtime / "tmp"):
+            assert directory.stat().st_mode & 0o777 == 0o700
+        for tool, source in (("bash", "bash"), ("busybox", "busybox"), ("sudo", "ssmcp")):
+            assert (tools / tool).stat().st_mode & 0o7777 == 0o555
+            assert (tools / tool).read_bytes() == (module / "bin" / source).read_bytes()
+        assert (tools / "cat").readlink() == Path("busybox")
+        assert not (tools / "printf").exists()
+        assert not (tools / "sh").exists()
+        bash_inode = (tools / "bash").stat().st_ino
+        (runtime / "home/note").write_text("keep")
+        (tools / "user-file").write_text("keep")
+        (tools / "user-link").symlink_to("user-file")
+        busybox.write_text("#!/bin/sh\n[ \"$1\" = --list ] && echo 'awk grep'\n")
+        assert not install()
+        assert (tools / "bash").stat().st_ino == bash_inode
+        assert (tools / "busybox").read_bytes() == busybox.read_bytes()
+        assert (tools / "grep").readlink() == Path("busybox")
+        assert not (tools / "cat").is_symlink()
+        assert (tools / "user-link").read_text() == "keep"
+        assert policy.read_text() == custom
+
+        policy.unlink()
+        reject_install()
+        assert subprocess.run(["sh", module / "service.sh"], env=env).returncode != 0
+        assert not policy.exists(), "missing policy must not restore passwordless sudo"
+        policy.symlink_to(tools / "user-file")
+        reject_install()
+        policy.unlink()
+        os.link(tools / "user-file", policy)
+        reject_install()
+        policy.unlink()
+        policy.write_text(custom)
+        (runtime / "tmp").rmdir()
+        (runtime / "tmp").symlink_to(tools, target_is_directory=True)
+        reject_install()
+        (runtime / "tmp").unlink()
+        (tools / "sudo").unlink()
+        (tools / "sudo").symlink_to("user-file")
+        reject_install()
+        (tools / "sudo").unlink()
+        assert not install()
+        assert (tools / "user-file").read_text() == "keep"
+        assert (tools / "sudo").read_bytes() == command.read_bytes()
+        assert policy.stat().st_mode & 0o777 == 0o600
         fragments = state / "config.d"
         assert fragments.is_dir()
         assert fragments.stat().st_mode & 0o777 == 0o700
@@ -99,7 +171,8 @@ def main():
         config = state / "config.toml"
         installed = tomllib.loads(config.read_text())
         assert "background" not in installed
-        assert installed["mounts"]["/bin/sh"] == {"source":"/system/bin/sh", "mode":"0755"}
+        for mount in ("/bash", "/bin/sh"):
+            assert installed["mounts"][mount] == {"source": "/data/local/ssmcp/bin/bash", "mode": "0555"}
         assert "/bin/!sh" not in installed["mounts"]
         start.write_text(
             "# Replace alice and the server hostname, then uncomment the set line.\n"
@@ -123,6 +196,20 @@ def main():
         assert guide.read_bytes() == (MODULE / "defaults/FIRST-RUN.txt").read_bytes()
         assert (state / "connected").read_text().strip().endswith("--background")
         assert not (state / "run").exists()
+        assert policy.read_text() == custom
+        # Reset is the only user action that intentionally restores defaults.
+        control = module / "control.sh"
+        assert "/data/adb/ssmcp" in control.read_text()
+        control.write_text(control.read_text().replace("/data/adb/ssmcp", str(state)))
+        subprocess.run(["sh", control, "reset"], env=env, check=True, timeout=8)
+        assert policy.read_bytes() == (MODULE / "defaults/shell.toml").read_bytes()
+        assert (state / "paused").exists()
+        subprocess.run(["sh", module / "uninstall.sh"], env=env, check=True)
+        for tool in ("bash", "sudo", "busybox", "grep", "awk"):
+            assert not (tools / tool).exists() and not (tools / tool).is_symlink()
+        assert (tools / "user-link").read_text() == "keep"
+        assert (runtime / "home/note").read_text() == "keep"
+        assert policy.read_bytes() == (MODULE / "defaults/shell.toml").read_bytes()
 
         linked_state = base / "linked-state"
         linked_state.mkdir()
@@ -134,9 +221,9 @@ def main():
             text=True,
         )
         assert linked.returncode != 0, "the installer must reject a linked config.d"
-        assert fragment.read_bytes() == fragment_bytes
+        assert not fragment.exists(), "reset leaves an empty config.d"
 
-    print("PASS Magisk version parity, first-run guide, private config.d, preserved configuration/trust, and boot command")
+    print("PASS Magisk setup, Bash runtime, policy preservation, upgrade, boot, and uninstall")
 
 
 if __name__ == "__main__":

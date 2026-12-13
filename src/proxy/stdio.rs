@@ -240,6 +240,8 @@ impl Session {
         idle_timeout: Duration,
     ) -> Result<Self> {
         let mut command = Command::new(&config.command);
+        #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+        crate::client::android::shell::prepare(&mut command, false)?;
         command
             .args(&config.args)
             .envs(&config.env)

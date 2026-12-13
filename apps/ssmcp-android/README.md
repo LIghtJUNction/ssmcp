@@ -4,9 +4,9 @@
 
 一台手机管理多个中继。点左上角切换中继，左右滑动切换「设备」「资源」「授权」。登录后，点右上角菜单进入「账户与管理」「终端」或「本机服务」。
 
-## 0.2.6 首次启动
+## 首次启动
 
-首次使用 0.2.6 时，先选一种运行方式。旧版升级后也会出现选择页，原有中继和登录记录保留。
+首次启动时，先选一种运行方式。从 0.2.5 或更早版本升级后也会出现选择页，原有中继和登录记录保留。
 
 - **普通模式**。点「安装 SSMCP CLI」，按系统提示允许安装来源，确认安装 SSMCP Publisher。管理应用内含单独签名的服务扩展，可离线安装。扩展以普通应用权限运行 CLI，支持 ARM64 和 x86-64。安装不会向 Termux 或系统目录写入命令。
 - **Root 模式**。先在 Magisk 或 KernelSU 中刷入 [SSMCP 模块](../../packaging/magisk/README.md) 并重启手机。已有模块可直接点「授权 Root 并识别模块」，在权限管理器中批准 SSMCP。应用会检查模块标识、启用状态和 CLI 版本，保留已有配置。
@@ -37,7 +37,7 @@
 
 输入 `ls`，每行显示一个名称，目录以 `/` 结尾。输入 `stat 路径` 查看权限、类型和大小。`pwd` 只显示当前路径。命令成功后不显示退出码。应用保留命令输出和文件中的 JSON。
 
-终端默认使用 MCP shell。输入设备已挂载的解释器路径（例如 `/_hosts/light/bin/bash`）即可切换。已进入设备目录时也可以输入 `/bin/bash`，应用会加上当前设备前缀。也可以点实际挂载的 `bash` 或 `sh`。设备命令逐次执行，工作目录和环境变量可能不会跨命令保留。应用不会自动重发命令或写入。
+终端默认使用 MCP shell。输入设备已挂载的解释器路径（例如 `/_hosts/light/bash`）即可切换。已进入设备目录时也可以输入 `/bash`，应用会加上当前设备前缀。也可以点实际挂载的 `bash` 或 `sh`。设备命令逐次执行，工作目录和环境变量可能不会跨命令保留。应用不会自动重发命令或写入。
 
 远程重启和停止需要设备所有者显式开放控制。使用 systemd 用户单元 `ssmcp.service` 的设备可以参考 [ssmcpctl](examples/ssmcpctl)。把脚本装到当前用户自己的可执行目录，设置 0500 权限，在已有的 `[mounts]` 段加入下面一行，替换为实际绝对路径。
 
@@ -54,6 +54,12 @@
 所有中继共用一份 `config.toml`。编辑器提供模板、挂载目录、权限枚举补全和错误行提示。配置限于扩展内的 `shared`、`inbox` 和 `notes` 目录。切换共享目标前请先停止当前共享。运行期间 Android 会显示共享服务通知。
 
 已安装 SSMCP Magisk 或 KernelSU 模块的用户可在「本机服务」中手动授权 Root，查看状态并启动、停止或重启模块。模块继续使用原有配置，管理应用不会自动覆盖它。
+
+### 本机 sudo 验证
+
+从管理应用 0.2.7 起，Android 11 及以上可在 Root 模式下验证模块发来的 `sudo` 请求。默认免验证。要启用验证，请在[模块控制页](../../packaging/magisk/README.md)打开 `shell.toml`，将 `auth` 设为 `"device"`（强生物识别或锁屏凭据）、`"biometric"`（仅强生物识别）或 `"credential"`（仅系统 PIN、图案或密码）。按 `nopasswd` 规则匹配的命令可免验证。
+
+收到请求后，先核对程序路径和所有参数，再点「验证并允许一次」。Android 系统负责验证，应用不会读取锁屏密码。每次只批准当前命令。拒绝、验证不可用或 45 秒内未完成验证时，模块不会执行这条命令。
 
 ## 审批通知
 
@@ -110,6 +116,17 @@ javac -d build/tests src/app/ssmcp/relay/UpdatePolicy.java tests/UpdatePolicyTes
 java -cp build/tests app.ssmcp.relay.UpdatePolicyTest
 javac -d build/tests src/app/ssmcp/relay/BrowseCache.java tests/BrowseCacheTest.java
 java -cp build/tests app.ssmcp.relay.BrowseCacheTest
+```
+
+### 本机 sudo 请求测试
+
+在 Linux 上将 `ANDROID_JSON_JAR` 指向 Android 的 `org.json` 实现（如 `com.vaadin.external.google:android-json:0.0.20131108.vaadin1`）。测试在临时目录里核对参数显示、请求变更、过期与重复回复，无需 Root。
+
+```sh
+cd apps/ssmcp-android
+mkdir -p build/tests
+javac -cp "$ANDROID_JSON_JAR" -d build/tests src/app/ssmcp/relay/SudoRequest.java tests/SudoRequestTest.java
+java -cp "build/tests:$ANDROID_JSON_JAR" app.ssmcp.relay.SudoRequestTest
 ```
 
 ### 模拟器 fixture

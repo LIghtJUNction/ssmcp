@@ -1,4 +1,4 @@
-//! One-time syntax conversion used only by the Android module installer.
+//! Idempotent configuration and shell migration for the Android installer.
 //! The runtime config parser accepts the current filesystem grammar exclusively.
 
 use super::{CONFIG_NOTE, atomic_write, fs, remove_stock_background, without_publisher};
@@ -12,12 +12,19 @@ use toml_edit::{DocumentMut, Item, TableLike, Value};
 pub(super) fn run(path: &Path, defaults: &Path) -> Result<()> {
     let original = Snapshot::read(path)?;
     let mut updated = original.clone();
-    updated.contents = main_config(path, &original.contents, defaults)?;
+    let state = path.parent().ok_or("missing Android state directory")?;
+    let shell = state.join("shell");
+    let stock_wrapper = known_wrapper(&shell, LEGACY_MANIFEST).unwrap_or(false);
+    let disabled = disabled_shell(path).unwrap_or(true);
+    let refresh = original.fragments.is_empty() && !disabled;
+    updated.contents = main_config(path, &original.contents, defaults, refresh)?;
     for (source, text) in &mut updated.fragments {
         let mut document = text.parse::<DocumentMut>()?;
         migrate(&mut document, source)?;
         *text = document.to_string();
     }
+    let missing = !shell.is_symlink() && matches!(shell.try_exists(), Ok(false));
+    upgrade_shells(&mut updated, stock_wrapper || missing, disabled)?;
     // Validate the entire set before changing any file. A conversion error must
     // not leave an installation with only some of its fragments converted.
     Config::parse_snapshot(path, &updated)?;
@@ -36,10 +43,16 @@ pub(super) fn run(path: &Path, defaults: &Path) -> Result<()> {
     }
     #[cfg(target_os = "android")]
     super::ensure_device_name(path)?;
+    if stock_wrapper
+        && !disabled
+        && let Err(error) = archive_unused_wrapper(state, &updated)
+    {
+        eprintln!("ssmcp: retained previous Bash installation: {error}");
+    }
     Ok(())
 }
 
-fn main_config(path: &Path, original: &str, defaults: &Path) -> Result<String> {
+fn main_config(path: &Path, original: &str, defaults: &Path, refresh: bool) -> Result<String> {
     let cleaned = original.lines().filter(|line| {
         !line.trim_start().starts_with("# token_env")
             && !line.trim_start().starts_with("# publisher =")
@@ -60,7 +73,7 @@ fn main_config(path: &Path, original: &str, defaults: &Path) -> Result<String> {
                     })
                 })
         });
-    if stock {
+    if stock && refresh {
         let defaults = fs::read_to_string(defaults)?;
         let mut config = defaults.parse::<DocumentMut>()?;
         migrate(&mut config, path)?;
@@ -193,12 +206,200 @@ fn reference(item: &mut Item) -> Result<()> {
     } else {
         return Ok(());
     };
-    let mut value = Value::from(updated);
+    replace_value(item, Value::from(updated));
+    Ok(())
+}
+
+fn replace_value(item: &mut Item, mut value: Value) {
     if let Some(previous) = item.as_value() {
         *value.decor_mut() = previous.decor().clone();
     }
     *item = Item::Value(value);
+}
+
+const BASH: &str = "/data/local/ssmcp/bin/bash";
+const LEGACY_BASH: &str = "/data/adb/ssmcp/shell/bash";
+
+// Resolve aliases across the complete snapshot. Keep the alias in the same
+// fragment as the original shell so disabling that fragment disables both.
+fn upgrade_shells(snapshot: &mut Snapshot, replace_wrapper: bool, mut claimed: bool) -> Result<()> {
+    let mut alias = None;
+    let mut documents = Vec::new();
+    for text in std::iter::once(&mut snapshot.contents)
+        .chain(snapshot.fragments.iter_mut().map(|(_, text)| text))
+    {
+        let mut document = text.parse::<DocumentMut>()?;
+        // Automatic imports can claim paths dynamically.
+        claimed |= document.contains_key("imports");
+        let mut visit = |mounts: &mut dyn TableLike, common: bool| -> Result<()> {
+            for (name, item) in mounts.iter_mut() {
+                let path = crate::config::canonical_mount(name.get());
+                claimed |= matches!(path, "/" | "/bash") || path.starts_with("/bash/");
+                if !matches!(path, "/bash" | "/bin/sh") {
+                    continue;
+                }
+                let source = item.as_str().or_else(|| item.get("source")?.as_str());
+                let legacy = source == Some("/system/bin/sh")
+                    || (replace_wrapper && source == Some(LEGACY_BASH));
+                if !legacy && source != Some(BASH) {
+                    continue;
+                }
+                let mode = restrict_shell(item)?;
+                if legacy && common && path == "/bin/sh" && mode & 0o100 != 0 {
+                    alias = Some((documents.len(), mode));
+                }
+            }
+            Ok(())
+        };
+        if let Some(mounts) = document.get_mut("mounts").and_then(Item::as_table_like_mut) {
+            visit(mounts, true)?;
+        }
+        if let Some(hosts) = document.get_mut("hosts").and_then(Item::as_table_like_mut) {
+            for (_, host) in hosts.iter_mut() {
+                if let Some(mounts) = host.get_mut("mounts").and_then(Item::as_table_like_mut) {
+                    visit(mounts, false)?;
+                }
+            }
+        }
+        documents.push((text, document));
+    }
+    if let Some((index, mode)) = alias
+        && !claimed
+    {
+        documents[index].1["mounts"]
+            .as_table_like_mut()
+            .expect("checked mount table")
+            .insert("/bash", Item::Value(shell_mount(mode)));
+    }
+    for (text, document) in documents {
+        *text = document.to_string();
+    }
     Ok(())
+}
+
+fn shell_mount(mode: u16) -> Value {
+    let mut table = toml_edit::InlineTable::new();
+    table.insert("source", Value::from(BASH));
+    table.insert("mode", Value::from(format!("{mode:04o}")));
+    table.fmt();
+    Value::InlineTable(table)
+}
+
+// The old system binary lived on a read-only partition. The bundled file
+// lives under /data, so never export write access, even for the owner.
+fn restrict_shell(item: &mut Item) -> Result<u16> {
+    if item.is_str() {
+        replace_value(item, shell_mount(0o555));
+        return Ok(0o555);
+    }
+    let options = item.as_table_like_mut().expect("checked mount source");
+    let mode = match options.get("mode") {
+        None => 0o777,
+        Some(value) => match value.as_str() {
+            Some(bits)
+                if (3..=4).contains(&bits.len())
+                    && bits.bytes().all(|b| (b'0'..=b'7').contains(&b)) =>
+            {
+                u16::from_str_radix(bits, 8)?
+            }
+            _ => u16::try_from(value.as_integer().ok_or("invalid shell mount mode")?)?,
+        },
+    };
+    if mode > 0o777 {
+        return Err("invalid shell mount mode".into());
+    }
+    let source = options.get_mut("source").expect("checked mount source");
+    if source.as_str() != Some(BASH) {
+        replace_value(source, Value::from(BASH));
+    }
+    let restricted = mode & 0o555;
+    if mode != restricted {
+        let value = Value::from(format!("{restricted:04o}"));
+        if let Some(previous) = options.get_mut("mode") {
+            replace_value(previous, value);
+        } else {
+            options.insert("mode", Item::Value(value));
+        }
+    }
+    Ok(restricted)
+}
+
+// SHA-256 of the manifest from the former standalone Android Bash installer.
+// Only that exact tree may be retired. A user-managed shell stays in place.
+const LEGACY_MANIFEST: &str = "4505955b37ac9e27f7c87c25531b6aa165efe5fc999f13f89e9f237007a396c8";
+
+fn known_wrapper(shell: &Path, expected_manifest: &str) -> std::io::Result<bool> {
+    use ring::digest::{SHA256, digest};
+    let checksum = |data: &[u8]| data_encoding::HEXLOWER.encode(digest(&SHA256, data).as_ref());
+    let regular = |file: &Path| -> std::io::Result<bool> {
+        let meta = file.symlink_metadata()?;
+        Ok(meta.is_file() && meta.len() <= 2 * 1024 * 1024)
+    };
+    let manifest = shell.join("SHA256SUMS");
+    let lib = shell.join("lib");
+    if !shell.symlink_metadata()?.is_dir()
+        || !lib.symlink_metadata()?.is_dir()
+        || !regular(&manifest)?
+        || fs::read_dir(shell)?.count() != 4
+        || fs::read_dir(lib)?.count() != 4
+    {
+        return Ok(false);
+    }
+    let sums = fs::read_to_string(manifest)?;
+    if checksum(sums.as_bytes()) != expected_manifest {
+        return Ok(false);
+    }
+    for entry in sums.lines() {
+        let Some((expected, name)) = entry.split_once("  ") else {
+            return Ok(false);
+        };
+        let file = shell.join(name);
+        if !regular(&file)? || checksum(&fs::read(file)?) != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn disabled_shell(path: &Path) -> std::io::Result<bool> {
+    let fragments = crate::config::sources::directory(path);
+    if fragments.try_exists()? {
+        for entry in fs::read_dir(fragments)? {
+            let file = entry?.path();
+            if file.extension().is_some_and(|ext| ext == "disabled") {
+                if !file.symlink_metadata()?.is_file() {
+                    return Ok(true);
+                }
+                let text = fs::read_to_string(file)?;
+                if text.contains("/bash") || text.contains("shell/") {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn archive_unused_wrapper(state: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
+    let references = |text: &str| text.contains("shell/") || text.contains("/ssmcp/shell");
+    let archive = state.join(".shell-before-bundled-bash");
+    if archive.is_symlink()
+        || archive.try_exists()?
+        || references(&snapshot.contents)
+        || snapshot.fragments.iter().any(|(_, text)| references(text))
+    {
+        return Ok(());
+    }
+    // A disabled module or a custom startup script may still need the old tree.
+    for name in ["ssmcp.env", "start.sh", "shell.toml"] {
+        let path = state.join(name);
+        if path.is_symlink()
+            || (path.try_exists()? && (!path.is_file() || references(&fs::read_to_string(path)?)))
+        {
+            return Ok(());
+        }
+    }
+    fs::rename(state.join("shell"), archive)
 }
 
 #[cfg(test)]
@@ -244,11 +445,10 @@ token_env = "OLD_TOKEN"
         run(&config, &defaults).unwrap();
         let updated = Snapshot::read(&config).unwrap();
         let document = updated.contents.parse::<DocumentMut>().unwrap();
-        assert_eq!(
-            document["mounts"]["/bin/sh"].as_str(),
-            Some("/system/bin/sh")
-        );
+        assert_eq!(document["mounts"]["/bin/sh"]["source"].as_str(), Some(BASH));
         assert!(document["mounts"].get("/bin/!sh").is_none());
+        assert_eq!(document["mounts"]["/bash"]["source"].as_str(), Some(BASH));
+        assert_eq!(document["mounts"]["/bash"]["mode"].as_str(), Some("0555"));
         assert_eq!(document["mounts"]["/empty"].as_str(), Some(""));
         assert_eq!(
             document["mounts"]["/file"]["source"].as_str(),
@@ -276,6 +476,136 @@ token_env = "OLD_TOKEN"
         run(&config, &defaults).unwrap();
         assert_eq!(Snapshot::read(&config).unwrap(), updated);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn upgrade_switches_a_private_bash_drop_in_without_shadowing_it() {
+        let state = scratch();
+        let config = state.join("config.toml");
+        let fragments = state.join("config.d");
+        fs::create_dir(&fragments).unwrap();
+        fs::write(
+            &config,
+            r#"[mounts]
+"/bin/sh" = { source = "/system/bin/sh", mode = "0755" } # keep alias
+"#,
+        )
+        .unwrap();
+        let drop_in = fragments.join("20-shell.toml");
+        fs::write(
+            &drop_in,
+            r#"[mounts]
+"/bash" = { source = "/data/adb/ssmcp/shell/bash", mode = "0500" } # restricted
+"#,
+        )
+        .unwrap();
+        let defaults = state.join("unused");
+        run(&config, &defaults).unwrap();
+        let updated = Snapshot::read(&config).unwrap();
+        let main = updated.contents.parse::<DocumentMut>().unwrap();
+        let extra = updated.fragments[0].1.parse::<DocumentMut>().unwrap();
+        assert!(main["mounts"].get("/bash").is_none());
+        assert_eq!(main["mounts"]["/bin/sh"]["source"].as_str(), Some(BASH));
+        assert_eq!(main["mounts"]["/bin/sh"]["mode"].as_str(), Some("0555"));
+        assert_eq!(extra["mounts"]["/bash"]["source"].as_str(), Some(BASH));
+        assert_eq!(extra["mounts"]["/bash"]["mode"].as_str(), Some("0500"));
+        assert!(updated.contents.contains("# keep alias"));
+        assert!(updated.fragments[0].1.contains("# restricted"));
+        run(&config, &defaults).unwrap();
+        assert_eq!(Snapshot::read(&config).unwrap(), updated);
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn upgrade_does_not_enable_disabled_or_shadow_custom_shells() {
+        let state = scratch();
+        let config = state.join("config.toml");
+        let fragments = state.join("config.d");
+        fs::create_dir(&fragments).unwrap();
+        let disabled = fragments.join("20-shell.toml.disabled");
+        let old = "[mounts]\n\"/bash\" = \"shell/bash\"\n";
+        fs::write(&disabled, old).unwrap();
+        let stock = "[mounts]\n\"/bin/sh\" = \"/system/bin/sh\"\n";
+        fs::write(&config, stock).unwrap();
+        run(&config, &state.join("unused")).unwrap();
+        assert_eq!(fs::read_to_string(&disabled).unwrap(), old);
+        let document = fs::read_to_string(&config)
+            .unwrap()
+            .parse::<DocumentMut>()
+            .unwrap();
+        assert!(document["mounts"].get("/bash").is_none());
+        fs::remove_file(disabled).unwrap();
+        for extra in [
+            "[mounts]\n\"/bash/tools\" = \"\"\n",
+            "[hosts.\"user@example.org\".mounts]\n\"/bash\" = \"/custom/bash\"\n",
+        ] {
+            fs::write(&config, stock).unwrap();
+            let fragment = fragments.join("30-custom.toml");
+            fs::write(&fragment, extra).unwrap();
+            run(&config, &state.join("unused")).unwrap();
+            assert_eq!(fs::read_to_string(&fragment).unwrap(), extra);
+            let document = fs::read_to_string(&config)
+                .unwrap()
+                .parse::<DocumentMut>()
+                .unwrap();
+            assert!(document["mounts"].get("/bash").is_none());
+            fs::remove_file(fragment).unwrap();
+        }
+        for disabled in [
+            r#"{ source = "/system/bin/sh", mode = 0o000 }"#,
+            r#""/custom/shell""#,
+        ] {
+            fs::write(&config, format!("[mounts]\n\"/bin/sh\" = {disabled}\n")).unwrap();
+            run(&config, &state.join("unused")).unwrap();
+            let document = fs::read_to_string(&config)
+                .unwrap()
+                .parse::<DocumentMut>()
+                .unwrap();
+            assert!(document["mounts"].get("/bash").is_none());
+            if disabled.contains("custom") {
+                assert_eq!(
+                    document["mounts"]["/bin/sh"].as_str(),
+                    Some("/custom/shell")
+                );
+            } else {
+                assert_eq!(document["mounts"]["/bin/sh"]["mode"].as_integer(), Some(0));
+            }
+        }
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn only_known_unused_bash_trees_may_be_archived() {
+        use ring::digest::{SHA256, digest};
+        let checksum = |data: &[u8]| data_encoding::HEXLOWER.encode(digest(&SHA256, data).as_ref());
+        let state = scratch();
+        let shell = state.join("shell");
+        fs::create_dir_all(shell.join("lib")).unwrap();
+        let mut sums = String::new();
+        for name in ["bash", "bash.bin", "lib/a", "lib/b", "lib/c", "lib/d"] {
+            fs::write(shell.join(name), name).unwrap();
+            sums.push_str(&format!("{}  {name}\n", checksum(name.as_bytes())));
+        }
+        fs::write(shell.join("SHA256SUMS"), &sums).unwrap();
+        let hash = checksum(sums.as_bytes());
+        assert!(!known_wrapper(&shell, LEGACY_MANIFEST).unwrap());
+        assert!(known_wrapper(&shell, &hash).unwrap());
+        fs::write(shell.join("local"), "user").unwrap();
+        assert!(!known_wrapper(&shell, &hash).unwrap());
+        fs::remove_file(shell.join("local")).unwrap();
+        fs::write(shell.join("bash"), "modified").unwrap();
+        assert!(!known_wrapper(&shell, &hash).unwrap());
+        fs::write(shell.join("bash"), "bash").unwrap();
+        let config = state.join("config.toml");
+        let snapshot = Snapshot::with_main(&config, "[mounts]\n").unwrap();
+        fs::write(state.join("start.sh"), "exec ./shell/bash").unwrap();
+        archive_unused_wrapper(&state, &snapshot).unwrap();
+        assert!(shell.is_dir());
+        fs::remove_file(state.join("start.sh")).unwrap();
+        archive_unused_wrapper(&state, &snapshot).unwrap();
+        assert!(!shell.exists());
+        assert!(state.join(".shell-before-bundled-bash/bash").is_file());
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

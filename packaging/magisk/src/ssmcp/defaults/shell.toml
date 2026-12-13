@@ -1,0 +1,14 @@
+# Bash runs without root. Changes apply to new commands.
+# sudo always searches protected directories, independently of this PATH.
+path = "/data/local/ssmcp/bin:/system/bin:/system/xbin:/vendor/bin"
+
+# none = passwordless root for every explicit sudo command (default)
+# device = strong biometric or screen lock | biometric | credential | deny
+# Verification requires the SSMCP Android app in root mode and Android 11+.
+auth = "none"
+
+# Exact argv only, including every argument. "deny" blocks all exceptions.
+nopasswd = [
+  # ["/system/bin/id", "-u"],
+  # ["/system/bin/getprop", "ro.build.version.release"],
+]
