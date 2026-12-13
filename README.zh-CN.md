@@ -10,6 +10,8 @@
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
+[![收录于 Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
+
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="电脑上的 beat.wav 通过中继传到手机，电脑保留原文件。点击查看传输和断点续传示例。" width="100%" /></a>
 
 AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结果。中继负责授权，同一私有 IPv4 子网内的设备优先尝试经过认证的局域网直传。连接失败时，中继接着传输剩余数据。[命令行自动选路](docs/routing.md) · [分享给别人](docs/access.md)

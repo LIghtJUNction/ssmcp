@@ -10,6 +10,8 @@
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
+[![Featured on Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
+
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="A laptop sends a copy of beat.wav through a relay to a phone. Open the file transfer and resume guide." width="100%" /></a>
 
 Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and check the result. The relay authorizes the copy. Devices on the same private IPv4 subnet try an authenticated LAN connection first. If it fails, the relay carries the remaining bytes. [Automatic relay selection in the CLI](docs/routing.md) · [Share with others](docs/access.md)
