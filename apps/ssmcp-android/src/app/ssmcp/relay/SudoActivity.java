@@ -1,11 +1,9 @@
 package app.ssmcp.relay;
 
-import android.graphics.Typeface;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.os.*;
 import android.view.*;
-import android.widget.*;
 import java.util.concurrent.*;
 
 /** Local approval for exactly one invocation, separate from app unlock and relay reviews. */
@@ -13,7 +11,7 @@ public final class SudoActivity extends Surface {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private String id,mode;
-    private LinearLayout body;
+    private SudoCard card;
     private volatile SudoRequest request;
     private CancellationSignal prompt;
     private boolean started,resumed,verified,done;
@@ -28,19 +26,18 @@ public final class SudoActivity extends Surface {
             note(lang("请先在 SSMCP 中选择 Root 模式","Select Root mode in SSMCP first"));
             finish();return;
         }
-        ScrollView scroll=new ScrollView(this);
-        scroll.setBackgroundColor(bg);
-        if(Build.VERSION.SDK_INT>=30){
-            scroll.setOnApplyWindowInsetsListener((v,insets)->{
-                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
-                return insets;
-            });
-        }
-        body=line(true);pad(body,24,32);scroll.addView(body);
-        text(body,lang("正在核对命令…","Checking command…"),18,ink,true);
-        setContentView(scroll);
+        card=new SudoCard(this);
+        card.checking();
+        setContentView(card);
+        card.sizeWindow();
         main.postDelayed(()->answer(false),45000);
+    }
+
+    void showLock(Runnable unlock){
+        // Detach the command even if a late read finishes while the app is locked.
+        SudoCard lock=new SudoCard(this);
+        lock.locked(unlock,this::finish);
+        setContentView(lock);
     }
 
     @Override protected void onResume(){
@@ -51,6 +48,7 @@ public final class SudoActivity extends Surface {
     @Override void afterUnlock(){
         if(done||isFinishing()||isDestroyed())return;
         if(verified){answer(true);return;}
+        if(card.getParent()==null)setContentView(card);
         if(started)return;
         started=true;
         io.execute(()->{
@@ -65,28 +63,9 @@ public final class SudoActivity extends Surface {
                     note(lang("验证 sudo 需要 Android 11 或更高版本","sudo verification requires Android 11 or later"));
                     answer(false);return;
                 }
-                render();
+                card.review(request.command,mode,this::verify,()->answer(false));
             });
         });
-    }
-
-    private void render(){
-        body.removeAllViews();
-        text(body,"SSMCP   /   sudo",15,blue,true);
-        space(body,24);
-        title(body,lang("允许以 root 运行？","Run as root?"));
-        space(body,12);
-        text(body,lang("仅批准本次命令。请核对程序和全部参数。","Review the program and every argument. Approval applies once."),16,sub,false);
-        space(body,24);
-        TextView argv=text(body,request.command,15,ink,false);
-        argv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        argv.setTypeface(Typeface.MONOSPACE);
-        argv.setBackground(box(soft,14));pad(argv,16,16);
-        space(body,28);
-        TextView allow=add(body,button(lang("验证并允许一次","Verify and allow once"),true,this::verify));
-        allow.setFilterTouchesWhenObscured(true);
-        space(body,12);
-        add(body,button(lang("拒绝","Deny"),false,()->answer(false)));
     }
 
     private void verify(){
