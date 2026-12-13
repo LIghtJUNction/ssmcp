@@ -554,7 +554,7 @@ def verify_agent_mail(connect, token, scope, foreign=None):
         assert receipt["queued"] and receipt["to"] == target
         for method in ("ping", "tools/list"):
             status, _, reply = peer.request(method)
-            assert status == 200 and "result" in reply and "agent_inbox" not in json.dumps(reply)
+            assert status == 200 and "result" in reply and receipt["id"] not in json.dumps(reply) and "content" not in reply["result"]
         delivered = peer.shell("ls /_hosts")
         assert delivered["structuredContent"]["entries"] and len(delivered["content"]) == 2, delivered
         inbox = json.loads(delivered["content"][1]["text"])["agent_inbox"]

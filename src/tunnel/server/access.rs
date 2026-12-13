@@ -91,7 +91,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -829,7 +829,7 @@ impl Relay {
                 Ok(bytes) => bytes,
                 Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
             };
-        let rpc = if method == Method::POST {
+        let mut rpc = if method == Method::POST {
             match serde_json::from_slice::<Value>(&bytes) {
                 Ok(value) if value.is_object() => value,
                 _ => return StatusCode::BAD_REQUEST.into_response(),
@@ -880,6 +880,23 @@ impl Relay {
             if rpc.get("id").is_none() {
                 return StatusCode::ACCEPTED.into_response();
             }
+            let mut pending = None;
+            if rpc["method"] == "tools/call"
+                && matches!(
+                    rpc["params"]["name"].as_str(),
+                    Some("shell" | "receive_file")
+                )
+            {
+                let (input, _) = super::agents::Input::extract(&mut rpc, id.as_deref());
+                let shell = session.shell.lock().await;
+                match self.mailboxes.begin(key, input, shell.root != "/") {
+                    super::agents::Dispatch::Forward(batch) => pending = batch,
+                    super::agents::Dispatch::Reply(result) => {
+                        drop(shell);
+                        return public_response(rpc_result(&rpc, result, None), billing).await;
+                    }
+                }
+            }
             let result = match rpc["method"].as_str() {
                 Some("server/discover") if modern => {
                     let mut result = mcp::discover();
@@ -910,11 +927,11 @@ impl Relay {
                         tool_error("Transfer authentication context unavailable")
                     }
                 }
-                Some("tools/call") if rpc["params"]["name"] == "shell" => {
+                Some("tools/call") if rpc["params"]["name"] == "shell" => 'shell_call: {
                     let command = match super::transfer::shell_command(&rpc["params"]["arguments"])
                     {
                         Ok(command) => command,
-                        Err(error) => return rpc_result(&rpc, error, None),
+                        Err(error) => break 'shell_call error,
                     };
                     let command = command.as_str();
                     let mut active = session.clone();
@@ -941,12 +958,8 @@ impl Relay {
                                 })
                         };
                         let Some(saved) = saved else {
-                            return rpc_result(
-                                &rpc,
-                                tool_error(
-                                    "Directory context unavailable or expired; navigate again",
-                                ),
-                                None,
+                            break 'shell_call tool_error(
+                                "Directory context unavailable or expired; navigate again",
                             );
                         };
                         active = saved;
@@ -956,7 +969,7 @@ impl Relay {
                     };
                     let (_current, mut shell) = match guarded_shell(&session, &active).await {
                         Ok(guards) => guards,
-                        Err(error) => return rpc_result(&rpc, error, None),
+                        Err(error) => break 'shell_call error,
                     };
                     let result = if let Some(network_input) = super::network::command(command) {
                         if verb == "resume" || endpoint != "/" || shell.root != "/" {
@@ -1028,6 +1041,9 @@ impl Relay {
             let mut result = result;
             if let Some(format) = mcp::terminal::Format::requested(&rpc) {
                 format.apply(&mut result);
+            }
+            if let Some(batch) = pending {
+                batch.deliver(&self.mailboxes, key, &mut result);
             }
             return public_response(rpc_result(&rpc, result, None), billing).await;
         }

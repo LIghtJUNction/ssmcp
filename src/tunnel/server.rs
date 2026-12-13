@@ -1,4 +1,5 @@
 mod access;
+mod agents;
 mod hosts;
 mod keepalive;
 mod network;
@@ -214,6 +215,7 @@ pub(super) struct Relay {
     root_scopes: hosts::RootScopes,
     empty_meta: Arc<Proxy>,
     access_sessions: access::AccessSessions,
+    mailboxes: agents::Mailboxes,
     transfers: transfer::Transfers,
     networks: network::Networks,
 }
@@ -276,6 +278,7 @@ impl Server {
                 root_scopes: hosts::RootScopes::default(),
                 empty_meta: Proxy::empty_meta(),
                 access_sessions: access::AccessSessions::default(),
+                mailboxes: Default::default(),
                 transfers: transfer::Transfers::new(transfer_policy),
                 networks: crate::tunnel::server::network::Networks::default(),
             }),
@@ -432,11 +435,20 @@ impl Relay {
                 Err(status) => return status.into_response(),
             }
         }
-        if self.meter.is_some() {
+        let closing = (request.method() == Method::DELETE)
+            .then(|| request.headers().get(MCP_SESSION_HEADER).cloned())
+            .flatten();
+        let response = if self.meter.is_some() {
             self.access_forward(&key, request, billing).await
         } else {
             self.forward(&key, request, billing).await
+        };
+        if response.status().is_success()
+            && let Some(session) = closing.as_ref().and_then(|id| id.to_str().ok())
+        {
+            self.mailboxes.close(&key, session);
         }
+        response
     }
 
     async fn upgrade(
@@ -608,6 +620,7 @@ impl Relay {
         }
         use crate::proxy::mcp;
         let mut file_call = None;
+        let mut mail = None;
         let mut device_list = None;
         let mut terminal = None;
         if request.method() == Method::POST {
@@ -657,10 +670,29 @@ impl Relay {
             // path qualification, or subsequent stages of a pipeline.
             terminal = mcp::terminal::Format::requested(&message);
             let original_len = bytes.len();
+            let mut changed = false;
+            if message["method"] == "tools/call"
+                && mcp::request_id(&message).is_ok_and(|id| id.is_some())
+            {
+                let id = parts
+                    .headers
+                    .get(MCP_SESSION_HEADER)
+                    .and_then(|v| v.to_str().ok());
+                let (input, scrubbed) = agents::Input::extract(&mut message, id);
+                mail = Some((
+                    input,
+                    message["id"].clone(),
+                    message["params"]["_meta"][mcp::VERSION_KEY] == mcp::MODERN,
+                ));
+                changed = scrubbed;
+            }
             if terminal.is_some()
                 && let Some(meta) = message["params"]["_meta"].as_object_mut()
             {
                 meta.remove(mcp::terminal::KEY);
+                changed = true;
+            }
+            if changed {
                 parts.headers.remove(header::CONTENT_LENGTH);
                 bytes = message.to_string().into();
             }
@@ -717,6 +749,30 @@ impl Relay {
         let restricted = bound_session
             .as_ref()
             .is_some_and(|session| session.scope.restricted());
+        let mut pending = None;
+        if let Some((input, id, modern)) = mail
+            && (modern
+                || (request.headers().get_all(MCP_SESSION_HEADER).iter().count() == 1
+                    && (bound_session.is_some()
+                        || self
+                            .empty_meta
+                            .touch_meta_session(key, "/", request.headers()))))
+        {
+            let confined = restricted
+                || root_guard
+                    .as_ref()
+                    .is_some_and(|guard| guard.active.restricted());
+            match self.mailboxes.begin(key, input, confined) {
+                agents::Dispatch::Forward(batch) => pending = batch,
+                agents::Dispatch::Reply(result) => {
+                    let mut rpc = serde_json::json!({"id":id,"method":"tools/call"});
+                    if modern {
+                        rpc["params"]["_meta"][mcp::VERSION_KEY] = serde_json::json!(mcp::MODERN);
+                    }
+                    return public_response(mcp::success(&rpc, result), billing).await;
+                }
+            }
+        }
         if let Some(mut rpc) = file_call {
             let headers = request.headers();
             let modern = headers
@@ -745,6 +801,10 @@ impl Relay {
             } else {
                 hosts::tool_error("Transfer authentication context unavailable")
             };
+            let mut result = result;
+            if let Some(batch) = pending {
+                batch.deliver(&self.mailboxes, key, &mut result);
+            }
             return public_response(mcp::success(&rpc, result), billing).await;
         }
         if !restricted && let Some((mut rpc, mut program)) = device_list {
@@ -787,6 +847,9 @@ impl Relay {
             if let Some(format) = terminal {
                 format.apply(&mut result);
             }
+            if let Some(batch) = pending {
+                batch.deliver(&self.mailboxes, key, &mut result);
+            }
             let response = mcp::success(&rpc, result);
             return public_response(response, None).await;
         }
@@ -799,14 +862,15 @@ impl Relay {
                 root_guard.as_ref(),
             )
             .await;
-        match terminal {
+        let response = match terminal {
             Some(format) => {
                 hosts::Decoration::Terminal(format)
                     .apply(response, None)
                     .await
             }
             None => response,
-        }
+        };
+        agents::Pending::response(pending, &self.mailboxes, key, response).await
     }
 
     async fn forward_locked(
@@ -1164,6 +1228,7 @@ mod tests {
             root_scopes: hosts::RootScopes::default(),
             empty_meta: Proxy::empty_meta(),
             access_sessions: access::AccessSessions::default(),
+            mailboxes: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
         });

@@ -1,11 +1,14 @@
 //! Short-lived, single-file HTTP capabilities issued by an authenticated root shell.
 mod jobs;
 pub(super) fn receive_descriptor() -> Value {
-    jobs::receive_descriptor()
+    let mut tool = jobs::receive_descriptor();
+    super::agents::describe(&mut tool);
+    tool
 }
 
 pub(super) fn decorate_shell(tool: &mut Value) {
     let descriptor = receive_descriptor();
+    super::agents::describe(tool);
     tool["inputSchema"]["properties"]["file"] =
         descriptor["inputSchema"]["properties"]["file"].clone();
     tool["_meta"]["openai/fileParams"] = serde_json::json!(["file"]);
@@ -760,6 +763,7 @@ mod tests {
             root_scopes: Default::default(),
             empty_meta: crate::proxy::Proxy::empty_meta(),
             access_sessions: super::super::access::AccessSessions::default(),
+            mailboxes: Default::default(),
             transfers: Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
         }
