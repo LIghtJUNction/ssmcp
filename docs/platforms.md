@@ -22,6 +22,14 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.26.0
+
+[Source `789e99c`](https://github.com/LIghtJUNction/ssmcp/commit/789e99cf222d5c51bcde15523f80ce90dd34309b) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.26.0) · [Build 49137030946](https://github.com/LIghtJUNction/ssmcp/actions/runs/49137030946) · [Installers 49138074547](https://github.com/LIghtJUNction/ssmcp/actions/runs/49138074547)
+
+Linux, macOS and Windows passed the native build and published installer checks on both x86-64 and ARM64. All 23 uploaded files matched the local SHA-256 digests. The [manifest](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.26.0/RELEASE-MANIFEST.json) records the native and Android build identities. The SHA-256 of [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.26.0/SHA256SUMS) is `caa2279bb88ac1eb3c32180ecb9212ef0c2080068a34909c2aef32c95545264f`.
+
+Kam 0.6.16 and Android NDK 30.0.16248370 built the ARM64 module. On PHK110, we exercised the release CLI and ripgrep in temporary directories against the installed Bash environment. All 62 checks passed without replacing the running publisher. The interactive approval cases used non-interactive requests to check when user confirmation would be needed. The [Android 0.2.9 release](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.9) and companion ZIP contain the same signed manager APK. Both module update feeds and the app feed matched the released files after promotion.
+
 ## Release verification for v0.21.1
 
 [Source `78036e2`](https://github.com/LIghtJUNction/ssmcp/commit/78036e2fa76b3c559bd90b06690d29c49188be50) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.21.1) · [Build 48699619216](https://github.com/LIghtJUNction/ssmcp/actions/runs/48699619216) · [Installers 48701739607](https://github.com/LIghtJUNction/ssmcp/actions/runs/48701739607)
