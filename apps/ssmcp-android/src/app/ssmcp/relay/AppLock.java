@@ -7,21 +7,26 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 
-/** Keep a separate, opaque window over open dialogs until the system confirms identity. */
+/** Cover open dialogs until the system confirms identity. A sudo prompt swaps out its entire content instead. */
 final class AppLock {
     private static final int CONFIRM = 4219;
     private final Surface host;
     private Dialog cover;
     private CancellationSignal prompt;
     private Runnable pending;
-    private boolean resumed, verified, credential;
+    private boolean resumed, verified, credential, inline;
     AppLock(Surface host){this.host=host;}
     static boolean enabled(Context context){
         return context.getSharedPreferences("appearance",0).getBoolean("lock",false);
     }
     void start(){
-        if(!enabled(host)||verified||cover!=null||host.isFinishing())return;
+        if(!enabled(host)||verified||blocked()||host.isFinishing())return;
         host.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(host instanceof SudoActivity){
+            inline=true;
+            ((SudoActivity)host).showLock(this::unlock);
+            return;
+        }
         LinearLayout l=host.line(true);
         l.setBackgroundColor(host.bg);host.pad(l,28,28);l.setGravity(Gravity.CENTER);
         host.put(l,host.new Mark(false),host.dp(72),host.dp(72),0);host.space(l,38);
@@ -36,7 +41,7 @@ final class AppLock {
     }
     void resume(){
         resumed=true;
-        if(cover!=null && !credential && prompt==null)unlock();
+        if(blocked() && !credential && prompt==null)unlock();
     }
     void pause(){resumed=false;}
     void stop(){
@@ -48,11 +53,12 @@ final class AppLock {
         confirm(()->{
             if(!resumed && !credential)return;
             verified=true;
+            inline=false;
             if(cover!=null){cover.dismiss();cover=null;}
             host.afterUnlock();
         });
     }
-    boolean blocked(){return cover!=null;}
+    boolean blocked(){return inline||cover!=null;}
     void toggle(){
         boolean next=!enabled(host);
         confirm(()->{
