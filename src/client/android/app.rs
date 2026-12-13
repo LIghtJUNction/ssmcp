@@ -15,6 +15,7 @@ use crate::Result;
 
 const PACKAGE: &str = "app.ssmcp.relay";
 const PM: &str = "/system/bin/pm";
+const FIRST_VERIFIER: u32 = 19; // SSMCP Android 0.2.7
 const MAX_APK: usize = 16 * 1024 * 1024;
 const FEEDS: [&str; 2] = [
     "https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/apps/ssmcp-android/update.json",
@@ -184,6 +185,29 @@ trait Device {
     async fn install(&self, apk: Bytes) -> Result<()>;
 }
 
+// Only the interactive sudo modes need the local verifier added in 0.2.7.
+// Inspect the primary user's package without fetching the feed or starting an installer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verifier {
+    Missing,
+    Old,
+    Ready,
+    Unknown,
+}
+
+async fn check_verifier(device: &impl Device) -> Verifier {
+    match device.installed().await {
+        Ok(None) => Verifier::Missing,
+        Ok(Some(code)) if code < FIRST_VERIFIER => Verifier::Old,
+        Ok(Some(_)) => Verifier::Ready,
+        Err(_) => Verifier::Unknown,
+    }
+}
+
+pub(super) async fn verifier() -> Verifier {
+    check_verifier(&Android).await
+}
+
 struct Android;
 impl Device for Android {
     async fn installed(&self) -> Result<Option<u32>> {
@@ -253,9 +277,18 @@ impl Device for Android {
     }
 }
 
-async fn apply(device: &impl Device) -> std::result::Result<Value, &'static str> {
+async fn apply(
+    device: &impl Device,
+    needs_verifier: bool,
+) -> std::result::Result<Value, &'static str> {
     let installed = device.installed().await.map_err(|_| "app_check_failed")?;
     let release = device.latest().await.map_err(|_| "app_check_failed")?;
+    if needs_verifier
+        && release.version_code < FIRST_VERIFIER
+        && installed.is_none_or(|code| code < FIRST_VERIFIER)
+    {
+        return Err("app_feed_old");
+    }
     if let Some(code) = installed {
         return Ok(release.outcome(code, false));
     }
@@ -302,7 +335,7 @@ pub(super) async fn run(state: &Path) -> Value {
     if lock.try_lock().is_err() {
         return json!({"key":"app_busy"});
     }
-    apply(&Android)
+    apply(&Android, super::shell::needs_verifier(state))
         .await
         .unwrap_or_else(|key| json!({"key":key}))
 }
@@ -362,11 +395,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn verifier_check_is_local_and_never_installs() {
+        for (code, expected) in [
+            (None, Verifier::Missing),
+            (Some(18), Verifier::Old),
+            (Some(19), Verifier::Ready),
+            (Some(21), Verifier::Ready),
+        ] {
+            let d = Fake::default();
+            d.code.set(code);
+            assert_eq!(check_verifier(&d).await, expected);
+            assert_eq!(
+                (d.checks.get(), d.downloads.get(), d.installs.get()),
+                (0, 0, 0)
+            );
+        }
+        let d = Fake {
+            fail_query: true,
+            ..Fake::default()
+        };
+        assert_eq!(check_verifier(&d).await, Verifier::Unknown);
+    }
+
+    #[tokio::test]
     async fn installed_older_equal_newer_and_racing_are_metadata_only() {
         for code in [17, 18, 19] {
             let d = Fake::default();
             d.code.set(Some(code));
-            let view = apply(&d).await.unwrap();
+            let view = apply(&d, false).await.unwrap();
             assert_eq!(
                 view["key"],
                 if code < 18 {
@@ -384,15 +440,29 @@ mod tests {
             race: true,
             ..Fake::default()
         };
-        assert_eq!(apply(&d).await.unwrap()["installed"], 19);
+        assert_eq!(apply(&d, false).await.unwrap()["installed"], 19);
         assert_eq!(d.downloads.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn approval_mode_rejects_incompatible_feed_before_downloading() {
+        for installed in [None, Some(17)] {
+            let d = Fake::default();
+            d.code.set(installed);
+            assert_eq!(apply(&d, true).await.unwrap_err(), "app_feed_old");
+            assert_eq!((d.downloads.get(), d.installs.get()), (0, 0));
+        }
+        let d = Fake::default();
+        d.code.set(Some(21));
+        assert_eq!(apply(&d, true).await.unwrap()["key"], "app_current");
+        assert_eq!((d.downloads.get(), d.installs.get()), (0, 0));
     }
 
     #[tokio::test]
     async fn missing_app_installs_once_then_checks_only() {
         let d = Fake::default();
-        assert_eq!(apply(&d).await.unwrap()["key"], "app_installed");
-        assert_eq!(apply(&d).await.unwrap()["key"], "app_current");
+        assert_eq!(apply(&d, false).await.unwrap()["key"], "app_installed");
+        assert_eq!(apply(&d, false).await.unwrap()["key"], "app_current");
         assert_eq!(
             (d.checks.get(), d.downloads.get(), d.installs.get()),
             (2, 1, 1)
@@ -411,14 +481,14 @@ mod tests {
                 ..Fake::default()
             },
         ] {
-            assert_eq!(apply(&d).await.unwrap_err(), "app_check_failed");
+            assert_eq!(apply(&d, false).await.unwrap_err(), "app_check_failed");
             assert_eq!((d.downloads.get(), d.installs.get()), (0, 0));
         }
         let d = Fake {
             corrupt: true,
             ..Fake::default()
         };
-        assert_eq!(apply(&d).await.unwrap_err(), "app_install_failed");
+        assert_eq!(apply(&d, false).await.unwrap_err(), "app_install_failed");
         assert_eq!(d.installs.get(), 0);
     }
 

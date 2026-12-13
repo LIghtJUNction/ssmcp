@@ -9,6 +9,7 @@ const logs = document.querySelector("#logs");
 const log = document.querySelector("#log");
 const message = document.querySelector("#message");
 const app = document.querySelector("#app");
+const verifierMessage = document.querySelector("#verifier-message");
 const appMessage = document.querySelector("#app-message");
 const config = document.querySelector("#config");
 const editor = document.querySelector("#config-text");
@@ -38,6 +39,7 @@ let view;
 let messageKey;
 let messageDetail;
 let startFeedback;
+let verifier = null;
 let appFeedback = { key: "app_hint" };
 let savedConfig;
 let editing;
@@ -160,8 +162,17 @@ function translate() {
   render();
 }
 
+function readVerifier(response) {
+  if (appFeedback.key === "app_feed_old") appFeedback = { key: "app_hint" };
+  const state = response.headers?.get("x-ssmcp-verifier");
+  verifier = ["missing", "old", "unknown", "ready"].includes(state) ? state : null;
+}
+
 function renderApp() {
   const { key, version } = appFeedback;
+  const warn = verifier && verifier !== "ready" && !["app_pending", "app_feed_old"].includes(key);
+  sync(verifierMessage, "hidden", !warn);
+  sync(verifierMessage, "textContent", warn ? text("verifier_" + verifier) : "");
   sync(app, "disabled", !view || disconnected || expired || key === "app_pending");
   sync(appMessage, "textContent", text(key).replace("{version}", () => version ? " " + version : ""));
 }
@@ -259,9 +270,12 @@ async function installOrCheckApp() {
   renderApp();
   try {
     const response = await fetch("/app", { method: "POST", headers });
-    const { key, version } = await response.json();
-    const failure = ["app_check_failed", "app_install_failed", "app_busy"].includes(key);
+    const { key, version, installed } = await response.json();
+    const failure = ["app_check_failed", "app_install_failed", "app_feed_old", "app_busy"].includes(key);
     const success = response.ok && ["app_current", "app_available", "app_installed"].includes(key);
+    if (success && verifier && Number.isInteger(installed)) {
+      verifier = installed < 19 ? "old" : key === "app_installed" ? "setup" : "ready";
+    }
     appFeedback = failure || success ? { key, version } : { key: "app_unknown" };
   } catch {
     appFeedback = { key: "app_unknown" };
@@ -302,6 +316,7 @@ async function editConfig(file) {
     const response = await fetch("/" + file, { headers, cache: "no-store" });
     if (!response.ok) throw new Error();
     editor.value = savedConfig = await response.text();
+    if (file === "shell") readVerifier(response);
     editing = file;
     configHelp.hidden = file !== "config";
     shellHelp.hidden = file !== "shell";
@@ -311,7 +326,10 @@ async function editConfig(file) {
   } finally {
     busy = false;
     render();
-    if (!config.hidden) (file === "shell" ? shellTitle : editor).focus();
+    if (!config.hidden) {
+      const focus = file === "shell" ? (verifierMessage.hidden ? shellTitle : app) : editor;
+      focus.focus();
+    }
   }
 }
 
@@ -327,9 +345,11 @@ async function saveConfig() {
     messageKey = response.ok ? editing + "_saved" : response.status === 409 ? "config_busy" : "config_save_failure";
     if (response.ok) {
       editor.value = savedConfig = await response.text();
+      if (editing === "shell") readVerifier(response);
       startFeedback = null;
       config.hidden = true;
       await refresh();
+      if (editing === "shell" && !verifierMessage.hidden) app.focus();
     } else {
       messageDetail = (await response.json().catch(() => null))?.detail;
     }

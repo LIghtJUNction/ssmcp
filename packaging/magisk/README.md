@@ -54,6 +54,8 @@ nopasswd = [
 | `credential` | Require the phone's PIN, pattern or password. |
 | `deny` | Block every sudo request, including exceptions. |
 
+The module works on its own with `none` or `deny`. With verification enabled, opening or saving **Bash & sudo** checks for a compatible app on this device. If prompted, choose **Install or check app** and set up Root mode. A missing app blocks commands that require verification. If the feed offers only an incompatible version, the installer skips the download.
+
 Verification needs Android 11 or later and SSMCP Android 0.2.7 or later in Root mode. Review the full command on the phone. Approval applies once. A rejection, unavailable verifier, changed policy or 45-second timeout cancels the request. `sudo -n` returns immediately if approval would be required.
 
 Each `nopasswd` entry matches the exact executable path and all arguments. For example, the first rule allows `sudo id -u` and still prompts for `sudo id`. Arguments are literal, with no wildcard expansion by the policy. Only allow commands whose inputs you trust. Granting an interpreter, a command that runs other programs or a tool that reads commands from standard input can effectively grant unrestricted root access.
@@ -165,6 +167,8 @@ On a Linux development host, `make test-magisk` checks installation and upgrade 
 ## Bash 与 sudo
 
 打开模块的「操作」→「Bash 与 sudo」，可直接编辑 `/data/adb/ssmcp/shell.toml`。默认挂载 `/bash`，旧入口 `/bin/sh` 也使用 Bash。普通命令以 UID 9999 运行。默认配置 `auth = "none"` 允许能执行 Shell 的用户通过 `sudo` 免验证运行任意 root 命令。
+
+使用 `none` 或 `deny` 时，只装模块即可。启用验证后，打开或保存「Bash 与 sudo」配置会检查本机应用。若提示未安装，请点「安装或检查应用」，再打开应用选择 Root 模式。下载源版本过旧时会跳过下载。没有可用的应用时，要求验证的命令会被拒绝。
 
 如需逐次验证，可复制[上面的配置示例](#bash-and-sudo)。`device` 允许强生物识别或系统锁屏凭据，`biometric` 仅允许强生物识别，`credential` 仅允许锁屏 PIN、图案或密码。验证需要 Android 11 及以上，并在 0.2.7 及以上管理应用中选择 Root 模式。每条 `nopasswd` 规则按程序绝对路径和全部参数精确匹配。设为 `deny` 后，免密规则也会停用。
 

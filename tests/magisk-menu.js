@@ -49,6 +49,7 @@ async function fixture(initiallyConnected = true) {
   let shell = 'auth = "none"';
   let hold;
   let appReply;
+  let verifier;
   const confirms = [];
   const copies = [];
   let consent = true;
@@ -87,7 +88,7 @@ async function fixture(initiallyConnected = true) {
         } else {
           assert.equal(options.cache, "no-store");
         }
-        return { ok: true, text: async () => shell };
+        return { ok: true, headers: { get: name => name === "x-ssmcp-verifier" ? verifier : null }, text: async () => shell };
       }
       if (path === "/config") {
         if (options.method === "PUT") config = options.body;
@@ -111,6 +112,7 @@ async function fixture(initiallyConnected = true) {
   await new Promise(resolve => setImmediate(resolve));
   return { elements, calls, confirms, timers, copies, requests,
     visibility(hidden) { context.document.hidden = hidden; return context.document.onvisibilitychange(); },
+    verifier(state) { verifier = state; },
     replyToApp(reply) { appReply = reply; },
     holdStatus() {
       let release;
@@ -175,7 +177,7 @@ async function main() {
     const button = app.elements.get("#app");
     const message = app.elements.get("#app-message");
     for (const [key, status, expected = key] of [
-      ["app_installed", 200], ["app_current", 200], ["app_busy", 409],
+      ["app_installed", 200], ["app_current", 200], ["app_busy", 409], ["app_feed_old", 409],
       ["app_check_failed", 502], ["app_install_failed", 500],
       ["start_success", 200, "app_unknown"], ["app_current", 500, "app_unknown"],
     ]) {
@@ -189,7 +191,7 @@ async function main() {
     assert.equal(message.textContent, locales.en.app_unknown);
     await app.expire();
     assert.equal(button.disabled, true);
-    assert.deepEqual(app.calls.map(([path]) => path), Array(8).fill("/app"));
+    assert.deepEqual(app.calls.map(([path]) => path), Array(9).fill("/app"));
   }
   {
     const app = await fixture();
@@ -430,6 +432,36 @@ async function main() {
     assert.equal(shell.focused, true);
     assert.deepEqual(app.calls.map(([path, options]) => [path, options.method || "GET"]),
       [["/shell", "GET"], ["/shell", "PUT"], ["/shell", "PUT"], ["/shell", "GET"]]);
+  }
+  {
+    const ui = await fixture();
+    const button = ui.elements.get("#app");
+    const hint = ui.elements.get("#verifier-message");
+    const editor = ui.elements.get("#config-text");
+    const save = ui.elements.get("#save");
+    const open = ui.elements.get("#edit-shell");
+    await open.onclick();
+    assert.equal(hint.hidden, true);
+    ui.verifier("missing");
+    editor.value = 'auth = "biometric"';
+    editor.oninput();
+    await save.onclick();
+    assert.equal(hint.textContent, locales.en.verifier_missing);
+    assert.equal(hint.hidden, false);
+    assert.ok(button.focused);
+    assert.equal(ui.calls.filter(([path]) => path === "/app").length, 0);
+    const lang = ui.elements.get("#language");
+    lang.value = "zh-CN"; lang.onchange();
+    assert.equal(hint.textContent, locales["zh-CN"].verifier_missing);
+    ui.replyToApp({ok: true, json: async () => ({ key: "app_installed", installed: 21, version: "0.2.9" })});
+    await button.onclick();
+    assert.equal(hint.textContent, locales["zh-CN"].verifier_setup);
+    for (const state of ["old", "unknown", "ready", null]) {
+      ui.verifier(state); await open.onclick();
+      assert.equal(hint.hidden, !state || state === "ready");
+      if (!hint.hidden) assert.equal(hint.textContent, locales["zh-CN"]["verifier_" + state]);
+      ui.elements.get("#cancel").onclick();
+    }
   }
   console.log("PASS Android menu Bash and sudo settings, app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
 }

@@ -1,5 +1,5 @@
 //! Magisk's local shell policy. Only the root publisher reads this file.
-use super::{atomic_write, nonce};
+use super::{app, atomic_write, nonce};
 use crate::Result;
 use serde::Deserialize;
 use std::{
@@ -112,6 +112,11 @@ pub(super) fn read_config(state: &Path) -> Result<String> {
     Ok(text)
 }
 
+pub(super) fn needs_verifier(state: &Path) -> bool {
+    Policy::load(state)
+        .is_ok_and(|p| matches!(p.auth, Auth::Device | Auth::Biometric | Auth::Credential))
+}
+
 pub(super) fn save_config(state: &Path, text: &str) -> Result<()> {
     Policy::parse(text)?;
     atomic_write(&state.join("shell.toml"), text.as_bytes(), 0o600)
@@ -132,6 +137,15 @@ impl Drop for Request {
 }
 
 async fn approve(state: &Path, mode: &str, argv: &[String]) -> Result<()> {
+    match app::verifier().await {
+        app::Verifier::Missing => return Err(
+            "SSMCP app missing. Open the module control page, choose Install or check app, then select Root mode (SSMCP 0.2.7+).".into(),
+        ),
+        app::Verifier::Old => return Err(
+            "Update the SSMCP app to 0.2.7 or later and select Root mode to verify sudo.".into(),
+        ),
+        app::Verifier::Ready | app::Verifier::Unknown => {}
+    }
     let dir = state.join("run");
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -172,7 +186,7 @@ async fn approve(state: &Path, mode: &str, argv: &[String]) -> Result<()> {
             .output()
             .await?;
         if !launch.status.success() || String::from_utf8_lossy(&launch.stderr).contains("Error") {
-            return Err("cannot open SSMCP approval on this device".into());
+            return Err("cannot open approval. Check that SSMCP 0.2.7+ is installed and enabled in Root mode".into());
         }
         loop {
             match fs::read(&request.reply) {
