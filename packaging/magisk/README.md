@@ -64,6 +64,10 @@ Bash uses `/data/local/ssmcp/home` and `/data/local/ssmcp/tmp`. Keep `/data/loca
 
 The module supervisor still needs root to manage the private state and the configured file mounts. Review writable mounts separately. Keep the module, its policy and its runtime binaries outside writable shares. The ordinary Android CLI extension runs under its own app identity.
 
+Run `ssmcp-doctor` for an offline check of your user ID, writable directories and command paths. Scripts can use `ssmcp-doctor --json` and check the exit status. It never requests root. Use `jq` for JSON, `rg` to search files and `tree` to inspect a directory.
+
+Bash sets `umask 077` and creates private directories for configuration, caches, data and state under `$HOME`. Put executable scripts in `~/.local/bin`. This directory comes last in the default PATH and is outside sudo’s search path. Upgrades add it only when the previous `shell.toml` still matches the original file byte for byte.
+
 Every installation checks stock shell mounts and generated tools. The installer retains edited policies, custom mounts, disabled fragments, login data and trusted servers. It removes obsolete BusyBox links and archives an unused, verified legacy Bash installation as `/data/adb/ssmcp/.shell-before-bundled-bash`. Reboot to activate the new publisher before relying on the new execution policy.
 
 An upgrade converts the old path prefixes and empty-directory syntax in `config.toml` and its fragments, validates the combined configuration, and atomically replaces each changed file. Environment and startup commands are preserved. Legacy `read_only` settings and native resource declarations need explicit migration before installation; the upgrader leaves all configuration files unchanged when it detects one. A directory's mode controls that directory and does not make its existing child files read-only.
@@ -148,7 +152,7 @@ Version 0.12.20 adds the update feed used by Magisk and KernelSU. Install this Z
 
 Use [Kam](https://github.com/MemDeco-WG/Kam), set `ANDROID_NDK_HOME` to the installed NDK, and install Rust's `aarch64-linux-android` target. Run `kam build packaging/magisk` from the SSMCP repository. The hook uses the NDK's Android API 26 compiler and produces `packaging/magisk/dist/ssmcp-magisk-arm64.zip`; `CARGO_TARGET_DIR` can point to an existing shared Cargo cache. The module version and version code must match `Cargo.toml`.
 
-The Unix tool build requires an AArch64 GNU cross compiler, binutils, Linux headers, Make, patch, curl and standard host build tools. The hook verifies the sources in `packaging/magisk/unix/sources.lock` and caches the static PIE binaries. Distribute `$CARGO_TARGET_DIR/magisk-unix/ssmcp-magisk-unix-sources.tar.gz` alongside the ZIP. The default target directory is `target`.
+The Unix tool build requires an AArch64 GNU cross compiler, binutils, Linux headers, Make, patch, curl and standard host build tools. The hook verifies Bash, BusyBox, musl and jq against `packaging/magisk/unix/sources.lock` and caches the static PIE binaries. The ripgrep build verifies the crate checksum in `unix/ripgrep.sh` and builds its locked dependencies with Cargo and the Android NDK. Distribute `$CARGO_TARGET_DIR/magisk-unix/ssmcp-magisk-unix-sources.tar.gz` alongside the ZIP. The default target directory is `target`.
 
 To also build the companion ZIP, sign the Android app with the same key used for your previous APK. Run these commands from the repository root after the Kam build with Android SDK 36 configured.
 
@@ -171,6 +175,10 @@ On a Linux development host, `make test-magisk` checks installation and upgrade 
 使用 `none` 或 `deny` 时，只装模块即可。启用验证后，打开或保存「Bash 与 sudo」配置会检查本机应用。若提示未安装，请点「安装或检查应用」，再打开应用选择 Root 模式。下载源版本过旧时会跳过下载。没有可用的应用时，要求验证的命令会被拒绝。
 
 如需逐次验证，可复制[上面的配置示例](#bash-and-sudo)。`device` 允许强生物识别或系统锁屏凭据，`biometric` 仅允许强生物识别，`credential` 仅允许锁屏 PIN、图案或密码。验证需要 Android 11 及以上，并在 0.2.7 及以上管理应用中选择 Root 模式。每条 `nopasswd` 规则按程序绝对路径和全部参数精确匹配。设为 `deny` 后，免密规则也会停用。
+
+运行 `ssmcp-doctor` 可离线检查当前身份、目录写入权限和常用命令路径，全程无需 root。脚本可用 `ssmcp-doctor --json` 读取结果，检查失败时退出码为 1。用 `jq` 处理 JSON，`rg` 搜索文件内容，`tree` 查看目录结构。
+
+Bash 默认使用 `umask 077`，在主目录下为配置、缓存、数据和状态创建私有目录。个人脚本可放在 `~/.local/bin`，记得加执行权限。该目录排在默认 PATH 末尾，sudo 不会在这里搜索命令。仅当旧版 `shell.toml` 与出厂文件逐字节一致时，升级才会追加这个目录。
 
 普通命令使用自定义 PATH，建议保留 `/data/local/ssmcp/bin`。root 命令使用固定 PATH，工作目录为 `/`。升级后请重启使新服务生效。安装会保留自定义配置、登录和信任记录，移除失效的工具链接，对确认无引用的旧版 Bash 做归档。
 

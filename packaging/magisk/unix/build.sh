@@ -52,10 +52,13 @@ fi
 mkdir payload
 tar -xf sources/musl-1.2.6.tar.gz
 tar -xf sources/bash-5.3.tar.gz
+tar -xf sources/jq-1.8.2.tar.gz
 tar -xf sources/busybox-1.38.0.tar.bz2
 install -m644 musl-1.2.6/COPYRIGHT payload/musl-COPYRIGHT
 install -m644 bash-5.3/COPYING payload/bash-COPYING
 install -m644 busybox-1.38.0/LICENSE payload/busybox-LICENSE
+install -m644 jq-1.8.2/COPYING payload/jq-COPYING
+install -m644 jq-1.8.2/vendor/oniguruma/COPYING payload/oniguruma-COPYING
 install -m644 sources/sources.lock payload/unix-sources.lock
 
 build_unix() {
@@ -105,8 +108,17 @@ build_unix() {
         make -j"$jobs" CC="$CC" busybox
         cp busybox ../payload/
     )
-    chmod 755 payload/bash payload/busybox
-    for elf in payload/bash payload/busybox; do
+    (
+        cd jq-1.8.2
+        CFLAGS="-O2 -std=gnu17 -ffile-prefix-map=$tmp=." LDFLAGS=-static \
+            AR=aarch64-linux-gnu-ar RANLIB=aarch64-linux-gnu-ranlib \
+            ./configure --host=aarch64-linux-musl --build="$(sh config/config.guess)" \
+                --disable-docs --disable-shared --enable-all-static --with-oniguruma=builtin
+        make -j"$jobs"
+        aarch64-linux-gnu-strip -o ../payload/jq jq
+    )
+    chmod 755 payload/bash payload/busybox payload/jq
+    for elf in payload/bash payload/busybox payload/jq; do
         aarch64-linux-gnu-readelf -Whl "$elf" > headers
         grep -q 'Machine:.*AArch64' headers
         grep -q 'Type:.*DYN' headers
@@ -126,14 +138,16 @@ build_unix() {
             env -u PWD qemu-aarch64 ../../payload/bash --noprofile --norc -ec \
                 '[[ $PWD = "$1" && $(pwd -P) = "$1" ]]' bash "$tmp/private/home"
         )
+        qemu-aarch64 payload/jq -en '"ssmcp" | test("^ssm")' >/dev/null
         qemu-aarch64 payload/busybox --list >applets
         if grep -Ex 'su|sudo|login|bash|sh' applets; then exit 1; fi
         echo '2 3' | qemu-aarch64 payload/busybox awk '{exit $1+$2!=5}'
     fi
 }
 
-echo 'Building ARM64 Bash and BusyBox'
-trap 'r=$?; if (( r != 0 )); then tail -n 50 "$tmp/build.log" >&2; fi; rm -rf -- "$tmp"' EXIT
+exec 3>&2
+echo 'Building ARM64 Bash, BusyBox and jq'
+trap 'r=$?; if (( r != 0 )); then tail -n 50 "$tmp/build.log" >&3; fi; rm -rf -- "$tmp"' EXIT
 build_unix >build.log 2>&1
 mv payload "$target/$key"
 cp -p "$target/$key/"* "$bin/"

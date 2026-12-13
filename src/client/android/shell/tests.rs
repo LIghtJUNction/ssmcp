@@ -112,16 +112,29 @@ async fn shell_identity_and_sudo() {
     )
     .unwrap()
     .unwrap();
-    let child = command.process_group(0).current_dir(&dir)
+    let home = dir.join("home");
+    fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    std::os::unix::fs::chown(&home, Some(9999), Some(9999)).unwrap();
+    let child = command.process_group(0).current_dir(&home)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .args(["-ec",r#"
             test "$(id -u)" = 9999
             test "$(id -G)" = "9999 3003"
-            test ! -r state/shell.toml
+            test ! -r ../state/shell.toml
+            test "$TMP" = "$TMPDIR" && test "$TEMP" = "$TMPDIR"
+            test "$XDG_CACHE_HOME" = "$HOME/.cache"
+            test "$XDG_CONFIG_HOME" = "$HOME/.config"
+            test "$XDG_STATE_HOME" = "$HOME/.local/state"
+            test "$XDG_DATA_HOME" = "$HOME/.local/share"
+            test "$(umask)" = 0077
+            for sub in .config .cache .local .local/bin .local/share .local/state; do
+                test "$(stat -c %u:%a "$sub")" = 9999:700
+            done
+            test "$PATH" = /usr/bin:/bin
             grep -Eq '^NoNewPrivs:[[:space:]]+1' /proc/self/status
             grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
             run() {
-                TEST_ARGS="$1" TEST_CODE="$2" ./probe --ignored --exact client::android::shell::tests::shell_identity_and_sudo --nocapture
+                TEST_ARGS="$1" TEST_CODE="$2" ../probe --ignored --exact client::android::shell::tests::shell_identity_and_sudo --nocapture
             }
             run '["/usr/bin/id","-u"]' 0
             printf "stream-test\n" | run '["/usr/bin/cat"]' 0

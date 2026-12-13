@@ -1,6 +1,6 @@
 # Bash runs without root. Changes apply to new commands.
 # sudo always searches protected directories, independently of this PATH.
-path = "/data/local/ssmcp/bin:/system/bin:/system/xbin:/vendor/bin"
+path = "/data/local/ssmcp/bin:/system/bin:/system/xbin:/vendor/bin:/data/local/ssmcp/home/.local/bin"
 
 # none = passwordless root for every explicit sudo command (default)
 # device = strong biometric or screen lock | biometric | credential | deny
