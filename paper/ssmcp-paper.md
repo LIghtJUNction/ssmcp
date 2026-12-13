@@ -746,7 +746,7 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 
 [20] OpenAI. **mcpfs: MCP Filesystem Tools**. 固定提交 48b359f59fb58b7d679594d42dadaa205fd2e62c，Apache-2.0 许可，访问日期：2026-12-08. [固定上游源码](https://github.com/openai/mcpfs/tree/48b359f59fb58b7d679594d42dadaa205fd2e62c).
 
-[21] lightjunction. **SSMCP native mcpfs validation record**. 软件 0.13.4，验证日期：2026-12-08. [增量验证记录](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/validation/mcpfs-2026-12-08.json). 记录固定代码提交 5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef、运行二进制 SHA-256、执行命令与结果。
+[21] lightjunction. **SSMCP native mcpfs validation record**. 软件 0.13.4，验证日期：2026-12-08. [增量验证记录](https://github.com/LIghtJUNction/ssmcp/blob/0865397ace06c24378f64c0a65d2388b4ff7bebd/docs/validation/mcpfs-2026-12-08.json). 记录固定代码提交 5e67c3b4a1bbe310560fbfec2b3b7100a953c7ef、运行二进制 SHA-256、执行命令与结果。
 
 [22] Jones M, Campbell B, Mortimore C. **JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants**. RFC 7523, 2015. [RFC Editor](https://www.rfc-editor.org/rfc/rfc7523.html).
 
@@ -756,7 +756,7 @@ SC01 的扩展重点是让核对依据独立且具体。拟议动作应带有目
 
 [25] Anthropic. **Accept workload authorization grants**. Claude Platform Docs，访问日期：2026-12-09. [官方接收端文档](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants).
 
-[26] lightjunction. **SSMCP and Meter workload authorization validation record**. 验证日期：2026-12-09. [WAG 增量验证记录](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/validation/wag-2026-12-09.json). 记录受控签名、授权服务与 MCP 资源接收端的隔离联动检查，源码和运行产物按该记录固定。
+[26] lightjunction. **SSMCP and Meter workload authorization validation record**. 验证日期：2026-12-09. [WAG 增量验证记录](https://github.com/LIghtJUNction/ssmcp/blob/e6b44968c50ba8ffc625790b8c8c0752bbfebc6f/docs/validation/wag-2026-12-09.json). 记录受控签名、授权服务与 MCP 资源接收端的隔离联动检查，源码和运行产物按该记录固定。
 
 [27] lightjunction. **SSMCP 三中继故障隔离验证记录**. 2026-12-11. [运行记录](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/paper/relay-validation.json)、[三中继夹具](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/tests/background-multi.py)与 [TLS 辅助脚本](https://github.com/LIghtJUNction/ssmcp/blob/270ae5b5a92efb813fa045fb9147694703e47ab7/tests/https-tunnel.py). 发布任务与隧道重连分别见 `src/client.rs` 和 `src/tunnel/client.rs`。
 
