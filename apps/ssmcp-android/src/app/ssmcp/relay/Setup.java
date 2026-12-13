@@ -44,6 +44,10 @@ final class Setup {
         a.put(brand,a.new Mark(false),a.dp(36),a.dp(36),0);
         a.space(brand,12);
         a.put(brand,a.type("SSMCP",18,a.ink,true),a.wrap,a.wrap,0);
+        a.fill(brand);
+        a.put(brand,a.icon("palette",a.sub,t("主题","Theme"),()->{
+            if(!busy)new ThemeSheet(a);
+        }),a.dp(48),a.dp(48),0);
         a.space(page,28);
         a.title(page,t("选择运行方式","Choose a setup"));
         a.space(page,12);

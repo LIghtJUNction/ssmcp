@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.app.*;
 import android.content.*;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.*;
@@ -35,10 +34,15 @@ abstract class Surface extends Activity {
     final PathInterpolator settle=new PathInterpolator(.2f,0,0,1);
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
-        dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        SharedPreferences p=getSharedPreferences("appearance",0);
-        int theme=p.getInt("theme",0);
-        if(theme!=0)dark=theme==2;
+        AppTheme colors=AppTheme.current(this);
+        dark=colors.dark;
+        bg=colors.bg; ink=colors.ink; sub=colors.sub; blue=colors.accent;
+        tint=colors.tint; soft=colors.soft; hair=colors.hair; panel=colors.panel;
+        good=colors.good; red=colors.red;
+        if(this instanceof Main){
+            getWindow().setBackgroundDrawable(new ColorDrawable(bg));
+            getWindow().setNavigationBarColor(bg);
+        }
         english=Words.english(this);
         if(AppLock.enabled(this))getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(Build.VERSION.SDK_INT>=30){
@@ -46,12 +50,7 @@ abstract class Surface extends Activity {
             int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if(bars!=null)bars.setSystemBarsAppearance(dark?0:light,light);
         }
-        bg=color("FAFAF8","101114"); ink=color("14191F","F5F5F3"); sub=color("596471","ADB4C1");
-        blue=color("215BE3","9ABBFF"); tint=color("E6EEFF","21355A");
-        soft=color("EFF1F2","22252B"); hair=color("E3E6E9","2C3036"); panel=color("FFFFFF","191B20");
-        good=color("007D61","5BD8AE"); red=color("B4282C","FF9C95");
     }
-    int color(String light,String night){return Color.parseColor("#"+(dark?night:light));}
     int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     LinearLayout line(boolean vertical) {
         LinearLayout l=new LinearLayout(this);
@@ -213,6 +212,12 @@ abstract class Surface extends Activity {
                 case "user":c.drawCircle(12,8,4,p);c.drawArc(4,14,20,26,180,180,false,p);break;
                 case "chart":lines(c,4,4,4,20,21,20);lines(c,8,15,12,10,15,12,21,5);break;
                 case "power":c.drawArc(4,4,20,20,-58,296,false,p);lines(c,12,2,12,11);break;
+                case "palette":
+                    Path palette=new Path();
+                    palette.moveTo(12,3);palette.cubicTo(6,3,3,7,3,12);
+                    palette.cubicTo(3,17,7,21,12,21);palette.cubicTo(16,21,12,16,16,16);
+                    palette.cubicTo(24,16,22,3,12,3);c.drawPath(palette,p);
+                    c.drawPoint(8,10,p);c.drawPoint(12,7.5f,p);c.drawPoint(16,10,p);c.drawPoint(8,14,p);break;
                 case "settings":lines(c,4,7,8,7);lines(c,13,7,20,7);lines(c,4,17,12,17);lines(c,17,17,20,17);c.drawCircle(10,7,2.5f,p);c.drawCircle(14,17,2.5f,p);break;
                 case "down":lines(c,7,10,12,15,17,10);break;
                 case "next":lines(c,10,7,15,12,10,17);break;
