@@ -144,3 +144,15 @@ async fn shell_identity_and_sudo() {
         "{stdout}\n{stderr}"
     );
 }
+
+#[test]
+fn verifier_is_only_needed_for_interactive_policies() {
+    let root = std::env::temp_dir().join(nonce().unwrap());
+    fs::create_dir(&root).unwrap();
+    for auth in ["none", "deny", "device", "biometric", "credential"] {
+        let cfg = format!("path='/system/bin'\nauth='{auth}'\n");
+        save_config(&root, &cfg).unwrap();
+        assert_eq!(needs_verifier(&root), !matches!(auth, "none" | "deny"));
+    }
+    fs::remove_dir_all(root).unwrap();
+}

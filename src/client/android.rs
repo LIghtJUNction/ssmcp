@@ -855,6 +855,23 @@ mod runtime {
             }
         }
 
+        async fn shell_response(&self, mut response: Response) -> Response {
+            // Only authorized successful reads/saves reach the package manager. No network I/O.
+            if response.status().is_success() && shell::needs_verifier(&self.status.state) {
+                let hint = match app::verifier().await {
+                    app::Verifier::Missing => "missing",
+                    app::Verifier::Old => "old",
+                    app::Verifier::Unknown => "unknown",
+                    app::Verifier::Ready => "ready",
+                };
+                response.headers_mut().insert(
+                    "x-ssmcp-verifier",
+                    header::HeaderValue::from_static(hint),
+                );
+            }
+            response
+        }
+
         async fn save_config(
             &self,
             headers: &HeaderMap,
@@ -1182,9 +1199,10 @@ mod runtime {
                 menu.save_config(&headers, MenuFile::Publisher, &contents).await
             }))
             .route("/shell", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
-                menu.config(&headers, MenuFile::Shell)
+                menu.shell_response(menu.config(&headers, MenuFile::Shell)).await
             }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
-                menu.save_config(&headers, MenuFile::Shell, &contents).await
+                let response = menu.save_config(&headers, MenuFile::Shell, &contents).await;
+                menu.shell_response(response).await
             }).layer(DefaultBodyLimit::max(shell::CONFIG_LIMIT)))
             .route("/app", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 if !menu.authorized(&headers) {
@@ -1192,7 +1210,7 @@ mod runtime {
                 }
                 let outcome = app::run(&menu.status.state).await;
                 let status = match outcome["key"].as_str() {
-                    Some("app_busy") => StatusCode::CONFLICT,
+                    Some("app_busy" | "app_feed_old") => StatusCode::CONFLICT,
                     Some("app_check_failed" | "app_install_failed") => StatusCode::SERVICE_UNAVAILABLE,
                     _ => StatusCode::OK,
                 };
