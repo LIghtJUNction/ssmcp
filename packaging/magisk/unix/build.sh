@@ -83,7 +83,9 @@ build_unix() {
         cd bash-5.3
         for file in ../sources/bash53-*; do patch --batch -p0 < "$file"; done
         # Android provides /proc/self/fd even without /dev/fd symlinks.
-        bash_cv_dev_fd=whacky bash_cv_dev_stdin=absent bash_cv_sys_named_pipes=present \
+        # musl supports getcwd(NULL, 0). Bash's cross-compile fallback scans
+        # parent directories, which Android protects from the shell UID.
+        bash_cv_getcwd_malloc=yes bash_cv_dev_fd=whacky bash_cv_dev_stdin=absent bash_cv_sys_named_pipes=present \
             CFLAGS="-O2 -std=gnu17 -ffile-prefix-map=$tmp=." LDFLAGS=-static \
             CC_FOR_BUILD='cc -std=gnu17' AR=aarch64-linux-gnu-ar RANLIB=aarch64-linux-gnu-ranlib \
             ./configure --host=aarch64-linux-musl --build="$(sh support/config.guess)" \
@@ -115,6 +117,15 @@ build_unix() {
     if command -v qemu-aarch64 >/dev/null; then
         qemu-aarch64 payload/bash --noprofile --norc -c \
             'read -ra v < <(echo 2 3); [[ $BASH_VERSION == 5.3.20* ]] && (( v[0] + v[1] == 5 ))'
+        # Exercise physical pwd below a searchable but unreadable ancestor.
+        mkdir -p private/home
+        chmod 0111 private
+        (
+            trap 'chmod 0755 "$tmp/private"' EXIT
+            cd private/home
+            env -u PWD qemu-aarch64 ../../payload/bash --noprofile --norc -ec \
+                '[[ $PWD = "$1" && $(pwd -P) = "$1" ]]' bash "$tmp/private/home"
+        )
         qemu-aarch64 payload/busybox --list >applets
         if grep -Ex 'su|sudo|login|bash|sh' applets; then exit 1; fi
         echo '2 3' | qemu-aarch64 payload/busybox awk '{exit $1+$2!=5}'
