@@ -22,8 +22,8 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 
 | 你想做什么 | 选这个 |
 | --- | --- |
-| Android 9+ 管理设备 | [下载 0.2.5 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.5/ssmcp-android.apk)，填入中继地址并登录。无需 root。 |
-| Android 0.2.6 首次启动 | 登录前先安装 [CLI 服务扩展](apps/ssmcp-android/README.md#本机服务)，或授权 Root 并识别已刷入的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md)。 |
+| Android 9+ 管理设备 | [下载 0.2.9 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.9/ssmcp-android.apk)，首次登录前选择运行方式。 |
+| Android 首次启动 | 普通模式安装 [CLI 服务扩展](apps/ssmcp-android/README.md#本机服务)，或授权 Root 并识别已刷入的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md)。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
 | Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`，再打开一个终端。 |
 | Linux / macOS | 运行下方命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以运行 `paru -S ssmcp-bin`。 |
