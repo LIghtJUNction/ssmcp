@@ -93,8 +93,26 @@ def verify_modern(connect, token):
             assert data["cacheScope"] == "private" and data["ttlMs"] == 0
         return data
 
+    # Stateless callers sharing a bearer need distinct, repeatable mailbox identities.
+    private = "fixture-private-agent-01"
+    agent = request("tools/call", {"name": "shell", "arguments": {"command": "agent whoami", "agent_id": private}})
+    address = agent["structuredContent"]["address"]
+    assert private not in json.dumps(agent)
+    meta = {VERSION: MODERN, CAPABILITIES: {}, "ssmcp/agentId": private}
+    same = request("tools/call", {"name": "shell", "arguments": {"command": "agent whoami"}, "_meta": meta})
+    assert same["structuredContent"]["address"] == address
+    other = {VERSION: MODERN, CAPABILITIES: {}, "openai/session": "fixture-conversation-02"}
+    send = "agent send " + json.dumps({"to": address, "text": "ready"})
+    sent = request("tools/call", {"name": "shell", "arguments": {"command": send}, "_meta": other})
+    assert sent["structuredContent"]["queued"]
     args = {"name": "shell", "arguments": {"command": "ls /_hosts"}}
     assert request("tools/call", args)["structuredContent"]["entries"]
+    received = request("tools/call", {**args, "_meta": {**meta, "ssmcp.dev/terminal": "text"}})
+    assert "structuredContent" not in received and len(received["content"]) == 2, received
+    inbox = json.loads(received["content"][1]["text"])["agent_inbox"]
+    assert inbox["address"] == address and inbox["messages"][0]["id"] == sent["structuredContent"]["id"]
+    sender = request("tools/call", {"name": "shell", "arguments": {"command": "agent whoami"}, "_meta": other})
+    assert address != inbox["messages"][0]["from"] == sender["structuredContent"]["address"]
     for cmd in ["ls /_hosts", "ls /", "ls /_hosts/default"]:
         call = {"name": "shell", "arguments": {"command": cmd}}
         entries = request("tools/call", call)["structuredContent"]["entries"]
@@ -514,6 +532,56 @@ class Meta:
             connection.request("DELETE", self.endpoint, headers=self.headers)
             with connection.getresponse() as response:
                 assert response.status == 204, response.status
+
+
+def verify_agent_mail(connect, token, scope, foreign=None):
+    with contextlib.closing(Meta(connect, token)) as sender, contextlib.closing(Meta(connect, token)) as peer:
+        source = sender.structured("agent whoami")["address"]
+        target = peer.structured('agent name {"name":"builder"}')["address"]
+        assert source != target and all(re.fullmatch("ag-[0-9a-f]{32}", addr) for addr in (source, target))
+        listing = sender.structured("agent list")
+        assert listing["address"] == source
+        assert any(a["name"] == "builder" and a["address"] == target for a in listing["agents"])
+        assert peer.headers["Mcp-Session-Id"] not in json.dumps(listing)
+        text = "构建完成 | A && B; read /notes"
+        send = "agent send " + json.dumps({"to": target, "text": text})
+        if foreign:
+            with contextlib.closing(Meta(connect, foreign)) as outsider:
+                assert target not in json.dumps(outsider.structured("agent list"))
+                assert outsider.shell(send)["isError"]
+
+        receipt = sender.structured(send)
+        assert receipt["queued"] and receipt["to"] == target
+        for method in ("ping", "tools/list"):
+            status, _, reply = peer.request(method)
+            assert status == 200 and "result" in reply and "agent_inbox" not in json.dumps(reply)
+        delivered = peer.shell("ls /_hosts")
+        assert delivered["structuredContent"]["entries"] and len(delivered["content"]) == 2, delivered
+        inbox = json.loads(delivered["content"][1]["text"])["agent_inbox"]
+        assert inbox["address"] == target and inbox["remaining"] == 0 and inbox["untrusted"] is True
+        message, = inbox["messages"]
+        assert message["from"] == source and message["id"] == receipt["id"] and message["text"] == text
+        assert isinstance(message["sent_at"], int)
+        assert peer.structured("agent inbox")["agent_inbox"]["messages"] == []
+
+        # Deliver once per outer tool call, never to a pipeline stage or its stdout.
+        sender.structured(send)
+        program = peer.shell("ls /_hosts && ls /_hosts/default")
+        assert not program.get("isError") and "agent_inbox" not in program["structuredContent"]["stdout"]
+        assert json.loads(program["content"][1]["text"])["agent_inbox"]["messages"][0]["text"] == text
+        sender.structured(send)
+        status, _, failed = peer.request("tools/call", {"name": "receive_file", "arguments": {}})
+        assert status == 200 and failed["result"]["isError"], failed
+        assert json.loads(failed["result"]["content"][1]["text"])["agent_inbox"]["address"] == target
+
+        sent = peer.shell(send)
+        assert len(sent["content"]) == 1, sent
+        manual = peer.shell("agent inbox")
+        assert len(manual["content"]) == 1
+        item, = manual["structuredContent"]["agent_inbox"]["messages"]
+        assert item["from"] == target and item["id"] == sent["structuredContent"]["id"]
+        peer.structured("chroot " + scope)
+        assert peer.shell("agent list")["isError"]
 
 
 def verify_meta_reload(connect, token, config, diagnostics, started, request, upstream):
@@ -1037,6 +1105,7 @@ public_url = "https://localhost:{tls_port}"
             assert rejected.returncode and b"403" in rejected.stderr
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_account_publisher(publisher, token)
+                verify_agent_mail(connect, token, "/_hosts/default")
                 with contextlib.closing(Meta(connect, token)) as shell:
                     assert shell.structured("read /_hosts/default/SKILLS.md")["text"] == guide
                     assert shell.structured("read /AGENTS.md")["text"] == guide
@@ -2162,6 +2231,7 @@ ca_file = {ca_file}
             with running([client, "-F", config, "--background"], file_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
                 verify_modern(connect, alice)
+                verify_agent_mail(connect, alice, "/meta/cat", bob)
                 with ThreadPoolExecutor(max_workers=6) as requests:
                     calls = [
                         requests.submit(verify_mount, connect, alice, "/mcp/notes", 64 * 1024)
