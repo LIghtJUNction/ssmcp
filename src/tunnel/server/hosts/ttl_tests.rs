@@ -26,6 +26,7 @@ fn relay() -> Arc<Relay> {
         root_scopes: Default::default(),
         empty_meta: crate::proxy::Proxy::empty_meta(),
         access_sessions: Default::default(),
+        mailboxes: Default::default(),
         transfers: crate::tunnel::server::transfer::Transfers::default(),
         networks: crate::tunnel::server::network::Networks::default(),
     })

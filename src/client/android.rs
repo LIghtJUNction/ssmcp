@@ -864,10 +864,9 @@ mod runtime {
                     app::Verifier::Unknown => "unknown",
                     app::Verifier::Ready => "ready",
                 };
-                response.headers_mut().insert(
-                    "x-ssmcp-verifier",
-                    header::HeaderValue::from_static(hint),
-                );
+                response
+                    .headers_mut()
+                    .insert("x-ssmcp-verifier", header::HeaderValue::from_static(hint));
             }
             response
         }

@@ -128,7 +128,8 @@ impl Decoration {
                 Self::Help => {
                     if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
                         rpc["result"]["content"][0]["text"] = json!(format!(
-                            "{text}\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's files\nstat /_hosts/DEVICE/PATH      Show type and permissions\nexec /_hosts/DEVICE/FILE [JSON]  Execute a file\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount"
+                            "{text}\n{}\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nls /_hosts                   List connected devices\nls /_hosts/DEVICE            List a device's files\nstat /_hosts/DEVICE/PATH      Show type and permissions\nexec /_hosts/DEVICE/FILE [JSON]  Execute a file\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount",
+                            super::agents::HELP
                         ));
                     }
                 }
@@ -987,6 +988,7 @@ mod tests {
             root_scopes: Default::default(),
             empty_meta: crate::proxy::Proxy::empty_meta(),
             access_sessions: Default::default(),
+            mailboxes: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
         })
