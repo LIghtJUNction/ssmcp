@@ -22,6 +22,16 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.27.0
+
+[Source `c0a560b`](https://github.com/LIghtJUNction/ssmcp/commit/c0a560b9a850b261e2dda0ce95f77659dbb841d9) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.0) · [Build 49167430846](https://github.com/LIghtJUNction/ssmcp/actions/runs/49167430846) · [Installers 49168298968](https://github.com/LIghtJUNction/ssmcp/actions/runs/49168298968)
+
+All six Linux, macOS and Windows builds and versioned installer checks passed on x86-64 and ARM64. All 23 files matched the sizes and SHA-256 digests reported by GitHub. The [manifest](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.0/RELEASE-MANIFEST.json) records each build. The SHA-256 of [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.0/SHA256SUMS) is `5498a5474a34db5cecc59f6855ab78d07f046d4e5992aeb7315d041a3692da72`.
+
+Linux passed 291 Rust tests. Three Android tests passed separately with local TLS peers and a Linux user namespace. Both Linux builds exercised mail delivery over TLS, including account isolation, stateless identity, terminal output, pipelines and file tool errors. An isolated Meter fixture also verified delivery between two credentials for one account. An independent access regression suite passed 26 checks. The optional legacy Meter administration suite stopped at its obsolete welcome form before its mailbox checks.
+
+The ARM64 module built with Kam 0.6.16 and NDK 30.0.16248370. A live Android upgrade verified the running executable digest and restored all three relay connections without a device reboot. The signed Android manager remains at 0.2.9. Both module feeds and the app feed matched the published files.
+
 ## Release verification for v0.26.0
 
 [Source `789e99c`](https://github.com/LIghtJUNction/ssmcp/commit/789e99cf222d5c51bcde15523f80ce90dd34309b) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.26.0) · [Build 49137030946](https://github.com/LIghtJUNction/ssmcp/actions/runs/49137030946) · [Installers 49138074547](https://github.com/LIghtJUNction/ssmcp/actions/runs/49138074547)
