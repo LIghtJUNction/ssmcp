@@ -111,3 +111,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 `login` saves authorization and exits without publishing. `--background` reuses saved trust and authorization without prompting. It keeps running in this terminal. For automatic startup, use the service instructions below with the same configuration, OS account and state directory.
 
 [Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](apps/ssmcp-android/README.md) · [Research paper](paper/README.md) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+
+## Author recommendations
+
+- [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs): A filesystem for parallel agent work. Each agent gets a writable workspace over shared history without copying the base, and can checkpoint, branch, rewind, or merge changes.
