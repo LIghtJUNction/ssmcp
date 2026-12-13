@@ -1,0 +1,57 @@
+#!/data/local/ssmcp/bin/bash
+# shellcheck shell=bash
+# Local diagnostics only. Never invoke sudo, user executables or a network service.
+set -eu
+bin=/data/local/ssmcp/bin
+usage='Usage: ssmcp-doctor [--json]'
+case "${1-}" in
+    -h|--help) printf '%s\n' "$usage"; exit 0 ;;
+    --json|'') ;;
+    *) printf '%s\n' "$usage" >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then printf '%s\n' "$usage" >&2; exit 2; fi
+
+ok=true
+(( EUID == 9999 )) || ok=false
+files=()
+for name in HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME; do
+    path=${!name-}
+    writable=false
+    if [[ $path == /* && -d $path && -x $path && -w $path ]]; then
+        writable=true
+    else
+        ok=false
+    fi
+    files+=("$name" "$path" "$writable")
+done
+tools=()
+for name in bash sudo jq rg tree awk sed grep find xargs tar mktemp; do
+    path=$(type -P "$name" || :)
+    [[ -n $path ]] || ok=false
+    tools+=("$name" "$path")
+done
+
+if [[ ${1-} == --json ]]; then
+    if [[ ! -x $bin/jq ]]; then
+        printf '%s\n' '{"ok":false,"error":"bundled jq unavailable"}'
+        exit 1
+    fi
+    # jq expands the variables in its own program.
+    # shellcheck disable=SC2016
+    "$bin/jq" -L "$bin" -cn --argjson ok "$ok" --argjson uid "$EUID" --arg bash "$BASH_VERSION" \
+        --arg cwd "$PWD" --arg mask "$(umask)" --argjson count "${#files[@]}" \
+        '{ $ok, $uid, $bash, $cwd, umask:$mask,
+           directories:(reduce range(0;$count;3) as $i ({};
+              .[$ARGS.positional[$i]]={path:$ARGS.positional[$i+1],writable:($ARGS.positional[$i+2]=="true")})),
+           tools:(reduce range($count;($ARGS.positional|length);2) as $i ({};
+              .[$ARGS.positional[$i]]=($ARGS.positional[$i+1] | if length>0 then . else null end)))}' \
+        --args -- "${files[@]}" "${tools[@]}"
+else
+    printf 'Bash %s  uid=%s  umask=%s\n' "$BASH_VERSION" "$EUID" "$(umask)"
+    printf '%-17s %s  writable=%s\n' "${files[@]}"
+    for ((i=0; i<${#tools[@]}; i+=2)); do
+        printf '%-17s %s\n' "${tools[i]}" "${tools[i+1]:-MISSING}"
+    done
+    printf 'ok=%s\n' "$ok"
+fi
+[[ $ok == true ]]

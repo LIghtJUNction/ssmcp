@@ -1,5 +1,6 @@
 """Check Magisk setup and the boot script without a local receiving daemon."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -46,6 +47,8 @@ def main():
             .replace("agent=9999:9999", f"agent={identity}")
         )
         (module / "bin/bash").write_text("#!/bin/sh\nexit 0\n")
+        for program in ("rg", "jq"):
+            (module / "bin" / program).write_text("#!/bin/sh\nexit 0\n")
         busybox = module / "bin/busybox"
         busybox.write_text("#!/bin/sh\n[ \"$1\" = --list ] && echo 'awk cat printf test true false'\n")
         for locale in ("en", "zh-CN"):
@@ -99,6 +102,17 @@ def main():
         policy = state / "shell.toml"
         assert policy.stat().st_mode & 0o777 == 0o600
         assert tomllib.loads(policy.read_text())["auth"] == "none"
+        stock = policy.read_text()
+        suffix = ":/data/local/ssmcp/home/.local/bin"
+        assert tomllib.loads(stock)["path"].endswith(suffix)
+        previous = stock.replace(suffix, "")
+        policy.write_text(previous)
+        assert not install()
+        assert policy.read_text() == stock
+        assert policy.stat().st_mode & 0o777 == 0o600
+        policy.write_text(previous + "# customized\n")
+        assert not install()
+        assert policy.read_text() == previous + "# customized\n"
         custom = 'path = "/system/bin"\nauth = "device"\nnopasswd = [["/system/bin/id", "-u"]]\n'
         policy.write_text(custom)
         tools = runtime / "bin"
@@ -106,14 +120,47 @@ def main():
             assert directory.stat().st_mode & 0o777 == 0o755
         for directory in (runtime / "home", runtime / "tmp"):
             assert directory.stat().st_mode & 0o777 == 0o700
-        for tool, source in (("bash", "bash"), ("busybox", "busybox"), ("sudo", "ssmcp")):
+        for tool, source in (("bash", "bash"), ("busybox", "busybox"), ("sudo", "ssmcp"), ("rg", "rg"), ("jq", "jq")):
             assert (tools / tool).stat().st_mode & 0o7777 == 0o555
             assert (tools / tool).read_bytes() == (module / "bin" / source).read_bytes()
+        assert (tools / "ssmcp-doctor").read_bytes() == (module / "ssmcp-doctor").read_bytes()
+        assert (tools / "ssmcp-doctor").stat().st_mode & 0o7777 == 0o555
+        # A missing tool or directory must give a useful, nonzero result.
+        # Never run commands found on the inspected PATH or echo other variables.
+        doctor = (tools / "ssmcp-doctor").read_text()
+        check_env = {"HOME": str(runtime / "home"), "PATH": str(wrappers),
+                     "UNRELATED": "must-stay-private"}
+        marker = base / "called"
+        fake = wrappers / "sudo"
+        fake.write_text(f"#!/bin/sh\n/bin/touch '{marker}'\nexit 1\n")
+        fake.chmod(0o755)
+
+        def diagnose(*args):
+            return subprocess.run([shutil.which("bash"), "-s", "--", *args], input=doctor, text=True,
+                                  env=check_env, capture_output=True)
+
+        check = diagnose()
+        assert check.returncode == 1 and "MISSING" in check.stdout and "ok=false" in check.stdout
+        assert "must-stay-private" not in check.stdout and not marker.exists()
+        assert diagnose("--unknown").returncode == 2
+        if jq := shutil.which("jq"):
+            # Use a host jq to exercise the same report without an Android device.
+            doctor = doctor.replace("bin=/data/local/ssmcp/bin", f'bin="{Path(jq).parent}"')
+            check = diagnose("--json")
+            assert check.returncode == 1 and "must-stay-private" not in check.stdout
+            result = json.loads(check.stdout)
+            assert result["ok"] is False and result["tools"]["rg"] is None
+            assert result["tools"]["sudo"] == str(fake) and not marker.exists()
+            assert result["directories"]["HOME"]["writable"]
+            assert not result["directories"]["XDG_CACHE_HOME"]["writable"]
+        fake.unlink()
         assert (tools / "cat").readlink() == Path("busybox")
         assert not (tools / "printf").exists()
         assert not (tools / "sh").exists()
         bash_inode = (tools / "bash").stat().st_ino
         (runtime / "home/note").write_text("keep")
+        (runtime / "home/.local/bin").mkdir(parents=True)
+        (runtime / "home/.local/bin/mine").write_text("keep")
         (tools / "user-file").write_text("keep")
         (tools / "user-link").symlink_to("user-file")
         busybox.write_text("#!/bin/sh\n[ \"$1\" = --list ] && echo 'awk grep'\n")
@@ -205,10 +252,11 @@ def main():
         assert policy.read_bytes() == (MODULE / "defaults/shell.toml").read_bytes()
         assert (state / "paused").exists()
         subprocess.run(["sh", module / "uninstall.sh"], env=env, check=True)
-        for tool in ("bash", "sudo", "busybox", "grep", "awk"):
+        for tool in ("bash", "sudo", "busybox", "grep", "awk", "rg", "jq", "ssmcp-doctor"):
             assert not (tools / tool).exists() and not (tools / tool).is_symlink()
         assert (tools / "user-link").read_text() == "keep"
         assert (runtime / "home/note").read_text() == "keep"
+        assert (runtime / "home/.local/bin/mine").read_text() == "keep"
         assert policy.read_bytes() == (MODULE / "defaults/shell.toml").read_bytes()
 
         linked_state = base / "linked-state"

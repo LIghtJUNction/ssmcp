@@ -34,9 +34,13 @@ ssmcp_runtime() (
     fi
 
     # Copy to a sibling first. Replacing a running binary never truncates it.
-    for name in bash busybox sudo; do
+    for name in bash busybox jq rg ssmcp-doctor sudo; do
         src=$MODDIR/bin/$name
         [ "$name" != sudo ] || src=$MODDIR/bin/ssmcp
+        [ "$name" != ssmcp-doctor ] || src=$MODDIR/ssmcp-doctor
+        if [ "$mode" != remove ]; then
+            [ -s "$src" ] && [ -f "$src" ] && [ ! -L "$src" ] || exit 1
+        fi
         dest=$bin/$name
         [ ! -L "$dest" ] || exit 1
         if [ -e "$dest" ]; then
@@ -65,7 +69,7 @@ ssmcp_runtime() (
     for name in $applets; do
         case "$name" in
             '['|'[['|true|false|printf|pwd|test) continue ;;
-            su|sudo|login|sh|bash|busybox|[!A-Za-z0-9]*|*[!A-Za-z0-9_.+-]*) exit 1 ;;
+            su|sudo|login|sh|bash|busybox|jq|rg|ssmcp-doctor|[!A-Za-z0-9]*|*[!A-Za-z0-9_.+-]*) exit 1 ;;
         esac
         managed="$managed$name "
         dest=$bin/$name

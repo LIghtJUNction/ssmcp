@@ -64,6 +64,12 @@ pub(super) fn configure(
         .env("SHELL", SHELL)
         .env("HOME", HOME)
         .env("TMPDIR", TMP)
+        .env("TMP", TMP)
+        .env("TEMP", TMP)
+        .env("XDG_CONFIG_HOME", format!("{HOME}/.config"))
+        .env("XDG_CACHE_HOME", format!("{HOME}/.cache"))
+        .env("XDG_DATA_HOME", format!("{HOME}/.local/share"))
+        .env("XDG_STATE_HOME", format!("{HOME}/.local/state"))
         .env("LANG", "C.UTF-8")
         .env("ANDROID_ROOT", "/system")
         .env("ANDROID_DATA", "/data");
@@ -98,6 +104,24 @@ pub(super) fn configure(
                 || channel.is_some_and(|fd| libc::fcntl(fd, libc::F_SETFD, 0) < 0)
             {
                 return Err(io::Error::last_os_error());
+            }
+            libc::umask(0o077);
+            if interactive {
+                // Create private directories only AFTER dropping uid/gid. Never
+                // follow a .local symlink or let an unavailable cache stop Bash.
+                libc::mkdir(c".cache".as_ptr(), 0o700);
+                libc::mkdir(c".config".as_ptr(), 0o700);
+                libc::mkdir(c".local".as_ptr(), 0o700);
+                let local = libc::open(
+                    c".local".as_ptr(),
+                    libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                );
+                if local >= 0 {
+                    for child in [c"bin", c"share", c"state"] {
+                        libc::mkdirat(local, child.as_ptr(), 0o700);
+                    }
+                    libc::close(local);
+                }
             }
             Ok(())
         });
