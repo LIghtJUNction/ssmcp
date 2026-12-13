@@ -82,6 +82,10 @@ ssmcp -F ./config.toml alice@mcp.example.com
 3. 让 AI 在中继的 MCP `shell` 中运行 `ls /_hosts`，查看当前可见的设备。如果找不到设备，先确认发布命令仍在运行。
 4. 把 `laptop` 换成实际设备名。用 `ls /_hosts/laptop` 查看挂载点，再运行 `read /_hosts/laptop/hello.txt`。收到 `Hello, SSMCP!` 才能确认 AI 读到了这个文件。
 
+## 让多个 Agent 协作
+
+在中继的根目录会话中运行 `agent whoami` 查看自己的收件地址。用 `agent list` 查找同一账号、同一中继上的其他 Agent。将示例中的地址换成对方的完整地址，运行 `agent send {"to":"ag-0123456789abcdef0123456789abcdef","text":"Ready"}`。对方下次调用 SSMCP 工具时，结果会附上这条消息。[身份与投递规则](SKILLS.md#coordinate-agents)
+
 ## 在设备之间复制文件
 
 电脑保持在线，用同一账号把第二台设备连到同一中继。两端都要使用原生文件系统挂载，源文件要可读，目标目录要可写。Android 服务扩展的配置模板将 `shared` 挂载到 `/files`。
