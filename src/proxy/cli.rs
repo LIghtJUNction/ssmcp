@@ -56,7 +56,7 @@ mod execute {
         command.current_dir("/").env_clear();
         let result = timeout(
             Duration::from_secs(3),
-            call_command(command, "fixed executable", permits, &json!({})),
+            call_command(command, "fixed executable", false, permits, &json!({})),
         )
         .await
         .map_err(|_| "fixed command timed out")?;
@@ -103,7 +103,7 @@ mod execute {
                 Ok(())
             });
         }
-        let result = call_command(command, "mounted executable", permits, arguments).await;
+        let result = call_command(command, "mounted executable", true, permits, arguments).await;
         drop((program, cwd));
         result
     }
@@ -111,6 +111,7 @@ mod execute {
     async fn call_command(
         command: Command,
         label: &str,
+        mounted: bool,
         permits: &Semaphore,
         arguments: &Value,
     ) -> Result<Value, &'static str> {
@@ -120,7 +121,7 @@ mod execute {
             return Ok(tool_error("Too many commands are running"));
         };
         Ok(
-            match timeout(COMMAND_TIMEOUT, run(command, arguments)).await {
+            match timeout(COMMAND_TIMEOUT, run(command, arguments, mounted)).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(error)) => tool_error(format!("{label}: {error}")),
                 Err(_) => tool_error(format!("{label}: command timed out after 60 seconds")),
@@ -128,7 +129,7 @@ mod execute {
         )
     }
 
-    async fn run(mut command: Command, arguments: Arguments) -> io::Result<Value> {
+    async fn run(mut command: Command, arguments: Arguments, _mounted: bool) -> io::Result<Value> {
         command
             .args(arguments.args)
             .stdin(if arguments.stdin.is_some() {
@@ -141,7 +142,11 @@ mod execute {
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
+        #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+        let launch = crate::client::android::shell::prepare(&mut command, _mounted)?;
         let mut child = command.spawn()?;
+        #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+        let _broker = launch.map(|job| job.start(child.id().expect("just spawned")));
         #[cfg(unix)]
         let mut group = ProcessGroup(child.id());
         let stdout = child.stdout.take().expect("piped stdout");
@@ -236,6 +241,7 @@ mod execute {
                 let result = call_command(
                     Command::new("/bin/sh"),
                     "fixture",
+                    false,
                     &Semaphore::new(1),
                     &json!({"args":["-c", format!(
                         "printf '%0{stdout_size}d' 0; printf '%0{stderr_size}d' 0 >&2; exit {code}"

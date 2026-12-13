@@ -4,12 +4,18 @@ MODDIR=$MODPATH
 . "$MODDIR/state.sh"
 ssmcp_init_locale
 [ "$ARCH" = arm64 ] && [ "$API" -ge 26 ] || abort "$(ssmcp_text android_required)"
-set_perm "$MODPATH/bin/ssmcp" 0 0 0755
+for tool in ssmcp bash busybox; do
+    set_perm "$MODPATH/bin/$tool" 0 0 0755
+done
+set_perm "$MODPATH/uninstall.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/control.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
 
-prepare_ssmcp_state || abort "$(ssmcp_text prepare_failed)"
+prepare_ssmcp_state install || abort "$(ssmcp_text prepare_failed)"
+# shellcheck source=packaging/magisk/src/ssmcp/shell.sh
+. "$MODDIR/shell.sh"
+ssmcp_runtime install || abort "$(ssmcp_text prepare_failed)"
 legacy_start_prefix=$(cat <<'EOF'
 # Replace alice and the server hostname, then uncomment the set line.
 # Put any receiver-issued token in ssmcp.env and select it in config.toml.

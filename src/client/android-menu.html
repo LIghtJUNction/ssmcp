@@ -61,7 +61,9 @@
   #relays h2 { color: var(--muted); font-size: .85rem; font-weight: 500; }
   #relay-list { margin-top: .25rem; }
   .relay + .relay, details { border-top: 1px solid var(--line); }
-  #config label { display: block; }
+  #config label:not([hidden]) { display: block; }
+  #shell-help code { display: block; margin-top: .4rem; font: .82rem/1.5 var(--mono); user-select: all; }
+  #shell-help .warning { color: var(--warning); }
   #trust-fingerprint { user-select: all; -webkit-user-select: all; }
   #trust, textarea, pre { border-radius: .8rem; padding: 1rem; }
   #trust p, #trust code { display: block; margin: .45rem 0 1rem; }
@@ -91,9 +93,11 @@
     clip-path: polygon(18% 0,100% 0,100% 82%,86% 82%,86% 24%,10% 100%,0 90%,76% 14%,18% 14%); }
   .choices { margin-top: .5rem; }
   summary { padding-block: 1rem; font-weight: 550; }
+  @media (max-width: 35rem) {
+    nav button { flex-basis: 45%; padding-inline: .55rem; }
+    #start:has(+ #stop[hidden]), #start[hidden] + #stop { flex-basis: 100%; }
+  }
   @media (max-width: 25rem) {
-    nav button { padding-inline: .55rem; }
-    #start:not([hidden]) + #stop:not([hidden]) + #edit { flex-basis: 100%; }
     .choices button { flex-grow: 1; }
   }
   @media (hover: hover) {
@@ -126,7 +130,8 @@
   <nav aria-label="SSMCP">
     <button class="primary" id="start" data-i18n="start" disabled></button>
     <button class="secondary" id="stop" data-i18n="stop" disabled></button>
-    <button class="secondary" id="edit" data-i18n="edit_config" disabled></button>
+    <button class="secondary" id="edit" data-i18n="edit_config" aria-controls="config" disabled></button>
+    <button class="secondary" id="edit-shell" data-i18n="edit_shell" aria-controls="config" disabled></button>
   </nav>
   <p id="message" role="status"></p>
   <div class="line app">
@@ -134,7 +139,15 @@
     <p id="app-message" role="status"></p>
   </div>
   <section id="config" hidden>
-    <label for="config-text" data-i18n="config_help"></label>
+    <label id="config-help" for="config-text" data-i18n="config_help"></label>
+    <div id="shell-help" hidden>
+      <h2 id="shell-title" tabindex="-1" data-i18n="edit_shell"></h2>
+      <label for="config-text"><code>/data/adb/ssmcp/shell.toml</code></label>
+      <p class="detail warning" data-i18n="shell_warning"></p>
+      <p class="hint" data-i18n="shell_auth"></p>
+      <p class="hint" data-i18n="shell_path"></p>
+      <code>nopasswd = [["/system/bin/id", "-u"]]</code>
+    </div>
     <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
     <div class="choices">
       <button class="primary" id="save" data-i18n="save_config" disabled></button>

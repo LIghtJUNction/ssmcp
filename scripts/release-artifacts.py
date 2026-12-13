@@ -28,6 +28,7 @@ TARGETS = (
 )
 ANDROID_ZIP = "ssmcp-magisk-arm64.zip"
 ANDROID_RECORD = "ssmcp-magisk-build.json"
+UNIX_SOURCES = "ssmcp-magisk-unix-sources.tar.gz"
 FEED = "ssmcp-magisk-update.json"
 CHANGELOG = "ssmcp-magisk-changelog.md"
 MCPFS_NOTICES = (
@@ -179,7 +180,7 @@ def check_executable(data, target):
         require(len(data) >= 64 and data[:6] == b"\x7fELF\x02\x01", f"not a little-endian ELF64 executable: {target}")
         machine = struct.unpack_from("<H", data, 18)[0]
         require(machine == (183 if target.startswith("aarch64") else 62), f"ELF architecture mismatch: {target}")
-        if target == "aarch64-linux-android":
+        if target in ("aarch64-linux-android", "aarch64-linux-musl"):
             offset = struct.unpack_from("<Q", data, 32)[0]
             size, count = struct.unpack_from("<HH", data, 54)
             interpreters = []
@@ -191,7 +192,11 @@ def check_executable(data, target):
                     length = struct.unpack_from("<Q", data, header + 32)[0]
                     require(length <= 256 and start + length <= len(data), "invalid ELF interpreter")
                     interpreters.append(data[start:start + length].rstrip(b"\0"))
-            require(interpreters == [b"/system/bin/linker64"], "Android archive must contain an Android-linked binary")
+            if target == "aarch64-linux-musl":
+                require(not interpreters and struct.unpack_from("<H", data, 16)[0] == 3 and count,
+                        "Android shell tools must be static PIE executables")
+            else:
+                require(interpreters == [b"/system/bin/linker64"], "Android archive must contain an Android-linked binary")
     elif "apple" in target:
         require(len(data) >= 8 and data[:4] == b"\xcf\xfa\xed\xfe", "expected a native 64-bit Mach-O executable")
         require(struct.unpack_from("<I", data, 4)[0] == (0x0100000C if target.startswith("aarch64") else 0x01000007), "Mach-O architecture mismatch")
@@ -383,6 +388,18 @@ def app_inputs(repo, sha=None):
             json.loads(read("packaging/magisk/update.json")), read("packaging/magisk/app-install.sh"))
 
 
+def check_unix_sources(repo, sha, path):
+    files = archive_files(path)
+    for name in ("build.sh", "busybox.features", "sources.lock"):
+        require(files.pop("sources/" + name, None) == source_file(repo, sha, "packaging/magisk/unix/" + name),
+                f"wrong Unix build recipe: {name}")
+    for line in source_file(repo, sha, "packaging/magisk/unix/sources.lock").decode().splitlines():
+        checksum, url = line.split()
+        require(digest(files.pop("sources/" + url.rsplit("/", 1)[1], b"")) == checksum,
+                f"wrong or missing Unix source: {url}")
+    require(not files, "unexpected files in Unix source archive")
+
+
 def check_android(repo, sha, tag, path):
     files = archive_files(path)
     require("module.prop" in files and "bin/ssmcp" in files and "bin/ssmcpd" not in files, "invalid Android module payload")
@@ -393,6 +410,12 @@ def check_android(repo, sha, tag, path):
     for name, value in {"id": "ssmcp", "version": tag, "versionCode": assignment(kam, "versionCode"), "updateJson": f"{RELEASES}/latest/download/{FEED}"}.items():
         require(properties.get(name) == value, f"generated module.prop has the wrong {name}")
     check_executable(files["bin/ssmcp"], "aarch64-linux-android")
+    for tool in ("bash", "busybox"):
+        check_executable(files.get("bin/" + tool, b""), "aarch64-linux-musl")
+    require(all(files.get("bin/" + name) for name in ("bash-COPYING", "busybox-LICENSE", "musl-COPYRIGHT")),
+            "missing Unix runtime licenses")
+    require(files.get("bin/unix-sources.lock") == source_file(repo, sha, "packaging/magisk/unix/sources.lock"),
+            "Unix runtime lock differs from frozen source")
     prefix = "packaging/magisk/src/ssmcp/"
     for name in source_paths(repo, sha):
         if name.startswith(prefix):
@@ -418,12 +441,17 @@ def build_android(args, repo):
     payload = check_android(repo, args.source_sha, args.tag, built)
     binary = target_dir / "aarch64-linux-android/release/ssmcp"
     require(digest(payload["bin/ssmcp"]) == file_digest(binary), "module does not contain the just-built Android binary")
+    sources = target_dir / "magisk-unix" / UNIX_SOURCES
+    check_unix_sources(repo, args.source_sha, sources)
+    shutil.copyfile(sources, output / UNIX_SOURCES)
     destination = output / ANDROID_ZIP
     shutil.copyfile(built, destination)
     write_json(output / ANDROID_RECORD, {
         "schema_version": 1, "tag": args.tag, "source_sha": args.source_sha,
         "target": "aarch64-linux-android", "api_level": 26, "asset": ANDROID_ZIP,
         "sha256": file_digest(destination), "binary_sha256": digest(payload["bin/ssmcp"]),
+        "unix_sources_sha256": file_digest(sources),
+        "unix_toolchain": run(["aarch64-linux-gnu-gcc", "--version"]).decode().splitlines()[0],
         "kam_version": kam_version, "kam_sha256": file_digest(kam),
         "ndk_version": ndk_version, "ndk_source_properties_sha256": file_digest(properties),
         "rustc": run(["rustc", "-vV"], cwd=repo).decode().strip(),
@@ -514,6 +542,10 @@ def assemble(args, repo):
     for field in ("kam_sha256", "ndk_source_properties_sha256", "cargo_lock_sha256"):
         require(re.fullmatch(r"[0-9a-f]{64}", record.get(field, "")), f"missing Android {field}")
     require(record["cargo_lock_sha256"] == digest(source_file(repo, args.source_sha, "Cargo.lock")), "Android dependency lock differs from frozen source")
+    sources = unique_file(args.android_dir, UNIX_SOURCES)
+    require(record.get("unix_sources_sha256") == file_digest(sources), "Unix source provenance mismatch")
+    check_unix_sources(repo, args.source_sha, sources)
+    shutil.copyfile(sources, output / UNIX_SOURCES)
     shutil.copyfile(android, output / ANDROID_ZIP)
     if args.apk:
         record["app"] = bundle_android(android, args.apk, output, *app_inputs(repo, args.source_sha))
@@ -566,7 +598,7 @@ def assemble(args, repo):
 def expected_assets(version, manifest=None):
     companion = COMPANION_FILES if (manifest or {}).get("android_build", {}).get("app") else set()
     return companion | {native_name(target) for target in TARGETS} | {
-        "ssmcp", "ssmcpd", "install.sh", "install.ps1", ANDROID_ZIP, FEED, CHANGELOG,
+        "ssmcp", "ssmcpd", "install.sh", "install.ps1", ANDROID_ZIP, UNIX_SOURCES, FEED, CHANGELOG,
         f"ssmcp-{version}-source.tar.gz", f"ssmcp-{version}-aur-recipes.tar.gz",
         f"ssmcp-bin-{version}-1-x86_64.pkg.tar.zst", MANIFEST, "SHA256SUMS",
     }
@@ -665,6 +697,8 @@ def verify_manifest(tag, sha, manifest):
     android = manifest.get("android_build", {})
     require(android.get("tag") == tag and android.get("source_sha") == sha
             and android.get("sha256") == manifest["assets"][ANDROID_ZIP]["sha256"], "Android provenance disagrees with final asset hashes")
+    require(android.get("unix_sources_sha256") == manifest["assets"][UNIX_SOURCES]["sha256"],
+            "Unix source archive disagrees with final asset hashes")
     if android.get("app"):
         require(android["app"]["sha256"] == manifest["assets"][APP_APK]["sha256"] and
                 re.fullmatch(r"[0-9a-f]{64}", android["app"]["apk_signer_sha256"]), "app provenance mismatch")

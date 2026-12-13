@@ -17,7 +17,7 @@ const peer = { challenge: "observed-nonce", authority: "relay.example:443", fing
 function node(tagName) {
   return {
     tagName, textContent: "", value: "", hidden: false, disabled: false, children: [],
-    dataset: {}, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() {},
+    dataset: {}, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() { this.focused = true; },
     set innerHTML(_) { throw new Error("menu must render untrusted strings as text"); },
     append(child) { this.children.push(child); child.remove = () => this.children.splice(this.children.indexOf(child), 1); },
     replaceChildren() { this.children = []; },
@@ -46,6 +46,7 @@ async function fixture(initiallyConnected = true) {
   const calls = [];
   const requests = [];
   let config = 'publisher_name = "phone"';
+  let shell = 'auth = "none"';
   let hold;
   let appReply;
   const confirms = [];
@@ -77,6 +78,16 @@ async function fixture(initiallyConnected = true) {
         const snapshot = structuredClone(view);
         if (path !== "/status") delete snapshot.log;
         return { ok: statusCode === 200, status: statusCode, json: async () => snapshot };
+      }
+      if (path === "/shell") {
+        calls.push([path, options]);
+        if (options.method === "PUT") {
+          if (options.body === "invalid") return { ok: false, status: 400, json: async () => ({ detail: "invalid auth" }) };
+          shell = options.body;
+        } else {
+          assert.equal(options.cache, "no-store");
+        }
+        return { ok: true, text: async () => shell };
       }
       if (path === "/config") {
         if (options.method === "PUT") config = options.body;
@@ -372,7 +383,55 @@ async function main() {
     assert.equal(editor.value, "updated");
     assert.ok(save.disabled);
   }
-  console.log("PASS Android menu app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
+  {
+    const app = await fixture();
+    const shell = app.elements.get("#edit-shell");
+    const edit = app.elements.get("#edit");
+    const editor = app.elements.get("#config-text");
+    const save = app.elements.get("#save");
+    const cancel = app.elements.get("#cancel");
+    const message = app.elements.get("#message");
+    const language = app.elements.get("#language");
+    assert.equal(shell.disabled, false);
+    assert.equal(app.calls.length, 0);
+    await shell.onclick();
+    assert.ok(shell.hidden && edit.hidden && save.disabled);
+    assert.equal(app.elements.get("#shell-title").focused, true);
+    assert.equal(app.elements.get("#config-help").hidden, true);
+    assert.equal(app.elements.get("#shell-help").hidden, false);
+    assert.equal(editor.value, 'auth = "none"');
+    editor.value = "invalid";
+    editor.oninput();
+    await save.onclick();
+    assert.ok(message.textContent.includes("invalid auth"));
+    assert.equal(editor.value, "invalid");
+    assert.equal(save.disabled, false);
+    const updated = 'auth = "device"';
+    editor.value = updated;
+    editor.oninput();
+    await edit.onclick();
+    language.value = "zh-CN";
+    language.onchange();
+    await app.disconnect();
+    assert.equal(save.disabled, true);
+    await app.reconnect();
+    assert.equal(editor.value, updated);
+    await save.onclick();
+    assert.equal(message.textContent, locales["zh-CN"].shell_saved);
+    assert.equal(shell.hidden, false);
+    await edit.onclick();
+    assert.equal(editor.value, 'publisher_name = "phone"');
+    assert.equal(app.elements.get("#config-help").hidden, false);
+    assert.equal(app.elements.get("#shell-help").hidden, true);
+    cancel.onclick();
+    await shell.onclick();
+    assert.equal(editor.value, updated);
+    cancel.onclick();
+    assert.equal(shell.focused, true);
+    assert.deepEqual(app.calls.map(([path, options]) => [path, options.method || "GET"]),
+      [["/shell", "GET"], ["/shell", "PUT"], ["/shell", "PUT"], ["/shell", "GET"]]);
+  }
+  console.log("PASS Android menu Bash and sudo settings, app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -26,6 +26,9 @@ final class Setup {
         host.getSharedPreferences(FILE,0).edit().remove(KEY).apply();
         host.recreate();
     }
+    static boolean rootMode(Context c){
+        return ROOT.equals(c.getSharedPreferences(FILE,0).getString(KEY,""));
+    }
     static boolean configured(Context c){
         String mode=c.getSharedPreferences(FILE,0).getString(KEY,"");
         return CLI.equals(mode) || ROOT.equals(mode);

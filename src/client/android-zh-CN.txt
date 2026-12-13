@@ -52,6 +52,12 @@ publisher_starting=正在启动发布服务。
 publisher_retry=发布服务以状态码 %s 退出。15 秒后重试。
 publisher_missing_target=启动前请在 /data/adb/ssmcp/config.toml 配置目标服务器。
 edit_config=编辑配置
+edit_shell=Bash 与 sudo
+shell_warning=Bash 以普通用户运行。默认 auth = "none"，Agent 可用 sudo 免验证执行任何 root 命令。
+shell_auth=将 auth 设为 "device" 可用生物识别或锁屏凭据验证，"biometric" 仅用强生物识别，"credential" 仅用 PIN、图案或锁屏密码。这三种模式需要 SSMCP 应用。"deny" 禁止所有 sudo 请求，包括免密命令。
+shell_path=path 中的绝对目录用英文冒号分隔。nopasswd 免密规则须逐项匹配程序的绝对路径和全部参数。
+shell_open_failure=无法打开 shell.toml。
+shell_saved=已保存 shell.toml。新开的 Bash 使用更新后的 PATH，下次调用 sudo 时启用新规则。
 save_config=保存配置
 cancel_edit=取消
 discard_confirm=放弃尚未保存的配置修改？

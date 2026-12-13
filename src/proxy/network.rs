@@ -518,6 +518,8 @@ async fn git_proxy_settings(run: &Run, url: &str) -> Result<Vec<(String, String)
     // URL-specific HTTP and per-remote proxy settings override http.proxy. Inspect
     // the same repository, then override every configured route in the child only.
     let mut query = tokio::process::Command::new(&run.command[0]);
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    crate::client::android::shell::prepare(&mut query, false)?;
     query
         .args([
             "config",
@@ -610,6 +612,8 @@ async fn run_command(state: &State, run: Run) -> Result<Value> {
         None
     };
     let mut command = tokio::process::Command::new(&run.command[0]);
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    crate::client::android::shell::prepare(&mut command, false)?;
     // curl's explicit final options override conflicting environment and config.
     if executable == "curl" {
         command.arg("--disable");

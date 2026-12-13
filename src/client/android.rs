@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::{Result, config::sources::Snapshot};
 
 mod app;
+pub(crate) mod shell;
 mod upgrade;
 
 #[cfg(target_os = "android")]
@@ -724,6 +725,12 @@ mod runtime {
         target: String,
     }
 
+    #[derive(Clone, Copy)]
+    enum MenuFile {
+        Publisher,
+        Shell,
+    }
+
     struct Menu {
         status: Status,
         token: String,
@@ -831,11 +838,15 @@ mod runtime {
             status
         }
 
-        fn config(&self, headers: &HeaderMap) -> Response {
+        fn config(&self, headers: &HeaderMap, file: MenuFile) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
-            match read_config(&self.status.state.join("config.toml")) {
+            let result = match file {
+                MenuFile::Publisher => read_config(&self.status.state.join("config.toml")),
+                MenuFile::Shell => shell::read_config(&self.status.state),
+            };
+            match result {
                 Ok(contents) => ([(header::CACHE_CONTROL, "no-store")], contents).into_response(),
                 Err(error) => json_response(
                     StatusCode::BAD_REQUEST,
@@ -844,7 +855,12 @@ mod runtime {
             }
         }
 
-        async fn save_config(&self, headers: &HeaderMap, contents: &str) -> Response {
+        async fn save_config(
+            &self,
+            headers: &HeaderMap,
+            file: MenuFile,
+            contents: &str,
+        ) -> Response {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
@@ -857,8 +873,12 @@ mod runtime {
             let Ok(_lock) = control_lock(&self.status.state) else {
                 return StatusCode::CONFLICT.into_response();
             };
-            let path = self.status.state.join("config.toml");
             let result = (|| -> Result<String> {
+                if let MenuFile::Shell = file {
+                    shell::save_config(&self.status.state, contents)?;
+                    return Ok(contents.to_owned());
+                }
+                let path = self.status.state.join("config.toml");
                 let mut document = contents.parse::<toml_edit::DocumentMut>()?;
                 without_publisher(&mut document);
                 let updated = document.to_string();
@@ -868,8 +888,11 @@ mod runtime {
             })();
             match result {
                 Ok(updated) => {
-                    self.cancel_relays().await;
-                    *self.start.lock().expect("Android start status") = Value::Null;
+                    // Shell policy is independent of pending relay sign-ins and trust decisions.
+                    if let MenuFile::Publisher = file {
+                        self.cancel_relays().await;
+                        *self.start.lock().expect("Android start status") = Value::Null;
+                    }
                     ([(header::CACHE_CONTROL, "no-store")], updated).into_response()
                 }
                 Err(error) => json_response(
@@ -1154,10 +1177,15 @@ mod runtime {
                     status.to_string()).into_response()
             }))
             .route("/config", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
-                menu.config(&headers)
+                menu.config(&headers, MenuFile::Publisher)
             }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
-                menu.save_config(&headers, &contents).await
+                menu.save_config(&headers, MenuFile::Publisher, &contents).await
             }))
+            .route("/shell", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+                menu.config(&headers, MenuFile::Shell)
+            }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                menu.save_config(&headers, MenuFile::Shell, &contents).await
+            }).layer(DefaultBodyLimit::max(shell::CONFIG_LIMIT)))
             .route("/app", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 if !menu.authorized(&headers) {
                     return StatusCode::UNAUTHORIZED.into_response();
@@ -1376,7 +1404,7 @@ mod tests {
             "# SSMCP Android publisher. Edit the receiving account in start.sh.\n[mounts]\n",
         )
         .unwrap();
-        let bundled = "# Starting the service opens browser authorization when needed.\n[mounts]\n\"/bin/sh\" = { source = \"/system/bin/sh\", mode = \"0755\" }\n";
+        let bundled = "# Starting the service opens browser authorization when needed.\n[mounts]\n\"/bin/sh\" = { source = \"/data/local/ssmcp/bin/bash\", mode = \"0555\" }\n";
         fs::write(&defaults, bundled).unwrap();
         upgrade_config(&config, &defaults).unwrap();
         assert_eq!(fs::read_to_string(&config).unwrap(), bundled);

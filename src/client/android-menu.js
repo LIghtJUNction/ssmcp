@@ -20,6 +20,10 @@ const relays = document.querySelector("#relays");
 const relayList = document.querySelector("#relay-list");
 const retrying = new Set();
 const edit = document.querySelector("#edit");
+const editShell = document.querySelector("#edit-shell");
+const configHelp = document.querySelector("#config-help");
+const shellHelp = document.querySelector("#shell-help");
+const shellTitle = document.querySelector("#shell-title");
 const cancel = document.querySelector("#cancel");
 const reset = document.querySelector("#reset");
 const reload = document.querySelector("#refresh");
@@ -36,6 +40,7 @@ let messageDetail;
 let startFeedback;
 let appFeedback = { key: "app_hint" };
 let savedConfig;
+let editing;
 let disconnected = false;
 let expired = false;
 let refreshTask;
@@ -187,8 +192,10 @@ function render() {
   const startPending = feedback?.key === "start_pending";
   sync(start, "disabled", disabled || startPending);
   sync(stop, "disabled", disabled);
-  sync(edit, "disabled", disabled);
-  sync(edit, "hidden", !config.hidden);
+  for (const button of [edit, editShell]) {
+    sync(button, "disabled", disabled);
+    sync(button, "hidden", !config.hidden);
+  }
   sync(cancel, "disabled", busy);
   sync(stop, "hidden", view?.state === "stopped" && !startPending);
   sync(start, "hidden", !!count && (startPending || view?.state === "connected"));
@@ -285,34 +292,39 @@ async function control(action) {
   }
 }
 
-async function editConfig() {
+async function editConfig(file) {
+  if (!config.hidden || busy || disconnected) return;
   busy = true;
   messageKey = null;
   messageDetail = "";
   render();
   try {
-    const response = await fetch("/config", { headers, cache: "no-store" });
+    const response = await fetch("/" + file, { headers, cache: "no-store" });
     if (!response.ok) throw new Error();
     editor.value = savedConfig = await response.text();
+    editing = file;
+    configHelp.hidden = file !== "config";
+    shellHelp.hidden = file !== "shell";
     config.hidden = false;
   } catch {
-    messageKey = "config_open_failure";
+    messageKey = file + "_open_failure";
   } finally {
     busy = false;
     render();
-    if (!config.hidden) editor.focus();
+    if (!config.hidden) (file === "shell" ? shellTitle : editor).focus();
   }
 }
 
 async function saveConfig() {
+  if (save.disabled) return;
   busy = true;
   messageDetail = "";
   render();
   try {
-    const response = await fetch("/config", {
+    const response = await fetch("/" + editing, {
       method: "PUT", headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" }, body: editor.value,
     });
-    messageKey = response.ok ? "config_saved" : response.status === 409 ? "config_busy" : "config_save_failure";
+    messageKey = response.ok ? editing + "_saved" : response.status === 409 ? "config_busy" : "config_save_failure";
     if (response.ok) {
       editor.value = savedConfig = await response.text();
       startFeedback = null;
@@ -438,10 +450,11 @@ cancel.onclick = () => {
   messageKey = null;
   startFeedback = null;
   render();
-  edit.focus();
+  (editing === "shell" ? editShell : edit).focus();
 };
 save.onclick = saveConfig;
-edit.onclick = editConfig;
+edit.onclick = () => editConfig("config");
+editShell.onclick = () => editConfig("shell");
 app.onclick = installOrCheckApp;
 start.onclick = startPublisher;
 stop.onclick = () => control("stop");

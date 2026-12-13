@@ -42,7 +42,17 @@ prepare_ssmcp_state() {
     fragments=$SSMCP_STATE/config.d
     [ ! -L "$fragments" ] && mkdir -p "$fragments" &&
         [ "$(stat -c %u "$fragments")" = "$owner" ] && chmod 0700 "$fragments" || return 1
-    for file in start.sh config.toml ssmcp.env FIRST-RUN.txt; do
+    # A lost policy must never silently restore passwordless sudo on boot or
+    # reinstall. Only first-time setup, migration and explicit reset create it.
+    marker=$SSMCP_STATE/.shell-installed
+    policy=$SSMCP_STATE/shell.toml
+    [ ! -L "$marker" ] && [ ! -L "$policy" ] || return 1
+    if [ ! -f "$policy" ]; then
+        [ "${1:-}" = install ] && [ ! -e "$marker" ] && [ ! -e "$policy" ] || return 1
+    else
+        [ "$(stat -c %h "$policy")" = 1 ] || return 1
+    fi
+    for file in start.sh config.toml ssmcp.env shell.toml FIRST-RUN.txt; do
         dest=$SSMCP_STATE/$file
         [ ! -L "$dest" ] || return 1
         if [ ! -e "$dest" ]; then
@@ -50,6 +60,9 @@ prepare_ssmcp_state() {
         fi
         [ -f "$dest" ] && [ "$(stat -c %u "$dest")" = "$owner" ] && chmod 0600 "$dest" || return 1
     done
+    if [ ! -e "$marker" ]; then
+        (set -C; : >"$marker") || return 1
+    fi
 }
 
 ssmcp_process_start() (
