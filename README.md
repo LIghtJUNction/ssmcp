@@ -82,6 +82,10 @@ ssmcp -F ./config.toml alice@mcp.example.com
 3. Ask your AI to run `ls /_hosts` in the relay’s MCP `shell`. This shows which devices are visible. If yours is missing, check that the publisher is running.
 4. Use the exact device name in place of `laptop`. List its mounts with `ls /_hosts/laptop`, then run `read /_hosts/laptop/hello.txt`. Receiving `Hello, SSMCP!` confirms that the AI can read that file.
 
+## Coordinate agents
+
+Run `agent whoami` in the relay's root shell to get your own inbox address. Use `agent list` to find another agent on the same account and relay. Send a message with `agent send {"to":"ag-0123456789abcdef0123456789abcdef","text":"Ready"}`, replacing the example address. The recipient's next SSMCP tool result includes the message. [How identities and delivery work](SKILLS.md#coordinate-agents)
+
 ## Copy a file between devices
 
 Keep the laptop online. Connect a second device to the same relay under the same account. Use native mounts for both the readable source file and the writable destination directory. The Android service extension’s template mounts `shared` at `/files`.

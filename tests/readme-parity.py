@@ -29,6 +29,9 @@ def references(page, text):
         if url == f"https://ssmcp.lmm.best/guide/{guides.get(page.name)}":
             yield "hosted localized quick start"
             continue
+        # Localized badge labels differ, but the repository, asset and style must match.
+        if url.startswith("https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/"):
+            url = re.sub(r"([?&]label=)[^&]+", r"\1README", url)
         if url.startswith("https://"):
             yield url
             continue
