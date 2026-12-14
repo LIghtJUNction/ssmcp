@@ -144,6 +144,12 @@ mod execute {
         command.process_group(0);
         #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
         let launch = crate::client::android::shell::prepare(&mut command, _mounted)?;
+        // A diagnostic is available only for an Android module command with
+        // an existing sudo policy. It never grants or retries an operation.
+        #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+        let sudo_allowed = launch.as_ref().is_some_and(|job| job.sudo_allowed());
+        #[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
+        let sudo_allowed = false;
         let mut child = command.spawn()?;
         #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
         let _broker = launch.map(|job| job.start(child.id().expect("just spawned")));
@@ -162,8 +168,9 @@ mod execute {
             }
             Ok(())
         };
-        let (stdout, stderr, ()) = tokio::try_join!(capture(stdout), capture(stderr), feed)?;
+        let (stdout, mut stderr, ()) = tokio::try_join!(capture(stdout), capture(stderr), feed)?;
         let status = child.wait().await?;
+        append_permission_hint(sudo_allowed, status.success(), &mut stderr);
         #[cfg(unix)]
         {
             group.0 = None;
@@ -202,6 +209,38 @@ mod execute {
         truncated: bool,
     }
 
+    // This is a display-only diagnostic, never an authorization decision.
+    // Do not change the original exit status, successful commands, or policy
+    // denials. Keep the hint in stderr so older relays preserve it unchanged.
+    const SUDO_HINT: &str = "SSMCP: command ran without root privileges. If administrative access is required, use sudo for the specific command, subject to the device's approval policy.";
+
+    fn append_permission_hint(sudo_allowed: bool, success: bool, stderr: &mut Captured) {
+        if !sudo_allowed || success || stderr.truncated {
+            return;
+        }
+        let reported = stderr.text.to_ascii_lowercase();
+        // A sudo rejection itself is not a request to retry with sudo.
+        if reported
+            .lines()
+            .any(|line| line.trim_start().starts_with("sudo:"))
+        {
+            return;
+        }
+        let denied = reported.lines().any(|line| {
+            line.trim_end().ends_with(": permission denied")
+                || line.trim_end().ends_with(": operation not permitted")
+                || line.trim_end() == "permission denied"
+                || line.trim_end() == "operation not permitted"
+        });
+        if denied && stderr.text.len() + SUDO_HINT.len() + 2 <= OUTPUT_LIMIT {
+            if !stderr.text.ends_with('\n') {
+                stderr.text.push('\n');
+            }
+            stderr.text.push_str(SUDO_HINT);
+            stderr.text.push('\n');
+        }
+    }
+
     async fn capture(mut output: impl AsyncRead + Unpin) -> io::Result<Captured> {
         let mut bytes = Vec::new();
         let mut truncated = false;
@@ -228,6 +267,45 @@ mod execute {
     #[cfg(all(test, target_os = "linux"))]
     mod tests {
         use super::*;
+
+        #[test]
+        fn permission_hint_only_for_failed_eligible_module_commands() {
+            for (allowed, success, truncated, message, expected) in [
+                (true, false, false, "ls: /data: Permission denied\n", true),
+                (true, false, false, "rm: x: Operation not permitted", true),
+                (false, false, false, "Permission denied", false),
+                (true, true, false, "Permission denied", false),
+                (true, false, true, "Permission denied", false),
+                (true, false, false, "sudo: approval denied\n", false),
+                (
+                    true,
+                    false,
+                    false,
+                    "sudo: command: Permission denied\n",
+                    false,
+                ),
+                (true, false, false, "MCP mount policy rejected", false),
+                (true, false, false, "file not found", false),
+            ] {
+                let mut captured = Captured {
+                    text: message.into(),
+                    truncated,
+                };
+                append_permission_hint(allowed, success, &mut captured);
+                assert_eq!(captured.text.contains(SUDO_HINT), expected, "{message}");
+                assert!(captured.text.starts_with(message));
+                if !expected {
+                    assert_eq!(captured.text, message);
+                }
+            }
+            let mut captured = Captured {
+                text: format!("{}: Permission denied", "a".repeat(OUTPUT_LIMIT - 19)),
+                truncated: false,
+            };
+            let length = captured.text.len();
+            append_permission_hint(true, false, &mut captured);
+            assert_eq!(captured.text.len(), length);
+        }
 
         #[tokio::test]
         async fn bounded_output_keeps_exit_status_and_text_indicators() {
