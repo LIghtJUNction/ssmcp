@@ -515,7 +515,7 @@ impl Filesystem {
                 if result.is_err() {
                     self.providers.remove(base);
                 }
-                result
+                result.or_else(downstream::tool_failure)
             }
             _ => Err("file is not executable".into()),
         }
