@@ -2,11 +2,15 @@ use super::{Policy, ROOT_PATH, approve, clean_path, ipc};
 use crate::Result;
 use std::{
     env,
-    fs::File,
+    fs::{self, File, OpenOptions},
     io,
     os::{
         fd::{AsRawFd, RawFd},
-        unix::{net::UnixDatagram, process::ExitStatusExt},
+        unix::{
+            fs::{DirBuilderExt, OpenOptionsExt},
+            net::UnixDatagram,
+            process::ExitStatusExt,
+        },
     },
     path::{Path, PathBuf},
     process::ExitCode,
@@ -182,6 +186,55 @@ fn resolve(name: &str) -> Result<String> {
     Err(format!("{name}: command not found in sudo PATH").into())
 }
 
+// Keep root scratch out of the shared shell home. A directory lock lives
+// as long as the request. The next request can reclaim a crashed peer's
+// directory without racing another publisher or an in-flight command.
+pub(super) struct Scratch {
+    pub(super) path: PathBuf,
+    _lease: File,
+}
+
+impl Scratch {
+    pub(super) fn new(state: &Path) -> Result<Self> {
+        let run = super::private_run_dir(state)?;
+        let guard = File::open(&run)?;
+        guard.lock()?;
+        for entry in fs::read_dir(&run)?.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|s| s.strip_prefix("sudo-")) else {
+                continue;
+            };
+            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
+            let path = entry.path();
+            if let Ok(dir) = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&path)
+                && dir.metadata().is_ok_and(|m| super::private(&m))
+                && dir.try_lock().is_ok()
+            {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+        let path = run.join(format!("sudo-{}", super::nonce()?));
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        let scratch = Self {
+            _lease: File::open(&path)?,
+            path,
+        };
+        scratch._lease.try_lock()?;
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
 async fn execute(
     state: &Path,
     pid: u32,
@@ -205,11 +258,15 @@ async fn execute(
     }
     // Root gets no caller PATH, working directory, startup files or shell
     // expansion. Keep stdio and the original command's process group.
+    let scratch = Scratch::new(state)?;
     let status = Command::new(&argv[0])
         .args(&argv[1..])
         .env_clear()
         .env("PATH", ROOT_PATH)
         .env("HOME", "/")
+        .env("TMPDIR", &scratch.path)
+        .env("TMP", &scratch.path)
+        .env("TEMP", &scratch.path)
         .env("SHELL", SHELL)
         .env("USER", "root")
         .env("LOGNAME", "root")
