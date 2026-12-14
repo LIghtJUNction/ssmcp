@@ -167,6 +167,31 @@ function Expand-VerifiedRelease {
     } finally { $zip.Dispose() }
 }
 
+function Remove-RetiredClients {
+    param([string]$Directory, [string]$Backup)
+    # Only a successful install can retire a backup. Leave rollback files alone.
+    try {
+        foreach ($file in (Get-ChildItem -LiteralPath $Directory -Filter '.ssmcp-previous-*.retired-*' -File -Force)) {
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($file.Name -cnotmatch '^\.ssmcp-previous-[a-f0-9]{32}\.exe\.retired-([A-F0-9]{64})$') { continue }
+            try {
+                if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ceq $Matches[1]) {
+                    Remove-Item -LiteralPath $file.FullName
+                }
+            } catch { continue } # Still in use. Retry on the next install.
+        }
+    } catch { Write-Verbose "Cannot list retired clients in $Directory." }
+    if (-not $Backup) { return }
+    try { Remove-Item -LiteralPath $Backup -Force } catch {
+        try {
+            $hash = (Get-FileHash -LiteralPath $Backup -Algorithm SHA256).Hash
+            [IO.File]::Move($Backup, "$Backup.retired-$hash")
+        } catch {
+            Write-Host "Previous binary retained at $Backup; remove it after the running client exits."
+        }
+    }
+}
+
 $pending = $null
 $backup = $null
 $installed = Join-Path $InstallDir 'ssmcp.exe'
@@ -226,11 +251,7 @@ try {
         }
         throw
     }
-    if ($backup) {
-        try { Remove-Item -LiteralPath $backup -Force } catch {
-            Write-Host "Previous binary retained at $backup; remove it after the running client exits."
-        }
-    }
+    Remove-RetiredClients $InstallDir $backup
     if (-not $NoModifyPath) {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
         if ($InstallDir -notin @($userPath -split ';')) {
