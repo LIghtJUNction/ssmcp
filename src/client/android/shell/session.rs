@@ -26,6 +26,7 @@ pub(crate) struct Launch {
     state: PathBuf,
     server: tokio::net::UnixDatagram,
     child: UnixDatagram,
+    sudo_allowed: bool,
 }
 
 pub(crate) struct Broker(JoinHandle<()>);
@@ -89,6 +90,7 @@ pub(super) fn configure(
             state,
             server: tokio::net::UnixDatagram::from_std(parent)?,
             child,
+            sudo_allowed: policy.auth != super::Auth::Deny,
         });
     }
     // SAFETY: only async-signal-safe syscalls run between fork and exec.
@@ -130,6 +132,10 @@ pub(super) fn configure(
 }
 
 impl Launch {
+    pub(crate) fn sudo_allowed(&self) -> bool {
+        self.sudo_allowed
+    }
+
     pub(crate) fn start(self, pid: u32) -> Broker {
         drop(self.child);
         Broker(tokio::spawn(async move {
