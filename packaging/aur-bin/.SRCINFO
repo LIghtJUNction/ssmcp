@@ -1,6 +1,6 @@
 pkgbase = ssmcp-bin
 	pkgdesc = Mount and forward local MCP services over HTTPS (official binaries)
-	pkgver = 0.27.0
+	pkgver = 0.27.2
 	pkgrel = 1
 	url = https://github.com/LIghtJUNction/ssmcp
 	arch = x86_64
@@ -13,14 +13,14 @@ pkgbase = ssmcp-bin
 	optdepends = polkit: system service and configuration authorization in Omarchy
 	optdepends = fuse3: native MCP filesystem mounting
 	optdepends = bash: MCP filesystem tool wrappers
-	provides = ssmcp=0.27.0
+	provides = ssmcp=0.27.2
 	conflicts = ssmcp
 	conflicts = ssmcp-git
 	options = !strip
 	options = !debug
-	source_x86_64 = ssmcp-0.27.0-x86_64.tar.gz::https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.0/ssmcp-x86_64-unknown-linux-gnu.tar.gz
-	sha256sums_x86_64 = e27e6932ee01c6f0cb6de62822cca58e12a39764fa1d89636d3827a768250804
-	source_aarch64 = ssmcp-0.27.0-aarch64.tar.gz::https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.0/ssmcp-aarch64-unknown-linux-gnu.tar.gz
-	sha256sums_aarch64 = bdb62c20a2b20deda4f736d9496c7d2e313a7e1f02b6db6d1c25dcaae03456c4
+	source_x86_64 = ssmcp-0.27.2-x86_64.tar.gz::https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2/ssmcp-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums_x86_64 = 3db26ce63f91cdcaefe8ff082c70237213794b6c0a29978ff9070226e6f89a10
+	source_aarch64 = ssmcp-0.27.2-aarch64.tar.gz::https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2/ssmcp-aarch64-unknown-linux-gnu.tar.gz
+	sha256sums_aarch64 = 3b9e8a46a8ebaf71cf3b2fed8a3fec2ef78ed5c0e5f66ce67c6c1e6bd228024c
 
 pkgname = ssmcp-bin

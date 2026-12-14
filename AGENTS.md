@@ -22,6 +22,12 @@ After a coordinated history cleanup, create new work from the cleaned branch. Tr
 
 Generated documentation media under `docs/assets`, `docs/qa`, and `docs/reports` follow the same external-storage rule. Preserve runtime inputs in their owning projects. The portal brand mark is a source asset in the standalone SSHarness repository. Keep historical build commits and artifact hashes truthful when Git history changes; use a reviewed source-equivalence mapping instead of rewriting old release manifests.
 
+## Deployment cleanup
+
+For Android module updates, follow [Maintenance files](packaging/magisk/README.md#maintenance-files). Use the privileged command's own `$TMPDIR` for short tasks. For manual work that spans a publisher restart, keep all staging and rollback files in the one directory returned by `control.sh update-begin`. Save the receipt off-device, verify the new service or restore the prior one, then run `control.sh update-finish` with the original path. When upgrading an older module without this command, use the module manager. Do not reuse archived deployment scripts that create per-release directories under `/data/adb` or the state root.
+
+On other platforms, use temporary staging with cleanup on exit. Keep the last working rollback until the replacement is verified. Check references before removing old versions. Leave user files and unrelated recovery data intact.
+
 ## Main branch workflow
 
 Use `main` as the only ongoing development branch. Commit reviewed source changes and push them directly to `main` in small steps, then continue local validation and corrective commits on `main`. Routine iterations do not require a feature branch or pull request.
