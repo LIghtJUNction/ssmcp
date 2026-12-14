@@ -234,6 +234,8 @@ Separate deployments retain separate URLs, accounts, consumer tokens, contexts a
 
 Execute the phone's listed shell file directly, for example exec /_hosts/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
 
+On SSMCP Android modules from 0.27.2, keep temporary root files in the command's own `$TMPDIR`. Expand it inside the privileged shell. For work that must survive a publisher restart, run the module's `control.sh update-begin`, save the returned absolute path and keep the candidate, rollback files and logs there. After verifying success or recovery, run `control.sh update-finish "$work"` with that exact path. Resolve a pending update before starting another. Never create ad hoc backup directories in `/data/adb`, the module state root or the system temporary directory. See [Android maintenance](packaging/magisk/README.md#maintenance-files).
+
 For Unicode input through an installed Termux API, check whether clipboard writes are restricted to foreground use. A successful command exit alone does not prove that the clipboard changed. Bring the permitted clipboard app to the foreground, set the text, compare the clipboard with the intended text, and return to the verified target. Inspect the composer before sending. Preserve the existing permission policy; restore the user's screen after the operation.
 
 ## Screenshots and bounded output

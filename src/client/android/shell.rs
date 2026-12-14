@@ -122,6 +122,19 @@ pub(super) fn save_config(state: &Path, text: &str) -> Result<()> {
     atomic_write(&state.join("shell.toml"), text.as_bytes(), 0o600)
 }
 
+fn private_run_dir(state: &Path) -> Result<PathBuf> {
+    let dir = state.join("run");
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        other => other?,
+    }
+    let meta = dir.symlink_metadata()?;
+    if !meta.is_dir() || !private(&meta) {
+        return Err("unsafe runtime directory".into());
+    }
+    Ok(dir)
+}
+
 // The prompt ID is public to Android. Decisions are accepted only from the
 // protected response directory. Dropping the task invalidates both files.
 struct Request {
@@ -146,15 +159,7 @@ async fn approve(state: &Path, mode: &str, argv: &[String]) -> Result<()> {
         ),
         app::Verifier::Ready | app::Verifier::Unknown => {}
     }
-    let dir = state.join("run");
-    match fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        other => other?,
-    }
-    let meta = dir.symlink_metadata()?;
-    if !meta.is_dir() || !private(&meta) {
-        return Err("unsafe approval directory".into());
-    }
+    let dir = private_run_dir(state)?;
     let id = nonce()?;
     let request = Request {
         input: dir.join(format!("{id}.json")),

@@ -81,6 +81,36 @@ async fn sudo_streams_and_exit_codes_stay_with_each_request() {
     }
 }
 
+#[test]
+fn sudo_scratch_preserves_live_directories_and_unrelated_state() {
+    let state = std::env::temp_dir().join(nonce().unwrap());
+    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    let run = state.join("run");
+    let first = session::Scratch::new(&state).unwrap();
+    assert_eq!(first.path.metadata().unwrap().mode() & 0o777, 0o700);
+    fs::write(first.path.join("in-progress"), b"active").unwrap();
+    let keep = run.join("sudo-custom");
+    fs::create_dir(&keep).unwrap();
+    let link = run.join(format!("sudo-{}", nonce().unwrap()));
+    symlink(&keep, &link).unwrap();
+    let orphan = run.join(format!("sudo-{}", nonce().unwrap()));
+    fs::DirBuilder::new().mode(0o700).create(&orphan).unwrap();
+    fs::write(orphan.join("partial"), b"data").unwrap();
+    symlink(&keep, orphan.join("link")).unwrap();
+    let second = session::Scratch::new(&state).unwrap();
+    assert_ne!(first.path, second.path);
+    assert!(first.path.join("in-progress").exists());
+    assert!(!orphan.exists());
+    drop(first);
+    drop(second);
+    assert!(link.is_symlink() && keep.is_dir());
+    assert_eq!(run.read_dir().unwrap().count(), 2);
+    fs::remove_dir_all(&run).unwrap();
+    symlink(&state, &run).unwrap();
+    assert!(session::Scratch::new(&state).is_err());
+    fs::remove_dir_all(state).unwrap();
+}
+
 // Run this test explicitly under unshare --map-auto --map-root-user. The
 // child test executable stands in for the sudo multicall entry point.
 #[tokio::test]
@@ -137,6 +167,7 @@ async fn shell_identity_and_sudo() {
                 TEST_ARGS="$1" TEST_CODE="$2" ../probe --ignored --exact client::android::shell::tests::shell_identity_and_sudo --nocapture
             }
             run '["/usr/bin/id","-u"]' 0
+            run '["/bin/bash","-ec","test -d \"$TMPDIR\" && test \"$TEMP\" = \"$TMPDIR\" && test \"$TMP\" = \"$TMPDIR\" || exit 99; echo partial > \"$TMPDIR/work\"; exit 13"]' 13
             printf "stream-test\n" | run '["/usr/bin/cat"]' 0
             run '["/bin/bash","-c","echo stderr-test >&2; exit 17"]' 17
             test "$(id -u)" = 9999
@@ -146,6 +177,7 @@ async fn shell_identity_and_sudo() {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(root.join("run").read_dir().unwrap().count(), 0);
     fs::remove_dir_all(dir).unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);

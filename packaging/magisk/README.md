@@ -72,6 +72,12 @@ Every installation checks stock shell mounts and generated tools. The installer 
 
 An upgrade converts the old path prefixes and empty-directory syntax in `config.toml` and its fragments, validates the combined configuration, and atomically replaces each changed file. Environment and startup commands are preserved. Legacy `read_only` settings and native resource declarations need explicit migration before installation; the upgrader leaves all configuration files unchanged when it detects one. A directory's mode controls that directory and does not make its existing child files read-only.
 
+### Maintenance files
+
+Each sudo command gets a private `TMPDIR` under `/data/adb/ssmcp/run`. `TMP` and `TEMP` point to the same directory. SSMCP removes it when the command ends, including on failure. After a crash, the next sudo request reclaims unlocked work directories. Keep temporary work within one command, for example `sudo sh -c 'cd "$TMPDIR" && mktemp'`. An explicit path outside it stays under the caller's control.
+
+For a manual update spanning a publisher restart, run `/data/adb/modules/ssmcp/control.sh update-begin` as root and save the returned path. Stage the candidate and rollback files together there. Verify the new process and connections, or finish restoring the previous version. Once recovery files are no longer needed, call the same script with `update-finish "$work"` using the exact path returned earlier. A pending update blocks another one. If interrupted, inspect `/data/adb/ssmcp/run/update` before finishing it. The standard module manager installation requires neither command.
+
 ### Device name and multiple receivers
 
 The module derives the initial device name from Android's model properties, converts it to a path-safe name, and saves it as a top-level `publisher_name`. It never publishes the phone under the placeholder `default`. Set `publisher_name = "my-phone"` before `[background]` to choose your own name; upgrades and reconnects keep that value. Give two phones of the same model different names when publishing to the same account.
@@ -169,6 +175,8 @@ For a full release, pass `--apk apps/ssmcp-android/build/ssmcp-android.apk` to `
 On a Linux development host, `make test-magisk` checks installation and upgrade preservation, the shipped menu handlers, authenticated approval routes, and real TLS connections to controlled discovery and relay endpoints. It requires Python 3.11+, Node.js, OpenSSL, and Cargo. These host checks do not replace installing the Android archive and testing Action, authorization, boot, and reconnect behavior on a rooted device.
 
 ## Bash 与 sudo
+
+每条 sudo 命令都有独立的临时目录。请在提权后的命令中使用 `$TMPDIR`，命令结束后目录会自动清理。手动更新需要跨服务重启时，用 root 执行 `/data/adb/modules/ssmcp/control.sh update-begin`，将返回的完整路径记作 `work`。把候选程序和回滚文件放在该目录中。确认更新或恢复成功后，执行 `/data/adb/modules/ssmcp/control.sh update-finish "$work"`。更新中断时先检查 `/data/adb/ssmcp/run/update`，未处理完前不能开启下一次手动更新。正常刷入模块无需手动执行这些命令。
 
 打开模块的「操作」→「Bash 与 sudo」，可直接编辑 `/data/adb/ssmcp/shell.toml`。默认挂载 `/bash`，旧入口 `/bin/sh` 也使用 Bash。普通命令以 UID 9999 运行。默认配置 `auth = "none"` 允许能执行 Shell 的用户通过 `sudo` 免验证运行任意 root 命令。
 

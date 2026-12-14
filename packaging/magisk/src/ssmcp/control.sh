@@ -28,7 +28,29 @@ stop_publisher() {
     fi
 }
 
+# Maintenance spanning a publisher restart needs a single durable slot.
+# An unfinished update may contain the only recoverable copy.
 case "$action" in
+    update-begin|update-finish)
+        [ "$SSMCP_STATE" = /data/adb/ssmcp ] || exit 1
+        run=$SSMCP_STATE/run
+        slot=$run/update
+        [ ! -L "$run" ] && mkdir -p "$run" &&
+            [ "$(stat -c %u:%a "$run")" = "$owner:700" ] || exit 1
+        if [ "$action" = update-begin ]; then
+            mkdir "$slot" || { echo "Check unfinished update at $slot" >&2; exit 1; }
+            mktemp -d "$slot/work.XXXXXXXX" || { rmdir "$slot"; exit 1; }
+        else
+            [ -d "$slot" ] && [ ! -L "$slot" ] &&
+                [ "$(stat -c %u:%a "$slot")" = "$owner:700" ] || exit 1
+            work=${2:-}
+            case "$work" in "$slot"/work.????????) ;; *) exit 2 ;; esac
+            case "${work#"$slot"/work.}" in *[!a-zA-Z0-9]*) exit 2 ;; esac
+            [ -d "$work" ] && [ ! -L "$work" ] &&
+                [ "$(stat -c %u:%a "$work")" = "$owner:700" ] || exit 1
+            rm -rf -- "$work" && rmdir "$slot" || exit 1
+        fi
+        ;;
     start)
         [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || exit 1
         prepare_ssmcp_state || exit 1

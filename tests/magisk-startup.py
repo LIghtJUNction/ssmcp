@@ -248,6 +248,30 @@ def main():
         control = module / "control.sh"
         assert "/data/adb/ssmcp" in control.read_text()
         control.write_text(control.read_text().replace("/data/adb/ssmcp", str(state)))
+        def update(*args, ok=True):
+            proc = subprocess.run(["sh", control, *args], env=env, capture_output=True, text=True, timeout=5)
+            assert (proc.returncode == 0) == ok, proc
+            return proc.stdout.strip()
+
+        retained = state / "shell.toml"
+        run = state / "run"
+        run.symlink_to(base)
+        update("update-begin", ok=False)
+        run.unlink()
+        first = Path(update("update-begin"))
+        assert first.parent == run / "update" and first.stat().st_mode & 0o777 == 0o700
+        (first / "old").write_text("rollback")
+        (first / "link").symlink_to(retained)
+        update("update-begin", ok=False)
+        update("update-finish", str(state), ok=False)
+        assert (first / "old").read_text() == "rollback"
+        update("update-finish", str(first))
+        assert retained.exists() and not first.parent.exists()
+        next_work = Path(update("update-begin"))
+        update("update-finish", str(first), ok=False)
+        assert next_work.exists()
+        update("update-finish", str(next_work))
+        assert not list(run.iterdir())
         subprocess.run(["sh", control, "reset"], env=env, check=True, timeout=8)
         assert policy.read_bytes() == (MODULE / "defaults/shell.toml").read_bytes()
         assert (state / "paused").exists()
