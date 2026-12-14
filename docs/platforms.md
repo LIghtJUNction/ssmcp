@@ -22,6 +22,16 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.27.2
+
+[Source `5f62c6e`](https://github.com/LIghtJUNction/ssmcp/commit/5f62c6e7e365cceba89f8727cbb5118e399748dd) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) · [Build 49230749882](https://github.com/LIghtJUNction/ssmcp/actions/runs/49230749882) · [Installers 49232735158](https://github.com/LIghtJUNction/ssmcp/actions/runs/49232735158)
+
+Linux, macOS and Windows passed all six native builds and all six versioned installer checks across x86-64 and ARM64. GitHub's sizes and SHA-256 digests matched all 23 files. The SHA-256 of [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2/SHA256SUMS) is `b5a931103330e1ba8c683ef1e6748688a7b8d0befaae32e48085de3c661b3453`. The [manifest](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2/RELEASE-MANIFEST.json) records build inputs and artifact hashes.
+
+Linux passed 293 Rust tests and three additional Android tests with TLS fixtures or a user namespace. The PowerShell cleanup fixture simulated a locked client and verified recovery on a subsequent install. The ARM64 module built with Kam 0.6.16 and Android NDK 30.0.16248370. The module ZIP has SHA-256 `d4bbf3d0a497cf9a650f14ac2a9cd01329fb986f8ffe05a4b69cdbdcd53acb9e`.
+
+On PHK110 the packaged binary validated the existing configuration. Three staging cycles rejected a second update and a mismatched finish path, then released the correct slot. The run directory was empty afterwards. The installed publisher remained online with three connections during these checks.
+
 ## Release verification for v0.27.0
 
 [Source `c0a560b`](https://github.com/LIghtJUNction/ssmcp/commit/c0a560b9a850b261e2dda0ce95f77659dbb841d9) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.0) · [Build 49167430846](https://github.com/LIghtJUNction/ssmcp/actions/runs/49167430846) · [Installers 49168298968](https://github.com/LIghtJUNction/ssmcp/actions/runs/49168298968)

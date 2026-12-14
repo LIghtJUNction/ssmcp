@@ -1,6 +1,6 @@
 # Maintainer: LIghtJUNction (https://github.com/LIghtJUNction)
 pkgname=ssmcp
-pkgver=0.27.0
+pkgver=0.27.2
 pkgrel=1
 pkgdesc='Mount and forward local MCP services over HTTPS'
 arch=('x86_64' 'aarch64')
@@ -15,7 +15,7 @@ optdepends=('systemd: system and user service management'
 # Cargo applies Rust LTO. Avoid applying makepkg's C LTO to ring.
 options=('!debug' '!lto')
 source=("$url/releases/download/v$pkgver/ssmcp-$pkgver-source.tar.gz")
-sha256sums=('4d1c0db9f4b5d533e0eb7452347a56307bd5449bd7547ac1743f2b3409a859c1')
+sha256sums=('945b98c9e0bc672d71473b07de621e77b37a6a21b002665d3ed467f80e55ee61')
 
 prepare() {
   cd "$srcdir/ssmcp-$pkgver"
