@@ -1,10 +1,10 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "author": "lightjunction",
-  "paper_title": "面向工具调用的智能体系统安全设计与实现——以 SSMCP 为例",
-  "paper_version": "0.5",
-  "paper_label": "开源论文修订稿 v0.5",
-  "paper_date": "2026-12-11",
+  "paper_title": "面向智能体的 MCP 安全网关设计与实现",
+  "paper_version": "1.0",
+  "paper_label": "开源论文正式版 v1.0",
+  "paper_date": "2026-12-16",
   "license": "CC-BY-4.0",
   "renderer": "typst-py 0.15.2",
   "renderer_backend": "python",
@@ -14,12 +14,13 @@
     "commit": "174844bda981e48334bf8c02c906abaab61d8ac1",
     "package": "bloated-neurips 0.8.0",
     "entrypoint": "neurips2026",
-    "mode": "preprint"
+    "mode": "custom-notice"
   },
   "source_sha256": {
-    "paper/ssmcp-paper.md": "1514e38421d59df2464df5e15f889fbf818c8f45bd7b443573edda7d833316e2",
-    "paper/ssmcp-paper.typ": "eadef51a41a905367619cd7237cbb8bed7c36c99cfa609ab55350b49c94f6cfc",
-    "paper/build_pdf.py": "1408e25047b24c1397d756563f017e32ebf2af4810c179bfcedab2a2cbc4fcf3",
+    "paper/ssmcp-paper.md": "906af067521ce097856e265b0de29f19f976ebddd495f6147544adb00470c08c",
+    "paper/ssmcp-paper.typ": "eac5fcbfc511db637fa8c78c345d4a03ec14ec6209b2e62cb6d2781fd4e20b34",
+    "paper/build_pdf.py": "74938df6d8ff305572f154befaaf5673dd944010d7bd8570b2fb01bc8258871b",
+    "paper/figures/append-recovery.svg": "b24dd6741d66f51138b98f3321f84bc5e21c019390f33c1eb7d7663e580def2b",
     "paper/figures/architecture.svg": "5bda588830d4ae88562921075dbf54998a9d7ac38e9058d9b028a57ed90d6701",
     "paper/figures/mount-handoff.svg": "2132156d667cc0cfae837d733a9c3285676ef1fae26bec8540f25cebc569aa78",
     "paper/figures/multi-relay.svg": "dd4b657643decc59d45f50c95f576cfc1c044d97e71a5614308011029ea57541",
@@ -29,10 +30,17 @@
     "paper/vendor/daskol/neurips2023.typ": "d9a5ab2c6de3e7ee9b93fe0084ed869a95b2d9e6e71f725c63e2b48ce3f949cc",
     "paper/vendor/daskol/neurips2026.typ": "300f87ab4d4a829ef6efdb402c8f8d9c128891550904f5611370ebb085bfafd3"
   },
+  "evidence_sha256": {
+    "paper/validation.json": "4d6ea59667c967e36ec28e731ca7a80d9c4c83e8f9973c221bfadfecde9fea9e",
+    "docs/validation/mcpfs-2026-12-08.json": "cc983a4a93ac0c4334107cf6472a70e5231b6b9183860617fff7e52d9574ad54",
+    "docs/validation/wag-2026-12-09.json": "b7d0fd02ee52166a08f037689f854948d21bd706bfe78f2259df7c52ed204e1c",
+    "paper/relay-validation.json": "7465dcc11fe98232cf47c2731a8789ca3f1b4e5f67f883a99660a426e05b7224",
+    "paper/append-validation.json": "f129131f0ab792e39ea57f89f3cd58d058d6d928485dd29281889fc18fc89b8b"
+  },
   "pdf": {
     "file": "ssmcp-paper.pdf",
-    "bytes": 757896,
-    "sha256": "c1edc00c8c990a6a4193afbd203335fa6c67581848d9c53b750ae3247f305668",
-    "pages": 31
+    "bytes": 907576,
+    "sha256": "3a600174ed039e403d68fe9542b761d97ae89cd66adf6921d70b07896fba6dc8",
+    "pages": 37
   }
 }

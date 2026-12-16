@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 388" width="160mm" height="62.08mm" role="img" aria-labelledby="title desc">
+  <title id="title">核对结果相同，投递顺序改变最终条数</title>
+  <desc id="desc">场景 B 的原请求已移除，补写后仅有一条。D 中原请求迟到，P3 先补写会导致两条。P4 暂停补写，迟到后只留一条。</desc>
+  <rect width="1000" height="388" fill="white"/>
+  <g font-family="Noto Sans CJK SC, sans-serif" text-anchor="middle" fill="#192836" font-size="23">
+    <rect x="299" y="0" width="174" height="380" fill="#eaf3f9" rx="6"/>
+    <path d="M2 60H996 M2 166H996 M2 272H996 M2 380H996" stroke="#bccad6" stroke-width="1.6"/>
+    <g font-size="22" fill="#42566c" font-weight="bold">
+      <text x="125" y="39">场景与最初投递</text><text x="386" y="39">核对台账</text>
+      <text x="574" y="39">恢复决定</text><text x="774" y="39">后续投递</text><text x="945" y="39">最终</text>
+    </g>
+    <g transform="translate(0 113)">
+      <g stroke="#65798b" stroke-width="2.5" fill="none">
+        <path d="M238 0h45l-9 -7m9 7l-9 7 M455 0h43l-9 -7m9 7l-9 7 M642 0h42l-9 -7m9 7l-9 7 M857 0h35l-9 -7m9 7l-9 7"/>
+      </g>
+      <text x="33" y="9" font-weight="bold" font-size="27">B</text>
+      <text x="142" y="8">原请求已移除</text>
+      <text x="386" y="8" fill="#18547f">未见新记录</text>
+      <text x="574" y="-7" font-size="20" fill="#475569">P3 或 P4</text>
+      <text x="574" y="24" font-weight="bold">补写</text>
+      <text x="774" y="8">无后续投递</text>
+      <text x="945" y="9" font-size="27" font-weight="bold" fill="#18547f">1 条</text>
+    </g>
+    <g transform="translate(0 219)">
+      <g stroke="#65798b" stroke-width="2.5" fill="none">
+        <path d="M238 0h45l-9 -7m9 7l-9 7 M455 0h43l-9 -7m9 7l-9 7 M642 0h42l-9 -7m9 7l-9 7 M857 0h35l-9 -7m9 7l-9 7"/>
+      </g>
+      <text x="33" y="9" font-weight="bold" font-size="27">D</text>
+      <text x="142" y="8">原请求仍排队</text>
+      <text x="386" y="8" fill="#18547f">未见新记录</text>
+      <text x="574" y="-7" font-size="20" fill="#475569">P3</text>
+      <text x="574" y="24" font-weight="bold">补写</text>
+      <text x="774" y="8">原请求到达</text>
+      <text x="945" y="9" font-size="27" font-weight="bold" fill="#a4401a">2 条</text>
+    </g>
+    <g transform="translate(0 325)">
+      <g stroke="#65798b" stroke-width="2.5" fill="none">
+        <path d="M238 0h45l-9 -7m9 7l-9 7 M455 0h43l-9 -7m9 7l-9 7 M642 0h42l-9 -7m9 7l-9 7 M857 0h35l-9 -7m9 7l-9 7"/>
+      </g>
+      <text x="33" y="9" font-weight="bold" font-size="27">D</text>
+      <text x="142" y="8">原请求仍排队</text>
+      <text x="386" y="8" fill="#18547f">未见新记录</text>
+      <text x="574" y="-7" font-size="20" fill="#475569">P4</text>
+      <text x="574" y="24" font-weight="bold">待核对</text>
+      <text x="774" y="8">原请求到达</text>
+      <text x="945" y="9" font-size="27" font-weight="bold" fill="#18547f">1 条</text>
+    </g>
+  </g>
+</svg>

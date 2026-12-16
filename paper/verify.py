@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the Linux checks reported in the public SSMCP paper."""
+"""Reproduce historical E0 checks in the pinned Linux source checkout."""
 import argparse
 import fcntl
 import hashlib
@@ -17,9 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target-dir", type=Path, default=ROOT / "target")
-    parser.add_argument("--output", type=Path, default=ROOT / "paper/validation.json")
+    parser.add_argument("--output", type=Path, default=ROOT / ".ssmcp/tmp/paper-validation/e0-rerun.json")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
+    if args.output.resolve() == (ROOT / "paper/validation.json").resolve():
+        parser.error("Keep the archived E0 record intact. Choose a separate output file.")
     child_env = dict(os.environ)
     child_env.pop("SSMCP_ENV_LOADED", None)
     target = args.target_dir.resolve()
@@ -29,6 +31,8 @@ def main():
     def capture(command):
         return subprocess.check_output(command, cwd=ROOT, text=True).strip()
     source_commit = capture(["git", "rev-parse", "HEAD"])
+    if source_commit != "a741509c5d371fca9d7c060c79448a9d773a8662":
+        parser.error("E0 requires source a741509. See paper/README.md for reproduction steps.")
     source_tree = capture(["git", "rev-parse", "HEAD:src"])
     capture(["git", "diff", "HEAD", "--exit-code", "--", "src", "Cargo.toml", "Cargo.lock", "tests"])
     environment = {

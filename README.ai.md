@@ -200,4 +200,4 @@ Run `ssmcp username@workstation.local` from another device, or `ssmcp "username@
 
 ## Development
 
-`cargo test --locked` runs Rust tests. `make test` includes the portable MCP checks and Linux HTTPS fixtures. [Platform checks](docs/platforms.md) · [Build workflow](.github/workflows/release.yml) · [Paper and reproduction](paper/README.md) · [Citation](CITATION.cff) · [Software license](LICENSE) · [Paper license](paper/LICENSE)
+`cargo test --locked` runs Rust tests. `make test` includes the portable MCP checks and Linux HTTPS fixtures. [Platform checks](docs/platforms.md) · [Build workflow](.github/workflows/release.yml) · [Paper v1.0 and reproduction](paper/README.md) · [Citation](CITATION.cff) · [Software license](LICENSE) · [Paper license](paper/LICENSE)

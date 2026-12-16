@@ -84,6 +84,13 @@ def source_document(source: Path) -> tuple[dict, list, list]:
                        and text_of(item["c"][2]) == "参考文献"), None)
     if references is not None:
         body.insert(references, {"t": "RawBlock", "c": ["typst", "#set par(justify: false)\n#set text(size: 9.5pt)"]})
+    appendix = next((i for i, item in enumerate(body)
+                     if item.get("t") == "Header"
+                     and text_of(item["c"][2]).startswith("附录")), None)
+    if appendix is not None:
+        body.insert(appendix, {"t": "RawBlock", "c": [
+            "typst", "#pagebreak(weak: true)\n#set par(justify: true)\n#set text(size: 10.5pt)"
+        ]})
     images(body)
     return document, abstract, body
 
@@ -122,6 +129,27 @@ def compile_pdf(args, output: Path, inputs: dict[str, str], timestamp: int) -> s
     return run([args.typst, "--version"]).strip()
 
 
+def link_citations(typst_body: str) -> str:
+    """Link Pandoc's escaped numeric citations to the numbered bibliography."""
+    marker = re.compile(r"\\\[(\d+)\\\]")
+    entries = re.compile(r"^\\\[(\d+)\\\] ", re.MULTILINE).findall(typst_body)
+    if not entries:
+        return typst_body
+    if entries != [str(i) for i in range(1, len(entries) + 1)]:
+        raise ValueError("References must be consecutively numbered.")
+
+    def render(match):
+        number = match[1]
+        if number not in entries:
+            raise ValueError(f"Missing reference {number}")
+        label = f"<bib-{number}>"
+        if match.start() == 0 or typst_body[match.start() - 1] == "\n":
+            return f"#box[{match[0]}]{label}"
+        return f"#link({label})[{match[0]}]"
+
+    return marker.sub(render, typst_body)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, nargs="?", default=PAPER / "ssmcp-paper.md")
@@ -141,6 +169,8 @@ def main():
         for name, blocks in [("abstract", abstract), ("body", body)]:
             converted = run(["pandoc", "--from=json", "--to=typst", "--wrap=none"],
                             input=json.dumps({**document, "meta": {}, "blocks": blocks}))
+            if name == "body":
+                converted = link_citations(converted)
             (directory / f"{name}.typ").write_text(converted, encoding="utf-8")
         relative = directory.relative_to(ROOT).as_posix()
         timestamp = int(dt.datetime.combine(metadata["date"], dt.time(),
@@ -157,8 +187,15 @@ def main():
     sources = [source, PAPER / "ssmcp-paper.typ", PAPER / "build_pdf.py"]
     sources.extend(sorted((PAPER / "figures").glob("*.svg")))
     sources.extend(sorted((PAPER / "vendor/daskol").glob("*.typ")))
+    evidence = [
+        PAPER / "validation.json",
+        ROOT / "docs/validation/mcpfs-2026-12-08.json",
+        ROOT / "docs/validation/wag-2026-12-09.json",
+        PAPER / "relay-validation.json",
+        PAPER / "append-validation.json",
+    ]
     report = {
-        "schema_version": 3,
+        "schema_version": 4,
         "author": AUTHOR,
         "paper_title": metadata["title"],
         "paper_version": metadata["version"],
@@ -170,9 +207,11 @@ def main():
         "pandoc": run(["pandoc", "--version"]).splitlines()[0],
         "template": {"repository": "https://github.com/daskol/typst-templates",
                      "commit": TEMPLATE_COMMIT, "package": "bloated-neurips 0.8.0",
-                     "entrypoint": "neurips2026", "mode": "preprint"},
+                     "entrypoint": "neurips2026", "mode": "custom-notice"},
         "source_sha256": {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                           for path in sources},
+        "evidence_sha256": {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                            for path in evidence},
         "pdf": {"file": output.name, "bytes": output.stat().st_size,
                 "sha256": hashlib.sha256(output.read_bytes()).hexdigest()},
     }
