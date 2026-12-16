@@ -812,6 +812,14 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     # selected device tree while preserving the ordinary root shell endpoint.
     owner.structured("cd /_hosts/light")
     require(owner.read("/_host/device-name") == "light\n", "own-host alias did not follow the selected light device")
+    notice = {"type": "text", "text": "你当前所处环境就是这台主机。"}
+    ident = "access-host-notice-fixture"
+    remote = owner.command("read /_hosts/default/device-name", agent_host="light", agent_id=ident)
+    require(not remote.get("isError") and notice not in remote["content"], "notice on a different device")
+    first = owner.command("read /_host/device-name", agent_id=ident)
+    again = owner.command("read /_hosts/light/device-name", agent_id=ident)
+    require(not first.get("isError") and first["content"].count(notice) == 1 and notice not in again["content"],
+            "access relay must notify once for the resolved local device")
     owner.structured("cd /_hosts/default")
     require(owner.read("/_host/device-name") == "default\n", "own-host alias did not return to the selected default device")
     owner.structured("cd /")

@@ -1002,8 +1002,15 @@ impl Relay {
                             Err(tool_error("Transfer authentication context unavailable"))
                         }
                     } else {
-                        self.access_program(key, bearer, &client, &mut shell, command)
-                            .await
+                        self.access_program(
+                            key,
+                            bearer,
+                            &client,
+                            &mut shell,
+                            command,
+                            pending.as_ref().and_then(|p| p.check.as_ref()),
+                        )
+                        .await
                     };
                     drop(shell);
                     let mut result = match result {
@@ -1097,18 +1104,19 @@ impl Relay {
         client: &str,
         shell: &mut Shell,
         command: &str,
+        check: Option<&super::agents::HostCheck>,
     ) -> Result<Value, Value> {
         let Some(mut program) =
             crate::shell_program::Program::parse(command).map_err(tool_error)?
         else {
             return self
-                .access_command(key, bearer, client, shell, command)
+                .access_command(key, bearer, client, shell, command, check)
                 .await;
         };
         let mut scoped = shell.clone();
         while let Some(cmd) = program.next_command().map_err(tool_error)? {
             let result = self
-                .access_command(key, bearer, client, &mut scoped, &cmd)
+                .access_command(key, bearer, client, &mut scoped, &cmd, check)
                 .await
                 .unwrap_or_else(|err| err);
             program.record(&cmd, result).map_err(tool_error)?;
@@ -1123,6 +1131,7 @@ impl Relay {
         client: &str,
         shell: &mut Shell,
         command: &str,
+        check: Option<&super::agents::HostCheck>,
     ) -> Result<Value, Value> {
         let (verb, arg) = split(command.trim());
         if verb == "help" && arg.is_empty() {
@@ -1444,6 +1453,12 @@ impl Relay {
         let target = self
             .access_target(key, bearer, client, &path, shell.home.as_deref())
             .await?;
+        // Match after alias and cwd resolution. Shared accounts may reuse a device name.
+        if target.key == key
+            && let Some(check) = check
+        {
+            check.observe(&target.device);
+        }
         if verb == "ls" {
             return Ok(self.access_listing(bearer, client, &target).await);
         }
