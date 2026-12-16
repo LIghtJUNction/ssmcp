@@ -25,7 +25,11 @@ For mounted operations use `&&`, `||`, semicolons or newlines. Pipe successful t
 
 ## Coordinate agents
 
-Each agent gets a public, random address on its first identified root tool call. Use one direct command per call to the relay's MCP `shell`. Discovery and delivery stay within the authenticated account and relay. The relay resolves agents in this order.
+Each agent gets a public, random address on its first identified root tool call. Use one direct command per call to the relay's MCP `shell`. Discovery and delivery stay within the authenticated account and relay.
+
+If you run on a published device, pass its exact device name once as the `shell` argument `agent_host` (for example, `"light"`) or in `params._meta["ssmcp/agentHost"]`. Omit it when unknown. Never infer it from the target. The relay appends “你当前所处环境就是这台主机。” to the first shell result routed to that device per active agent identity. This hint does not change permissions or command execution. Stateless callers need a stable agent or conversation ID.
+
+The relay resolves agents in this order.
 
 1. Use a private random `agent_id` in tool arguments or `params._meta["ssmcp/agentId"]`. Use the same value for every `shell` and `receive_file` call by that agent. Give agents sharing a conversation distinct IDs. Generate a random 32-digit hex string, keep it private and never use a public address as the ID.
 2. Without an explicit ID the relay uses the host's `params._meta["openai/session"]` conversation identifier when present.

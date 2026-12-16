@@ -8,6 +8,8 @@ Use this reference for the hosted MCP `shell`, the publisher CLI and relay admin
 
 Connect to the relay's Streamable HTTP endpoint at `https://mcp.example.com/mcp` with consumer authorization. The publisher runs `ssmcp` on the device. The receiver routes requests to its mounted resources. A publisher login and an MCP client authorization have separate roles.
 
+If you run on a published device, pass its exact device name once as the `shell` argument `agent_host` (for example, `"light"`) or in `params._meta["ssmcp/agentHost"]`. Omit it when unknown. Never infer it from the target. The relay appends “你当前所处环境就是这台主机。” to the first shell result routed to that device per active agent identity. This hint does not change permissions or command execution. Stateless callers need a stable agent or conversation ID.
+
 Send each line as the `command` argument to `shell`. Follow the [hosted instructions](docs/cloud-agents.md) for the current relay and account. Use the literal `me`. Discover the device name if unknown, then substitute its exact name for `laptop`.
 
 ```text

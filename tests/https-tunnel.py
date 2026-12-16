@@ -93,6 +93,17 @@ def verify_modern(connect, token):
             assert data["cacheScope"] == "private" and data["ttlMs"] == 0
         return data
 
+    local = {VERSION: MODERN, CAPABILITIES: {}, "ssmcp/agentId": os.urandom(16).hex()}
+    catalog = request("tools/call", {"name": "shell", "_meta": {**local, "ssmcp/agentHost": "default"},
+                                     "arguments": {"command": "ls /_hosts"}})
+    notice = {"type": "text", "text": "你当前所处环境就是这台主机。"}
+    assert notice not in catalog["content"]
+    call = {"name": "shell", "_meta": local, "arguments": {"command": "ls /_hosts/default"}}
+    first = request("tools/call", call)
+    again = request("tools/call", call)
+    assert first["structuredContent"] == again["structuredContent"]
+    assert first["content"] == again["content"] + [notice] and notice not in again["content"]
+
     # Stateless callers sharing a bearer need distinct, repeatable mailbox identities.
     private = "fixture-private-agent-01"
     agent = request("tools/call", {"name": "shell", "arguments": {"command": "agent whoami", "agent_id": private}})
