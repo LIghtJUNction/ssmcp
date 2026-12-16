@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Check the paper, archived evidence and optional E4 reproduction without network access."""
 import argparse
+import subprocess
+import sys
+import tempfile
 from collections import Counter
 import hashlib
 import json
@@ -51,8 +54,11 @@ def verify_e4(evidence, text):
         summary = dict(zero=counts[0], one=counts[1], two=counts[2], hold=hold)
         require(evidence["summary_per_six_scenarios"][policy] == summary, "E4 summary " + policy)
         line = next(line for line in text.splitlines() if line.startswith(f"| P{i} "))
-        require([int(x) for x in line.strip("|").split("|")[1:]] == list(summary.values()),
-                "appendix totals " + policy)
+        held = [sum(row["decision"] == "hold" and row["copies"] == k
+                    for row in subset) for k in (0, 1)]
+        expected_counts = list(summary.values()) + held + [counts[1] - held[1]]
+        require([int(x) for x in line.strip("|").split("|")[1:]] == expected_counts,
+                "E4 cross tabulation " + policy)
 
 
 def main():
@@ -81,8 +87,8 @@ def main():
         require("paper/" + path in info["source_sha256"], "figure " + path)
     body, refs = text.split("## 参考文献\n")
     entries = [int(n) for n in re.findall(r"^\[(\d+)\] ", refs, re.M)]
-    cited = {int(n) for n in re.findall(r"\[(\d+)\]", body + refs.split("## 版本与许可")[1])}
-    require(entries == list(range(1, 33)) and set(entries) == cited, "numbered references")
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", body)}
+    require(entries == list(range(1, 35)) and set(entries) == cited, "numbered references")
     constraints = re.findall(r"^\| (SC\d\d) \| (已实现|部分落实|拟议) \|", body, re.M)
     require([key for key, _ in constraints] == [f"SC{i:02d}" for i in range(1, 15)], "SC rows")
     require(Counter(v for _, v in constraints) == {"已实现": 10, "部分落实": 3, "拟议": 1},
@@ -102,11 +108,19 @@ def main():
         for field in ("scenarios", "identical_repeats_collapsed", "summary_per_six_scenarios"):
             require(other[field] == archive[field], "E4 reproduction " + field)
         print("E4 reproduction matches all 24 archived cells.")
+    for path, digest in info["evidence_sha256"].items():
+        require(sha(ROOT / path) == digest, "evidence " + path)
+    require(len(info["evidence_sha256"]) == 8, "E0 through E7")
+    require(len(re.findall(r"^!\[图 ", body, re.M)) == 17, "figure count")
+    require(len(re.findall(r"^表 \d+\.\d+　", body, re.M)) == 27, "table count")
+    with tempfile.TemporaryDirectory() as tmp:
+        for script in ("check_trials.py", "check_mounts.py"):
+            subprocess.run([sys.executable, str(PAPER / script), tmp], check=True)
     if args.pdf:
         require(args.pdf.stat().st_size == info["pdf"]["bytes"] and sha(args.pdf) == info["pdf"]["sha256"],
                 "PDF bytes")
         print("PDF digest verified.")
-    print(f"Paper v{version}: metadata, build inputs, 32 references, 14 constraints and E0-E4 verified.")
+    print(f"Paper v{version}: metadata, build inputs, 34 references, 14 constraints and E0-E7 verified.")
 
 
 if __name__ == "__main__":

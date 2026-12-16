@@ -1,0 +1,562 @@
+{
+  "version": "ssmcp 0.27.2",
+  "binary_sha256": "81b065a60c339fd6d37dbd4216c77f2a5211248c371035046df8ec7f590c5333",
+  "t0_utc": "2026-12-16T15:34:41.334912+00:00",
+  "t1_utc": "2026-12-16T15:34:41.739894+00:00",
+  "os": "Linux",
+  "kernel": "7.3.6-arch1-2",
+  "arch": "x86_64",
+  "python": "3.14.10",
+  "scope": "Local CLI with synthetic schedule and no relay",
+  "columns": [
+    "rep",
+    "order",
+    "rule",
+    "trace",
+    "bytes",
+    "copies",
+    "sha256"
+  ],
+  "rows": [
+    [
+      1,
+      "WRQD",
+      "first",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WRQD",
+      "after",
+      "w r1 q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WRQD",
+      "hold",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WRQD",
+      "select",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WQRD",
+      "first",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WQRD",
+      "after",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WQRD",
+      "hold",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "WQRD",
+      "select",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "RWQD",
+      "first",
+      "r0 w q retry s",
+      45,
+      2,
+      "295a3b72a3bf0e73fc8e007225c8984c2c0b8337f50c99d95e07ecfcdd37989c"
+    ],
+    [
+      1,
+      "RWQD",
+      "after",
+      "r0 w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "RWQD",
+      "hold",
+      "r0 w q hold",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "RWQD",
+      "select",
+      "r0 w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "RQD",
+      "first",
+      "r0 q retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "RQD",
+      "after",
+      "r0 q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "RQD",
+      "hold",
+      "r0 q hold",
+      15,
+      0,
+      "73ad0c625c9fbf8cd182f66c606ccbbc3c559d8d2fa249663252b4896ee9aaa5"
+    ],
+    [
+      1,
+      "RQD",
+      "select",
+      "r0 q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "QRD",
+      "first",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "QRD",
+      "after",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "QRD",
+      "hold",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      1,
+      "QRD",
+      "select",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WRQD",
+      "first",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WRQD",
+      "after",
+      "w r1 q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WRQD",
+      "hold",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WRQD",
+      "select",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WQRD",
+      "first",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WQRD",
+      "after",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WQRD",
+      "hold",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "WQRD",
+      "select",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "RWQD",
+      "first",
+      "r0 w q retry s",
+      45,
+      2,
+      "295a3b72a3bf0e73fc8e007225c8984c2c0b8337f50c99d95e07ecfcdd37989c"
+    ],
+    [
+      2,
+      "RWQD",
+      "after",
+      "r0 w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "RWQD",
+      "hold",
+      "r0 w q hold",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "RWQD",
+      "select",
+      "r0 w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "RQD",
+      "first",
+      "r0 q retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "RQD",
+      "after",
+      "r0 q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "RQD",
+      "hold",
+      "r0 q hold",
+      15,
+      0,
+      "73ad0c625c9fbf8cd182f66c606ccbbc3c559d8d2fa249663252b4896ee9aaa5"
+    ],
+    [
+      2,
+      "RQD",
+      "select",
+      "r0 q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "QRD",
+      "first",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "QRD",
+      "after",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "QRD",
+      "hold",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      2,
+      "QRD",
+      "select",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WRQD",
+      "first",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WRQD",
+      "after",
+      "w r1 q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WRQD",
+      "hold",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WRQD",
+      "select",
+      "w r1 q confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WQRD",
+      "first",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WQRD",
+      "after",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WQRD",
+      "hold",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "WQRD",
+      "select",
+      "w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "RWQD",
+      "first",
+      "r0 w q retry s",
+      45,
+      2,
+      "295a3b72a3bf0e73fc8e007225c8984c2c0b8337f50c99d95e07ecfcdd37989c"
+    ],
+    [
+      3,
+      "RWQD",
+      "after",
+      "r0 w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "RWQD",
+      "hold",
+      "r0 w q hold",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "RWQD",
+      "select",
+      "r0 w q r1 confirm",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "RQD",
+      "first",
+      "r0 q retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "RQD",
+      "after",
+      "r0 q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "RQD",
+      "hold",
+      "r0 q hold",
+      15,
+      0,
+      "73ad0c625c9fbf8cd182f66c606ccbbc3c559d8d2fa249663252b4896ee9aaa5"
+    ],
+    [
+      3,
+      "RQD",
+      "select",
+      "r0 q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "QRD",
+      "first",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "QRD",
+      "after",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "QRD",
+      "hold",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ],
+    [
+      3,
+      "QRD",
+      "select",
+      "q r0 retry s",
+      30,
+      1,
+      "09cf5ee3db9d49ed2cb19ffcb6047bdaea9b00394a23d61f52de2dfa35dcf035"
+    ]
+  ]
+}

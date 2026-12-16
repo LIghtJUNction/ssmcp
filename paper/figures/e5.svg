@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="375" viewBox="0 0 1000 375">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">每种规则 15 次试验</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">读取总次数 = 首次读取 + 补读</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<rect x="250" y="75" width="27" height="19" rx="2" fill="#355F8E" stroke="none" stroke-width="1.5"/>
+<text x="289" y="91.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#153449">首次读取</text>
+<rect x="415" y="75" width="27" height="19" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="454" y="91.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#153449">补读</text>
+<text x="875" y="91.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#AD452A">重复</text>
+<text x="962" y="91.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#8A5709">遗漏</text>
+<text x="12" y="148.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">沿用首读</text>
+<rect x="250" y="117" width="297" height="46" rx="2" fill="#355F8E" stroke="none" stroke-width="1.5"/>
+<text x="400" y="148.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">15</text>
+<text x="566" y="148.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="#153449">15</text>
+<text x="875" y="148.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#AD452A">3</text>
+<text x="962" y="148.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#445F6D">0</text>
+<text x="12" y="212.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">缺失暂缓</text>
+<rect x="250" y="181" width="297" height="46" rx="2" fill="#355F8E" stroke="none" stroke-width="1.5"/>
+<text x="400" y="212.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">15</text>
+<text x="566" y="212.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="#153449">15</text>
+<text x="875" y="212.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#445F6D">0</text>
+<text x="962" y="212.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#8A5709">3</text>
+<text x="12" y="276.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">通知晚到即补读</text>
+<rect x="250" y="245" width="297" height="46" rx="2" fill="#355F8E" stroke="none" stroke-width="1.5"/>
+<text x="400" y="276.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">15</text>
+<rect x="550" y="245" width="180" height="46" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="640" y="276.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">9</text>
+<text x="746" y="276.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="#153449">24</text>
+<text x="875" y="276.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#445F6D">0</text>
+<text x="962" y="276.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#445F6D">0</text>
+<text x="12" y="340.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">条件补读</text>
+<rect x="250" y="309" width="297" height="46" rx="2" fill="#355F8E" stroke="none" stroke-width="1.5"/>
+<text x="400" y="340.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">15</text>
+<rect x="550" y="309" width="120" height="46" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="610" y="340.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">6</text>
+<text x="686" y="340.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="#153449">21</text>
+<text x="875" y="340.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#445F6D">0</text>
+<text x="962" y="340.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#445F6D">0</text>
+<path d="M824 66 L824 360" stroke="#B7CBD1" stroke-width="1.5" stroke-dasharray="none"/>
+</svg>

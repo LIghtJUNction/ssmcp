@@ -48,5 +48,5 @@
 #show table.cell.where(y: 0): set text(weight: "bold", fill: rgb("#193e5b"))
 #set figure(numbering: none, supplement: none)
 #set figure.caption(separator: [])
-#show figure.where(kind: image): set figure(placement: top)
+#set table(fill: (_, y) => if y == 0 { rgb("#dfedf2") } else if calc.even(y) { rgb("#f5f8fa") })
 #include sys.inputs.at("paper-body")

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="333" viewBox="0 0 1000 333">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">中继状态与新调用</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">两种构建的阶段结果相同</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<text x="239" y="93.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">启动时</text>
+<text x="405" y="93.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">启动 A</text>
+<text x="571" y="93.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">停止 A</text>
+<text x="737" y="93.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">重启 A</text>
+<text x="903" y="93.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">重载 B</text>
+<text x="12" y="147.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">中继 A</text>
+<rect x="161" y="113" width="156" height="52" rx="3" fill="#F2F6F8" stroke="none" stroke-width="1.5"/>
+<text x="239" y="146.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#445F6D">未运行</text>
+<rect x="327" y="113" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="405" y="146.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="493" y="113" width="156" height="52" rx="3" fill="#F2F6F8" stroke="none" stroke-width="1.5"/>
+<text x="571" y="146.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#445F6D">未运行</text>
+<rect x="659" y="113" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="737" y="146.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="825" y="113" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="903" y="146.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<text x="12" y="209.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">中继 B</text>
+<rect x="161" y="175" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="239" y="208.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="327" y="175" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="405" y="208.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="493" y="175" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="571" y="208.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="659" y="175" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="737" y="208.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="825" y="175" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="903" y="208.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<text x="12" y="271.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">中继 C</text>
+<rect x="161" y="237" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="239" y="270.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="327" y="237" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="405" y="270.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="493" y="237" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="571" y="270.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="659" y="237" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="737" y="270.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<rect x="825" y="237" width="156" height="52" rx="3" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="903" y="270.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">通过</text>
+<text x="13" y="321" font-family="Noto Sans CJK SC,sans-serif" font-size="20" font-weight="400" text-anchor="start" fill="#445F6D">“通过”表示新调用返回了预期的上游路径。未运行的节点不参与探测。</text>
+</svg>

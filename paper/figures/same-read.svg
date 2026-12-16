@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="410" viewBox="0 0 1000 410">
+<text x="6" y="33.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">同一次检查 I02</text>
+<text x="982" y="32.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="end" fill="#445F6D">两种情形都没有收到回执</text>
+<path d="M6 53 L990 53" stroke="#B7CBD1" stroke-width="2" stroke-dasharray="none"/>
+<text x="250" y="95.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">首次查文件</text>
+<text x="480" y="95.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">立即补写</text>
+<text x="709" y="95.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">原请求的去向</text>
+<text x="921" y="95.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">最终条数</text>
+<text x="7" y="177.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">情形一</text>
+<rect x="154" y="125" width="192" height="88" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="250" y="161.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">没有 I02</text>
+<text x="250" y="195.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">只见旧记录</text>
+<path d="M352 169 L374 169" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="380,169 369.356,174.541 369.356,163.459" fill="#153449"/>
+<rect x="386" y="125" width="188" height="88" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="480" y="161.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">写入一条</text>
+<text x="480" y="195.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">编号仍为 I02</text>
+<path d="M580 169 L598 169" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="604,169 593.356,174.541 593.356,163.459" fill="#153449"/>
+<rect x="610" y="125" width="198" height="88" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="709" y="161.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#007772">已被丢弃</text>
+<text x="709" y="195.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#007772">没有写入</text>
+<path d="M814 169 L842 169" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="848,169 837.356,174.541 837.356,163.459" fill="#007772"/>
+<rect x="855" y="125" width="132" height="88" rx="6" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="921" y="180.2" font-family="Noto Sans CJK SC,sans-serif" font-size="32" font-weight="700" text-anchor="middle" fill="white">1 条</text>
+<text x="7" y="297.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">情形二</text>
+<rect x="154" y="245" width="192" height="88" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="250" y="281.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">没有 I02</text>
+<text x="250" y="315.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">只见旧记录</text>
+<path d="M352 289 L374 289" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="380,289 369.356,294.541 369.356,283.459" fill="#153449"/>
+<rect x="386" y="245" width="188" height="88" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="480" y="281.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">写入一条</text>
+<text x="480" y="315.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">编号仍为 I02</text>
+<path d="M580 289 L598 289" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="604,289 593.356,294.541 593.356,283.459" fill="#153449"/>
+<rect x="610" y="245" width="198" height="88" rx="6" fill="#FBE8DF" stroke="none" stroke-width="1.5"/>
+<text x="709" y="281.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#AD452A">稍后才到达</text>
+<text x="709" y="315.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#AD452A">又写入一条</text>
+<path d="M814 289 L842 289" stroke="#AD452A" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="848,289 837.356,294.541 837.356,283.459" fill="#AD452A"/>
+<rect x="855" y="245" width="132" height="88" rx="6" fill="#AD452A" stroke="none" stroke-width="1.5"/>
+<text x="921" y="300.2" font-family="Noto Sans CJK SC,sans-serif" font-size="32" font-weight="700" text-anchor="middle" fill="white">2 条</text>
+<path d="M6 358 L990 358" stroke="#B7CBD1" stroke-width="2" stroke-dasharray="none"/>
+<text x="499" y="393.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="middle" fill="#445F6D">两次首读看到的内容相同。补写是否造成重复，取决于原请求还会不会写入。</text>
+</svg>

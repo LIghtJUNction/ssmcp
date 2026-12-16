@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="377" viewBox="0 0 1000 377">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">P4 与 P3 的情景总代价差</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">假设 c &gt; 0，纵轴为 (J4 − J3) / c</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<path d="M104 303 L922 303" stroke="#B7CBD1" stroke-width="1.8" stroke-dasharray="none"/>
+<text x="74" y="310.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="end" fill="#445F6D">−1</text>
+<path d="M104 201 L922 201" stroke="#445F6D" stroke-width="1.8" stroke-dasharray="none"/>
+<text x="74" y="208.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="end" fill="#445F6D">0</text>
+<path d="M104 99 L922 99" stroke="#B7CBD1" stroke-width="1.8" stroke-dasharray="none"/>
+<text x="74" y="106.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="end" fill="#445F6D">1</text>
+<path d="M104 303 L104 99" stroke="#D6E2E5" stroke-width="1.5" stroke-dasharray="6"/>
+<text x="104" y="333.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">0</text>
+<path d="M308.5 303 L308.5 99" stroke="#D6E2E5" stroke-width="1.5" stroke-dasharray="6"/>
+<text x="308.5" y="333.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">0.5</text>
+<path d="M513 303 L513 99" stroke="#D6E2E5" stroke-width="1.5" stroke-dasharray="6"/>
+<text x="513" y="333.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">1</text>
+<path d="M717.5 303 L717.5 99" stroke="#D6E2E5" stroke-width="1.5" stroke-dasharray="6"/>
+<text x="717.5" y="333.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">1.5</text>
+<path d="M922 303 L922 99" stroke="#D6E2E5" stroke-width="1.5" stroke-dasharray="6"/>
+<text x="922" y="333.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">2</text>
+<path d="M104 99 L513 201" stroke="#AD452A" stroke-width="5" stroke-dasharray="none"/>
+<path d="M513 201 L922 303" stroke="#007772" stroke-width="5" stroke-dasharray="none"/>
+<circle cx="513" cy="201" r="9" fill="#153449" stroke="none" stroke-width="1.6"/>
+<text x="527" y="186.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#153449">两者相等</text>
+<text x="232" y="266.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#AD452A">P3 代价较低</text>
+<text x="796" y="140.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#007772">P4 代价较低</text>
+<text x="511" y="366.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#153449">一次重复的处置代价与一次暂缓的核对代价之比  b / c</text>
+</svg>

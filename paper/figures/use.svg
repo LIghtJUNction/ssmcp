@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="363" viewBox="0 0 1000 363">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">设备与挂载点</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">以一次课程仿真报告的复核为例</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<rect x="12" y="80" width="289" height="115" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="156.5" y="130.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">开发机</text>
+<text x="156.5" y="163.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">只读结果目录</text>
+<rect x="355" y="80" width="289" height="115" rx="6" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="499.5" y="130.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="white">私有 MCP 网关</text>
+<text x="499.5" y="163.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#DBEEEE">按设备和路径转发</text>
+<rect x="698" y="80" width="289" height="115" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="842.5" y="130.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#164F50">手机</text>
+<text x="842.5" y="163.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#164F50">Android MCP 服务</text>
+<path d="M355 136 L307 136" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="301,136 311.644,130.459 311.644,141.541" fill="#153449"/>
+<path d="M644 136 L692 136" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="698,136 687.356,141.541 687.356,130.459" fill="#007772"/>
+<path d="M500 246 L500 201" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="500,195 505.541,205.644 494.459,205.644" fill="#153449"/>
+<rect x="356" y="246" width="288" height="99" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="500" y="288.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">智能体</text>
+<text x="500" y="321.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">组织复核步骤</text>
+<text x="150" y="260.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#355F8E">读取曲线和报告</text>
+<text x="150" y="307.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="middle" fill="#445F6D">核对算例编号</text>
+<text x="846" y="260.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">打开指定报告</text>
+<text x="846" y="307.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="middle" fill="#445F6D">核对标题与版本</text>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="379" viewBox="0 0 1000 379">
+<rect x="10" y="6" width="420" height="91" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="220" y="44.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">SSMCP shell</text>
+<text x="220" y="77.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#172B39">exec /station/status {}</text>
+<rect x="570" y="6" width="420" height="91" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="780" y="44.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">Linux 程序</text>
+<text x="780" y="77.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#172B39">~/MCP/station/status</text>
+<path d="M780 97 L780 129" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="780,135 774.459,124.356 785.541,124.356" fill="#007772"/>
+<rect x="570" y="135" width="420" height="63" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="780" y="175.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#164F50">FUSE 与 mcpfs 调用接口</text>
+<path d="M220 97 L220 233" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<text x="242" y="169.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#445F6D">直接按路径调用</text>
+<path d="M780 198 L780 233" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<path d="M220 233 L780 233" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M500 233 L500 264" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="500,270 494.459,259.356 505.541,259.356" fill="#153449"/>
+<rect x="11" y="270" width="978" height="96" rx="6" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="500" y="310.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="white">同一资源树中的 /station/status</text>
+<text x="500" y="344.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#DBECEE">由挂载配置选定服务，再调用该服务的 status 工具</text>
+</svg>

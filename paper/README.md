@@ -1,28 +1,29 @@
 # 面向智能体的 MCP 安全网关设计与实现
 
-**lightjunction　·　开源论文正式版 v1.0　·　2026-12-16　·　37 页**
+**lightjunction　·　开源论文正式版 v1.1　·　2026-12-17　·　45 页**
 
-[阅读 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.0/ssmcp-paper.pdf) · [固定版本](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.0) · [正文源码](ssmcp-paper.md) · [复核记录](review.md) · [BibTeX](citation.bib) · [CC BY 4.0](LICENSE)
+[阅读 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [固定版本](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1) · [正文源码](ssmcp-paper.md) · [复核记录](review.md) · [BibTeX](citation.bib) · [CC BY 4.0](LICENSE)
 
-智能体向巡检台账追加一条记录，回执丢失。换一个入口重读，台账里没有新记录。现在补写会不会重复？
+SSMCP 是一个私有 MCP 网关，只负责把用户选定的资源挂载到统一的访问路径下。以实验室为例，智能体可以先选设备，再读取文件、查询测点或运行检查。已有 Linux 脚本还可以通过 mcpfs 访问这些挂载项。
 
-第 5.8 节给出两种读起来完全相同的情况。原请求可能已经被丢弃，也可能仍在排队。第 8.6 节用真实的 SSMCP 本地命令重现这一区别。实验将文件里最终有几条记录，与调用方当时能否确认结果分开统计。
+![图 6.1　SSMCP 的设备发布与请求转发](figures/arch.svg)
 
-![两种投递顺序与补写结果](figures/append-recovery.svg)
+## 为什么查不到记录时不能立即重试？
 
-## 阅读路线
+假设晚班向巡检文件追加 I02，成功回执丢失。重新查看时只有早班的 I01。第一次请求若已丢弃，补写刚好能补齐。第一次请求若仍在排队，同样的操作就会让一次检查留下两条记录。
 
-| 想了解的问题 | 位置 |
+![图 1.2　首次读数相同的两种情况](figures/same-read.svg)
+
+| 阅读问题 | 正文位置 |
 | --- | --- |
-| 怎样从任务后果推导网关约束 | 第 3 至 5 章，5 类损失、7 类危险、10 项不安全控制行为和 7 组致因场景 |
-| 哪些责任由网关、调用方和工具承担 | 第 6 至 7 章，含各软件版本的适用范围 |
-| 为什么读回后仍会写重 | 第 5.8、7.8、8.6 节与图 5 |
-| 十四条安全约束分别有哪些证据 | 第 8.7 节，10 条在限定范围内已实现，3 条部分落实，1 条拟议 |
-| 备用入口什么时候能用于核对 | 第 9.6 节和附录 |
+| 如何从巡检任务推导安全约束 | 第 1 至 5 章，含 5 类损失、7 项危险、10 项不安全控制行为和 14 条约束 |
+| 如何从路径找到设备、私有服务和工具 | 第 6 章，附 SSMCP shell 和 mcpfs 两种访问示例 |
+| 同一文件刷新与独立命令重发有什么差别 | 第 7.8 与 8.6 节 |
+| 何时再读一次，怎样识别同号多条或结论冲突 | 第 8.8 至 8.11 节 |
+| 同名路径实际连接哪个站点 | 第 8.12 节，含 180 次本机访问的耗时分布 |
+| 如何核对开发机与手机上的报告 | 第 9 章，兼论批量统计与人工交班 |
 
-论文采用系统理论过程分析（STPA）回顾 SSMCP 执行链。所有运行实验均使用受控输入。覆盖范围不包括真实模型的自主决策、跨站点可用率或任意业务操作的恰好一次执行。本文由项目作者公开发布，论文版本和软件版本独立。
-
-## 五批证据
+## 八组证据
 
 | 批次 | 对象 | 已记录的观察 |
 | --- | --- | --- |
@@ -32,11 +33,39 @@
 | [E3](relay-validation.json) | 0.20.1 与 0.20.2 候选构建 | 三个回环中继中，首个离线或停机时其余两个可完成新调用。没有迁移在途操作 |
 | [E4](append-validation.json) | [0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) | 4 项 FUSE 适配器单测通过。另用 6 个场景、4 种调用方策略各重复 3 次，共 72 次文件实验 |
 
-E0 至 E3 是保留的历史运行记录，E4 在 v1.0 发布前执行。批次之间的测试数量不能相加作为某版软件的通过总数。
+| [E5](trials.json) | 0.27.2 | 5 种事件次序、4 条规则共 60 次。两种补读规则各执行 15 次，均恰好新增一条记录，读取次数分别为 24 和 21 |
+| [E6](identity.json) | 0.27.2 | 45 次记录识别试验。按相同输入配对后，15 对最终文件一致，6 对交班决定不同 |
+| [E7](mounts.json) | 0.27.2 | 180 次本机调用均返回所选站点标记。文件读取、资源读取、工具调用的耗时中位数依次为 3.78、39.72 和 37.16 毫秒 |
+
+![图 8.6　含进程启动的本机命令计时](figures/e7.svg)
+
+E0 至 E4 沿用原归档。E5、E6 使用调用方的规则和合成文件，通知由试验程序控制。E7 使用本机单次命令，计时不含广域网和中继。各组的计数单位不同。恢复策略由调用方实现，SSMCP 不会替业务方认定某项检查已经完成。
+
+## 离线复算 E4 至 E7
+
+在源码包根目录使用 Python 3 运行以下命令，无须连接设备。可将输出与[发行附件](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1)中的九份 CSV 比对。
+
+~~~sh
+python3 paper/recheck_e4.py paper/append-validation.json --out results
+python3 paper/check_trials.py results
+python3 paper/check_mounts.py results
+~~~
+
+重新采样需在 Linux 上准备归档指定的 SSMCP 0.27.2 可执行文件。E5 和 E6 从 /usr/bin/ssmcp 读取并核对二进制摘要，E7 从 PATH 查找命令。使用独立目录，避免覆盖归档。不同环境的耗时会有差异。
+
+~~~sh
+mkdir -p samples
+python3 paper/run_order_trials.py > samples/trials.json
+python3 paper/run_identity_trials.py > samples/identity.json
+python3 paper/run_mounts.py > samples/mounts.json
+cp paper/check_trials.py paper/check_mounts.py samples/
+python3 samples/check_trials.py samples/results
+python3 samples/check_mounts.py samples/results
+~~~
 
 ## 复现 E4
 
-在 Linux 安装 [SSMCP 0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2)，在 [paper-v1.0 源码](https://github.com/LIghtJUNction/ssmcp/tree/paper-v1.0)根目录运行。脚本仅依赖 Python 标准库，逐次建立独立临时文件和挂载配置，执行离线 `shell` 命令。无需启动服务、登录或连接实际设备。
+在 Linux 安装 [SSMCP 0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2)，在 [paper-v1.1 源码](https://github.com/LIghtJUNction/ssmcp/tree/paper-v1.1)根目录运行。脚本仅依赖 Python 标准库，逐次建立独立临时文件和挂载配置，执行离线 `shell` 命令。无需启动服务、登录或连接实际设备。
 
 ~~~sh
 ssmcp --version
@@ -80,13 +109,13 @@ python3 paper/check_release.py --pdf paper/ssmcp-paper.pdf
   howpublished = {SSMCP 开源技术论文},
   year        = {2026},
   month       = dec,
-  date        = {2026-12-16},
-  version     = {1.0},
-  note        = {开源论文正式版 v1.0, CC BY 4.0},
-  url         = {https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.0}
+  date        = {2026-12-17},
+  version     = {1.1},
+  note        = {开源论文正式版 v1.1, CC BY 4.0},
+  url         = {https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1}
 }
 ~~~
 
-[机器可读引用](../CITATION.cff) · 历史版本 [v0.5](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.5)、[v0.4](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.4)、[v0.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v0.2)。
+[机器可读引用](../CITATION.cff) · [上一版 v1.0](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.0)
 
 © 2026 lightjunction。论文、原创图表与 PDF 采用 [CC BY 4.0](LICENSE)，转载或改编请保留署名、题名、出处及许可链接，说明修改。项目自有软件与构建、验证脚本采用 [MIT](../LICENSE)。第三方模板和 mcpfs 分别保留其 MIT 与 Apache-2.0 许可。

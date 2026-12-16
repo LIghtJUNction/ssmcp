@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="353" viewBox="0 0 1000 353">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">同一目录的占用顺序</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">横轴表示事件先后，无时间比例</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<path d="M331 109 L331 305" stroke="#B7CBD1" stroke-width="1.8" stroke-dasharray="7"/>
+<text x="331" y="88.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">配置变更</text>
+<path d="M601 109 L601 305" stroke="#B7CBD1" stroke-width="1.8" stroke-dasharray="7"/>
+<text x="601" y="88.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">卸载完成</text>
+<path d="M937 109 L937 305" stroke="#B7CBD1" stroke-width="1.8" stroke-dasharray="7"/>
+<text x="937" y="88.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">新视图可用</text>
+<text x="8" y="160.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">原目标 A</text>
+<text x="8" y="246.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">新目标 B</text>
+<rect x="152" y="123" width="179" height="58" rx="1" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="241.5" y="159.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="white">A 持有</text>
+<rect x="331" y="123" width="270" height="58" rx="1" fill="#355F8E" stroke="none" stroke-width="1.5"/>
+<text x="466" y="159.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="white">卸载并清理</text>
+<rect x="331" y="209" width="270" height="58" rx="1" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text x="466" y="245.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#8A5709">B 等待</text>
+<rect x="601" y="209" width="173" height="58" rx="1" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="687.5" y="245.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">准备</text>
+<rect x="774" y="209" width="163" height="58" rx="1" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="855.5" y="245.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="white">执行挂载</text>
+<path d="M601 110 L601 281" stroke="#164F50" stroke-width="3" stroke-dasharray="none"/>
+<path d="M152 292 L983 292" stroke="#445F6D" stroke-width="2" stroke-dasharray="none"/>
+<polygon points="989,292 978.356,297.541 978.356,286.459" fill="#445F6D"/>
+<text x="600" y="335.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#164F50">A 释放守卫后，B 才能取得目录控制权</text>
+</svg>

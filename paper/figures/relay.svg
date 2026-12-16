@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355">
+<rect x="8" y="111" width="250" height="125" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="133" y="166.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">调用方</text>
+<text x="133" y="199.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">按入口发出新请求</text>
+<rect x="741" y="111" width="250" height="125" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="866" y="166.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">设备发布端</text>
+<text x="866" y="199.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">分别维持发布连接</text>
+<path d="M258 139 L316 53" stroke="#AD452A" stroke-width="2.7" stroke-dasharray="7"/>
+<path d="M316 53 L380 53" stroke="#AD452A" stroke-width="2.7" stroke-dasharray="7"/>
+<path d="M620 53 L684 53" stroke="#AD452A" stroke-width="2.7" stroke-dasharray="7"/>
+<path d="M684 53 L741 139" stroke="#AD452A" stroke-width="2.7" stroke-dasharray="7"/>
+<rect x="380" y="14" width="240" height="78" rx="6" fill="#FBE8DF" stroke="none" stroke-width="1.5"/>
+<text x="500" y="61.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#AD452A">中继 A  已停机</text>
+<path d="M258 174 L316 174" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<path d="M316 174 L380 174" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<path d="M620 174 L684 174" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<path d="M684 174 L741 174" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<rect x="380" y="135" width="240" height="78" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="500" y="182.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#164F50">中继 B  可用</text>
+<path d="M258 209 L316 295" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<path d="M316 295 L380 295" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<path d="M620 295 L684 295" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<path d="M684 295 L741 209" stroke="#007772" stroke-width="2.7" stroke-dasharray="none"/>
+<rect x="380" y="256" width="240" height="78" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="500" y="303.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#164F50">中继 C  可用</text>
+</svg>

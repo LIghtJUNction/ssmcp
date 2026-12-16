@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="396" viewBox="0 0 1000 396">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">一次检查，两个观察时点</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">示例    晚班检查 I02</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<text x="275" y="99.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#153449">交班时</text>
+<text x="545" y="99.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#153449">交班后</text>
+<text x="861" y="99.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#153449">最终核验时</text>
+<path d="M119 130 L964 130" stroke="#B7CBD1" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="970,130 959.356,135.541 959.356,124.459" fill="#B7CBD1"/>
+<circle cx="275" cy="130" r="10" fill="white" stroke="#153449" stroke-width="1.6"/>
+<circle cx="275" cy="130" r="5" fill="#007772" stroke="none" stroke-width="1.6"/>
+<circle cx="545" cy="130" r="10" fill="white" stroke="#153449" stroke-width="1.6"/>
+<circle cx="545" cy="130" r="5" fill="#007772" stroke="none" stroke-width="1.6"/>
+<circle cx="861" cy="130" r="10" fill="white" stroke="#153449" stroke-width="1.6"/>
+<circle cx="861" cy="130" r="5" fill="#007772" stroke="none" stroke-width="1.6"/>
+<text x="59" y="211.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">原文件</text>
+<text x="59" y="313.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">调用方</text>
+<rect x="145" y="167" width="260" height="76" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="275" y="213.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">仅有 I01</text>
+<rect x="429" y="167" width="232" height="76" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="545" y="213.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">迟到的 I02 写入</text>
+<rect x="735" y="167" width="249" height="76" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="859.5" y="213.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#164F50">I01、I02 各一条</text>
+<path d="M678 205 L717 205" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="723,205 712.356,210.541 712.356,199.459" fill="#007772"/>
+<rect x="145" y="265" width="260" height="76" rx="6" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text x="275" y="311.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#8A5709">未见 I02，暂缓</text>
+<path d="M431 303 L694 303" stroke="#B7CBD1" stroke-width="2" stroke-dasharray="7"/>
+<text x="557" y="289.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">未收到成功回执</text>
+<rect x="708" y="265" width="276" height="76" rx="6" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text x="846" y="311.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#8A5709">保留当时的决定</text>
+<text x="500" y="380.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="middle" fill="#445F6D">文件最终符合要求，交班时仍缺少确认依据。两项结果可以同时成立。</text>
+</svg>

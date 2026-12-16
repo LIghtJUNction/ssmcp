@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620">
+<rect x="9" y="5" width="981" height="107" rx="6" fill="#F2F6F8" stroke="#B7CBD1" stroke-width="1.5"/>
+<text x="30" y="45.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">访问端</text>
+<text x="30" y="86.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="#153449">智能体与 MCP 客户端</text>
+<text x="960" y="65.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" text-anchor="end" fill="#445F6D">选择设备、挂载路径和动作</text>
+<path d="M258 112 L258 187" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="258,193 252.459,182.356 263.541,182.356" fill="#153449"/>
+<text x="281" y="159.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="start" fill="#153449">MCP 请求</text>
+<path d="M749 193 L749 118" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="749,112 754.541,122.644 743.459,122.644" fill="#007772"/>
+<text x="724" y="159.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#007772">调用结果</text>
+<rect x="9" y="193" width="981" height="114" rx="6" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="32" y="235.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="start" fill="white">私有网关入口</text>
+<text x="32" y="281.45" font-family="Liberation Mono,monospace" font-size="27" font-weight="700" text-anchor="start" fill="#BBEBE1">ssmcpd</text>
+<path d="M278 219 L278 284" stroke="#527481" stroke-width="2" stroke-dasharray="none"/>
+<text x="306" y="235.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="white">主体</text>
+<text x="306" y="279.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#D6E7EA">账户与授权</text>
+<path d="M511 219 L511 284" stroke="#527481" stroke-width="2" stroke-dasharray="none"/>
+<text x="539" y="235.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="white">路由</text>
+<text x="539" y="279.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#D6E7EA">设备与路径</text>
+<path d="M744 219 L744 284" stroke="#527481" stroke-width="2" stroke-dasharray="none"/>
+<text x="772" y="235.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="white">转发</text>
+<text x="772" y="279.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#D6E7EA">已建立的连接</text>
+<path d="M258 307 L258 382" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="258,388 252.459,377.356 263.541,377.356" fill="#153449"/>
+<text x="280" y="354.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="start" fill="#153449">转发请求</text>
+<path d="M749 388 L749 313" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="749,307 754.541,317.644 743.459,317.644" fill="#007772"/>
+<text x="725" y="354.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#007772">返回结果</text>
+<path d="M48 388 L48 313" stroke="#445F6D" stroke-width="3" stroke-dasharray="7"/>
+<polygon points="48,307 53.5414,317.644 42.4586,317.644" fill="#445F6D"/>
+<text x="69" y="354.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="start" fill="#445F6D">设备主动建连</text>
+<rect x="9" y="388" width="981" height="220" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="33" y="433.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#164F50">设备发布端</text>
+<text x="203" y="434.1" font-family="Liberation Mono,monospace" font-size="26" font-weight="700" text-anchor="start" fill="#164F50">ssmcp</text>
+<text x="957" y="432.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="end" fill="#164F50">按配置查找挂载，交由相应适配器处理</text>
+<path d="M33 460 L959 460" stroke="#9DBEBC" stroke-width="1.5" stroke-dasharray="none"/>
+<rect x="33" y="481" width="297" height="103" rx="6" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="181.5" y="525.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">原生文件</text>
+<text x="181.5" y="558.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">读取或追加</text>
+<rect x="350" y="481" width="297" height="103" rx="6" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="498.5" y="525.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">指定程序</text>
+<text x="498.5" y="558.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">按参数执行</text>
+<rect x="667" y="481" width="297" height="103" rx="6" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="815.5" y="525.25" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">私有 MCP 服务</text>
+<text x="815.5" y="558.85" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">读取资源或调用工具</text>
+</svg>

@@ -84,13 +84,23 @@ def source_document(source: Path) -> tuple[dict, list, list]:
                        and text_of(item["c"][2]) == "参考文献"), None)
     if references is not None:
         body.insert(references, {"t": "RawBlock", "c": ["typst", "#set par(justify: false)\n#set text(size: 9.5pt)"]})
-    appendix = next((i for i, item in enumerate(body)
-                     if item.get("t") == "Header"
-                     and text_of(item["c"][2]).startswith("附录")), None)
-    if appendix is not None:
-        body.insert(appendix, {"t": "RawBlock", "c": [
-            "typst", "#pagebreak(weak: true)\n#set par(justify: true)\n#set text(size: 10.5pt)"
-        ]})
+    # Keep table legends and their data together, in the same order as the source.
+    grouped = []
+    for item in body:
+        if item["t"] == "Table":
+            caption = grouped.pop()
+            if caption["t"] != "Para" or not text_of(caption["c"]).startswith("表 "):
+                raise ValueError("Each table needs a labelled paragraph.")
+            grouped.extend([
+                {"t": "RawBlock", "c": ["typst", "#block(breakable: false)[\n#align(center)[#text(size: 9.5pt, fill: rgb(\"#193e5b\"))["]},
+                caption, {"t": "RawBlock", "c": ["typst", "]]"]},
+                item, {"t": "RawBlock", "c": ["typst", "]"]},
+            ])
+        else:
+            if item["t"] == "Header" and text_of(item["c"][2]) in ("1 绪论", "9.7 重复、遗漏与人工核对的代价", "10 结论与展望", "参考文献"):
+                grouped.append({"t": "RawBlock", "c": ["typst", "#pagebreak(weak: true)"]})
+            grouped.append(item)
+    body = grouped
     images(body)
     return document, abstract, body
 
@@ -193,7 +203,9 @@ def main():
         ROOT / "docs/validation/wag-2026-12-09.json",
         PAPER / "relay-validation.json",
         PAPER / "append-validation.json",
+        PAPER / "trials.json", PAPER / "identity.json", PAPER / "mounts.json",
     ]
+    sources.extend(sorted(p for p in PAPER.glob("*.py") if p not in sources))
     report = {
         "schema_version": 4,
         "author": AUTHOR,

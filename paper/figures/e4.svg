@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="366" viewBox="0 0 1000 366">
+<text x="11" y="32.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">每种策略的 6 个场景</text>
+<text x="990" y="31.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="end" fill="#445F6D">按最终新增条数分类，暂缓另计</text>
+<path d="M10 51 L990 51" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<rect x="260" y="72" width="27" height="19" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="299" y="88.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#172B39">单条</text>
+<rect x="413" y="72" width="27" height="19" rx="2" fill="#AD452A" stroke="none" stroke-width="1.5"/>
+<text x="452" y="88.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#172B39">重复</text>
+<rect x="566" y="72" width="27" height="19" rx="2" fill="#8A5709" stroke="none" stroke-width="1.5"/>
+<text x="605" y="88.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#172B39">遗漏</text>
+<text x="915" y="88.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">其中暂缓</text>
+<text x="12" y="145.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">P1  直接补发</text>
+<rect x="260" y="114" width="273" height="46" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="398" y="145.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">3</text>
+<rect x="536" y="114" width="273" height="46" rx="2" fill="#AD452A" stroke="none" stroke-width="1.5"/>
+<text x="674" y="145.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">3</text>
+<text x="915" y="145.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">0</text>
+<text x="12" y="208.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">P2  直接暂缓</text>
+<rect x="260" y="177" width="365" height="46" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="444" y="208.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">4</text>
+<rect x="628" y="177" width="181" height="46" rx="2" fill="#8A5709" stroke="none" stroke-width="1.5"/>
+<text x="720" y="208.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">2</text>
+<text x="915" y="208.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">5</text>
+<text x="12" y="271.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">P3  读后补写</text>
+<rect x="260" y="240" width="365" height="46" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="444" y="271.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">4</text>
+<rect x="628" y="240" width="89" height="46" rx="2" fill="#AD452A" stroke="none" stroke-width="1.5"/>
+<text x="674" y="271.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">1</text>
+<rect x="720" y="240" width="89" height="46" rx="2" fill="#8A5709" stroke="none" stroke-width="1.5"/>
+<text x="766" y="271.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">1</text>
+<text x="915" y="271.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">2</text>
+<text x="12" y="334.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">P4  核实终态</text>
+<rect x="260" y="303" width="457" height="46" rx="2" fill="#007772" stroke="none" stroke-width="1.5"/>
+<text x="490" y="334.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">5</text>
+<rect x="720" y="303" width="89" height="46" rx="2" fill="#8A5709" stroke="none" stroke-width="1.5"/>
+<text x="766" y="334.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="white">1</text>
+<text x="915" y="334.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">3</text>
+</svg>

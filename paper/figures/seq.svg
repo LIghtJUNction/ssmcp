@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="284" viewBox="0 0 1000 284">
+<text x="105" y="31.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">首次读 R</text>
+<text x="259" y="31.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">原请求</text>
+<text x="413" y="31.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">终态 Q</text>
+<text x="567" y="31.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">再次读取</text>
+<text x="721" y="31.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">决定 D</text>
+<text x="875" y="31.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#153449">最终</text>
+<path d="M10 52 L990 52" stroke="#172B39" stroke-width="2" stroke-dasharray="none"/>
+<rect x="45" y="77" width="120" height="66" rx="5" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="105" y="118.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">0 条</text>
+<path d="M167 110 L191 110" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="196,110 187.13,114.618 187.13,105.382" fill="#445F6D"/>
+<rect x="199" y="77" width="120" height="66" rx="5" fill="#F2F6F8" stroke="none" stroke-width="1.5"/>
+<text x="259" y="118.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">写入 W</text>
+<path d="M321 110 L345 110" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="350,110 341.13,114.618 341.13,105.382" fill="#445F6D"/>
+<rect x="353" y="77" width="120" height="66" rx="5" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="413" y="118.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">已结束</text>
+<path d="M475 110 L499 110" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="504,110 495.13,114.618 495.13,105.382" fill="#445F6D"/>
+<rect x="507" y="77" width="120" height="66" rx="5" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="567" y="118.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">1 条</text>
+<path d="M629 110 L653 110" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="658,110 649.13,114.618 649.13,105.382" fill="#445F6D"/>
+<rect x="661" y="77" width="120" height="66" rx="5" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="721" y="118.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#164F50">确认</text>
+<path d="M783 110 L807 110" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="812,110 803.13,114.618 803.13,105.382" fill="#445F6D"/>
+<rect x="815" y="77" width="120" height="66" rx="5" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="875" y="118.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#164F50">1 条</text>
+<rect x="45" y="164" width="120" height="66" rx="5" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="105" y="205.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">0 条</text>
+<path d="M167 197 L191 197" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="196,197 187.13,201.618 187.13,192.382" fill="#445F6D"/>
+<rect x="199" y="164" width="120" height="66" rx="5" fill="#F2F6F8" stroke="none" stroke-width="1.5"/>
+<text x="259" y="205.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">未投递</text>
+<path d="M321 197 L345 197" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="350,197 341.13,201.618 341.13,192.382" fill="#445F6D"/>
+<rect x="353" y="164" width="120" height="66" rx="5" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="413" y="205.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#153449">已结束</text>
+<path d="M475 197 L499 197" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="504,197 495.13,201.618 495.13,192.382" fill="#445F6D"/>
+<rect x="507" y="164" width="120" height="66" rx="5" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="567" y="205.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="white">0 条</text>
+<path d="M629 197 L653 197" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="658,197 649.13,201.618 649.13,192.382" fill="#445F6D"/>
+<rect x="661" y="164" width="120" height="66" rx="5" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="721" y="205.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#164F50">补写</text>
+<path d="M783 197 L807 197" stroke="#445F6D" stroke-width="2.5" stroke-dasharray="none"/>
+<polygon points="812,197 803.13,201.618 803.13,192.382" fill="#445F6D"/>
+<rect x="815" y="164" width="120" height="66" rx="5" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="875" y="205.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#164F50">1 条</text>
+<text x="500" y="270" font-family="Noto Sans CJK SC,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#445F6D">原请求是否写入仅由试验程序掌握。调用方在收到 Q 后通过补读区分两条路径。</text>
+</svg>

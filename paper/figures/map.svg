@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="366" viewBox="0 0 1000 366">
+<text x="14" y="33.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">设备上的来源</text>
+<text x="383" y="33.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">网关内的路径</text>
+<text x="845" y="33.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#153449">访问动作</text>
+<path d="M10 52 L990 52" stroke="#153449" stroke-width="2" stroke-dasharray="none"/>
+<rect x="10" y="73" width="284" height="69" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="30" y="115.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#153449">原生文件</text>
+<rect x="10" y="165" width="284" height="154" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="30" y="201.4" font-family="Noto Sans CJK SC,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#164F50">私有 MCP 服务</text>
+<text x="30" y="246.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" text-anchor="start" fill="#164F50">读取测点数据</text>
+<text x="30" y="292.05" font-family="Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" text-anchor="start" fill="#164F50">查询状态</text>
+<path d="M294 107 L359 107" stroke="#355F8E" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="365,107 354.356,112.541 354.356,101.459" fill="#355F8E"/>
+<text x="383" y="116.8" font-family="Liberation Mono,monospace" font-size="28" font-weight="700" text-anchor="start" fill="#355F8E">/snapshot.txt</text>
+<text x="845" y="116.8" font-family="Liberation Mono,monospace" font-size="28" font-weight="700" text-anchor="start" fill="#355F8E">read</text>
+<path d="M355 150 L990 150" stroke="#B7CBD1" stroke-width="1.5" stroke-dasharray="none"/>
+<path d="M294 219 L359 219" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="365,219 354.356,224.541 354.356,213.459" fill="#007772"/>
+<text x="383" y="228.8" font-family="Liberation Mono,monospace" font-size="28" font-weight="700" text-anchor="start" fill="#007772">/station/reading</text>
+<text x="845" y="228.8" font-family="Liberation Mono,monospace" font-size="28" font-weight="700" text-anchor="start" fill="#007772">read</text>
+<path d="M294 284 L359 284" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="365,284 354.356,289.541 354.356,278.459" fill="#007772"/>
+<text x="383" y="293.8" font-family="Liberation Mono,monospace" font-size="28" font-weight="700" text-anchor="start" fill="#007772">/station/status</text>
+<text x="845" y="293.8" font-family="Liberation Mono,monospace" font-size="28" font-weight="700" text-anchor="start" fill="#007772">exec</text>
+<path d="M10 332 L990 332" stroke="#B7CBD1" stroke-width="1.7" stroke-dasharray="none"/>
+<text x="12" y="357" font-family="Noto Sans CJK SC,sans-serif" font-size="20" font-weight="400" text-anchor="start" fill="#445F6D">示例中的设备内路径保持不变，配置决定它们指向哪一站。</text>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="492" viewBox="0 0 1000 492">
+<rect x="279" y="10" width="442" height="92" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="500" y="48.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">任务发起人</text>
+<text x="500" y="82.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">指定设备、记录文件和检查编号</text>
+<rect x="279" y="133" width="442" height="92" rx="6" fill="#E8F1F6" stroke="none" stroke-width="1.5"/>
+<text x="500" y="171.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#153449">智能体与 MCP 客户端</text>
+<text x="500" y="205.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#445F6D">选择路径并组织调用参数</text>
+<rect x="279" y="256" width="442" height="92" rx="6" fill="#153449" stroke="none" stroke-width="1.5"/>
+<text x="500" y="294.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="white">SSMCP 私有网关</text>
+<text x="500" y="328.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#DCECF0">解析挂载并检查访问范围</text>
+<rect x="279" y="379" width="442" height="92" rx="6" fill="#DDF1EB" stroke="none" stroke-width="1.5"/>
+<text x="500" y="417.75" font-family="Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#164F50">发布设备上的执行对象</text>
+<text x="500" y="451.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#164F50">文件、程序或私有 MCP 服务</text>
+<path d="M279 72 L185 72" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M185 72 L185 163" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M185 163 L273 163" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="279,163 268.356,168.541 268.356,157.459" fill="#153449"/>
+<path d="M721 163 L819 163" stroke="#007772" stroke-width="3" stroke-dasharray="8"/>
+<path d="M819 163 L819 72" stroke="#007772" stroke-width="3" stroke-dasharray="8"/>
+<path d="M819 72 L727 72" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="721,72 731.644,66.4586 731.644,77.5414" fill="#007772"/>
+<text x="166" y="124.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#153449">下达任务</text>
+<text x="837" y="124.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#007772">提交核验结果</text>
+<path d="M279 195 L185 195" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M185 195 L185 286" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M185 286 L273 286" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="279,286 268.356,291.541 268.356,280.459" fill="#153449"/>
+<path d="M721 286 L819 286" stroke="#007772" stroke-width="3" stroke-dasharray="8"/>
+<path d="M819 286 L819 195" stroke="#007772" stroke-width="3" stroke-dasharray="8"/>
+<path d="M819 195 L727 195" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="721,195 731.644,189.459 731.644,200.541" fill="#007772"/>
+<text x="166" y="247.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#153449">请求访问</text>
+<text x="837" y="247.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#007772">返回执行反馈</text>
+<path d="M279 318 L185 318" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M185 318 L185 409" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<path d="M185 409 L273 409" stroke="#153449" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="279,409 268.356,414.541 268.356,403.459" fill="#153449"/>
+<path d="M721 409 L819 409" stroke="#007772" stroke-width="3" stroke-dasharray="8"/>
+<path d="M819 409 L819 318" stroke="#007772" stroke-width="3" stroke-dasharray="8"/>
+<path d="M819 318 L727 318" stroke="#007772" stroke-width="3" stroke-dasharray="none"/>
+<polygon points="721,318 731.644,312.459 731.644,323.541" fill="#007772"/>
+<text x="166" y="370.7" font-family="Noto Sans CJK SC,sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#153449">分派操作</text>
+<text x="837" y="370.35" font-family="Noto Sans CJK SC,sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#007772">返回资源状态</text>
+</svg>
