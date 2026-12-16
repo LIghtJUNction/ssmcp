@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "ssmcp"
-version = "0.27.2"
+version = "0.28.0"
 dependencies = [
  "axum",
  "cap-fs-ext",
