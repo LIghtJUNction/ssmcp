@@ -763,7 +763,12 @@ impl Relay {
                     .as_ref()
                     .is_some_and(|guard| guard.active.restricted());
             match self.mailboxes.begin(key, input, confined) {
-                agents::Dispatch::Forward(batch) => pending = batch,
+                agents::Dispatch::Forward(batch) => {
+                    if let Some(check) = batch.as_ref().and_then(|b| b.check.clone()) {
+                        request.extensions_mut().insert(check);
+                    }
+                    pending = batch;
+                }
                 agents::Dispatch::Reply(result) => {
                     let mut rpc = serde_json::json!({"id":id,"method":"tools/call"});
                     if modern {

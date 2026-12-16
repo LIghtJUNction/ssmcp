@@ -388,6 +388,11 @@ impl Relay {
         {
             return ShellDispatch::Respond(StatusCode::NOT_FOUND.into_response());
         }
+        if let Some((name, _)) = &target
+            && let Some(check) = request.extensions().get::<super::agents::HostCheck>()
+        {
+            check.observe(name);
+        }
         let dispatch = async {
             let publisher = if let Some((name, _)) = &target {
                 self.wait_for_named_publisher(key, name).await
