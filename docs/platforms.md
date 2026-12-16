@@ -15,8 +15,16 @@ Dispatch the workflow from the frozen tag. Set `release_tag` to that existing ta
 | Frozen source | Commit the release source and version metadata, create the tag, and use its resolved commit SHA for all builds. Keep the v0.13.0 and v0.13.1 preview tags and the unpublished v0.13.2 candidate tag unchanged. |
 | `build` | Build and test native Linux, macOS and Windows packages for x86-64 and ARM64 from that tag. Protocol checks use the newly built binaries. This mode does not use an older `latest` installation as evidence for the candidate. |
 | Android | Build the ARM64 module locally from the same SHA with Kam 0.6.16 and NDK r30. Record the actual NDK revision from `source.properties`, its file hash, and the client binary and module ZIP digests. |
-| Complete release | Assemble and check the assets with `scripts/release-artifacts.py`. Publish the complete stable release with `latest=false`, so the versioned download URLs are available without changing the default stable entry point. |
-| `verify-installers` | Run all six native installer jobs against that exact release tag. Promote the release to `latest` only after those jobs pass. |
+| Complete release | Run `scripts/release-artifacts.py assemble` with the [signed manager APK](../packaging/magisk/README.md#build) (`--apk`), then finalize and verify the assets. Publish with `latest=false` so the versioned downloads are available for testing. |
+| `verify-installers` | Run all six native installer jobs against the exact release tag. |
+| Promote to `latest` | Require all six jobs to pass **and** check the Android assets below. Leave `latest` on the previous complete release if either check fails. |
+
+Magisk and KernelSU check `releases/latest/download/` for the feed matching the installed ZIP. Confirm that the candidate includes both pairs:
+
+- `ssmcp-magisk-update.json` → `ssmcp-magisk-arm64.zip`
+- `ssmcp-magisk-with-app-update.json` → `ssmcp-magisk-arm64-with-app.zip`
+
+Also check for `ssmcp-android.apk` and `ssmcp-android-update.json`. A passing installer run alone does not prove the companion files are present: [`verify-published`](../scripts/release-artifacts.py) only checks their metadata when the manifest declares `android_build.app`.
 
 The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to avoid a checksum referring to the archive that contains it. Generate AUR recipes and `.SRCINFO` separately using the final source archive checksum. Later AUR metadata and verification records can be committed to `main` without moving the release tag.
 
