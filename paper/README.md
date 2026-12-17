@@ -4,6 +4,8 @@
 
 [阅读 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [固定版本](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1) · [正文源码](ssmcp-paper.md) · [复核记录](review.md) · [BibTeX](citation.bib) · [CC BY 4.0](LICENSE)
 
+[从空目录复现实验](#从空目录复现实验) · [复算原始数据](#离线复算-e4-至-e7) · [在线读回两个版本](#在线读回两个版本) · [复现历史批次](#复现历史批次)
+
 SSMCP 是一个私有 MCP 网关，只负责把用户选定的资源挂载到统一的访问路径下。以实验室为例，智能体可以先选设备，再读取文件、查询测点或运行检查。已有 Linux 脚本还可以通过 mcpfs 访问这些挂载项。
 
 ![图 6.1　SSMCP 的设备发布与请求转发](figures/arch.svg)
@@ -32,7 +34,6 @@ SSMCP 是一个私有 MCP 网关，只负责把用户选定的资源挂载到统
 | [E2](../docs/validation/wag-2026-12-09.json) | [SSMCP 0.14.1](https://github.com/LIghtJUNction/ssmcp/tree/b803f54e04dd9e8a75b5a538bca3042a5ccf48e9) 与 [Meter 0.1.0](https://github.com/LIghtJUNction/meter/tree/f1132f4fc063e3f76a7fb50007fa5055ac16bbb1) | WAG -02 隔离联动 16 组、资源访问 14 组通过。未接入真实平台凭据 |
 | [E3](relay-validation.json) | 0.20.1 与 0.20.2 候选构建 | 三个回环中继中，首个离线或停机时其余两个可完成新调用。没有迁移在途操作 |
 | [E4](append-validation.json) | [0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) | 4 项 FUSE 适配器单测通过。另用 6 个场景、4 种调用方策略各重复 3 次，共 72 次文件实验 |
-
 | [E5](trials.json) | 0.27.2 | 5 种事件次序、4 条规则共 60 次。两种补读规则各执行 15 次，均恰好新增一条记录，读取次数分别为 24 和 21 |
 | [E6](identity.json) | 0.27.2 | 45 次记录识别试验。按相同输入配对后，15 对最终文件一致，6 对交班决定不同 |
 | [E7](mounts.json) | 0.27.2 | 180 次本机调用均返回所选站点标记。文件读取、资源读取、工具调用的耗时中位数依次为 3.78、39.72 和 37.16 毫秒 |
@@ -41,9 +42,128 @@ SSMCP 是一个私有 MCP 网关，只负责把用户选定的资源挂载到统
 
 E0 至 E4 沿用原归档。E5、E6 使用调用方的规则和合成文件，通知由试验程序控制。E7 使用本机单次命令，计时不含广域网和中继。各组的计数单位不同。恢复策略由调用方实现，SSMCP 不会替业务方认定某项检查已经完成。
 
+## 从空目录复现实验
+
+**只核对 E4 至 E7 表格时，做到第一步即可。** 下载材料后，复算不需要账号、中继、SSMCP、Rust 工具链或 FUSE。另采一批数据才需要发行程序。两种操作都不会接触已发布的真实设备。在线复查另见[在线读回两个版本](#在线读回两个版本)。
+
+| 材料 | 固定版本 | 用途 |
+| --- | --- | --- |
+| [公开实验材料](https://github.com/LIghtJUNction/ssmcp/tree/4a0a6748e57c06aa708b7b5bebbeb435e19ced87/paper) | `paper-v1.1` | 固定正文、原始 JSON 和验证程序。9 份 CSV 取自同版发行附件 |
+| [复算入口](https://github.com/LIghtJUNction/ssmcp/blob/e872c6da8678ae509d7c54a9afed4237cd96ad56/paper/reproduce.py) | `e872c6d` | 发行后补充的脚本，单独下载。原始发行压缩包中没有该文件 |
+| [被测程序源码](https://github.com/LIghtJUNction/ssmcp/tree/5f62c6e7e365cceba89f8727cbb5118e399748dd) | `v0.27.2` | 文件试验和模拟站点实测使用 Linux x86_64 发行程序 |
+
+### 第一步　独立复算并比对原表
+
+以下命令适用于带有 Python 3.11 或更高版本、curl、sha256sum 和 diff 的 Linux 终端。前三次下载需要联网，下载完成后可离线执行余下步骤。如果已有包含 [reproduce.py](reproduce.py) 的完整仓库，也可在仓库根目录直接执行 `python3 paper/reproduce.py`。每次默认新建结果目录。手动指定 `--out` 时请用尚不存在的路径。
+
+~~~sh
+(
+set -eu
+dir=$(mktemp -d)
+printf 'Working directory %s\n' "$dir"
+cd "$dir"
+base=https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1
+rev=e872c6da8678ae509d7c54a9afed4237cd96ad56
+curl -fLsS "$base/ssmcp-paper-v1.1-source.zip" -o source.zip
+curl -fLsS "$base/ssmcp-paper-v1.1-data.zip" -o data.zip
+curl -fLsS "https://raw.githubusercontent.com/LIghtJUNction/ssmcp/$rev/paper/reproduce.py" -o reproduce.py
+sha256sum -c - <<'SUMS'
+a0b0ba3c08475f2dadda5f6bfa364ad492176c5176dbf071fdc4c4d4e632f61b  source.zip
+a7778bea80b4ff85883a1d13b6cd93ac8ba6f433b5e9a1397466efee15fc702c  data.zip
+246154530ac06b7f580a73466815a365578c683f037769e2c9610ea808d37a79  reproduce.py
+SUMS
+python3 -m zipfile -e source.zip .
+python3 -m zipfile -e data.zip reference
+mv reproduce.py paper/reproduce.py
+python3 paper/reproduce.py --out check
+diff -r reference check/archive
+)
+~~~
+
+三份下载文件均应显示校验成功。脚本先核对固定清单中的源码、图表与 E0 至 E7 记录，再从四份 JSON 重新生成 9 份 CSV。看到 `9/9` 后，最后的 `diff` 应无输出且退出码为 0。它逐字节比较新表与独立下载的发行附件。CSV 保留 UTF-8 BOM、引号和换行，先比对再用电子表格软件打开。
+
+以 E5 为例，打开 `check/archive/trials-raw.csv`，按规则分组，分别计数事件序列里的 `r0` 和 `r1`。两者相加，`after` 组有 24 次读取，`select` 组有 21 次。两组各 15 个文件都恰好新增一条记录。差别出在首读已找到目标而结束通知尚未到达的三次试验，条件补读省去了这三次重读。结束通知由实验程序提供。
+
+### 第二步　重新采样
+
+用 `cd` 进入第一步打印的 Working directory，或进入含脚本的仓库根目录。需要 Linux x86_64、`/usr/bin/python3` 和 tar，临时目录须允许运行程序。原测使用 Python 3.14.10。下列命令只提取客户端，既不安装服务也不更改默认配置。
+
+```sh
+(
+  set -eu
+  bin_dir=$(mktemp -d)
+  trap 'rm -f -- "$bin_dir/cli.tar.gz" "$bin_dir/ssmcp" && rmdir -- "$bin_dir"' EXIT
+  url=https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2
+  curl -fLsS "$url/ssmcp-x86_64-unknown-linux-gnu.tar.gz" -o "$bin_dir/cli.tar.gz"
+  echo "3db26ce63f91cdcaefe8ff082c70237213794b6c0a29978ff9070226e6f89a10  $bin_dir/cli.tar.gz" | sha256sum -c -
+  tar -xzf "$bin_dir/cli.tar.gz" -C "$bin_dir" ssmcp
+  python3 paper/reproduce.py --ssmcp "$bin_dir/ssmcp" --batches 5
+)
+```
+
+脚本在启动前和结束时核对程序的 SHA-256，预期为 `81b065a60c339fd6d37dbd4216c77f2a5211248c371035046df8ec7f590c5333`。原版 E5、E6 将路径写死为 `/usr/bin/ssmcp`，复算入口只在临时副本里替换这一处路径。E7 在临时 PATH 中查找同一个程序。新结果写入脚本打印的独立目录。
+
+| 结果位置 | 应当检查什么 |
+| --- | --- |
+| `archive/` | 9 份原测表与发行附件一致。E4 原档只保留每组三次一致后合并的 24 格，无法从中还原 72 条逐次轨迹 |
+| `raw/` 与 `measured/` | E4 文件试验 72 次，E5 事件时序 60 次，E6 记录识别 45 次。三组共 7 份 CSV 应与原档一致。E4 的 4 项 FUSE 单元测试需[另行运行](#复现-e4) |
+| `raw/mounts.json`、`raw/batch-2/` 至 `raw/batch-5/` | 每批独立预热。用种子 20261217 打乱每轮 6 个组合，检查 30 轮的操作顺序、站点、退出码和返回值。每批 180 次，五批共 900 次 |
+| `medians.csv` | 首行数据是原测，其后每行是一批新测。三列依次为文件、资源、工具的本机耗时中位数，单位为 ms。计时含进程启动，具体数值随环境变化 |
+| `examples/` 与 `controls.json` | 两个附加对照的配置、模拟服务、文件摘要和站点标记。对照单列，未计入 E4 至 E7 的次数 |
+
+只想采一批时，省略 `--batches 5`。程序摘要不符时，请核对是否选成了其他架构、重新编译的版本或压缩包本身。若系统禁止从临时目录执行文件，请在允许执行的用户目录下解出已核验的客户端，用 `--ssmcp` 指定其路径。核验原始脚本时保留 Python 的断言检查。
+
+### 检查权限和站点选择
+
+**只读挂载是否真的拒绝追加？** 源文件 `note.txt` 的系统权限保持为 `0600`，初始内容是 `I01` 加一个 LF 换行。用同一挂载路径 `/note` 读取并尝试追加 `I02` 和一个 LF。挂载模式为 `0400` 时，读取成功，追加因权限不足退出，退出码为 1，源文件仍为 4 字节。仅将挂载改为 `0600`，相同请求成功，退出码为 0，文件变为 8 字节。每一步都对照本地字节与挂载读回值。可从[配置解析](../src/config.rs)、[写入检查](../src/proxy/shell.rs)和[本机权限判定](../src/config/native/permissions.rs)追踪执行过程。此项核对只覆盖这个文件入口。
+
+**三次成功响应是否来自同一站？** 进入新测结果的 `examples/` 目录，以下命令中的 `SSMCP` 指向自行保留并校验过的客户端。第二步下载的临时程序会在该步骤结束时清理。若系统安装了相同版本，可先设置 `SSMCP=/usr/bin/ssmcp`。若只读结果，可直接查看上级目录的 `controls.json`。
+
+~~~sh
+for cfg in A.toml B.toml mixed.toml; do
+  "$SSMCP" -F "$cfg" config validate
+  "$SSMCP" -F "$cfg" shell 'read /snapshot.txt'
+  "$SSMCP" -F "$cfg" shell 'read /station/reading'
+  "$SSMCP" -F "$cfg" shell 'exec /station/status {}'
+done
+~~~
+
+三份配置都应通过校验。按文件、资源、工具的顺序，前两组分别返回 A、A、A 和 B、B、B。混合配置保留 A 站文件，服务参数改为 B，结果是 A、B、B。九条操作的编号和结论都是 `I02/OK`。如果只看退出码或结论，值班员就会漏掉来源的变化。站点标记来自模拟服务，用于检验路由选择，不能充当设备身份证明。
+
+### 在线读回两个版本
+
+在线复查需要一台自己有权使用的设备、一份合成文件和一个获授权的 MCP 客户端。在发布设备上[安装客户端](../README.zh-CN.md#下载与安装)，记下 `ssmcp --version` 的输出。[实例首页](https://ssmcp.lmm.best/) · [中文指南](https://ssmcp.lmm.best/guide/zh) · [客户端接入](../README.zh-CN.md#让-ai-读到这个文件)。下面以临时目录和设备名 `lab` 为例。已有同名发布端时请换一个未占用的设备名。
+
+1. 在发布设备的终端运行下面的命令。它会打印临时目录，创建只读挂载并在本机试读。把 `alice` 换成自己的连接名。首次连接须向运营方核对服务器指纹，按提示授权后保持前台运行。请使用单独的测试终端。
+
+~~~sh
+dir=$(mktemp -d) || exit 1
+printf '%s\n' "$dir"
+cd "$dir" || exit 1
+printf 'I02,rev=1,ok\n' > record.txt
+printf 'publisher_name = "lab"\n[mounts]\n"/record" = { source = "record.txt", mode = "0400" }\n' > config.toml
+ssmcp -F ./config.toml config validate
+ssmcp -F ./config.toml shell 'read /record'
+wc -c record.txt
+sha256sum record.txt
+ssmcp -F ./config.toml alice@ssmcp.lmm.best
+~~~
+
+2. 在客户端添加 Streamable HTTP 地址 `https://ssmcp.lmm.best/mcp`，完成访问授权。在中继的 MCP `shell` 里依次运行下列命令，核对实际设备名。每次保存返回对象中解码后的 `text` 字段，保留一个末尾 LF，不要把整段 JSON 算入摘要。
+
+~~~text
+ls /_hosts
+read /_hosts/lab/record
+stat /_hosts/lab/record
+read /_hosts/lab/record
+~~~
+
+3. 在发布设备的第二个终端进入第一步打印的临时目录，确认目录中的文件是刚才生成的测试记录。运行 `printf 'I02,rev=2,ok\n' > record.txt`，再执行 `wc -c record.txt` 和 `sha256sum record.txt`。在客户端重复第二步。用 `cmp` 或 SHA-256 将每次保存的返回值与对应版本逐字节比较。
+4. 两个版本各 13 字节，SHA-256 前 12 位依次为 `3ce7fe919117` 和 `9dd439eebc72`。同一版本的两次读回均应与该版本的源文件相同。结束时用 Ctrl+C 停止临时发布，清理此次创建的配置和测试文本。在线读回与 E7 本机计时分别记录。
+
 ## 离线复算 E4 至 E7
 
-在源码包根目录使用 Python 3 运行以下命令，无须连接设备。可将输出与[发行附件](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1)中的九份 CSV 比对。
+如需逐条复算，直接在原版源码包根目录用 Python 3 运行以下命令，无须连接设备。可将输出与[发行附件](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1)中的九份 CSV 比对。
 
 ~~~sh
 python3 paper/recheck_e4.py paper/append-validation.json --out results

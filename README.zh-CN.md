@@ -4,11 +4,25 @@
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+%E6%9F%A5%E7%9C%8B%E6%AC%A1%E6%95%B0%EF%BC%88%E4%BC%B0%E7%AE%97%EF%BC%89&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-[English](README.md) · **简体中文** · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md)
+[English](README.md) · **简体中文** · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md) · [复现实验](#复现实验)
 
 **SSMCP 是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
+
+## SSMCP 的设计创新
+
+**两台设备都回答“正常”，查的是哪一台？** 两台采集机都提供 `status`，也都可能返回 `OK`。值班员要查二号站。假设二号站的设备名是 `lab`，在中继的 MCP `shell` 里，三个动作可以这样写。
+
+```text
+read /_hosts/lab/snapshot.txt
+read /_hosts/lab/station/reading
+exec /_hosts/lab/station/status {}
+```
+
+第一行读上次保存的文件，第二行取服务的实时读数，第三行请站点执行检查。**SSMCP 最巧妙的地方，是用一条路径同时指明设备和资源。** 两个站点可以保留各自的工具名。值班员能从请求中直接核对智能体选了哪个站，再从实验服务返回的站点标记核对答复的来源。
+
+**这套接口之所以简洁，关键在于网关只管挂载。** 只想分享快照时，一行挂载配置就够了，无须为文件另写 MCP 服务。采集程序和判断规则仍留在现场。智能体用一个 MCP 入口，已有的 Linux 脚本还能通过 [mcpfs](docs/mcpfs.zh-CN.md) 从本地目录读同一份文件。[设备路由源码](src/tunnel/server/hosts/routing.rs) · [权限检查源码](src/proxy/filesystem.rs) · [复现实验](#复现实验)
 
 [![收录于 Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
 
@@ -117,6 +131,45 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 `login` 只保存授权，随后退出，不开始共享。`--background` 复用已保存的服务器信任和授权，不再交互询问，进程仍占用当前终端。要自动启动，按下方服务说明配置，并使用相同的配置文件、操作系统账号和状态目录。
 
 [后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](apps/ssmcp-android/README.md) · [开源论文 v1.1](paper/README.md) · [论文 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+
+## 复现实验
+
+**验证只读挂载，既要看它拒绝了什么，也要看放开权限后能否写入。** 在同一份可写文件上，只改挂载配置中的一位数字，原来的追加请求就有了不同结果。下面三项都能在本机复查。
+
+| 想验证什么 | 具体操作 | 可以核对的结果 |
+| --- | --- | --- |
+| 只读限制是否生效 | 对同一份 4 字节文件，先用 `0400`，再用 `0600` 读取并追加 | 两次都能读。第一次追加被拒，原件仍为 4 字节。第二次只追加 4 字节，原件变为 8 字节。[写入检查](src/proxy/shell.rs) |
+| 配置正确时，同名工具能否选对站点 | 在两个本地模拟站点间切换，分别读文件、读资源、调工具 | [E7 原始记录](paper/mounts.json)中 180 次返回均与选定站点一致。另将 A 站文件与 B 站服务组合，三次调用都成功，来源却是 A、B、B |
+| 文件相同，交班决定会不同吗 | 对 15 对相同输入，比较只查编号和同时核对编号、结论及条数这两种规则 | [E6 记录](paper/identity.json)中 15 对最终文件相同。只查编号会误确认其中 6 次，联合核对将其交给人员复核 |
+
+挂载限制只约束这条访问路径。授权给其他程序的权限要单独检查。站点标记由实验服务生成，交班规则由调用方执行。[论文](paper/ssmcp-paper.md)对 14 项安全约束逐条列出依据，其中 10 项已实现，3 项部分落实，1 项仍属拟议。[查看复核记录](paper/review.md)
+
+**第一步，复算公开数据。** 在[含复算脚本的项目源码](https://github.com/LIghtJUNction/ssmcp/tree/e872c6da8678ae509d7c54a9afed4237cd96ad56)根目录运行。只用 Python 3.11 或更高版本的标准库，无需登录、联网或安装 SSMCP。
+
+```sh
+python3 paper/reproduce.py
+```
+
+脚本在第一行打印结果目录。`archive/` 中的 9 份 CSV 应与 [paper-v1.1 发行数据](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1)逐字节一致。脚本也会校验 E0 至 E3 的归档，重建历史环境的步骤见[分版本说明](paper/README.md#复现历史批次)。
+
+**第二步，采集新数据。** 在 Linux x86_64 上准备 `/usr/bin/python3`，从同一项目根目录运行下面的命令。只解出 [v0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) 的客户端，校验压缩包及程序摘要，保留系统已安装的版本。
+
+```sh
+(
+  set -eu
+  bin_dir=$(mktemp -d)
+  trap 'rm -f -- "$bin_dir/cli.tar.gz" "$bin_dir/ssmcp" && rmdir -- "$bin_dir"' EXIT
+  url=https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2
+  curl -fLsS "$url/ssmcp-x86_64-unknown-linux-gnu.tar.gz" -o "$bin_dir/cli.tar.gz"
+  echo "3db26ce63f91cdcaefe8ff082c70237213794b6c0a29978ff9070226e6f89a10  $bin_dir/cli.tar.gz" | sha256sum -c -
+  tar -xzf "$bin_dir/cli.tar.gz" -C "$bin_dir" ssmcp
+  python3 paper/reproduce.py --ssmcp "$bin_dir/ssmcp" --batches 5
+)
+```
+
+E4、E5、E6 分别执行 72、60、45 次，`measured/` 中对应的 7 份表应与发行数据一致。E7 每批预热后执行 180 次，共 5 批。核对 `medians.csv` 中各批的本机耗时，查看 `controls.json` 中的权限与站点对照。计时包括进程启动，未经过中继。两项对照均单独计数。
+
+[从空目录开始的完整步骤](paper/README.md#从空目录复现实验) · [在线读回实验](paper/README.md#在线读回两个版本) · [实例首页](https://ssmcp.lmm.best/) · [MCP 接入地址](https://ssmcp.lmm.best/mcp)
 
 ## 作者推荐
 

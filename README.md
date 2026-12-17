@@ -4,11 +4,25 @@
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+views+%28estimate%29&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-**English** · [简体中文](README.zh-CN.md) · [Download](#download-and-install) · [Configure](#share-one-read-only-file) · [AI reference](README.ai.md)
+**English** · [简体中文](README.zh-CN.md) · [Download](#download-and-install) · [Configure](#share-one-read-only-file) · [AI reference](README.ai.md) · [Reproduce](#reproduce-the-experiments)
 
 **SSMCP is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
+
+## What makes SSMCP different
+
+**Both devices say OK. Which one answered?** Two stations expose `status`. Both can reply `OK`. The operator wants station two, published as `lab`. Here is what the agent sends through the relay’s MCP `shell`.
+
+```text
+read /_hosts/lab/snapshot.txt
+read /_hosts/lab/station/reading
+exec /_hosts/lab/station/status {}
+```
+
+The first line reads a saved file, the second gets a live reading, and the third runs a check. **The standout design choice is that the path names both the device and the resource.** Each station keeps its own tool names. An operator can check the request against the work order, then compare the station label in the reply.
+
+**The gateway keeps the interface small by exposing resources as mounts.** A single mount entry can share a read-only snapshot. You can put an existing file to work without writing an MCP server for it. Data collection and decisions stay at the station. An agent uses one MCP endpoint, and an existing Linux script can read the same file through a local [mcpfs](docs/mcpfs.md) directory. [Device routing](src/tunnel/server/hosts/routing.rs) · [Permission checks](src/proxy/filesystem.rs) · [Reproduce the experiments](#reproduce-the-experiments)
 
 [![Featured on Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
 
@@ -117,6 +131,45 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 `login` saves authorization and exits without publishing. `--background` reuses saved trust and authorization without prompting. It keeps running in this terminal. For automatic startup, use the service instructions below with the same configuration, OS account and state directory.
 
 [Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](apps/ssmcp-android/README.md) · [Research paper v1.1](paper/README.md) · [PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+
+## Reproduce the experiments
+
+**Try the same append twice, changing just one digit in the mount configuration.** A useful permission check needs both outcomes. The file should stay intact when the write is denied and grow by exactly the expected amount when it is allowed.
+
+| Question | Test | What to verify |
+| --- | --- | --- |
+| Does the read-only mount work? | Read and append to a writable four-byte file through `0400`, then `0600` | Both reads work. The first append is denied and the file stays at four bytes. The second adds four bytes, bringing the total to eight. [Write check](src/proxy/shell.rs) |
+| Which station answered? | Switch between two local fixtures with identical paths for a file, a resource and a tool | All 180 [E7 replies](paper/mounts.json) matched the configured station. In a separate control, pairing a file from A with a service from B gave three successful replies from A, B and B. |
+| Can identical files lead to different decisions? | Check an ID alone, then check the ID, finding and entry count together | All 15 pairs in [E6](paper/identity.json) ended with identical files. The ID-only rule falsely confirmed six cases. The stricter rule referred those six for review. |
+
+The mount restricts this access path. Check the privileges of other exposed programs separately. The fixture supplies station labels, and the caller makes handover decisions. The [paper](paper/ssmcp-paper.md) documents 14 safety constraints. It classifies ten as implemented, three as partial and one as proposed. [Verification record](paper/review.md)
+
+**Step 1. Rebuild the published tables.** From the root of the [source tree with the runner](https://github.com/LIghtJUNction/ssmcp/tree/e872c6da8678ae509d7c54a9afed4237cd96ad56), use Python 3.11 or later. Only the standard library is needed. The check runs offline without a login or an SSMCP installation.
+
+```sh
+python3 paper/reproduce.py
+```
+
+The first line prints the output directory. All nine CSVs under `archive/` should match the [paper-v1.1 release data](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1) byte for byte. The runner also verifies archived E0–E3 inputs. Follow the [version-specific steps](paper/README.md#复现历史批次) to rebuild those environments.
+
+**Step 2. Collect fresh observations.** On Linux x86_64 with `/usr/bin/python3`, run this in the same project root. The commands verify the archive and extract only the [v0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) client. The runner checks the executable digest. Your installed version stays in place.
+
+```sh
+(
+  set -eu
+  bin_dir=$(mktemp -d)
+  trap 'rm -f -- "$bin_dir/cli.tar.gz" "$bin_dir/ssmcp" && rmdir -- "$bin_dir"' EXIT
+  url=https://github.com/LIghtJUNction/ssmcp/releases/download/v0.27.2
+  curl -fLsS "$url/ssmcp-x86_64-unknown-linux-gnu.tar.gz" -o "$bin_dir/cli.tar.gz"
+  echo "3db26ce63f91cdcaefe8ff082c70237213794b6c0a29978ff9070226e6f89a10  $bin_dir/cli.tar.gz" | sha256sum -c -
+  tar -xzf "$bin_dir/cli.tar.gz" -C "$bin_dir" ssmcp
+  python3 paper/reproduce.py --ssmcp "$bin_dir/ssmcp" --batches 5
+)
+```
+
+E4, E5 and E6 run 72, 60 and 45 trials. Their seven tables under `measured/` should match the release. E7 runs five batches of 180 operations, each with its own warm-up. Inspect the local timings in `medians.csv` and the separate permission and station controls in `controls.json`. Timings include process startup and exclude relay traffic.
+
+[Start from an empty directory](paper/README.md#从空目录复现实验) · [Online readback](paper/README.md#在线读回两个版本) · [Hosted instance](https://ssmcp.lmm.best/) · [MCP endpoint](https://ssmcp.lmm.best/mcp)
 
 ## Author recommendations
 
