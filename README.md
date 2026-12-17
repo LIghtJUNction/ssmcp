@@ -10,6 +10,20 @@
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
+## What makes SSMCP different
+
+**Both devices say OK. Which one answered?** Two stations expose `status`. Both can reply `OK`. The operator wants station two, published as `lab`. Here is what the agent sends through the relay’s MCP `shell`.
+
+```text
+read /_hosts/lab/snapshot.txt
+read /_hosts/lab/station/reading
+exec /_hosts/lab/station/status {}
+```
+
+The first line reads a saved file, the second gets a live reading, and the third runs a check. **The standout design choice is that the path names both the device and the resource.** Each station keeps its own tool names. An operator can check the request against the work order, then compare the station label in the reply.
+
+**The gateway keeps the interface small by exposing resources as mounts.** A single mount entry can share a read-only snapshot. You can put an existing file to work without writing an MCP server for it. Data collection and decisions stay at the station. An agent uses one MCP endpoint, and an existing Linux script can read the same file through a local [mcpfs](docs/mcpfs.md) directory. [Device routing](src/tunnel/server/hosts/routing.rs) · [Permission checks](src/proxy/filesystem.rs)
+
 [![Featured on Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="A laptop sends a copy of beat.wav through a relay to a phone. Open the file transfer and resume guide." width="100%" /></a>

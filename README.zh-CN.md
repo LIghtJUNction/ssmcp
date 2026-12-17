@@ -10,6 +10,20 @@
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
+## SSMCP 的设计创新
+
+**两台设备都回答“正常”，查的是哪一台？** 两台采集机都提供 `status`，也都可能返回 `OK`。值班员要查二号站。假设二号站的设备名是 `lab`，在中继的 MCP `shell` 里，三个动作可以这样写。
+
+```text
+read /_hosts/lab/snapshot.txt
+read /_hosts/lab/station/reading
+exec /_hosts/lab/station/status {}
+```
+
+第一行读上次保存的文件，第二行取服务的实时读数，第三行请站点执行检查。**SSMCP 最巧妙的地方，是用一条路径同时指明设备和资源。** 两个站点可以保留各自的工具名。值班员能从请求中直接核对智能体选了哪个站，再从实验服务返回的站点标记核对答复的来源。
+
+**这套接口之所以简洁，关键在于网关只管挂载。** 只想分享快照时，一行挂载配置就够了，无须为文件另写 MCP 服务。采集程序和判断规则仍留在现场。智能体用一个 MCP 入口，已有的 Linux 脚本还能通过 [mcpfs](docs/mcpfs.zh-CN.md) 从本地目录读同一份文件。[设备路由源码](src/tunnel/server/hosts/routing.rs) · [权限检查源码](src/proxy/filesystem.rs)
+
 [![收录于 Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="电脑上的 beat.wav 通过中继传到手机，电脑保留原文件。点击查看传输和断点续传示例。" width="100%" /></a>
