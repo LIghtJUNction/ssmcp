@@ -10,6 +10,10 @@
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
+## 一个聊天框，连接你授权的设备
+
+[观看 SSMCP 介绍视频：用一个聊天框控制我所有设备（抖音）](https://www.douyin.com/video/7720101235069006521)
+
 ## SSMCP 的设计创新
 
 **两台设备都回答“正常”，查的是哪一台？** 两台采集机都提供 `status`，也都可能返回 `OK`。值班员要查二号站。假设二号站的设备名是 `lab`，在中继的 MCP `shell` 里，三个动作可以这样写。

@@ -10,6 +10,10 @@
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
+## One chat, your authorized devices
+
+[Watch the SSMCP introduction on Douyin (Chinese)](https://www.douyin.com/video/7720101235069006521)
+
 ## What makes SSMCP different
 
 **Both devices say OK. Which one answered?** Two stations expose `status`. Both can reply `OK`. The operator wants station two, published as `lab`. Here is what the agent sends through the relay’s MCP `shell`.
