@@ -182,3 +182,4 @@ E4, E5 and E6 run 72, 60 and 45 trials. Their seven tables under `measured/` sho
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list): A curated directory of MCP servers organized by category.
 - [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win): A Windows desktop client for sharing local resources through SSMCP.
 - [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker): A self-hosted private SSMCP relay on Cloudflare Workers.
+- [Android MCP](https://github.com/LIghtJUNction/android-mcp): Exposes Android phone actions as MCP tools through opt-in plugins and supports controlling authorized apps on a secondary display.
