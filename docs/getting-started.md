@@ -2,6 +2,8 @@
 
 [简体中文](getting-started.zh-CN.md) · [Quick start](../README.md) · [Configuration reference](../README.ai.md#configuration-reference)
 
+**SSMCP (Secure Sharing MCP)**: *SSMCP Shares Mounted Capabilities with Permission.*
+
 SSMCP organizes local sources as one tree of files, directories, and permission bits. Inspect it locally first, then log in to a receiver and publish the same paths. The online endpoint has one shell tool; Linux can also mount the local or remote tree through FUSE. This guide uses the matching client and receiver version.
 
 ## Install the client

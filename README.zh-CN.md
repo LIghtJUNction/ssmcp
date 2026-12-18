@@ -6,7 +6,9 @@
 
 [English](README.md) · **简体中文** · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md)
 
-**SSMCP 是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
+**SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
+
+*SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
