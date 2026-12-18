@@ -2,6 +2,10 @@
 
 [English](getting-started.md) · [快速入门](../README.zh-CN.md) · [配置参考](../README.ai.md#configuration-reference)
 
+**SSMCP（Secure Sharing MCP）**：只共享你挂载并授权的能力。
+
+*SSMCP Shares Mounted Capabilities with Permission.*
+
 SSMCP 把本地来源组织成一棵只有文件、目录和权限位的树。先在本机通过 shell 读取，再登录接收端发布相同路径。在线只需一个 shell 工具，Linux 还可通过 FUSE 挂载本地或远端树。本指南使用对应版本的客户端与接收端。
 
 ## 安装客户端

@@ -6,7 +6,9 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Download](#download-and-install) · [Configure](#share-one-read-only-file) · [AI reference](README.ai.md) · [Reproduce](#reproduce-the-experiments)
 
-**SSMCP is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
+**SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
+
+*SSMCP Shares Mounted Capabilities with Permission.*
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 

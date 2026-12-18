@@ -2,6 +2,8 @@
 
 [English quick start](README.md) · [中文入门](README.zh-CN.md) · [Full command and recovery guide](SKILLS.md)
 
+**SSMCP (Secure Sharing MCP)**: *SSMCP Shares Mounted Capabilities with Permission.*
+
 Use this reference for the hosted MCP `shell`, the publisher CLI and relay administration. The first two sections cover common file and tool requests. For setup, jump to [configuration](#configuration-reference), [background publishing](#background-publishing) or [server deployment](#run-the-server).
 
 ## Discover the device
