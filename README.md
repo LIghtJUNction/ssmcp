@@ -180,3 +180,5 @@ E4, E5 and E6 run 72, 60 and 45 trials. Their seven tables under `measured/` sho
 - [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs): A filesystem for parallel agent work. Each agent gets a writable workspace over shared history without copying the base, and can checkpoint, branch, rewind, or merge changes.
 - [p2mcp](https://github.com/LIghtJUNction/p2mcp): Connects an external AI over MCP to coding harnesses such as Codex and Claude Code.
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list): A curated directory of MCP servers organized by category.
+- [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win): A Windows desktop client for sharing local resources through SSMCP.
+- [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker): A self-hosted private SSMCP relay on Cloudflare Workers.
