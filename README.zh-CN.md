@@ -6,13 +6,37 @@
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+%E6%9F%A5%E7%9C%8B%E6%AC%A1%E6%95%B0%EF%BC%88%E4%BC%B0%E7%AE%97%EF%BC%89&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-[English](README.md) · **简体中文** · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md) · [复现实验](#复现实验)
+[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md) · [复现实验](#复现实验)
 
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
 *SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
+
+## 安装 CLI
+
+复制对应平台的整个命令块到终端。只安装 `ssmcp` 客户端，并显示版本。
+
+**Linux / macOS**
+
+```sh
+(
+  installer=$(mktemp) || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl --proto '=https' --tlsv1.2 -fsSL 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh' -o "$installer" &&
+    sh "$installer" --version latest --dir "$HOME/.local/bin" &&
+    "$HOME/.local/bin/ssmcp" --version
+)
+```
+
+**Windows PowerShell**
+
+```powershell
+$installer = Invoke-RestMethod -ErrorAction Stop 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
+& ([scriptblock]::Create($installer)) -Version latest
+& (Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe') --version
+```
 
 ## 一个聊天框，连接你授权的设备
 
@@ -48,16 +72,11 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 | Android 首次启动 | 普通模式安装 [CLI 服务扩展](apps/ssmcp-android/README.md#本机服务)，或授权 Root 并识别已刷入的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md)。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
 | Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`，再打开一个终端。 |
-| Linux / macOS | 运行下方命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以运行 `paru -S ssmcp-bin`。 |
+| Linux / macOS | 运行上方的 CLI 安装命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以运行 `paru -S ssmcp-bin`。 |
 
-```sh
-curl -fsSLo install.sh https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh
-sh install.sh
-export PATH="$HOME/.local/bin:$PATH"
-ssmcp --version
-```
+运行上方的 [CLI 安装命令](#安装-cli)。
 
-Linux 需要内核 5.8+ 和 glibc 2.35+，macOS 需要 12+。新终端找不到 `ssmcp` 时，把上面的 `export` 行加入 `~/.bashrc` 或 `~/.zshrc`。
+Linux 需要内核 5.8+ 和 glibc 2.35+，macOS 需要 12+。新终端找不到 `ssmcp` 时，把 `export PATH="$HOME/.local/bin:$PATH"` 加入 `~/.bashrc` 或 `~/.zshrc`。
 
 安装脚本只装客户端 `ssmcp`，不安装或启动后台服务。中继负责连接你的设备和 AI，已有地址就可以直接用。想自建中继，可选 [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) 或下载 [包含服务端 `ssmcpd` 的压缩包](https://github.com/LIghtJUNction/ssmcp/releases/latest)，按[部署指南](README.ai.md#run-the-server)配置。
 

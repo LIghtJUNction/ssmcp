@@ -6,13 +6,37 @@
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+views+%28estimate%29&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-**English** · [简体中文](README.zh-CN.md) · [Download](#download-and-install) · [Configure](#share-one-read-only-file) · [AI reference](README.ai.md) · [Reproduce](#reproduce-the-experiments)
+**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Configure](#share-one-read-only-file) · [AI reference](README.ai.md) · [Reproduce](#reproduce-the-experiments)
 
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
 *SSMCP Shares Mounted Capabilities with Permission.*
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
+
+## Install the CLI
+
+Paste the block for your platform. It installs only the `ssmcp` client and prints its version.
+
+**Linux / macOS**
+
+```sh
+(
+  installer=$(mktemp) || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl --proto '=https' --tlsv1.2 -fsSL 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh' -o "$installer" &&
+    sh "$installer" --version latest --dir "$HOME/.local/bin" &&
+    "$HOME/.local/bin/ssmcp" --version
+)
+```
+
+**Windows PowerShell**
+
+```powershell
+$installer = Invoke-RestMethod -ErrorAction Stop 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
+& ([scriptblock]::Create($installer)) -Version latest
+& (Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe') --version
+```
 
 ## One chat, your authorized devices
 
@@ -48,16 +72,11 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 | Android setup | Install the [CLI extension](apps/ssmcp-android/README.md#本机服务) without root, or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
 | Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
 | Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`, then open a new terminal. |
-| Linux / macOS | Run the commands below. The installer selects x86_64 or ARM64. On Arch, you can also run `paru -S ssmcp-bin`. |
+| Linux / macOS | Use the CLI install block above. The installer selects x86_64 or ARM64. On Arch, you can also run `paru -S ssmcp-bin`. |
 
-```sh
-curl -fsSLo install.sh https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh
-sh install.sh
-export PATH="$HOME/.local/bin:$PATH"
-ssmcp --version
-```
+Run the [CLI install block](#install-the-cli) above.
 
-Requires Linux 5.8+ with glibc 2.35+ or macOS 12+. If new terminals cannot find `ssmcp`, add the `export` line to `~/.bashrc` or `~/.zshrc`.
+Requires Linux 5.8+ with glibc 2.35+ or macOS 12+. If new terminals cannot find `ssmcp`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`.
 
 The script installs the `ssmcp` client, but does not install or start background services. A relay connects your devices to the AI. You can use an existing relay address. To host a relay, deploy a [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) or use `ssmcpd` from a [release archive](https://github.com/LIghtJUNction/ssmcp/releases/latest) and follow the [server guide](README.ai.md#run-the-server).
 
