@@ -10,7 +10,7 @@
     max-width: 62rem;
     padding-top: clamp(1.75rem, 5vw, 3.5rem);
 }
-.brand { font: 650 1.12rem var(--mono); letter-spacing: .025em; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: .5rem; font: 650 1.12rem var(--mono); letter-spacing: .025em; text-decoration: none; }
 .site-header nav, .sections, .guide-links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
 .site-header nav a { padding-block: .35rem; color: var(--muted); font-size: .84rem; }
 .site-header nav [aria-current="page"] { color: var(--ink); }
