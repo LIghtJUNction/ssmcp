@@ -21,7 +21,7 @@ PAGE = Template("""<!doctype html>
 <body>
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="/">SSMCP</a>
+    <a class="brand" href="/"><img src="/guide/ssmcp-logo.svg" width="32" height="32" alt="">SSMCP</a>
     <nav aria-label="Language">
       <a href="/guide/en" lang="en" $current_en>English</a>
       <a href="/guide/zh" lang="zh-CN" $current_zh>简体中文</a>
@@ -179,6 +179,7 @@ def main() -> None:
     zh = guide("zh-CN")
     files = {
         **discovery_files(),
+        "ssmcp-logo.svg": (ROOT / "website/ssmcp-logo.svg").read_text(),
         "index.html": en,
         "en.html": en,
         "zh.html": zh,
