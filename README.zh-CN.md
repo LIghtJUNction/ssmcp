@@ -182,3 +182,4 @@ E4、E5、E6 分别执行 72、60、45 次，`measured/` 中对应的 7 份表�
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list)：按类别整理的 MCP 服务器精选清单。
 - [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win)：SSMCP 的 Windows 桌面客户端，用于发布本机资源。
 - [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker)：可在 Cloudflare Workers 上自行部署的 SSMCP 私有中继。
+- [Android MCP](https://github.com/LIghtJUNction/android-mcp)：通过用户授权的插件将手机操作接入 MCP，支持在副屏操作已授权的应用。
