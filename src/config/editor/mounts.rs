@@ -15,7 +15,7 @@ use crate::config::{
     valid_mount,
 };
 
-use super::{MAX_CONFIG_BYTES, Update, read, save};
+use super::{MAX_CONFIG_BYTES, Update, read, save, save_checked};
 
 #[derive(Clone, Serialize)]
 struct Source {
@@ -23,6 +23,8 @@ struct Source {
     kind: &'static str,
     source: String,
     registered: bool,
+    // An absent entry cannot be mounted by a generic resource selector.
+    mount_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<String>,
 }
@@ -57,7 +59,12 @@ fn describe(path: String, declaration: &Value) -> Source {
     } else {
         ("stdio", declaration["command"].as_str())
     };
+    let named_mount = !matches!(
+        declaration["type"].as_str(),
+        Some("network" | "cli" | "skill" | "skills" | "file" | "directory")
+    );
     Source {
+        mount_source: named_mount.then(|| format!("resource:{path}")),
         path,
         kind: "directory",
         source: source.unwrap_or_default().to_owned(),
@@ -227,6 +234,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
                     kind,
                     source: source.into(),
                     registered: false,
+                    mount_source: Some(source.into()),
                     transport: None,
                 });
             }
@@ -239,6 +247,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
         "hosts": hosts,
         "shared": shared,
         "resources": local,
+        "capabilities": {"atomic_resource_mount": true},
         "unavailable": unavailable,
     }))
 }
@@ -362,6 +371,16 @@ pub(super) struct NewResource {
     source: String,
     #[serde(default)]
     args: Vec<String>,
+    #[serde(default)]
+    mount: Option<NewResourceMount>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewResourceMount {
+    path: String,
+    host: Option<String>,
+    mode: ModeSpec,
 }
 
 pub(super) fn add_resource(path: &Path, new: NewResource) -> Result<()> {
@@ -384,6 +403,9 @@ pub(super) fn add_resource(path: &Path, new: NewResource) -> Result<()> {
     }) {
         return Err(format!("local resource {} already exists", new.path).into());
     }
+    if let Some(mount) = &new.mount {
+        validate_resource_mount(&snapshot, mount)?;
+    }
     insert_resource(
         &mut document,
         path,
@@ -392,7 +414,75 @@ pub(super) fn add_resource(path: &Path, new: NewResource) -> Result<()> {
         new.source.trim(),
         new.args,
     )?;
+    if let Some(mount) = new.mount {
+        let parent = if let Some(host) = mount.host {
+            let hosts = table(document.as_table_mut(), "hosts")?;
+            table(hosts, &host)?
+        } else {
+            document.as_table_mut()
+        };
+        let mounts = table(parent, "mounts")?;
+        mounts.insert(
+            &mount.path,
+            mount_value(format!("resource:{}", new.path), mount.mode.bits()?),
+        );
+
+        let contents = document.to_string();
+        if contents.len() as u64 > MAX_CONFIG_BYTES {
+            return Err("configuration exceeds 1 MiB".into());
+        }
+        return save_checked(path, Update { original, contents }, |selected, original| {
+            if new.revision != source_revision(selected, original)? {
+                return Err("configuration changed on disk; reload before saving".into());
+            }
+            Ok(())
+        });
+    }
     write_document(path, original, document)
+}
+
+fn validate_resource_mount(snapshot: &Value, mount: &NewResourceMount) -> Result<()> {
+    if mount.path == "/" || canonical_mount(&mount.path) != mount.path || !valid_mount(&mount.path)
+    {
+        return Err("invalid destination path; choose a non-root absolute mount path".into());
+    }
+    if mount
+        .host
+        .as_deref()
+        .is_some_and(|host| !valid_destination(host))
+    {
+        return Err("expected a configured host or user@host".into());
+    }
+    let conflicts = |rows: &Value| {
+        rows.as_array().is_some_and(|array| {
+            array
+                .iter()
+                .any(|row| row["path"].as_str() == Some(mount.path.as_str()))
+        })
+    };
+    // Shared entries (including imported mounts) conflict with every scope.
+    // A shared addition must also not shadow any existing host-specific entry.
+    let matching_host = |value: &Value| {
+        mount
+            .host
+            .as_deref()
+            .is_none_or(|host| value["target"].as_str() == Some(host))
+    };
+    if conflicts(&snapshot["shared"])
+        || snapshot["hosts"].as_array().is_some_and(|hosts| {
+            hosts
+                .iter()
+                .any(|host| matching_host(host) && conflicts(&host["mounts"]))
+        })
+    {
+        return Err(format!(
+            "mount {} already exists; choose a distinct mount path",
+            mount.path
+        )
+        .into());
+    }
+    mount.mode.bits()?;
+    Ok(())
 }
 
 fn insert_resource(
@@ -513,6 +603,76 @@ alias = "spare"
         assert_eq!(snapshot["primary"], "alice@one.example");
         assert_eq!(hosts[0]["alias"], "work");
         assert_eq!(hosts[0]["address"], "one.example:8443");
+    }
+
+    #[test]
+    fn resource_and_mount_are_saved_together_or_unchanged() {
+        let random = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "ssmcp-editor-atomic-{}",
+            data_encoding::HEXLOWER.encode(&random.expose())
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+[hosts."alice@one.example".mounts]
+"/occupied" = {mode = "0400"}
+"#,
+        )
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let version = inspect(&path).unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let declare = |mount: Value| -> NewResource {
+            serde_json::from_value(json!({
+                "revision": version, "path":"/tools/new", "transport":"http",
+                "source":"http://127.0.0.1:19777/mcp", "mount":mount,
+            }))
+            .unwrap()
+        };
+        for options in [
+            json!({"path":"/occupied","mode":"0400"}),
+            json!({"path":"/","mode":"0400"}),
+            json!({"path":"/copy","host":"not-a-target","mode":"0400"}),
+            json!({"path":"/copy","mode":"explicitly-invalid"}),
+        ] {
+            assert!(add_resource(&path, declare(options)).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        add_resource(
+            &path,
+            declare(json!({
+                "path":"/copy", "host":"alice@one.example", "mode":"0400"
+            })),
+        )
+        .unwrap();
+        let snapshot = inspect(&path).unwrap();
+        assert_eq!(snapshot["capabilities"]["atomic_resource_mount"], true);
+        let resource = &snapshot["resources"][0];
+        assert_eq!(resource["mount_source"], "resource:/tools/new");
+        assert!(snapshot["shared"].as_array().unwrap().is_empty());
+        let mount = snapshot["hosts"][0]["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mount| mount["path"] == "/copy")
+            .unwrap();
+        assert_eq!(
+            (
+                mount["source"].as_str(),
+                mount["mode"].as_str(),
+                mount["editable"].as_bool()
+            ),
+            (Some("resource:/tools/new"), Some("0400"), Some(true))
+        );
+        let saved = std::fs::read(&path).unwrap();
+        assert!(add_resource(&path, declare(json!({"path":"/another","mode":"0400"}))).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

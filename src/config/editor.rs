@@ -90,6 +90,14 @@ pub(super) fn read(path: &Path) -> Result<Option<String>> {
 }
 
 fn save(path: &Path, update: Update) -> Result<()> {
+    save_checked(path, update, |_, _| Ok(()))
+}
+
+fn save_checked(
+    path: &Path,
+    update: Update,
+    check_revision: impl FnOnce(&Path, Option<&str>) -> Result<()>,
+) -> Result<()> {
     let selected = path;
     let resolved;
     let path = if path.is_symlink() {
@@ -107,6 +115,7 @@ fn save(path: &Path, update: Update) -> Result<()> {
     if read(path)? != update.original {
         return Err("configuration changed on disk; reload before saving".into());
     }
+    check_revision(selected, update.original.as_deref())?;
     // Revalidate current fragments while holding the same lock as CLI mutations.
     Config::parse_with_dropins(selected, &update.contents)?;
     replace(path, &update.contents)
