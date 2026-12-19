@@ -222,6 +222,7 @@ impl NativeMount {
     }
 
     #[cfg(windows)]
+    #[cfg(test)]
     pub(crate) fn open_windows_shell(shell: crate::client::windows_shells::Shell) -> Result<Self> {
         let system = crate::client::windows_shells::system_shell(shell)?;
         let mut mount = Self::open(system.program(), false, false)?;

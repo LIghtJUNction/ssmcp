@@ -1,21 +1,16 @@
 //! Foreground-only Windows shell opt-in. Never interprets a program path from
 //! a command, publisher configuration, environment variable or receiver.
-use std::ffi::OsStr;
-#[cfg(windows)]
-use std::sync::Arc;
-
-#[cfg(windows)]
-use crate::config::{Mount, native::NativeMount};
 use crate::{
     Result,
     config::{Host, MountPlan},
     publisher_oauth::Browser,
 };
+use std::ffi::OsStr;
 
 #[cfg(windows)]
 mod implementation;
 #[cfg(windows)]
-pub(crate) use implementation::{execute, system_shell};
+pub(crate) use implementation::system_shell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shell {
@@ -31,32 +26,14 @@ impl Shell {
             _ => Err("--windows-shell expects cmd or powershell".into()),
         }
     }
-
-    #[cfg(windows)]
-    fn mount(self) -> &'static str {
-        match self {
-            Self::Cmd => "/windows/cmd",
-            Self::PowerShell => "/windows/powershell",
-        }
-    }
 }
 
+// The legacy relay sends only a command, not an authenticated caller identity.
+pub(crate) const OWNER_EXEC_REQUIRED: &str =
+    "Windows shell publishing requires authenticated owner-only relay execution";
+
 pub(super) fn capabilities() -> serde_json::Value {
-    let available = |shell| {
-        #[cfg(windows)]
-        {
-            implementation::available(shell)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = shell;
-            false
-        }
-    };
-    serde_json::json!({
-        "cmd": available(Shell::Cmd),
-        "powershell": available(Shell::PowerShell),
-    })
+    serde_json::json!({"cmd": false, "powershell": false})
 }
 
 pub(super) fn foreground(args: &[std::ffi::OsString]) -> Result<(&str, Browser)> {
@@ -82,55 +59,16 @@ pub(super) fn foreground(args: &[std::ffi::OsString]) -> Result<(&str, Browser)>
 }
 
 pub(super) fn add(
-    plan: &mut MountPlan,
+    _plan: &mut MountPlan,
     selected: &[Shell],
-    target: &str,
-    destination: &str,
-    host: &Host,
+    _target: &str,
+    _destination: &str,
+    _host: &Host,
 ) -> Result<()> {
     if selected.is_empty() {
-        return Ok(());
-    }
-    if target != destination
-        || host.lan_token_file.is_some()
-        || destination
-            .to_ascii_lowercase()
-            .trim_end_matches('.')
-            .ends_with(".local")
-    {
-        return Err("Windows shells require the exact selected OAuth publisher account".into());
-    }
-    #[cfg(windows)]
-    {
-        // The feature owns a separate synthetic ancestor. A configured native
-        // root, ancestor, sibling under /windows, or leaf is never shadowed.
-        if plan
-            .routes
-            .get("/")
-            .is_some_and(|m| !matches!(m.unrestricted(), Mount::Directory))
-            || plan.routes.keys().any(|p| {
-                p.eq_ignore_ascii_case("/windows")
-                    || p.to_ascii_lowercase().starts_with("/windows/")
-            })
-        {
-            return Err(
-                "Windows shell paths conflict with existing mounts; no mounts changed".into(),
-            );
-        }
-        let mut mounts = Vec::new();
-        for &shell in selected {
-            let mount = Mount::Native(Arc::new(NativeMount::open_windows_shell(shell)?));
-            mounts.push((shell.mount().to_owned(), mount.with_mode(0o100)));
-        }
-        plan.routes
-            .insert("/windows".into(), Mount::Directory.with_mode(0o500));
-        plan.routes.extend(mounts);
         Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = plan;
-        Err("Windows shell mounts require Windows".into())
+    } else {
+        Err(OWNER_EXEC_REQUIRED.into())
     }
 }
 
@@ -139,7 +77,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn do_not_synthesize_native_shells_without_explicit_selection() {
+    fn cannot_synthesize_shells_even_for_the_exact_owner_target() {
         let mut plan = MountPlan::default();
         let host = toml::from_str::<Host>("").unwrap();
         add(
@@ -152,18 +90,23 @@ mod tests {
         .unwrap();
         assert!(plan.routes.is_empty());
         for (target, destination) in [
+            ("alice@relay.example", "alice@relay.example"),
             ("alias", "alice@relay.example"),
             ("alice@receiver.local", "alice@receiver.local"),
             ("alice@receiver.LOCAL.", "alice@receiver.LOCAL."),
         ] {
-            assert!(add(&mut plan, &[Shell::Cmd], target, destination, &host).is_err());
+            assert_eq!(
+                add(&mut plan, &[Shell::Cmd], target, destination, &host)
+                    .unwrap_err()
+                    .to_string(),
+                OWNER_EXEC_REQUIRED
+            );
             assert!(plan.routes.is_empty());
         }
     }
 
-    #[cfg(not(windows))]
     #[test]
-    fn capability_probe_fails_closed_on_other_platforms() {
+    fn capability_probe_fails_closed_without_authenticated_owner_execution() {
         assert_eq!(
             capabilities(),
             serde_json::json!({"cmd": false, "powershell": false})
