@@ -43,7 +43,20 @@ function Linux([string]$Label, [string[]]$ArgsTail, [int]$MaxSeconds=75, [switch
             $p.Kill($true)
             throw "$Label timed out"
         }
-        if ($p.ExitCode -ne 0) { throw "$Label failed with exit $($p.ExitCode)" }
+        if ($p.ExitCode -ne 0) {
+            if ($Label -in @('Validate Linux shell grammar','Linux prerequisites')) {
+                $diagnostic = $errorLog.GetAwaiter().GetResult()
+                $category = switch -Regex ($diagnostic) {
+                    'Syntax error|unexpected token|Illegal option' { 'shell syntax'; break }
+                    'Could not resolve|Temporary failure resolving' { 'package repository DNS'; break }
+                    'Failed to fetch|Unable to locate package' { 'package availability'; break }
+                    'not found' { 'missing prerequisite'; break }
+                    default { 'prerequisite command' }
+                }
+                throw "$Label failed ($category; exit $($p.ExitCode))"
+            }
+            throw "$Label failed with exit $($p.ExitCode)"
+        }
         if ($Capture) {
             $text = $output.GetAwaiter().GetResult()
             if ($text.Length -gt 65536) { throw "$Label exceeded bounded output" }
@@ -57,7 +70,7 @@ function Linux([string]$Label, [string[]]$ArgsTail, [int]$MaxSeconds=75, [switch
 
 try {
     $linuxStarted = $true
-    Linux 'Linux prerequisites' @('/bin/sh','-c',@'
+    $prerequisites = @'
 set -eu
 command -v python3 >/dev/null
 command -v openssl >/dev/null
@@ -69,7 +82,12 @@ if ! command -v nginx >/dev/null; then
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx
 fi
-'@) 165
+'@
+    # git for Windows may put CRLF in this PowerShell here-string. Pass the
+    # exact portable POSIX script to WSL; do not alter command data or secrets.
+    $prerequisites = $prerequisites.Replace("`r",'')
+    Linux 'Validate Linux shell grammar' @('/bin/sh','-n','-c',$prerequisites)
+    Linux 'Linux prerequisites' @('/bin/sh','-c',$prerequisites) 165
     Linux 'Create isolated actual Linux filesystem' @('mkdir','-m','700','-p',$linuxWork)
     $wslArchive = (Linux 'Locate checked source archive' @('wslpath','-au',$Archive) 15 -Capture).Trim()
     if ($wslArchive -notmatch '^/mnt/[a-z]/[^\r\n]+$') { throw 'Unexpected archive location' }
