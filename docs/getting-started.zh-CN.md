@@ -43,17 +43,12 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 使用 PowerShell 7，或配有 .NET Framework 4.7.2 及以上版本的 Windows PowerShell。
 
 ```powershell
-$ssmcpInstaller = Join-Path $env:TEMP 'ssmcp-install.ps1'
-Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpInstaller -Uri `
-    'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ssmcpInstaller -Version latest
-$ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
-& $ssmcpExe --version
+$f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
-安装器会把 `%LOCALAPPDATA%\ssmcp\bin` 加入用户 `PATH`。打开新终端后即可直接输入 `ssmcp`。上面的验证使用完整路径，因为子进程中的安装器无法更新父终端的环境变量。`-ExecutionPolicy Bypass` 只作用于这次 PowerShell 进程。若 Windows PowerShell 的 .NET 版本不满足要求，请把安装命令中的程序改为 `pwsh.exe`。
+请以普通用户身份在当前 PowerShell 运行。脚本只把 CLI 安装到 %LOCALAPPDATA%\ssmcp\bin，并让当前和新终端都能运行 ssmcp。PowerShell 仍会遵守组织的脚本策略；如果被阻止，请向管理员获取批准的安装方式。
 
-使用 `-Version v0.20.0` 指定版本，使用 `-InstallDir 'C:\Tools\ssmcp'` 指定其他目录，并同步修改 `$ssmcpExe`。`-NoModifyPath` 会保留现有 `PATH`。如需同时固定安装脚本版本，把下载地址改为 `releases/download/v0.20.0/install.ps1`。
+使用 `-Version v0.20.0` 指定版本，使用 `-InstallDir 'C:\Tools\ssmcp'` 指定其他目录。`-NoModifyPath` 会保留现有 `PATH`。如需同时固定安装脚本版本，把下载地址改为 `releases/download/v0.20.0/install.ps1`。
 
 Arch 用户可选 AUR 源码包 `ssmcp` 或预编译包 `ssmcp-bin`。Android 请先看[管理应用指南](../apps/ssmcp-android/README.md)：普通模式安装 CLI 服务扩展（不会写入 Termux），Root 模式授权并识别事先刷入的 [Magisk / KernelSU 模块](../packaging/magisk/README.md)。在源码目录运行 `cargo install --path . --locked` 会安装两个 Rust 程序，不会安装服务单元。
 

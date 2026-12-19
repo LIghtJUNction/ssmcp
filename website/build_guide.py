@@ -39,21 +39,15 @@ $content
 def readme_snippet(name: str, language: str) -> str:
     suffix = ".zh-CN" if language == "zh-CN" else ""
     readme = (ROOT / f"README{suffix}.md").read_text()
-    blocks = re.findall(r"^```(?:toml|sh)\n(.*?)^```", readme, re.M | re.S)
+    blocks = re.findall(r"^```(?:toml|sh|powershell)\n(.*?)^```", readme, re.M | re.S)
     return next(block.rstrip() for block in blocks if name in block)
 
 
 def install_commands() -> tuple[str, str]:
-    release = f"{REPO}/releases/latest/download"
-    # Keep the CLI-only command exactly in sync with the platform READMEs.
     unix = readme_snippet("/releases/latest/download/install.sh | sh", "en")
+    windows = readme_snippet("/releases/latest/download/install.ps1", "en")
     assert unix == readme_snippet("/releases/latest/download/install.sh | sh", "zh-CN")
-    windows = (
-        "$bin = Join-Path $env:LOCALAPPDATA 'ssmcp\\bin'; "
-        f"& ([scriptblock]::Create((irm '{release}/install.ps1'))) "
-        '-Version latest -InstallDir $bin -NoModifyPath; '
-        '$env:Path = "$bin;$env:Path"'
-    )
+    assert windows == readme_snippet("/releases/latest/download/install.ps1", "zh-CN")
     return unix, windows
 
 

@@ -41,17 +41,12 @@ For a matching version of the installer itself, replace `releases/latest/downloa
 Use PowerShell 7, or Windows PowerShell with .NET Framework 4.7.2 or newer.
 
 ```powershell
-$ssmcpInstaller = Join-Path $env:TEMP 'ssmcp-install.ps1'
-Invoke-WebRequest -UseBasicParsing -OutFile $ssmcpInstaller -Uri `
-    'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ssmcpInstaller -Version latest
-$ssmcpExe = Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe'
-& $ssmcpExe --version
+$f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
-The installer adds `%LOCALAPPDATA%\ssmcp\bin` to your user `PATH`. Open a new terminal to call `ssmcp` by name. The example uses its full path because a child installer cannot update the parent terminal's environment. `-ExecutionPolicy Bypass` applies only to that PowerShell process. If Windows PowerShell lacks the required .NET version, invoke the installer with `pwsh.exe` instead.
+Run this in your current PowerShell as a regular user. The script installs only the CLI in %LOCALAPPDATA%\ssmcp\bin and makes it available in this session and new terminals. PowerShell still enforces your organization’s script policy; if blocked, ask your administrator about an approved installer.
 
-Use `-Version v0.20.0` for a specific release and `-InstallDir 'C:\Tools\ssmcp'` for another directory. Update `$ssmcpExe` to match a custom directory. `-NoModifyPath` leaves `PATH` unchanged. To pin the installer too, use `releases/download/v0.20.0/install.ps1` in its URL.
+Use `-Version v0.20.0` for a specific release and `-InstallDir 'C:\Tools\ssmcp'` for another directory. `-NoModifyPath` leaves `PATH` unchanged. To pin the installer too, use `releases/download/v0.20.0/install.ps1` in its URL.
 
 Arch users can choose the AUR source package `ssmcp` or binary package `ssmcp-bin`. On Android, start with the [manager guide](../apps/ssmcp-android/README.md): ordinary mode installs its CLI service extension, not a Termux command; root mode authorizes an already installed [Magisk or KernelSU module](../packaging/magisk/README.md). From a source checkout, `cargo install --path . --locked` installs both Rust executables but not service units.
 
