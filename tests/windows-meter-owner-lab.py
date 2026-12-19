@@ -266,34 +266,44 @@ def native_lab(cli, ready):
                 require(proc.wait(timeout=25) == 0, 'Native route login failed after consent')
         print('PASS enrolled native browser consumer grants for two separate synthetic users', flush=True)
 
-        publication = pinned + ['--windows-shell','cmd','--windows-shell','powershell',target,'--device-code']
-        with events(publication, work, owner_env) as (proc, q):
-            event = wait_event(proc, q, lambda item: item.get('type') == 'device_code', 'publisher device consent')
-            approve(p, 'device_code', event, 'owner')
-            wait_event(proc, q, lambda item: item.get('type') == 'publisher' and item.get('state') == 'connected'
-                       and item.get('target') == target, 'authenticated publisher')
-            print('PASS enrolled native publisher device grant', flush=True)
-            for shell, operation, marker in (PROBE_CMD, PROBE_PS):
+        # Use a fresh publisher process and isolated owner state for each shell.
+        # The terminal tunnel is one-shot; this avoids making PowerShell depend
+        # on the lifetime of the preceding CMD publisher session.
+        for shell, operation, marker in (PROBE_CMD, PROBE_PS):
+            shell_env = clean_environment(work, f'fixture-shell-{shell}')
+            publication = pinned + ['--windows-shell', shell, target, '--device-code']
+            with events(publication, shell_env) as (proc, q):
+                event = wait_event(proc, q, lambda item: item.get('type') == 'device_code',
+                                   f'{shell} publisher device consent')
+                approve(p, 'device_code', event, 'owner')
+                wait_event(proc, q, lambda item: item.get('type') == 'publisher'
+                           and item.get('state') == 'connected' and item.get('target') == target,
+                           f'{shell} authenticated publisher')
+                print(f'PASS enrolled native publisher device grant: {shell}', flush=True)
                 args = ['route','terminal',target,p['device'],shell,operation]
-                result = json.loads(text_run(pinned + args, work, owner_env, case=f'{shell} owner').stdout)
+                result = json.loads(text_run(pinned + args, work, shell_env, case=f'{shell} owner').stdout)
                 structured = result.get('structuredContent')
                 require(result.get('isError') is False and isinstance(structured, dict)
                         and structured.get('exitCode') == 0 and structured.get('stdout','').strip() == marker,
                         'Fixed benign terminal validation did not match')
                 forbidden = (
-                    (pinned, other_env, b'HTTP 404', 'other'),      # Other real owner-scoped account.
-                    (baseline, ordinary_env, b'HTTP 403', 'ordinary'), # Real ordinary token reached the Meter gate.
-                    (pinned, ordinary_env, None, 'isolated'),       # No silent fallback to the ordinary token.
+                    (pinned, other_env, b'HTTP 404', 'other'),
+                    (baseline, ordinary_env, b'HTTP 403', 'ordinary'),
+                    (pinned, ordinary_env, None, 'isolated'),
                 )
                 for attempt, env, status, role in forbidden:
-                    rejected = text_run(attempt + args, work, env, expected=False, case=f'{shell} {role}')
-                    require(marker.encode() not in rejected.stdout, 'Denied fixture attempt returned probe output')
+                    rejected = text_run(attempt + args, work, env, expected=False,
+                                        case=f'{shell} {role}')
+                    require(marker.encode() not in rejected.stdout,
+                            'Denied fixture attempt returned probe output')
                     if status:
-                        require(status in rejected.stderr, 'Expected authorization denial was not observed')
+                        require(status in rejected.stderr,
+                                'Expected authorization denial was not observed')
                     else:
                         require(b'publishing authorization required' in rejected.stderr,
                                 'Explicit owner profile did not fail closed on missing enrolled state')
-                print('PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: ' + shell, flush=True)
+                print('PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: ' + shell,
+                      flush=True)
         print('PASS private Meter native Windows owner fixture; no production relay used', flush=True)
 
 
