@@ -27,9 +27,7 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 **Windows PowerShell**
 
 ```powershell
-$installer = Invoke-RestMethod -ErrorAction Stop 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
-& ([scriptblock]::Create($installer)) -Version latest
-& (Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe') --version
+$f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
 ## One chat, your authorized devices
@@ -65,7 +63,7 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 | Android 9+ manager | [Download the 0.2.9 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.9/ssmcp-android.apk). Choose a setup mode before signing in. |
 | Android setup | Install the [CLI extension](apps/ssmcp-android/README.md#本机服务) without root, or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
 | Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
-| Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`, then open a new terminal. |
+| Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`. |
 | Linux / macOS | Use the CLI install block above. The installer selects x86_64 or ARM64. On Arch, you can also run `paru -S ssmcp-bin`. |
 
 Run the [CLI install block](#install-the-cli) above.

@@ -27,9 +27,7 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 **Windows PowerShell**
 
 ```powershell
-$installer = Invoke-RestMethod -ErrorAction Stop 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1'
-& ([scriptblock]::Create($installer)) -Version latest
-& (Join-Path $env:LOCALAPPDATA 'ssmcp\bin\ssmcp.exe') --version
+$f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
 ## 一个聊天框，连接你授权的设备
@@ -65,7 +63,7 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 | Android 9+ 管理设备 | [下载 0.2.9 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.9/ssmcp-android.apk)，首次登录前选择运行方式。 |
 | Android 首次启动 | 普通模式安装 [CLI 服务扩展](apps/ssmcp-android/README.md#本机服务)，或授权 Root 并识别已刷入的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md)。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
-| Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`，再打开一个终端。 |
+| Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`。 |
 | Linux / macOS | 运行上方的 CLI 安装命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以运行 `paru -S ssmcp-bin`。 |
 
 运行上方的 [CLI 安装命令](#安装-cli)。

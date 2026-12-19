@@ -32,6 +32,19 @@ class PublicPages(unittest.TestCase):
             self.assertIn(unix, unescape(site.guide(language)))
         self.assertIn(unix, unescape(site.homepage_filters(unix, windows)).replace("\\'", "'"))
 
+    def test_windows_install_uses_installer_defaults_and_preserves_policy(self):
+        _, command = site.install_commands()
+        self.assertEqual(len(command.splitlines()), 1)
+        self.assertIn("releases/latest/download/install.ps1", command)
+        self.assertIn("& $f", command)
+        for forbidden in ("-Version", "-InstallDir", "-NoModifyPath",
+                          "$env:Path", "ExecutionPolicy", "Create(", "Unblock-File"):
+            self.assertNotIn(forbidden, command)
+        for language in ("en", "zh-CN"):
+            self.assertIn(command, unescape(site.guide(language)))
+        for filename in ("getting-started.md", "getting-started.zh-CN.md"):
+            self.assertIn(command, (site.ROOT / "docs" / filename).read_text())
+
     def test_examples_match(self):
         examples = []
         for language in ("en", "zh-CN"):
