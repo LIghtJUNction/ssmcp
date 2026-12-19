@@ -11,7 +11,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,4 +26,49 @@ jobs:
           grep -F 'terminal_policy_selection_is_explicit_and_rejects_stale_enablement ... ok' config.log
           cargo test --locked client::windows_shells::tests -- --test-threads=1 | tee owner.log
           grep -F 'terminals_require_exact_oauth_target ... ok' owner.log
+
+      - name: Exercise the real CLI with an isolated Windows or Linux profile
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --locked --bin ssmcp
+          python - <<'PY'
+          import json, os, pathlib, subprocess, tempfile
+          cli = pathlib.Path("target/debug/ssmcp" + (".exe" if os.name == "nt" else "")).resolve()
+          with tempfile.TemporaryDirectory(prefix="ssmcp-config-proof-") as root:
+              env = dict(os.environ, XDG_CONFIG_HOME=root)
+              path = pathlib.Path(root, "ssmcp", "config.toml")
+              def call(args, body=None):
+                  return subprocess.run([str(cli), *args], env=env,
+                      input=json.dumps(body) + "\n" if body is not None else None,
+                      capture_output=True, text=True, timeout=10)
+              def tree(*args):
+                  result = call([*args, "config", "tree"])
+                  assert not result.returncode, result.stderr
+                  return json.loads(result.stdout)
+              official = tree()
+              assert official["capabilities"]["windows_terminal_config"] is True, official
+              t = official["windows_terminal"]
+              windows = os.name == "nt"
+              assert t["fresh_default_available"] == windows and t["configured"] is None, t
+              assert t["effective"] == {"cmd": False, "powershell": windows}, t
+              assert not path.exists()
+              other = pathlib.Path(root, "other.toml")
+              assert tree("-F", str(other))["windows_terminal"]["fresh_default_available"] is False
+              data = {"cmd": False, "powershell": True, "initialize_fresh": True, "revision": official["revision"]}
+              written = call(["config", "terminal"], data)
+              if windows:
+                  assert not written.returncode, written.stderr
+                  assert "[windows_terminal]" in path.read_text()
+                  saved = tree()
+                  assert saved["windows_terminal"]["configured"] == {"cmd": False, "powershell": True}, saved
+                  assert call(["config", "terminal"], data).returncode != 0, "stale initialization unexpectedly succeeded"
+                  data.update(initialize_fresh=False, powershell=False, revision=saved["revision"])
+                  off = call(["config", "terminal"], data)
+                  assert not off.returncode, off.stderr
+                  assert tree()["windows_terminal"]["effective"] == {"cmd": False, "powershell": False}
+              else:
+                  assert written.returncode != 0 and not path.exists(), written.stderr
+              print("Real CLI preserved stock default, explicit profile boundary, and platform authorization.")
+          PY
 
