@@ -130,7 +130,7 @@ ca_file = "cert.pem"
         daemon_log, publisher_log = work / "daemon.log", work / "publisher.log"
         tls = ssl.create_default_context(cafile=cert)
 
-        def raw(subject, path, payload, expected_status):
+        def request_status(subject, path, payload):
             bearer = token(secret, subject, "mcp", origin + MCP)
             with contextlib.closing(http.client.HTTPSConnection("localhost", port, context=tls, timeout=8)) as conn:
                 conn.request("POST", path, json.dumps(payload), headers={
@@ -139,34 +139,54 @@ ca_file = "cert.pem"
                 })
                 with conn.getresponse() as response:
                     response.read()
-                    if response.status != expected_status:
-                        raise RuntimeError(f"authorization status {response.status}, expected {expected_status}")
+                    return response.status
+
+        def raw(subject, path, payload, expected_status):
+            status = request_status(subject, path, payload)
+            if status != expected_status:
+                raise RuntimeError(f"authorization status {status}, expected {expected_status}")
+
+        def disconnected(payload):
+            # Wait for relay lease cleanup, not a fixed timing assumption.
+            deadline = time.monotonic() + 10
+            probe = dict(payload, args=["/c", "exit 0"])
+            while time.monotonic() < deadline:
+                status = request_status("1", OWNER, probe)
+                if status == 404:
+                    return
+                if status != 200:
+                    raise RuntimeError(f"unexpected publisher cleanup status: {status}")
+                time.sleep(.2)
+            raise RuntimeError("stale publisher route remained visible")
 
         def terminal(account, shell, command, env):
             return subprocess.run([bin_dir / "ssmcp.exe", "-F", cfg, "route", "terminal",
                                    f"github-{account}@localhost", "test-win", shell, command],
                                   env=env, cwd=work, capture_output=True, text=True, timeout=80)
 
+        def expect_owner(shell, command, marker):
+            started = time.monotonic()
+            result = terminal("1", shell, command, owner_env)
+            if result.returncode != 0:
+                raise RuntimeError(f"owner {shell} failed (exit={result.returncode})")
+            response = json.loads(result.stdout)
+            assert response["isError"] is False
+            assert response["structuredContent"]["exitCode"] == 0
+            assert response["structuredContent"]["stdout"].strip() == marker
+            print(f"OWNER {shell} via native relay: PASS {time.monotonic() - started:.2f}s", flush=True)
+
+        publisher_args = [bin_dir / "ssmcp.exe", "-F", cfg, "--windows-shell", "cmd",
+                          "--windows-shell", "powershell", "github-1@localhost"]
         with running([bin_dir / "ssmcpd.exe", "-F", server], work,
                      dict(base_env, SSMCP_TOKEN_KEY=secret), daemon_log) as daemon:
             wait_for(daemon, daemon_log, lambda _: tcp_ready(port), 10, "native relay")
-            with running([bin_dir / "ssmcp.exe", "-F", cfg, "--windows-shell", "cmd",
-                          "--windows-shell", "powershell", "github-1@localhost"],
-                         work, owner_env, publisher_log) as publisher:
+            with running(publisher_args, work, owner_env, publisher_log) as publisher:
                 wait_for(publisher, publisher_log, lambda t: f"{origin}/mcp" in t, 20, "native publisher")
                 for shell, command, marker in [
                     ("cmd", "echo SSMCP-OWNER-CMD", "SSMCP-OWNER-CMD"),
                     ("powershell", "Write-Output 'SSMCP-OWNER-PS'", "SSMCP-OWNER-PS"),
                 ]:
-                    started = time.monotonic()
-                    result = terminal("1", shell, command, owner_env)
-                    if result.returncode != 0:
-                        raise RuntimeError(f"owner {shell} failed: {result.stderr.strip()[-1000:]}")
-                    response = json.loads(result.stdout)
-                    assert response["isError"] is False
-                    assert response["structuredContent"]["exitCode"] == 0
-                    assert response["structuredContent"]["stdout"].strip() == marker
-                    print(f"OWNER {shell} via native relay: PASS {time.monotonic() - started:.2f}s", flush=True)
+                    expect_owner(shell, command, marker)
                 denied = terminal("2", "cmd", "echo MUST-NOT-RUN", outsider_env)
                 assert denied.returncode != 0 and "HTTP 404" in denied.stderr
                 assert "MUST-NOT-RUN" not in denied.stdout
@@ -175,8 +195,18 @@ ca_file = "cert.pem"
                 raw("2", OWNER, dict(synthetic, owner="github-1"), 400)
                 raw("2", "/mcp/_users/github-1/~test-win/_/owner-windows-exec", synthetic, 404)
                 print("DELEGATED owner hint and shared projection: PASS (400/404)", flush=True)
-            raw("1", OWNER, synthetic, 404)
+            disconnected(synthetic)
             print("DISCONNECTED publisher session: PASS (404)", flush=True)
+            with running(publisher_args, work, owner_env, publisher_log) as publisher:
+                wait_for(publisher, publisher_log, lambda t: f"{origin}/mcp" in t, 20, "reconnected publisher")
+                expect_owner("cmd", "echo SSMCP-OWNER-RECONNECT", "SSMCP-OWNER-RECONNECT")
+                denied = terminal("2", "cmd", "echo MUST-NOT-RUN", outsider_env)
+                assert denied.returncode != 0 and "HTTP 404" in denied.stderr
+                assert "MUST-NOT-RUN" not in denied.stdout
+                print("PUBLISHER RECONNECT / relay isolation: PASS", flush=True)
+            disconnected(synthetic)
+        assert daemon.poll() is not None and publisher.poll() is not None
+        print("FIXTURE PROCESS CLEANUP: PASS", flush=True)
 
 
 if __name__ == "__main__":
