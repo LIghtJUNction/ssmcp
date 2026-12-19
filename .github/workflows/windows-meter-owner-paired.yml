@@ -111,6 +111,20 @@ jobs:
             ~/.cargo/git/db
             target
           key: meter-owner-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Parse all PowerShell wrappers before compiling
+        shell: pwsh
+        run: |
+          foreach ($name in @('windows-meter-owner-hosted.ps1','windows-meter-owner-hosted-guest.ps1','windows-meter-wsl-preflight.ps1')) {
+            $lexemes = $null
+            $syntaxErrors = $null
+            $path = (Resolve-Path -LiteralPath "tests/$name").Path
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$lexemes, [ref]$syntaxErrors)
+            if ($syntaxErrors.Count) {
+              $syntaxErrors | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $name,$_.Extent.StartLineNumber,$_.ErrorId) }
+              throw 'Invalid PowerShell fixture bootstrap source'
+            }
+            Write-Host ("PASS exact PowerShell AST parser: {0}" -f $name)
+          }
       - name: Build bounded native CLI test input
         shell: pwsh
         run: |
