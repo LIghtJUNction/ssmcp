@@ -10,6 +10,7 @@ mod reload;
 mod route;
 #[cfg(target_os = "linux")]
 mod systemd;
+pub(crate) mod windows_shells;
 
 use crate::{
     CLIENT_USAGE, Result,
@@ -24,6 +25,8 @@ Use login to save authorization without publishing; auth list shows saved identi
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate the effective configuration without connecting.
+--windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
+--windows-shells-capabilities prints available Windows shell capabilities without connecting.
 Put launch options before the target, --background, --check-config, local shell or mount.
 -F FILE reads FILE and its sorted .d fragments. -F - reads UTF-8 TOML from stdin to EOF.
 --config-toml TOML takes a complete TOML string. Prefer stdin for private settings.
@@ -71,6 +74,10 @@ pub async fn run() -> Result<ExitCode> {
         return android::shell::sudo(env::args().skip(1).collect());
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag == "--windows-shells-capabilities") {
+        println!("{}", windows_shells::capabilities());
+        return Ok(ExitCode::SUCCESS);
+    }
     #[cfg(target_os = "linux")]
     if matches!(
         args.first().and_then(|arg| arg.to_str()),
@@ -160,6 +167,30 @@ pub async fn run() -> Result<ExitCode> {
             return Ok(code);
         }
     };
+    if !launch.windows_shells.is_empty() {
+        let (target, browser) = windows_shells::foreground(args)?;
+        windows_shells::check_local(&launch.windows_shells)?;
+        let selected = launch.windows_shells.clone();
+        let meter_owner_profile = launch.meter_owner_profile.clone();
+        if meter_owner_profile.is_some() && !matches!(browser, Browser::DeviceCode) {
+            return Err("Meter owner-terminal publishing requires --device-code".into());
+        }
+        let (config, _) = launch.load(true)?;
+        return publish_plan(
+            &config,
+            target,
+            Some(browser),
+            None,
+            &selected,
+            meter_owner_profile.as_deref(),
+        )
+        .await;
+    }
+    if launch.meter_owner_profile.is_some()
+        && !matches!(args, [route, operation, ..] if route == "route" && (operation == "login" || operation == "terminal"))
+    {
+        return Err("--meter-owner-profile is only valid for foreground Windows terminal publishing or explicit route login/terminal".into());
+    }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
             println!("{CLIENT_USAGE}\n\n{HELP}");
@@ -179,8 +210,15 @@ pub async fn run() -> Result<ExitCode> {
                 .await;
         }
         if command == "route" || command == "transfer" {
+            let meter_owner_profile = launch.meter_owner_profile.clone();
             let (config, _) = launch.load(false)?;
-            return route::run(&config, rest, command == "transfer").await;
+            return route::run(
+                &config,
+                rest,
+                command == "transfer",
+                meter_owner_profile.as_deref(),
+            )
+            .await;
         }
         if command == "config" {
             return config::commands::command(rest, launch.persistent()?);
@@ -353,7 +391,19 @@ async fn publish(
     browser: Option<Browser>,
     file: Option<reload::ConfigFile>,
 ) -> Result<ExitCode> {
+    publish_plan(config, target, browser, file, &[], None).await
+}
+
+async fn publish_plan(
+    config: &config::Config,
+    target: &str,
+    browser: Option<Browser>,
+    file: Option<reload::ConfigFile>,
+    windows_shells: &[windows_shells::Shell],
+    meter_owner_profile: Option<&std::path::Path>,
+) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
+    windows_shells::check_target(windows_shells, target, destination, host)?;
     let plan = config.mounts_for(destination, host)?;
     report_mount_diagnostics(&plan);
     let mounts = plan.routes;
@@ -373,7 +423,15 @@ async fn publish(
     let proxy = PublisherProxy::new(mounts);
     #[cfg(target_os = "android")]
     let status = android::PublisherStatus::from_env(destination.to_owned());
-    let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser).await?;
+    let tunnel = tunnel::Client::new(
+        destination,
+        host,
+        proxy.clone(),
+        browser,
+        meter_owner_profile,
+    )
+    .await?
+    .with_owner_terminal(windows_shells)?;
     #[cfg(target_os = "linux")]
     proxy.set_mcpfs_directory(config.mcpfs_directory(destination)?);
     #[cfg(target_os = "linux")]

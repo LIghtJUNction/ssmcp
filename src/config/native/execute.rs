@@ -58,6 +58,10 @@ impl NativeMount {
         if self.read_only {
             return Err("permission denied: this file is not executable".into());
         }
+        #[cfg(windows)]
+        if self.windows_shell.is_some() {
+            return Err(crate::client::windows_shells::OWNER_EXEC_REQUIRED.into());
+        }
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             let (directory, name) = self.file_location(path)?;

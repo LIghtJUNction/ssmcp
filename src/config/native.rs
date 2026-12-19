@@ -37,6 +37,8 @@ pub(crate) struct NativeMount {
     file: Option<OsString>,
     read_only: bool,
     writes: Mutex<()>,
+    #[cfg(windows)]
+    windows_shell: Option<crate::client::windows_shells::Shell>,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,8 +214,19 @@ impl NativeMount {
             file,
             read_only,
             writes: Mutex::new(()),
+            #[cfg(windows)]
+            windows_shell: None,
         };
         mount.info("")?;
+        Ok(mount)
+    }
+
+    #[cfg(windows)]
+    #[cfg(test)]
+    pub(crate) fn open_windows_shell(shell: crate::client::windows_shells::Shell) -> Result<Self> {
+        let system = crate::client::windows_shells::system_shell(shell)?;
+        let mut mount = Self::open(system.program(), false, false)?;
+        mount.windows_shell = Some(shell);
         Ok(mount)
     }
 
@@ -240,6 +253,12 @@ impl NativeMount {
     }
 
     fn file_location<'a>(&'a self, path: &'a str) -> io::Result<(Dir, &'a Path)> {
+        #[cfg(windows)]
+        if self.windows_shell.is_some() {
+            // A published native shell mount is an execution capability, never a
+            // regular-file capability, even for internal native-file callers.
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         if let Some(name) = &self.file {
             if path.is_empty() {
                 require_permissions(directory_permissions(&self.root)?, 0o1)?;
@@ -255,6 +274,22 @@ impl NativeMount {
     }
 
     pub(crate) fn info(&self, path: &str) -> io::Result<Info> {
+        #[cfg(windows)]
+        if let Some(shell) = self.windows_shell {
+            if !path.is_empty() {
+                return Err(io::Error::other("file not found"));
+            }
+            // Recheck the standard token and trusted binary before advertising
+            // an executable bit. This opt-in shell is never a transferable file.
+            crate::client::windows_shells::system_shell(shell)?;
+            return Ok(Info {
+                kind: "file",
+                modified_at: None,
+                mode: "0100".into(),
+                size: None,
+                exportable: false,
+            });
+        }
         let (meta, effective) = if path.is_empty() && self.is_directory() {
             (
                 self.root.dir_metadata()?,

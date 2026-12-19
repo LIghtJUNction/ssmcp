@@ -20,6 +20,8 @@ pub(crate) struct MeterConfig {
     listen: SocketAddr,
     key_env: String,
     public_url: Option<String>,
+    #[serde(default)]
+    owner_terminal_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -28,6 +30,7 @@ pub(super) struct Meter {
     endpoint: Uri,
     key: HeaderValue,
     public_url: Option<String>,
+    owner_terminal_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -52,11 +55,80 @@ impl Meter {
             endpoint: format!("http://{}/internal/reserve", config.listen).parse()?,
             key: super::token(&config.key_env)?.parse()?,
             public_url: config.public_url,
+            owner_terminal_enabled: config.owner_terminal_enabled,
         })
     }
 
     pub(super) fn public_url(&self) -> Option<&str> {
         self.public_url.as_deref()
+    }
+
+    pub(super) fn owner_terminal_enabled(&self) -> bool {
+        self.owner_terminal_enabled
+    }
+
+    pub(super) async fn terminal_publication(
+        &self,
+        bearer: &HeaderValue,
+        resource: &str,
+    ) -> std::result::Result<(), StatusCode> {
+        self.terminal_gate(
+            "/internal/owner-terminal/publication",
+            bearer,
+            serde_json::json!({"publish_resource":resource}),
+        )
+        .await
+    }
+
+    pub(super) async fn terminal_pair(
+        &self,
+        consumer: &HeaderValue,
+        publisher: &HeaderValue,
+        resource: &str,
+    ) -> std::result::Result<(), StatusCode> {
+        let publisher = publisher
+            .to_str()
+            .ok()
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or(StatusCode::FORBIDDEN)?;
+        self.terminal_gate(
+            "/internal/owner-terminal/consent",
+            consumer,
+            serde_json::json!({"publisher_bearer":publisher,"publish_resource":resource}),
+        )
+        .await
+    }
+
+    async fn terminal_gate(
+        &self,
+        route: &'static str,
+        bearer: &HeaderValue,
+        data: serde_json::Value,
+    ) -> std::result::Result<(), StatusCode> {
+        if !self.owner_terminal_enabled {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let mut uri = self.endpoint.clone().into_parts();
+        uri.path_and_query = Some(route.parse().expect("static terminal consent route"));
+        let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let request = Request::post(uri)
+            .header(header::AUTHORIZATION, bearer)
+            .header("x-meter-key", &self.key)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(data.to_string()))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        match timeout(Duration::from_secs(3), self.client.request(request)).await {
+            Ok(Ok(response)) if response.status() == StatusCode::NO_CONTENT => Ok(()),
+            Ok(Ok(response))
+                if matches!(
+                    response.status(),
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+                ) =>
+            {
+                Err(StatusCode::FORBIDDEN)
+            }
+            _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
     }
 
     pub(super) async fn access(

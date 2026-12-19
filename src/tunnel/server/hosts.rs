@@ -986,6 +986,7 @@ mod tests {
                 b"host-shell-test",
             )),
             meter: None,
+            native_owner_terminal: false,
             public_url: "https://relay.test".to_owned(),
             accounts: Default::default(),
             publishers_changed: Default::default(),
