@@ -68,6 +68,55 @@ function Linux([string]$Label, [string[]]$ArgsTail, [int]$MaxSeconds=75, [switch
     }
 }
 
+function Clear-OwnedFixtureProfile([string]$Sid) {
+    # Account was created by this guarded disposable runner. Keep the known
+    # Windows default-browser launch in the test, but give its profile time to
+    # unload. If needed, close only handles whose owner SID we independently
+    # verify is the exact temporary account. Do not kill a process tree or act
+    # on unrelated users, stale PIDs, special profiles, or unverified handles.
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$Sid'"
+        if (!$profile) { return }
+        if ($profile.Special -or $profile.SID -cne $Sid) {
+            throw 'Refusing to touch a special or mismatched fixture profile'
+        }
+        if (!$profile.Loaded) {
+            Remove-CimInstance -InputObject $profile
+            return
+        }
+        if ($attempt -in @(2,8,14)) {
+            foreach ($entry in (Get-CimInstance -ClassName Win32_Process -Property ProcessId,Handle)) {
+                $number = [int]$entry.ProcessId
+                if ($number -le 4) { continue }
+                $owner = Invoke-CimMethod -InputObject $entry -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+                if (!$owner -or $owner.ReturnValue -ne 0 -or $owner.Sid -cne $Sid) { continue }
+                $process = $null
+                try {
+                    $process = [Diagnostics.Process]::GetProcessById($number)
+                    # Pin the process handle before checking SID again so a
+                    # reused PID cannot affect a newly started process.
+                    $handle = $process.SafeHandle
+                    if ($handle.IsInvalid -or $process.HasExited) { continue }
+                    $current = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$number" -Property ProcessId,Handle -ErrorAction SilentlyContinue
+                    if (!$current) { continue }
+                    $confirmed = Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+                    if ($confirmed -and $confirmed.ReturnValue -eq 0 -and $confirmed.Sid -ceq $Sid) {
+                        $process.Kill()
+                        $null = $process.WaitForExit(1500)
+                    }
+                } catch [ArgumentException],[InvalidOperationException],[ComponentModel.Win32Exception] {
+                    # Require final profile unload rather than relying on any
+                    # process that raced out or could not be safely verified.
+                } finally {
+                    if ($process) { $process.Dispose() }
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'Exact disposable profile still loaded after bounded verified cleanup'
+}
+
 try {
     $linuxStarted = $true
     $prerequisites = @'
@@ -166,11 +215,7 @@ fi
         try {
             if ($account) {
                 try {
-                    $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.Sid.Value)'"
-                    if ($profile) {
-                        if ($profile.Loaded -or $profile.Special -or $profile.SID -cne $account.Sid.Value) { throw 'Temporary profile was not eligible for cleanup' }
-                        Remove-CimInstance -InputObject $profile
-                    }
+                    Clear-OwnedFixtureProfile $account.Sid.Value
                 } finally { Remove-LocalUser -SID $account.Sid -ErrorAction Stop }
             }
         } finally {
