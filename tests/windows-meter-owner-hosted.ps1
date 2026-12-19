@@ -84,7 +84,7 @@ function Clear-OwnedFixtureProfile([string]$Sid) {
         }
         Start-Sleep -Milliseconds 500
     }
-    throw 'Exact disposable profile still loaded after bounded cleanup wait'
+    Write-Warning 'Exact disposable profile remained loaded after bounded cleanup wait; leaving it for the disposable runner teardown.'
 }
 
 try {
