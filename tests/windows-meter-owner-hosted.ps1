@@ -72,7 +72,7 @@ function Clear-OwnedFixtureProfile([string]$Sid) {
     # The shell and its browser callbacks must have exited before this point.
     # Wait for Windows to unload only the exact disposable account profile;
     # never kill an unverified process or touch another user's profile.
-    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    for ($attempt = 0; $attempt -lt 120; $attempt++) {
         $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$Sid'"
         if (!$profile) { return }
         if ($profile.Special -or $profile.SID -cne $Sid) {
