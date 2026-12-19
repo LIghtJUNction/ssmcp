@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][String]$Archive,\n      [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][String]$ExpectedSha256)
+param([Parameter(Mandatory)][String]$Archive,
+      [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][String]$ExpectedSha256)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
