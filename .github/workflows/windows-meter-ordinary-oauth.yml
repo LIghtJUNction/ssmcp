@@ -1,0 +1,140 @@
+name: Windows Meter OAuth compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, test/windows-meter-ordinary-ci-20261219]
+    paths:
+      - '.github/workflows/windows-meter-ordinary-oauth.yml'
+      - 'tests/windows-meter-ordinary-oauth.py'
+      - 'tests/windows-meter-wsl-preflight.ps1'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'src/**'
+  schedule:
+    - cron: '19 5 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-meter-ordinary-oauth-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Public, independently reviewable production-compatible fixture; no build-time
+  # or runtime secrets. Updating this commit is an explicit reviewed change.
+  METER_REF: bbdd2657e5cb3175f226c6b23880d34c32dc941d
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  linux-server:
+    name: Public Meter and existing browser PKCE (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LIghtJUNction/meter
+          ref: ${{ env.METER_REF }}
+          path: .meter-source
+          persist-credentials: false
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .meter-source/target
+            target
+          key: meter-ordinary-linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.meter-source/Cargo.lock', '.meter-source/rust-toolchain.toml') }}
+      - name: Build exact public Meter and fresh SSMCP CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .meter-source rev-parse HEAD)" = "$METER_REF"
+          cargo build --locked --bin ssmcp
+          cd .meter-source
+          cargo build --locked --bin meter
+      - name: Exercise existing public Meter browser PKCE and device authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/windows-meter-ordinary-oauth.py .meter-source/target/debug/meter .meter-source --browser-contract
+          python3 tests/windows-meter-ordinary-oauth.py .meter-source/target/debug/meter .meter-source --client target/debug/ssmcp
+      - name: Hand off the exact public Meter executable, never runtime state
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir meter-ci-artifact
+          cp .meter-source/target/debug/meter meter-ci-artifact/meter
+          printf '%s\n' "$METER_REF" >meter-ci-artifact/source-revision
+          cd meter-ci-artifact
+          sha256sum meter >SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ordinary-oauth-meter-linux
+          path: meter-ci-artifact/*
+          retention-days: 1
+          if-no-files-found: error
+
+  native-windows:
+    name: Native Windows ordinary CLI and actual WSL Meter
+    needs: linux-server
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LIghtJUNction/meter
+          ref: ${{ env.METER_REF }}
+          path: .meter-source
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ordinary-oauth-meter-linux
+          path: meter-ci-artifact
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: meter-ordinary-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Validate pinned inputs and build the native Windows CLI
+        shell: pwsh
+        run: |
+          $revision = (git -C .meter-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $revision -cne $env:METER_REF -or
+              (Get-Content meter-ci-artifact/source-revision -Raw).Trim() -cne $env:METER_REF) {
+            throw 'Public Meter fixture origin does not match its pin'
+          }
+          $expected = (Get-Content meter-ci-artifact/SHA256SUMS -Raw).Trim()
+          $actual = (Get-FileHash -Algorithm SHA256 meter-ci-artifact/meter).Hash.ToLowerInvariant()
+          if ($expected -cne "$actual  meter") { throw 'Public Meter executable checksum mismatch' }
+          cargo build --locked --bin ssmcp
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows CLI build failed' }
+      - name: Start disposable WSL2 and verify native loopback
+        shell: pwsh
+        run: ./tests/windows-meter-wsl-preflight.ps1
+      - name: Run native Windows CLI against the real local Meter
+        shell: pwsh
+        run: |
+          python tests/windows-meter-ordinary-oauth.py meter-ci-artifact/meter .meter-source --client target/debug/ssmcp.exe --wsl Ubuntu-24.04
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows ordinary OAuth compatibility failed' }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'Ordinary Windows CLI device login succeeded; consumer device-code was denied without changing publisher state. Browser PKCE is tested in the independent Linux lane. Neither lane enables remote terminals or deploys anything.'
+      - name: Shut down disposable WSL2
+        if: always()
+        shell: pwsh
+        run: |
+          wsl.exe --shutdown
+          if ($LASTEXITCODE -ne 0) { Write-Host 'WSL was not running at cleanup' }
