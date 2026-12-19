@@ -739,6 +739,10 @@ mod tests {
             );
             return;
         }
+        // A hosted Windows shell startup exceeded 5 s on a verified
+        // standard token; allow up to 25 s here while production stays at 60 s.
+        // The separate 300 ms deadline regression is not relaxed.
+        let mut failures = Vec::new();
         for (shell, args) in [
             (Shell::Cmd, ["/C", "echo SSMCP-WIN-READY"]),
             (
@@ -747,15 +751,23 @@ mod tests {
             ),
         ] {
             let args = args.map(str::to_owned);
-            let result = run(shell, &args, Duration::from_secs(5)).await.unwrap();
-            assert_eq!(result["isError"], false);
-            assert_eq!(
-                result["structuredContent"]["stdout"]
-                    .as_str()
-                    .unwrap()
-                    .trim(),
-                "SSMCP-WIN-READY"
-            );
+            let started = Instant::now();
+            match run(shell, &args, Duration::from_secs(25)).await {
+                Ok(result)
+                    if result["isError"] == false
+                        && result["structuredContent"]["stdout"]
+                            .as_str()
+                            .is_some_and(|out| out.trim() == "SSMCP-WIN-READY") =>
+                {
+                    println!(
+                        "{shell:?}: verified exact smoke stdout in {} ms",
+                        started.elapsed().as_millis()
+                    )
+                }
+                Ok(result) => failures.push(format!("{shell:?}: unexpected result {result}")),
+                Err(error) => failures.push(format!("{shell:?}: {error}")),
+            }
         }
+        assert!(failures.is_empty(), "{}", failures.join("; "));
     }
 }
