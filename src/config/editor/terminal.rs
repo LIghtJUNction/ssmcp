@@ -26,9 +26,10 @@ pub(super) fn describe(
     snapshot: &Snapshot,
     config: &Config,
     windows: bool,
+    stock_default: bool,
 ) -> Value {
     let source = config.origins.get(&vec!["windows_terminal".into()]);
-    let fresh = windows && main_absent && snapshot.fragments.is_empty();
+    let fresh = windows && stock_default && main_absent && snapshot.fragments.is_empty();
     let effective = if fresh {
         WindowsTerminal {
             cmd: false,
@@ -48,7 +49,11 @@ pub(super) fn describe(
     })
 }
 
-pub(super) fn edit(path: &Path, change: Edit, windows: bool) -> Result<()> {
+pub(super) fn stock_default(path: &Path) -> bool {
+    crate::config::default_path().is_ok_and(|default| default == path)
+}
+
+pub(super) fn edit(path: &Path, change: Edit, windows: bool, stock_default: bool) -> Result<()> {
     if !windows {
         return Err("Windows terminal configuration must be edited on Windows".into());
     }
@@ -58,7 +63,8 @@ pub(super) fn edit(path: &Path, change: Edit, windows: bool) -> Result<()> {
         return Err("configuration changed on disk; reload before saving".into());
     }
     if change.initialize_fresh
-        && (original.is_some()
+        && (!stock_default
+            || original.is_some()
             || !snapshot.fragments.is_empty()
             || change.cmd
             || !change.powershell)
@@ -127,7 +133,7 @@ mod tests {
         let main = read(path).unwrap();
         let snapshot = Snapshot::with_main(path, main.as_deref().unwrap_or_default()).unwrap();
         let config = Config::parse_snapshot(path, &snapshot).unwrap();
-        describe(path, main.is_none(), &snapshot, &config, windows)
+        describe(path, main.is_none(), &snapshot, &config, windows, true)
     }
 
     fn change(path: &Path, cmd: bool, powershell: bool, initialize_fresh: bool) -> Edit {
@@ -155,9 +161,11 @@ mod tests {
             json!({"cmd":false, "powershell":false})
         );
         assert!(!path.parent().unwrap().exists());
-        assert!(edit(&path, change(&path, false, true, true), false).is_err());
+        assert!(edit(&path, change(&path, false, true, true), false, true).is_err());
         assert!(!path.exists());
-        edit(&path, change(&path, false, true, true), true).unwrap();
+        assert!(edit(&path, change(&path, false, true, true), true, false).is_err());
+        assert!(!path.exists());
+        edit(&path, change(&path, false, true, true), true, true).unwrap();
         assert_eq!(
             review(&path, true)["effective"],
             json!({"cmd":false, "powershell":true})
@@ -166,14 +174,14 @@ mod tests {
             review(&path, false)["effective"],
             json!({"cmd":false, "powershell":false})
         );
-        edit(&path, change(&path, false, false, false), true).unwrap();
+        edit(&path, change(&path, false, false, false), true, true).unwrap();
         assert_eq!(
             review(&path, true)["configured"],
             json!({"cmd":false, "powershell":false})
         );
         std::fs::write(&path, "[mounts]\n").unwrap();
         assert_eq!(review(&path, true)["fresh_default_available"], false);
-        assert!(edit(&path, change(&path, false, true, true), true).is_err());
+        assert!(edit(&path, change(&path, false, true, true), true, true).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mounts]\n");
     }
 
@@ -193,19 +201,22 @@ mod tests {
         assert_eq!(got["editable"], false);
         assert_eq!(got["fresh_default_available"], false);
         assert!(
-            edit(&path, stale, true)
+            edit(&path, stale, true, true)
                 .unwrap_err()
                 .to_string()
                 .contains("changed on disk")
         );
         assert!(
-            edit(&path, change(&path, true, true, false), true)
+            edit(&path, change(&path, true, true, false), true, true)
                 .unwrap_err()
                 .to_string()
                 .contains("fragment")
         );
         assert_eq!(std::fs::read_to_string(&fragment).unwrap(), original);
         assert!(!path.exists());
+        let absent = mounts::source_revision(&path, None).unwrap();
+        std::fs::write(&path, "").unwrap();
+        assert_ne!(absent, mounts::source_revision(&path, Some("")).unwrap());
         assert!(Config::parse(&path, "[windows_terminal]\npowershell='on'").is_err());
         assert!(Config::parse(&path, "[windows_terminal]\nexecutable='ignored'").is_err());
     }

@@ -124,7 +124,7 @@ pub(super) fn snapshot_revision(
     if snapshot.fragments.is_empty() {
         return Ok(revision(contents));
     }
-    let bytes = serde_json::to_vec(snapshot)?;
+    let bytes = serde_json::to_vec(&(contents.is_some(), snapshot))?;
     Ok(BASE64URL_NOPAD.encode(digest::digest(&digest::SHA256, &bytes).as_ref()))
 }
 
@@ -248,7 +248,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
         "shared": shared,
         "resources": local,
         "capabilities": {"atomic_resource_mount": true, "windows_terminal_config": true},
-        "windows_terminal": super::terminal::describe(path, contents.is_none(), &sources, &config, cfg!(windows)),
+        "windows_terminal": super::terminal::describe(path, contents.is_none(), &sources, &config, cfg!(windows), super::terminal::stock_default(path)),
         "unavailable": unavailable,
     }))
 }
