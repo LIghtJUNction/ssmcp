@@ -203,6 +203,7 @@ E4、E5、E6 分别执行 72、60、45 次，`measured/` 中对应的 7 份表�
 - [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs)：面向多智能体并行工作的文件系统。每个智能体共享同一份历史，不用复制底层文件就有自己的可写工作区，并可保存检查点、分支、回退或合并。
 - [p2mcp](https://github.com/LIghtJUNction/p2mcp)：通过 MCP 把外部 AI 接入 Codex、Claude Code 等编程工具。
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list)：按类别整理的 MCP 服务器精选清单。
+- [wasmcp](https://github.com/wasmcp/wasmcp)：用 WebAssembly 组件搭建 MCP 服务器。想通过 SSMCP 分享工具，可在本机运行 wasmcp，把它的 `/mcp` 端点[挂载为 `streamable-http` 资源](README.ai.md#configuration-reference)。
 - [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win)：SSMCP 的 Windows 桌面客户端，用于发布本机资源。
 - [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker)：可在 Cloudflare Workers 上自行部署的 SSMCP 私有中继。
 - [Android MCP](https://github.com/LIghtJUNction/android-mcp)：通过用户授权的插件将手机操作接入 MCP，支持在副屏操作已授权的应用。
