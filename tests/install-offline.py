@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -76,12 +77,23 @@ cp "$FIXTURES/$asset" "$output"
             legacy = legacy_dir / 'ssmcp'
             legacy.write_bytes(old)
             legacy.chmod(0o755)
+            # Keep the PATH assertion independent of any ssmcp executable
+            # installed on the host running the test. The real utilities remain
+            # available through a private directory, while this directory has
+            # no ssmcp entry to shadow the freshly installed destination.
+            system_tools = root / 'system tools'
+            system_tools.mkdir()
+            for name in ('awk', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'gzip',
+                         'mkdir', 'mktemp', 'mv', 'rm', 'sha256sum', 'sh', 'tar'):
+                source = shutil.which(name)
+                if source:
+                    (system_tools / name).symlink_to(source)
             dirs = [str(commands)]
             if path_mode == 'shadow':
                 dirs.append(str(legacy_dir))
             if path_mode in ('ready', 'shadow'):
                 dirs.append(str(destination))
-            dirs.append(os.defpath)
+            dirs.append(str(system_tools))
             env = dict(os.environ, HOME=str(home), PATH=os.pathsep.join(dirs),
                        FIXTURES=str(fixtures), INSTALLER=str(INSTALLER))
             env.pop('SSMCP_VERSION', None)
