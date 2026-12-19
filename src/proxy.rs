@@ -184,12 +184,28 @@ impl PublisherProxy {
             .configure(connection);
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn serve(self: Arc<Self>, stream: DuplexStream) -> Result<()> {
+        self.serve_terminal_bound(stream, None).await
+    }
+
+    pub(crate) async fn serve_terminal_bound(
+        self: Arc<Self>,
+        stream: DuplexStream,
+        owner_terminal: Option<Arc<crate::tunnel::owner_terminal::Binding>>,
+    ) -> Result<()> {
         let service = service_fn(move |request| {
             // Keep one generation for the request, including the lifetime of its response body.
             let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+            let owner_terminal = owner_terminal.clone();
             async move {
-                let (parts, body) = forward(&proxy, request.map(Body::new)).await.into_parts();
+                let request = request.map(Body::new);
+                let reply = if request.uri().path() == crate::tunnel::owner_terminal::PRIVATE {
+                    crate::tunnel::owner_terminal::handle(owner_terminal.as_deref(), request).await
+                } else {
+                    forward(&proxy, request).await
+                };
+                let (parts, body) = reply.into_parts();
                 Ok::<_, Infallible>(hyper::Response::from_parts(
                     parts,
                     PublishedBody {

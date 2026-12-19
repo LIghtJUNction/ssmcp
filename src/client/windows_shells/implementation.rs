@@ -1,6 +1,5 @@
 //! Windows-only execution of two fixed inbox utilities. The owner explicitly
-//! publisher protocol is not implemented; process smoke tests do not publish.
-#![allow(dead_code)] // Keep the tested native backend isolated until relay authorization exists.
+//! publisher protocol is authenticated by the native relay.
 use std::{
     ffi::{OsStr, OsString, c_void},
     fs::{File, OpenOptions},
@@ -231,6 +230,12 @@ pub(crate) fn system_shell(shell: Shell) -> io::Result<SystemShell> {
         program,
         _pins: pins,
     })
+}
+
+pub(super) fn check(shell: Shell) -> io::Result<()> {
+    let _shell = system_shell(shell)?;
+    let _job = Job::new()?;
+    Ok(())
 }
 
 fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
@@ -574,7 +579,7 @@ fn capture(pipe: &OwnedHandle, out: &mut Vec<u8>) -> io::Result<bool> {
     Ok(count != 0)
 }
 
-async fn run(shell: Shell, args: &[String], deadline: Duration) -> io::Result<Value> {
+pub(super) async fn run(shell: Shell, args: &[String], deadline: Duration) -> io::Result<Value> {
     let until = Instant::now() + deadline;
     let pinned = system_shell(shell)?;
     let Child {
