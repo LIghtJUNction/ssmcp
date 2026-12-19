@@ -168,16 +168,33 @@ if [ "$release_version" != latest ]; then
 fi
 
 mkdir -p "$install_dir"
-[ ! -d "$install_dir/ssmcp" ] || fail 'installation path is a directory'
+destination=$install_dir/ssmcp
+# Do not follow executable links or replace other filesystem objects.
+if [ -L "$destination" ] || { [ -e "$destination" ] && { [ ! -f "$destination" ] || [ ! -x "$destination" ]; }; }; then
+    fail "refusing to replace a symlink, non-regular file or non-executable file: $destination"
+fi
 pending=$(mktemp "$install_dir/.ssmcp.XXXXXXXX")
 cat "$binary" > "$pending"
 chmod 755 "$pending"
-mv -f "$pending" "$install_dir/ssmcp"
+mv -f "$pending" "$destination"
 pending=
 printf 'Installed %s → %s/ssmcp\n' "$reported" "$install_dir"
 
-case ":$PATH:" in
-    *":$install_dir:"*) ;;
-    *) printf 'Add this directory to PATH: %s\n' "$install_dir" ;;
-esac
-printf 'Set up your MCP mounts, then run: ssmcp USERNAME@RECEIVER_HOST\n'
+# Resolve the executable a fresh shell will find. Merely finding an
+# installation directory in PATH does not account for an older copy ahead of it.
+installed_dir=$(CDPATH= cd -P "$install_dir" && pwd -P)
+path_command=$(command -v ssmcp 2>/dev/null || true)
+path_dir=
+if [ -n "$path_command" ]; then
+    path_dir=$(CDPATH= cd -P "$(dirname "$path_command")" 2>/dev/null && pwd -P) || path_dir=
+fi
+if [ "$path_dir" = "$installed_dir" ]; then
+    printf 'Set up your MCP mounts, then run: ssmcp USERNAME@RECEIVER_HOST\n'
+else
+    if [ -n "$path_command" ]; then
+        printf 'Your PATH currently selects a different ssmcp: %s\n' "$path_command"
+    else
+        printf 'To run ssmcp by name, add this directory to PATH: %s\n' "$installed_dir"
+    fi
+    printf 'Use the new executable directly: %s/ssmcp\n' "$installed_dir"
+fi

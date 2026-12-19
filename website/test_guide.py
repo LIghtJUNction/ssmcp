@@ -22,6 +22,16 @@ class PublicPages(unittest.TestCase):
             data = json.loads(re.search(r'<script[^>]*>(.*?)</script>', head)[1])
             self.assertEqual(data["url"], site.SITE + path)
 
+    def test_unix_install_is_one_cli_script_everywhere(self):
+        unix, windows = site.install_commands()
+        self.assertEqual(unix.count(' | '), 1)
+        self.assertTrue(unix.endswith('/releases/latest/download/install.sh | sh'))
+        self.assertNotIn('export PATH', unix)
+        self.assertNotIn('--dir', unix)
+        for language in ("en", "zh-CN"):
+            self.assertIn(unix, unescape(site.guide(language)))
+        self.assertIn(unix, unescape(site.homepage_filters(unix, windows)).replace("\\'", "'"))
+
     def test_examples_match(self):
         examples = []
         for language in ("en", "zh-CN"):

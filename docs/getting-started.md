@@ -21,19 +21,17 @@ The installers install **`ssmcp` only**. They verify the archive against the rel
 ### Linux and macOS
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSLo install.sh \
-  https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh
-sh install.sh --version latest
-export PATH="$HOME/.local/bin:$PATH"
-ssmcp --version
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh
 ```
 
-The default directory is `~/.local/bin`. Add the `export PATH` line to your shell's startup file, such as `~/.zshrc` or `~/.bashrc`, for new terminals. The installer selects Apple Silicon even when run from a Rosetta shell.
+The client installs in `~/.local/bin` without sudo. The installer does not edit shell startup files. If that directory is not on your PATH, run `~/.local/bin/ssmcp` directly or add the directory to PATH. The installer selects Apple Silicon even when run from a Rosetta shell.
 
-To select a specific release or installation directory:
+An older copy in `~/.local/opt/ssmcp/bin` is left untouched. If it comes first on PATH, the installer points you to the new executable; adjust your PATH when you are ready to switch.
+
+For a specific release or installation directory, pass options to the same script:
 
 ```sh
-sh install.sh --version v0.20.0 --dir "$HOME/.local/bin"
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh -s -- --version v0.20.0 --dir "$HOME/.local/bin"
 ```
 
 For a matching version of the installer itself, replace `releases/latest/download/install.sh` in its URL with `releases/download/v0.20.0/install.sh`.

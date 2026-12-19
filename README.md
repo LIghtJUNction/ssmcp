@@ -21,13 +21,7 @@ Paste the block for your platform. It installs only the `ssmcp` client and print
 **Linux / macOS**
 
 ```sh
-(
-  installer=$(mktemp) || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl --proto '=https' --tlsv1.2 -fsSL 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh' -o "$installer" &&
-    sh "$installer" --version latest --dir "$HOME/.local/bin" &&
-    "$HOME/.local/bin/ssmcp" --version
-)
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh
 ```
 
 **Windows PowerShell**
