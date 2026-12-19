@@ -1,5 +1,6 @@
 //! Windows-only execution of two fixed inbox utilities. The owner explicitly
-//! publishes the capability; this is not a filesystem or network sandbox.
+//! publisher protocol is not implemented; process smoke tests do not publish.
+#![allow(dead_code)] // Keep the tested native backend isolated until relay authorization exists.
 use std::{
     ffi::{OsStr, OsString, c_void},
     fs::{File, OpenOptions},
@@ -15,9 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
 use windows_sys::Win32::{
     Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, GENERIC_READ,
@@ -55,7 +54,6 @@ use windows_sys::Win32::{
 use super::Shell;
 
 const OUTPUT_LIMIT: usize = 256 * 1024;
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const MEDIUM_INTEGRITY: u32 = 0x2000;
 
 fn denied() -> io::Error {
@@ -233,17 +231,6 @@ pub(crate) fn system_shell(shell: Shell) -> io::Result<SystemShell> {
         program,
         _pins: pins,
     })
-}
-
-pub(super) fn available(shell: Shell) -> bool {
-    system_shell(shell).and_then(|_| Job::new()).is_ok()
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Arguments {
-    #[serde(default)]
-    args: Vec<String>,
 }
 
 fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
@@ -652,25 +639,10 @@ fn wait_output(
     }
 }
 
-pub(crate) async fn execute(
-    shell: Shell,
-    arguments: &Value,
-    permits: &Semaphore,
-) -> crate::Result<Value> {
-    let args = Arguments::deserialize(arguments)
-        .map_err(|_| "Windows shells accept only args: string[]; stdin is not supported")?;
-    let Ok(_permit) = permits.try_acquire() else {
-        return Ok(crate::proxy::tool_error("Too many commands are running"));
-    };
-    Ok(match run(shell, &args.args, COMMAND_TIMEOUT).await {
-        Ok(result) => result,
-        Err(error) => crate::proxy::tool_error(format!("mounted Windows shell: {error}")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::Semaphore;
 
     #[test]
     fn rejects_elevated_system_and_uiaccess_tokens() {
@@ -712,7 +684,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn opt_in_mount_denies_direct_native_file_reads() {
+    async fn candidate_mount_denies_direct_native_reads_and_legacy_exec() {
         if standard_publisher().is_err() {
             return;
         }
@@ -721,6 +693,18 @@ mod tests {
         assert_eq!(stat.mode(), 0o100);
         assert!(!stat.exportable);
         assert!(mount.read("").is_err());
+        assert_eq!(
+            mount
+                .execute(
+                    "",
+                    &json!({"args": ["/c", "echo ready"]}),
+                    &Semaphore::new(1)
+                )
+                .await
+                .unwrap_err()
+                .to_string(),
+            super::super::OWNER_EXEC_REQUIRED
+        );
     }
 
     #[tokio::test]
