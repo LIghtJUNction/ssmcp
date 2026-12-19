@@ -3,6 +3,7 @@ mod auth;
 mod client;
 mod compression;
 mod meter;
+pub(crate) mod owner_terminal;
 mod server;
 mod wire;
 

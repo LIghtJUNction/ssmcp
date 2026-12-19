@@ -223,6 +223,98 @@ fn choose(probes: &[Probe], prefer_lan: bool) -> Option<&Probe> {
     })
 }
 
+async fn owner_terminal(
+    config: &Config,
+    target: &str,
+    device: &str,
+    shell: &str,
+    command: &str,
+) -> Result<ExitCode> {
+    use tunnel::owner_terminal as protocol;
+    let terminal = match shell {
+        "cmd" => protocol::Terminal::Cmd,
+        "powershell" => protocol::Terminal::Powershell,
+        _ => return Err("expected cmd or powershell".into()),
+    };
+    if device != "default" && !crate::config::valid_publisher(device) {
+        return Err("expected an exact device name".into());
+    }
+    if command.is_empty() || command.len() > protocol::LIMIT {
+        return Err("terminal command is empty or too long".into());
+    }
+    let (relay, host) = config.host(target)?;
+    if relay != target
+        || host.lan_token_file.is_some()
+        || !target.contains('@')
+        || target
+            .to_ascii_lowercase()
+            .trim_end_matches('.')
+            .ends_with(".local")
+    {
+        return Err("Windows terminal requires an exact OAuth USER@RELAY".into());
+    }
+    let session = Session::for_root(relay, host, None).await?;
+    let authorization = session.header(None).await?;
+    let mut url = session.tunnel_url();
+    url.set_scheme("https").map_err(|_| "invalid SSMCP URL")?;
+    url.set_path(protocol::PUBLIC);
+    url.set_query(None);
+    url.set_fragment(None);
+    let stream = timeout(
+        QUERY_TIMEOUT,
+        tunnel::connect_tls(&session.tls(), &url, host.tunnel_connect.as_ref()),
+    )
+    .await??;
+    session.verify_tunnel_peer(stream.get_ref().1.peer_certificates(), None)?;
+    let argv = match terminal {
+        protocol::Terminal::Cmd => ["/c", command],
+        protocol::Terminal::Powershell => ["-Command", command],
+    };
+    let encoded = serde_json::to_vec(&json!({"device":device,"terminal":terminal,"args":argv}))?;
+    if encoded.len() > protocol::LIMIT {
+        return Err("terminal request is too long".into());
+    }
+    let request = Request::post(protocol::PUBLIC)
+        .header(header::HOST, session.relay_authority())
+        .header(header::AUTHORIZATION, authorization)
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONNECTION, "close")
+        .body(Body::from(encoded))?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+    // One shot only. Never retry an uncertain command against any relay.
+    let exchange = async {
+        let (parts, body) = sender.send_request(request).await?.into_parts();
+        if !parts.status.is_success() {
+            return Err(format!("Windows terminal request returned HTTP {}", parts.status).into());
+        }
+        let bytes = to_bytes(Body::new(body), 4 * 1024 * 1024).await?;
+        let value: Value = serde_json::from_slice(&bytes)?;
+        if !value.is_object() {
+            return Err("invalid Windows terminal response".into());
+        }
+        Ok::<_, crate::Error>(value)
+    };
+    tokio::pin!(exchange);
+    let value = timeout(Duration::from_secs(75), async {
+        tokio::select! {
+            biased;
+            result = &mut exchange => result,
+            result = connection => {
+                result?;
+                exchange.await
+            },
+        }
+    })
+    .await??;
+    println!("{value}");
+    Ok(if value["isError"] == true {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
 pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> Result<ExitCode> {
     let argv = args
         .iter()
@@ -231,9 +323,15 @@ pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> R
         .ok_or("transfer paths must be valid UTF-8")?;
     if argv == ["--help"] || argv == ["-h"] {
         println!(
-            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code]\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. Compatible publishers try an authenticated LAN transfer first and fall back to the selected relay."
+            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code]\n       ssmcp [-F FILE] route terminal USER@RELAY DEVICE cmd|powershell COMMAND\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. Compatible publishers try an authenticated LAN transfer first and fall back to the selected relay."
         );
         return Ok(ExitCode::SUCCESS);
+    }
+    if !transfer && let ["terminal", target, device, shell, command] = argv.as_slice() {
+        return owner_terminal(config, target, device, shell, command).await;
+    }
+    if !transfer && argv.first() == Some(&"terminal") {
+        return Err("usage: ssmcp route terminal USER@RELAY DEVICE cmd|powershell COMMAND".into());
     }
     if let ["login", target, options @ ..] = argv.as_slice() {
         let browser = match options {

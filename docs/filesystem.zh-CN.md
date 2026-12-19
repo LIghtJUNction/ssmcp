@@ -145,10 +145,28 @@ Linux 和 Android 的原生访问权限由内核针对固定的文件描述符�
 
 原生可执行文件通过 FUSE 暴露原始字节，直接运行时由挂载电脑的内核执行，需要可读取的程序字节及兼容运行环境。纯执行授权可以通过在线 `exec` 运行文件而不暴露字节，但不能使用这条依赖读取的 FUSE 路径。需要在发布设备执行时，用在线 `shell` 的 `exec`。详细示例、平台要求、写入限制见[本地挂载说明](mcpfs.zh-CN.md)。
 
-### Windows 命令行发布状态
+### Windows 命令行：前台开启，仅账号本人直连
 
-当前能力探测会报告两种命令行均不可用。现有中继协议不能向 Windows 发布端证明调用账号，
-因此暂不开放命令行发布。普通文件发布不受影响。
+在普通、未提权的 Windows 交互桌面上，为更新后的 **原生 OAuth 中继**显式启用 CMD 或 Windows PowerShell：
+
+```powershell
+ssmcp --windows-shells-capabilities
+ssmcp --windows-shell cmd --windows-shell powershell --device-code github-123@receiver.example
+```
+
+能力探测只检查本机进程和系统程序，不联网。发布端会等待中继在已验证的连接上确认支持。
+旧中继、Meter/Worker 模式、LAN token、别名、后台服务或提权进程不支持此功能。
+
+控制端用同一个 OAuth 账号单独登录，指定准确设备名；第一个未命名设备使用 `default`：
+
+```sh
+ssmcp route login github-123@receiver.example --device-code
+ssmcp route terminal github-123@receiver.example default cmd 'echo ready'
+ssmcp route terminal github-123@receiver.example default powershell '$PSVersionTable.PSVersion.ToString()'
+```
+
+命令行不属于共享挂载；授权分享、别名、普通 `exec`、其他账号以及工作负载凭证不能调用。命令以发布端
+Windows 用户身份运行，限制时长和输出；不提供 Windows 文件或网络沙箱。停止前台发布即可关闭该入口。
 
 ## 7. 原子地维护配置
 

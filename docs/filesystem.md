@@ -145,12 +145,36 @@ Mounts retain the directory structure: remote `/notes/search` appears as `notes/
 
 Native executables expose their original bytes through FUSE. Running them directly uses the mounting computer's kernel, requires readable program bytes, and needs a compatible environment. An execute-only file can run through online `exec` without exposing its bytes, but cannot use this read-dependent FUSE route. Use online shell `exec` to run on the publishing device. See [local mounts](mcpfs.md) for examples, platform requirements, and write limits.
 
-### Windows terminal publishing status
+### Windows terminal: foreground, direct owner access
 
-The Windows shell capability probe currently reports both shells unavailable.
-Shell publishing remains disabled: the existing relay protocol does not
-authenticate the invoking account to the Windows publisher. Ordinary
-filesystem publishing is unchanged.
+On a standard interactive Windows desktop, select CMD or Windows PowerShell
+for a foreground publisher on an updated **native OAuth** SSMCP relay:
+
+```powershell
+ssmcp --windows-shells-capabilities
+ssmcp --windows-shell cmd --windows-shell powershell --device-code github-123@receiver.example
+```
+
+The capability probe checks the local Windows process and shell binaries only.
+It does not contact or certify the relay. The publisher requires the native
+relay to acknowledge owner-terminal support on the authenticated tunnel.
+This option is unavailable with older relays, Meter/Worker relay modes,
+LAN tokens, target aliases, background services, and elevated Windows processes.
+
+From the controlling device, log in separately using the same OAuth account
+and pass the exact device name (use `default` for the unnamed first publisher):
+
+```sh
+ssmcp route login github-123@receiver.example --device-code
+ssmcp route terminal github-123@receiver.example default cmd 'echo ready'
+ssmcp route terminal github-123@receiver.example default powershell '$PSVersionTable.PSVersion.ToString()'
+```
+
+A terminal is not a shared mount. Grants, aliases, ordinary `exec`, external
+accounts, and workload credentials cannot invoke it. Commands run only in an
+explicitly selected shell, as the publishing Windows user, with bounded
+runtime and output. This is not a Windows filesystem or network sandbox.
+Stop the foreground publisher to close its terminal access.
 
 ## 7. Change configuration atomically
 
