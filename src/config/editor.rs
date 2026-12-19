@@ -42,7 +42,12 @@ pub(super) fn run_at(action: &OsString, path: &Path) -> Result<ExitCode> {
         mounts::edit(path, request()?)?;
         println!("{}", mounts::inspect(path)?);
     } else if action == "terminal" {
-        terminal::edit(path, request()?, cfg!(windows))?;
+        terminal::edit(
+            path,
+            request()?,
+            cfg!(windows),
+            terminal::stock_default(path),
+        )?;
         println!("{}", mounts::inspect(path)?);
     } else if action == "save" {
         let update: Update = request()?;
