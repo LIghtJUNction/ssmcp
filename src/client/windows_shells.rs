@@ -47,6 +47,20 @@ pub(super) fn check_local(selected: &[Shell]) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn check_config(
+    policy: Option<crate::config::WindowsTerminal>,
+    selected: &[Shell],
+) -> Result<()> {
+    let p = policy.unwrap_or_default();
+    if selected.iter().any(|shell| match shell {
+        Shell::Cmd => !p.cmd,
+        Shell::PowerShell => !p.powershell,
+    }) {
+        return Err("selected Windows terminal is no longer enabled in the configuration; review before publishing".into());
+    }
+    Ok(())
+}
+
 impl From<Shell> for crate::tunnel::owner_terminal::Terminal {
     fn from(value: Shell) -> Self {
         match value {
@@ -113,6 +127,50 @@ pub(super) fn check_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_policy_selection_is_explicit_and_rejects_stale_enablement() {
+        use crate::config::WindowsTerminal;
+        let pwsh = WindowsTerminal {
+            cmd: false,
+            powershell: true,
+        };
+        assert!(check_config(Some(pwsh), &[Shell::PowerShell]).is_ok());
+        assert!(check_config(Some(pwsh), &[]).is_ok());
+        assert!(check_config(Some(pwsh), &[Shell::Cmd]).is_err());
+        assert!(check_config(Some(WindowsTerminal::default()), &[Shell::PowerShell]).is_err());
+        assert!(check_config(None, &[Shell::PowerShell]).is_err());
+    }
+
+    #[test]
+    fn terminal_policy_launch_rejects_mixing_selection_modes_and_temporary_config() {
+        use super::super::launch::Launch;
+        fn args<const N: usize>(arr: [&str; N]) -> [std::ffi::OsString; N] {
+            arr.map(std::ffi::OsString::from)
+        }
+        let mixed = args([
+            "--windows-config-shell",
+            "powershell",
+            "--windows-shell",
+            "cmd",
+            "owner@relay.test",
+        ]);
+        assert!(Launch::parse(&mixed).is_err());
+        let temporary = args([
+            "--config-toml",
+            "[windows_terminal]",
+            "--windows-config-shell",
+            "powershell",
+            "owner@relay.test",
+        ]);
+        let (launch, rest) = Launch::parse(&temporary).unwrap();
+        assert!(launch.config_windows_shells);
+        assert!(launch.persistent().is_err());
+        assert_eq!(foreground(rest).unwrap().0, "owner@relay.test");
+        let ordinary = args(["-F", "config.toml", "owner@relay.test"]);
+        let (launch, _) = Launch::parse(&ordinary).unwrap();
+        assert!(launch.windows_shells.is_empty());
+    }
 
     #[test]
     fn terminals_require_exact_oauth_target() {
