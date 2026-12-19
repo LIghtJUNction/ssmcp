@@ -1,0 +1,48 @@
+name: Windows owner terminal standard-account validation
+
+on:
+  push:
+    branches: [test/windows-owner-terminal-standard-5f3b24b]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-owner-terminal-standard-validation
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    if: github.ref == 'refs/heads/test/windows-owner-terminal-standard-5f3b24b'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-msvc
+      CARGO_TERM_COLOR: never
+      BASE_SOURCE: 5f3b24b216bc5272319bfaabc6afe1edda23ea51
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source and validation-only diff
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Checkout identity mismatch.' }
+          $parent = git rev-parse HEAD^
+          if ($LASTEXITCODE -ne 0 -or $parent -cne $env:BASE_SOURCE) { throw 'Source parent mismatch.' }
+          $changed = @(git diff --name-only $env:BASE_SOURCE $head)
+          if ($LASTEXITCODE -ne 0 -or ($changed -join ' ') -cne '.github/workflows/windows-owner-terminal-validation.yml tests/windows-owner-terminal-guest.ps1 tests/windows-owner-terminal-secondary-logon.ps1 tests/windows-owner-terminal-validation.ps1') {
+            throw 'Unexpected source changes on the validation branch.'
+          }
+      - name: Install pinned Windows Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - name: Native Windows build and unit/OS validation
+        shell: pwsh
+        run: ./tests/windows-owner-terminal-validation.ps1
+      - name: Real standard-account secondary-logon smoke
+        shell: pwsh
+        run: ./tests/windows-owner-terminal-secondary-logon.ps1
