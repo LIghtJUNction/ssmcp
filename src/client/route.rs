@@ -223,6 +223,14 @@ fn choose(probes: &[Probe], prefer_lan: bool) -> Option<&Probe> {
     })
 }
 
+fn owner_terminal_exit(value: &Value) -> Result<ExitCode> {
+    match value.get("isError").and_then(Value::as_bool) {
+        Some(false) => Ok(ExitCode::SUCCESS),
+        Some(true) => Ok(ExitCode::FAILURE),
+        None => Err("invalid Windows terminal response: expected boolean isError".into()),
+    }
+}
+
 async fn owner_terminal(
     config: &Config,
     target: &str,
@@ -290,13 +298,11 @@ async fn owner_terminal(
         }
         let bytes = to_bytes(Body::new(body), 4 * 1024 * 1024).await?;
         let value: Value = serde_json::from_slice(&bytes)?;
-        if !value.is_object() {
-            return Err("invalid Windows terminal response".into());
-        }
-        Ok::<_, crate::Error>(value)
+        let code = owner_terminal_exit(&value)?;
+        Ok::<_, crate::Error>((value, code))
     };
     tokio::pin!(exchange);
-    let value = timeout(Duration::from_secs(75), async {
+    let (value, code) = timeout(Duration::from_secs(75), async {
         tokio::select! {
             biased;
             result = &mut exchange => result,
@@ -308,11 +314,7 @@ async fn owner_terminal(
     })
     .await??;
     println!("{value}");
-    Ok(if value["isError"] == true {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    })
+    Ok(code)
 }
 
 pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> Result<ExitCode> {
@@ -431,6 +433,28 @@ pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn owner_terminal_result_requires_boolean_error_flag() {
+        assert_eq!(
+            owner_terminal_exit(&json!({"isError": false})).unwrap(),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            owner_terminal_exit(&json!({"isError": true})).unwrap(),
+            ExitCode::FAILURE
+        );
+        for value in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"isError": null}),
+            json!({"isError": "false"}),
+            json!({"isError": 0}),
+        ] {
+            assert!(owner_terminal_exit(&value).is_err());
+        }
+    }
+
     #[test]
     fn validate_paths_and_modes() {
         assert_eq!(
