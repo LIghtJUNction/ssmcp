@@ -159,12 +159,26 @@ def clean_environment(work, label):
     return e
 
 
-def text_run(args, work, env, expected=True):
+def text_run(args, work, env, expected=True, case=None):
     try:
         proc = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
     except (OSError, subprocess.TimeoutExpired):
+        if case:
+            print(f'CHECK native fixture {case}: execution unavailable', flush=True)
         raise LabError('Fixed native command did not complete') from None
+    if case:
+        # Only staged enum labels, decimal exits and allowlisted diagnostic
+        # kinds enter public logs. Never publish the original process output.
+        status = re.search(rb'Windows terminal request returned HTTP ([1-5][0-9][0-9])', proc.stderr)
+        detail = f'HTTP {status[1].decode("ascii")}' if status else 'no HTTP error'
+        if b'publishing authorization required' in proc.stderr:
+            detail = 'no enrolled cache'
+        elif b'could not refresh publishing authorization' in proc.stderr:
+            detail = 'credential refresh failed'
+        elif b'not supported' in proc.stderr.lower():
+            detail = 'unsupported operation'
+        print(f'CHECK native fixture {case}: exit={proc.returncode}; {detail}', flush=True)
     require((proc.returncode == 0) == expected, 'Unexpected status from fixed native CLI action')
     return proc
 
@@ -261,18 +275,18 @@ def native_lab(cli, ready):
             print('PASS enrolled native publisher device grant', flush=True)
             for shell, operation, marker in (PROBE_CMD, PROBE_PS):
                 args = ['route','terminal',target,p['device'],shell,operation]
-                result = json.loads(text_run(pinned + args, work, owner_env).stdout)
+                result = json.loads(text_run(pinned + args, work, owner_env, case=f'{shell} owner').stdout)
                 structured = result.get('structuredContent')
                 require(result.get('isError') is False and isinstance(structured, dict)
                         and structured.get('exitCode') == 0 and structured.get('stdout','').strip() == marker,
                         'Fixed benign terminal validation did not match')
                 forbidden = (
-                    (pinned, other_env, b'HTTP 404'),      # Other real owner-scoped account.
-                    (baseline, ordinary_env, b'HTTP 403'), # Real ordinary token reached the Meter gate.
-                    (pinned, ordinary_env, None),         # No silent fallback to the ordinary token.
+                    (pinned, other_env, b'HTTP 404', 'other'),      # Other real owner-scoped account.
+                    (baseline, ordinary_env, b'HTTP 403', 'ordinary'), # Real ordinary token reached the Meter gate.
+                    (pinned, ordinary_env, None, 'isolated'),       # No silent fallback to the ordinary token.
                 )
-                for attempt, env, status in forbidden:
-                    rejected = text_run(attempt + args, work, env, expected=False)
+                for attempt, env, status, role in forbidden:
+                    rejected = text_run(attempt + args, work, env, expected=False, case=f'{shell} {role}')
                     require(marker.encode() not in rejected.stdout, 'Denied fixture attempt returned probe output')
                     if status:
                         require(status in rejected.stderr, 'Expected authorization denial was not observed')

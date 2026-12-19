@@ -150,7 +150,11 @@ fi
     $lines = Get-Content -LiteralPath $stdout
     # Print only known evidence. Authorization URLs or child stderr are never emitted.
     $lines | Where-Object { $_ -match '^(Secondary standard token: elevated=0, session=[0-9]+, UIAccess=0, integrity=8192|PASS enrolled native browser consumer grants for two separate synthetic users|PASS independently consented ordinary consumer token; no owner-terminal authority|PASS enrolled native publisher device grant|PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: (cmd|powershell)|PASS private Meter native Windows owner fixture; no production relay used)$' } | ForEach-Object { Write-Host $_ }
+    $lines | Where-Object { $_ -match '^CHECK native fixture (cmd|powershell) (owner|other|ordinary|isolated): (execution unavailable|exit=-?[0-9]{1,10}; (HTTP [1-5][0-9][0-9]|no HTTP error|no enrolled cache|credential refresh failed|unsupported operation))$' } | ForEach-Object { Write-Host $_ }
     if ($child.ExitCode -ne 0 -or 'PASS private Meter native Windows owner fixture; no production relay used' -cnotin $lines) {
+        Get-Content -LiteralPath $stderr | Where-Object {
+            $_ -match '^Private Meter fixture failed: (Fixed native command did not complete|Unexpected status from fixed native CLI action|Fixed benign terminal validation did not match|Denied fixture attempt returned probe output|Expected authorization denial was not observed|Explicit owner profile did not fail closed on missing enrolled state)$'
+        } | ForEach-Object { Write-Host $_ }
         throw 'Native standard-account Meter fixture did not finish verified proof'
     }
 } finally {
