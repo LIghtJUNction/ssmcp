@@ -25,7 +25,7 @@ Use login to save authorization without publishing; auth list shows saved identi
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate the effective configuration without connecting.
---windows-shell cmd|powershell opts in a Windows shell for one explicit foreground target.
+--windows-shell cmd|powershell is disabled pending authenticated owner-only relay execution.
 --windows-shells-capabilities prints available Windows shell capabilities without connecting.
 Put launch options before the target, --background, --check-config, local shell or mount.
 -F FILE reads FILE and its sorted .d fragments. -F - reads UTF-8 TOML from stdin to EOF.
@@ -168,7 +168,8 @@ pub async fn run() -> Result<ExitCode> {
         }
     };
     if !launch.windows_shells.is_empty() {
-        return publish_with_windows_shells(launch, args).await;
+        windows_shells::foreground(args)?;
+        return Err(windows_shells::OWNER_EXEC_REQUIRED.into());
     }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
@@ -270,26 +271,6 @@ pub async fn run() -> Result<ExitCode> {
     match target {
         Some(target) => publish(&config, target, browser, file).await,
         None => background(config, file).await,
-    }
-}
-
-async fn publish_with_windows_shells(
-    launch: launch::Launch,
-    args: &[std::ffi::OsString],
-) -> Result<ExitCode> {
-    let (target, browser) = windows_shells::foreground(args)?;
-    #[cfg(not(windows))]
-    {
-        let _ = (launch, target, browser);
-        return Err("Windows shell mounts require Windows".into());
-    }
-    #[cfg(windows)]
-    {
-        let selected = launch.windows_shells.clone();
-        let (config, _) = launch.load(true)?;
-        // Keep these capabilities tied to the reviewed foreground snapshot;
-        // changing anything on disk requires an explicit restart.
-        publish_plan(&config, target, Some(browser), None, &selected).await
     }
 }
 
