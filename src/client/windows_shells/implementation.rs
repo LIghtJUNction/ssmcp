@@ -787,7 +787,7 @@ mod tests {
             return;
         }
         let diagnostic = std::env::var_os("SSMCP_WINDOWS_SMOKE_TRACE").is_some();
-        let deadline = Duration::from_secs(if diagnostic { 25 } else { 5 });
+        let deadline = Duration::from_secs(if diagnostic { 55 } else { 5 });
         let mut failures = Vec::new();
         for (shell, args) in [
             (Shell::Cmd, ["/C", "echo SSMCP-WIN-READY"]),
