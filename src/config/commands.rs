@@ -30,7 +30,7 @@ const HELP: &str = r#"Usage: ssmcp config COMMAND [OPTIONS]
   validate                     Validate the main file and its .d fragments
   scan [PATH ...]              Discover existing local MCP configuration files
   generate                     Generate TOML importing discovered MCP configuration
-  read | save | tree | mount | resource
+  read | save | tree | mount | resource | terminal
                                Existing editor JSON interface
 
 KEY is a top-level name or a JSON pointer: /hosts/alice@server/alias.
@@ -99,7 +99,7 @@ fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) ->
     })?;
     match action {
         "path" => println!("{}", path.display()),
-        "read" | "save" | "tree" | "mount" | "resource" => {
+        "read" | "save" | "tree" | "mount" | "resource" | "terminal" => {
             return editor::run_at(&OsString::from(action), &path);
         }
         "list" | "get" | "validate" => {
@@ -214,6 +214,7 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
             | "tree"
             | "mount"
             | "resource"
+            | "terminal"
     ) {
         return Err(format!("unknown command {action:?}").into());
     }

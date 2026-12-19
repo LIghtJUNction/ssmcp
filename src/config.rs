@@ -26,6 +26,7 @@ use environment::Environment;
 pub(crate) struct Config {
     #[serde(skip)]
     origins: BTreeMap<Vec<String>, PathBuf>,
+    pub(crate) windows_terminal: Option<WindowsTerminal>,
     background: Option<Background>,
     #[serde(default)]
     transfer: Transfer,
@@ -53,6 +54,13 @@ pub(crate) struct Config {
     mounts: MountConfig,
     #[serde(default)]
     hosts: BTreeMap<String, Host>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct WindowsTerminal {
+    pub(crate) cmd: bool,
+    pub(crate) powershell: bool,
 }
 
 #[derive(Deserialize)]

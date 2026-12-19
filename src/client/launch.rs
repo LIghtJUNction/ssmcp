@@ -22,6 +22,7 @@ enum Source {
 pub(super) struct Launch {
     source: Option<Source>,
     overrides: Overrides,
+    pub(super) config_windows_shells: bool,
     pub(super) windows_shells: Vec<super::windows_shells::Shell>,
 }
 
@@ -46,7 +47,17 @@ impl Launch {
                     });
                     args = tail;
                 }
-                Some("--windows-shell") => {
+                Some("--windows-shell" | "--windows-config-shell") => {
+                    let configured = flag == "--windows-config-shell";
+                    if !launch.windows_shells.is_empty()
+                        && configured != launch.config_windows_shells
+                    {
+                        return Err(
+                            "choose either explicit or configuration-reviewed Windows shells"
+                                .into(),
+                        );
+                    }
+                    launch.config_windows_shells = configured;
                     let (value, tail) = rest
                         .split_first()
                         .ok_or("--windows-shell expects cmd or powershell")?;
