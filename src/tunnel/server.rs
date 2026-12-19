@@ -3,6 +3,7 @@ mod agents;
 mod hosts;
 mod keepalive;
 mod network;
+mod owner_terminal;
 mod shares;
 mod transfer;
 
@@ -92,6 +93,8 @@ struct Publisher {
     transfers: keepalive::Pool,
     available: Notify,
     owner: Mutex<Option<(HeaderValue, usize)>>,
+    owner_terminal: std::sync::OnceLock<Option<HeaderValue>>,
+    terminal_meter_grant: Mutex<Option<owner_terminal::MeterPublisher>>,
 }
 
 struct Lease(Arc<Publisher>);
@@ -208,6 +211,7 @@ fn internal_mount(path: &str) -> bool {
 pub(super) struct Relay {
     pub(super) credentials: Credentials,
     meter: Option<Meter>,
+    native_owner_terminal: bool,
     public_url: String,
     accounts: Mutex<BTreeMap<String, Publishers>>,
     publishers_changed: Notify,
@@ -271,6 +275,7 @@ impl Server {
             relay: Arc::new(Relay {
                 credentials,
                 meter,
+                native_owner_terminal: false,
                 public_url,
                 accounts: Mutex::new(BTreeMap::new()),
                 publishers_changed: Notify::new(),
@@ -283,6 +288,18 @@ impl Server {
                 networks: crate::tunnel::server::network::Networks::default(),
             }),
         })
+    }
+
+    pub(crate) fn with_native_owner_terminal(mut self, enabled: bool) -> Result<Self> {
+        let relay = Arc::get_mut(&mut self.relay).ok_or("receiver configuration already active")?;
+        if enabled && (relay.meter.is_some() || !matches!(relay.credentials, Credentials::OAuth(_)))
+        {
+            return Err(
+                "native owner terminal requires explicit native OAuth configuration".into(),
+            );
+        }
+        relay.native_owner_terminal = enabled;
+        Ok(self)
     }
 
     pub(crate) async fn run(self) -> Result<()> {
@@ -356,6 +373,9 @@ impl Relay {
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
         let path = request.uri().path();
+        if path == super::owner_terminal::PUBLIC {
+            return self.owner_terminal_request(request).await;
+        }
         if path.starts_with(crate::network::PUBLIC) {
             return self.network_stream(request).await;
         }
@@ -507,6 +527,29 @@ impl Relay {
         if sessions.next().is_some() {
             return StatusCode::BAD_REQUEST.into_response();
         }
+        let terminal_offer = (self.owner_terminal_enabled()
+            && matches!(identity, super::auth::Account::OAuth(_)))
+        .then(|| super::owner_terminal::offer(request.headers()))
+        .flatten();
+        let terminal_meter_grant = match (self.meter.as_ref(), terminal_offer) {
+            (Some(meter), Some(_)) if meter.owner_terminal_enabled() => {
+                let mut bearer = request
+                    .headers()
+                    .get(header::AUTHORIZATION)
+                    .expect("verified publisher OAuth bearer")
+                    .clone();
+                bearer.set_sensitive(true);
+                if let Err(status) = meter.terminal_publication(&bearer, &resource).await {
+                    return status.into_response();
+                }
+                Some(owner_terminal::MeterPublisher {
+                    bearer,
+                    resource,
+                    session: session.clone(),
+                })
+            }
+            _ => None,
+        };
         let fingerprint = ring::digest::digest(&ring::digest::SHA256, session.as_bytes());
         let automatic = format!(
             "{AUTOMATIC_PREFIX}{}",
@@ -543,12 +586,36 @@ impl Relay {
                     publishers.insert(name.to_owned(), Arc::downgrade(&publisher));
                     publisher
                 });
+            let owner_terminal =
+                terminal_offer.filter(|_| self.meter.is_none() || terminal_meter_grant.is_some());
             let Some(lease) = publisher.claim(session.clone()) else {
                 return conflict(
                     "name-in-use",
                     "another connection is already publishing under this name",
                 );
             };
+            // All channels belonging to this exact publisher process must
+            // agree. An older relay never acknowledges the capability.
+            let capability = publisher.owner_terminal.get_or_init(|| {
+                owner_terminal.cloned().map(|mut proof| {
+                    proof.set_sensitive(true);
+                    proof
+                })
+            });
+            if capability.as_ref() != owner_terminal {
+                return StatusCode::CONFLICT.into_response();
+            }
+            if owner_terminal.is_some() {
+                if let Some(grant) = terminal_meter_grant {
+                    *publisher
+                        .terminal_meter_grant
+                        .lock()
+                        .expect("terminal grant poisoned") = Some(grant);
+                }
+                reply
+                    .headers_mut()
+                    .insert(super::owner_terminal::OFFER, HeaderValue::from_static("v1"));
+            }
             (lease, name)
         };
         if name != DEFAULT_PUBLISHER {
@@ -1127,8 +1194,16 @@ async fn send_to_publisher(
         wire.bind(stats, request.method() == Method::PUT);
     }
     *request.version_mut() = Version::HTTP_11;
+    let request_is_ordinary = request
+        .extensions()
+        .get::<owner_terminal::Authorized>()
+        .is_none();
     let headers = request.headers_mut();
     strip_hop_headers(headers);
+    if request_is_ordinary {
+        headers.remove(super::owner_terminal::OFFER);
+        headers.remove(super::owner_terminal::SESSION);
+    }
     headers.remove(header::AUTHORIZATION);
     headers.remove(header::COOKIE);
     if let Some(origin) = headers.get_mut(header::ORIGIN) {
@@ -1226,6 +1301,7 @@ mod tests {
                 b"public-route-test-key",
             )),
             meter: None,
+            native_owner_terminal: false,
             public_url: "https://receiver.example".into(),
             accounts: Mutex::new(BTreeMap::new()),
             publishers_changed: Notify::new(),

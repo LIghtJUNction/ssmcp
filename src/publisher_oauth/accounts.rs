@@ -756,6 +756,74 @@ mod tests {
     }
 
     #[test]
+    fn meter_owner_profile_never_loads_plain_oauth_or_mismatched_saved_client() {
+        let fixture = Fixture::new();
+        let ordinary = fixture.0.join("oauth");
+        prepare_private_directory(&ordinary).unwrap();
+        let input = fixture.0.join("owner-demo.toml");
+        fs::write(
+            &input,
+            r#"
+            issuer = "https://example.com/"
+            publisher_client = "fixture-publisher"
+            consumer_client = "fixture-consumer"
+            consumer_callback_port = 45124
+        "#,
+        )
+        .unwrap();
+        let registered = credentials();
+        let ordinary_record = ordinary.join("ordinary.json");
+        write(&ordinary_record, &registered).unwrap();
+        let before = fs::read(&ordinary_record).unwrap();
+        let session = Session {
+            prompt: None,
+            tls: Arc::new(
+                tunnel::client_tls(
+                    &crate::config::Config::parse(Path::new("config.toml"), "")
+                        .unwrap()
+                        .resolve_publisher(Path::new("config.toml"), "alice@example.com")
+                        .unwrap()
+                        .1,
+                )
+                .unwrap(),
+            ),
+            trust: Store::at(fixture.0.clone()).unwrap(),
+            issuer: Url::parse("https://example.com/").unwrap(),
+            resource: Url::parse("https://example.com/tunnel/alice").unwrap(),
+            requested: Url::parse("https://example.com/tunnel/alice").unwrap(),
+            name: None,
+            path: ordinary_record.clone(),
+            lan_token_file: None,
+            device_name: None,
+            scope: "publish",
+            terminal_profile: None,
+            generation: Mutex::new(None),
+        }
+        .with_meter_owner_profile(&input, "alice@example.com")
+        .unwrap();
+        assert!(
+            session
+                .path
+                .starts_with(fixture.0.join("owner-terminal-v1").join("publish"))
+        );
+        assert!(session.load(None).unwrap().is_none());
+        write(&session.path, &registered).unwrap();
+        assert!(
+            session
+                .load(None)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("does not match")
+        );
+        let mut expected = registered;
+        expected.client_id = "fixture-publisher".into();
+        write(&session.path, &expected).unwrap();
+        assert!(session.load(None).unwrap().is_some());
+        assert_eq!(fs::read(ordinary_record).unwrap(), before);
+    }
+
+    #[test]
     fn bound_generation_rejects_logout_forget_and_relogin() {
         let fixture = Fixture::new();
         let saved = credentials();
@@ -780,6 +848,7 @@ mod tests {
             lan_token_file: None,
             device_name: None,
             scope: "publish",
+            terminal_profile: None,
             generation: Mutex::new(None),
         };
         session.bind(&saved).unwrap();

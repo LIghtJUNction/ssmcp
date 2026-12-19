@@ -101,10 +101,15 @@ pub(super) async fn authorize(
     endpoint: Url,
     browser: Browser,
 ) -> Result<Saved> {
-    let registration_endpoint = metadata
-        .registration_endpoint
-        .ok_or("this server does not advertise client registration for device login")?;
-    let registration: Registration = session
+    let registration: Registration = if let Some(approved) = &session.terminal_profile {
+        Registration {
+            client_id: approved.enrolled_client().into(),
+        }
+    } else {
+        let registration_endpoint = metadata
+            .registration_endpoint
+            .ok_or("this server does not advertise client registration for device login")?;
+        session
         .json(
             Method::POST,
             registration_endpoint,
@@ -118,7 +123,8 @@ pub(super) async fn authorize(
                 .to_string(),
             )),
         )
-        .await?;
+        .await?
+    };
     if !valid_value(&registration.client_id) {
         return Err("invalid OAuth client ID".into());
     }
@@ -132,18 +138,25 @@ pub(super) async fn authorize(
         })
         .filter(|name| !name.is_empty() && name.len() <= 100 && !name.chars().any(char::is_control))
         .unwrap_or_else(|| "SSMCP Publisher".into());
+    let mut fields = vec![
+        ("client_id", registration.client_id.as_str()),
+        ("resource", session.resource.as_str()),
+        ("scope", session.scope),
+        ("device_name", device_name.as_str()),
+    ];
+    if let Some(approved) = &session.terminal_profile {
+        let [_, marker] = approved
+            .request_parameters(&registration.client_id)
+            .map_err(|_| "Meter device client does not match its explicitly enrolled role")?;
+        fields.push(marker);
+    }
     let authorization: Authorization = session
         .json(
             Method::POST,
             endpoint,
             Some((
                 "application/x-www-form-urlencoded",
-                serde_urlencoded::to_string([
-                    ("client_id", registration.client_id.as_str()),
-                    ("resource", session.resource.as_str()),
-                    ("scope", session.scope),
-                    ("device_name", device_name.as_str()),
-                ])?,
+                serde_urlencoded::to_string(fields)?,
             )),
         )
         .await?;

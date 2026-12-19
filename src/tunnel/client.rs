@@ -25,6 +25,7 @@ use tokio_tungstenite::{
 use tokio_rustls::TlsConnector;
 use url::Url;
 
+use super::owner_terminal;
 use super::{
     Codec, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
     PUBLISHER_HEADER, SESSION_HEADER, START, bridge_with_codec, compression, websocket_config,
@@ -129,6 +130,7 @@ pub(crate) struct Client {
     desktop: Option<Arc<crate::client::desktop::Publisher>>,
     #[cfg(target_os = "android")]
     status: Option<crate::client::android::PublisherStatus>,
+    owner_terminal: Option<Arc<owner_terminal::Binding>>,
 }
 
 struct NetworkLifetime(Arc<PublisherProxy>);
@@ -158,6 +160,7 @@ impl Client {
         config: &Host,
         proxy: Arc<PublisherProxy>,
         browser: Option<Browser>,
+        meter_owner_profile: Option<&std::path::Path>,
     ) -> Result<Self> {
         #[cfg(not(target_os = "linux"))]
         if config
@@ -177,7 +180,11 @@ impl Client {
                 Ok::<_, crate::Error>(HeaderValue::from_str(name)?)
             })
             .transpose()?;
-        let authorization = Arc::new(Session::new(destination, config, browser).await?);
+        let authorization = Session::new(destination, config, browser).await?;
+        let authorization = Arc::new(match meter_owner_profile {
+            Some(profile) => authorization.with_meter_owner_profile(profile, destination)?,
+            None => authorization,
+        });
         let tls = authorization.tls();
         let mut nonce = [0; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
@@ -203,6 +210,7 @@ impl Client {
             desktop: crate::client::desktop::Publisher::new(destination),
             #[cfg(target_os = "android")]
             status: None,
+            owner_terminal: None,
         })
     }
 
@@ -217,6 +225,27 @@ impl Client {
     ) -> Self {
         self.status = status;
         self
+    }
+
+    pub(crate) fn with_owner_terminal(
+        mut self,
+        selected: &[crate::client::windows_shells::Shell],
+    ) -> Result<Self> {
+        if selected.is_empty() {
+            return Ok(self);
+        }
+        let mut nonce = [0; 32];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
+            .map_err(|_| "cannot generate owner-terminal identity")?;
+        let mut proof = HeaderValue::from_str(&data_encoding::HEXLOWER.encode(&nonce))?;
+        proof.set_sensitive(true);
+        self.owner_terminal = Some(Arc::new(owner_terminal::Binding {
+            proof,
+            session: self.session.clone(),
+            selected: selected.iter().copied().map(Into::into).collect(),
+            permits: tokio::sync::Semaphore::new(2),
+        }));
+        Ok(self)
     }
 
     async fn dial(&self, browser: Option<Browser>) -> Result<Channel> {
@@ -235,6 +264,11 @@ impl Client {
             HeaderValue::from_static(crate::proxy::mcp::MODERN),
         );
         offer_transfer(&mut request, self.transfer);
+        if let Some(binding) = &self.owner_terminal {
+            request
+                .headers_mut()
+                .insert(owner_terminal::OFFER, binding.proof.clone());
+        }
         if let Some(name) = &self.publisher_name {
             request.headers_mut().insert(PUBLISHER_HEADER, name.clone());
         }
@@ -276,6 +310,12 @@ impl Client {
                 other => other.to_string().into(),
             }
         })?;
+        if self.owner_terminal.is_some()
+            && owner_terminal::one(response.headers(), &owner_terminal::OFFER)
+                != Some(&HeaderValue::from_static("v1"))
+        {
+            return Err(crate::client::windows_shells::OWNER_EXEC_REQUIRED.into());
+        }
         let assigned = response
             .headers()
             .get(PUBLISHER_HEADER)
@@ -330,6 +370,7 @@ impl Client {
                     let channel = result?;
                     if active.len() < MAX_CONNECTIONS {
                         let proxy = self.proxy.clone();
+                        let owner_terminal = self.owner_terminal.clone();
                         active.spawn(async move {
                             let Channel { socket, codec, desktop: _desktop, .. } = channel;
                             #[cfg(target_os = "android")]
@@ -338,7 +379,7 @@ impl Client {
                             tokio::select! {
                                 result = bridge_with_codec(socket, tunnel, codec) => result,
                                 result = async {
-                                    proxy.serve(local).await?;
+                                    proxy.serve_terminal_bound(local, owner_terminal).await?;
                                     // Let the bridge drain the HTTP response after the connection closes.
                                     std::future::pending().await
                                 } => result,
