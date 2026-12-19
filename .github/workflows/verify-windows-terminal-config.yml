@@ -1,0 +1,29 @@
+name: Effective Windows terminal configuration verification
+on:
+  push:
+    branches: [verify/windows-terminal-config-20261219]
+permissions:
+  contents: read
+jobs:
+  config:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run config and existing foreground owner gates
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked terminal_policy -- --test-threads=1 | tee config.log
+          grep -F 'terminal_policy_fresh_defaults_are_explicit_and_legacy_empty_is_not_fresh ... ok' config.log
+          grep -F 'terminal_policy_rejects_stale_edits_and_reports_fragment_provenance ... ok' config.log
+          grep -F 'terminal_policy_selection_is_explicit_and_rejects_stale_enablement ... ok' config.log
+          cargo test --locked client::windows_shells::tests -- --test-threads=1 | tee owner.log
+          grep -F 'terminals_require_exact_oauth_target ... ok' owner.log
+
