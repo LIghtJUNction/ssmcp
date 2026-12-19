@@ -186,3 +186,5 @@ jobs:
           ./tests/windows-meter-owner-hosted.ps1 -Archive meter-owner-artifact/sidecar.tgz -ExpectedSha256 $archiveSha
 
 # Cleanup wait remains bounded to the exact disposable account profile.
+
+# Re-run owner terminal proof with bounded cleanup warning.
