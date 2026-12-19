@@ -45,11 +45,9 @@ def readme_snippet(name: str, language: str) -> str:
 
 def install_commands() -> tuple[str, str]:
     release = f"{REPO}/releases/latest/download"
-    unix = (
-        f'curl -fsSL {release}/install.sh | sh -s -- --version latest'
-        ' --dir "$HOME/.local/opt/ssmcp/bin"'
-        ' && export PATH="$HOME/.local/opt/ssmcp/bin:$PATH"'
-    )
+    # Keep the CLI-only command exactly in sync with the platform READMEs.
+    unix = readme_snippet("/releases/latest/download/install.sh | sh", "en")
+    assert unix == readme_snippet("/releases/latest/download/install.sh | sh", "zh-CN")
     windows = (
         "$bin = Join-Path $env:LOCALAPPDATA 'ssmcp\\bin'; "
         f"& ([scriptblock]::Create((irm '{release}/install.ps1'))) "

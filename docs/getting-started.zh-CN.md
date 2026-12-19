@@ -23,19 +23,17 @@ SSMCP 把本地来源组织成一棵只有文件、目录和权限位的树。�
 ### Linux 和 macOS
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSLo install.sh \
-  https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh
-sh install.sh --version latest
-export PATH="$HOME/.local/bin:$PATH"
-ssmcp --version
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh
 ```
 
-默认目录是 `~/.local/bin`。把 `export PATH` 那一行加入当前 shell 的启动文件，例如 `~/.zshrc` 或 `~/.bashrc`，新终端就能直接运行 `ssmcp`。安装器会为 Apple Silicon 选择原生版本，包括从 Rosetta shell 启动的情况。
+默认装到 `~/.local/bin`，无需 sudo。脚本不改 shell 配置；若该目录尚未加入 PATH，可直接运行 `~/.local/bin/ssmcp`，或把这个目录加入 PATH。安装器会为 Apple Silicon 选择原生版本，包括从 Rosetta shell 启动的情况。
 
-需要指定版本或安装目录时：
+旧目录 `~/.local/opt/ssmcp/bin` 不会被改动。如果它排在 PATH 前面，安装器会提示新程序的位置；准备切换时再调整 PATH。
+
+需要指定版本或安装目录时，可向同一个脚本传入参数：
 
 ```sh
-sh install.sh --version v0.20.0 --dir "$HOME/.local/bin"
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh | sh -s -- --version v0.20.0 --dir "$HOME/.local/bin"
 ```
 
 如需同时固定安装脚本本身的版本，把下载地址中的 `releases/latest/download/install.sh` 改为 `releases/download/v0.20.0/install.sh`。
