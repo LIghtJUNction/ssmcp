@@ -2,6 +2,8 @@ pub(crate) mod cli;
 mod export;
 mod filesystem;
 mod local;
+#[cfg(windows)]
+pub(crate) use local::tool_error;
 pub(crate) mod mcp;
 pub(crate) mod network;
 mod shell;
