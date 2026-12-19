@@ -3,6 +3,7 @@ mod agents;
 mod hosts;
 mod keepalive;
 mod network;
+mod owner_terminal;
 mod shares;
 mod transfer;
 
@@ -92,6 +93,7 @@ struct Publisher {
     transfers: keepalive::Pool,
     available: Notify,
     owner: Mutex<Option<(HeaderValue, usize)>>,
+    owner_terminal: std::sync::OnceLock<Option<HeaderValue>>,
 }
 
 struct Lease(Arc<Publisher>);
@@ -356,6 +358,9 @@ impl Relay {
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
         let path = request.uri().path();
+        if path == super::owner_terminal::PUBLIC {
+            return self.owner_terminal_request(request).await;
+        }
         if path.starts_with(crate::network::PUBLIC) {
             return self.network_stream(request).await;
         }
@@ -543,12 +548,34 @@ impl Relay {
                     publishers.insert(name.to_owned(), Arc::downgrade(&publisher));
                     publisher
                 });
+            let owner_terminal =
+                if self.meter.is_none() && matches!(identity, super::auth::Account::OAuth(_)) {
+                    super::owner_terminal::offer(request.headers())
+                } else {
+                    None
+                };
             let Some(lease) = publisher.claim(session.clone()) else {
                 return conflict(
                     "name-in-use",
                     "another connection is already publishing under this name",
                 );
             };
+            // All channels belonging to this exact publisher process must
+            // agree. An older relay never acknowledges the capability.
+            let capability = publisher.owner_terminal.get_or_init(|| {
+                owner_terminal.cloned().map(|mut proof| {
+                    proof.set_sensitive(true);
+                    proof
+                })
+            });
+            if capability.as_ref() != owner_terminal {
+                return StatusCode::CONFLICT.into_response();
+            }
+            if owner_terminal.is_some() {
+                reply
+                    .headers_mut()
+                    .insert(super::owner_terminal::OFFER, HeaderValue::from_static("v1"));
+            }
             (lease, name)
         };
         if name != DEFAULT_PUBLISHER {
@@ -1127,8 +1154,16 @@ async fn send_to_publisher(
         wire.bind(stats, request.method() == Method::PUT);
     }
     *request.version_mut() = Version::HTTP_11;
+    let request_is_ordinary = request
+        .extensions()
+        .get::<owner_terminal::Authorized>()
+        .is_none();
     let headers = request.headers_mut();
     strip_hop_headers(headers);
+    if request_is_ordinary {
+        headers.remove(super::owner_terminal::OFFER);
+        headers.remove(super::owner_terminal::SESSION);
+    }
     headers.remove(header::AUTHORIZATION);
     headers.remove(header::COOKIE);
     if let Some(origin) = headers.get_mut(header::ORIGIN) {

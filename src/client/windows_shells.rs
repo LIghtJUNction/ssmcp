@@ -1,10 +1,6 @@
 //! Foreground-only Windows shell opt-in. Never interprets a program path from
 //! a command, publisher configuration, environment variable or receiver.
-use crate::{
-    Result,
-    config::{Host, MountPlan},
-    publisher_oauth::Browser,
-};
+use crate::{Result, config::Host, publisher_oauth::Browser};
 use std::ffi::OsStr;
 
 #[cfg(windows)]
@@ -33,7 +29,44 @@ pub(crate) const OWNER_EXEC_REQUIRED: &str =
     "Windows shell publishing requires authenticated owner-only relay execution";
 
 pub(super) fn capabilities() -> serde_json::Value {
-    serde_json::json!({"cmd": false, "powershell": false})
+    serde_json::json!({
+        "cmd": check_local(&[Shell::Cmd]).is_ok(),
+        "powershell": check_local(&[Shell::PowerShell]).is_ok(),
+    })
+}
+
+pub(super) fn check_local(selected: &[Shell]) -> Result<()> {
+    #[cfg(windows)]
+    for &shell in selected {
+        implementation::check(shell)?;
+    }
+    #[cfg(not(windows))]
+    if !selected.is_empty() {
+        return Err("Windows terminal requires Windows".into());
+    }
+    Ok(())
+}
+
+impl From<Shell> for crate::tunnel::owner_terminal::Terminal {
+    fn from(value: Shell) -> Self {
+        match value {
+            Shell::Cmd => Self::Cmd,
+            Shell::PowerShell => Self::Powershell,
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) async fn run(
+    terminal: crate::tunnel::owner_terminal::Terminal,
+    args: &[String],
+) -> std::io::Result<serde_json::Value> {
+    use crate::tunnel::owner_terminal::Terminal;
+    let shell = match terminal {
+        Terminal::Cmd => Shell::Cmd,
+        Terminal::Powershell => Shell::PowerShell,
+    };
+    implementation::run(shell, args, std::time::Duration::from_secs(60)).await
 }
 
 pub(super) fn foreground(args: &[std::ffi::OsString]) -> Result<(&str, Browser)> {
@@ -58,18 +91,23 @@ pub(super) fn foreground(args: &[std::ffi::OsString]) -> Result<(&str, Browser)>
     Ok((target, browser))
 }
 
-pub(super) fn add(
-    _plan: &mut MountPlan,
+pub(super) fn check_target(
     selected: &[Shell],
-    _target: &str,
-    _destination: &str,
-    _host: &Host,
+    target: &str,
+    destination: &str,
+    host: &Host,
 ) -> Result<()> {
-    if selected.is_empty() {
-        Ok(())
-    } else {
-        Err(OWNER_EXEC_REQUIRED.into())
+    if !selected.is_empty()
+        && (target != destination
+            || host.lan_token_file.is_some()
+            || destination
+                .to_ascii_lowercase()
+                .trim_end_matches('.')
+                .ends_with(".local"))
+    {
+        return Err("Windows terminal requires the exact selected OAuth publisher account".into());
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -77,36 +115,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cannot_synthesize_shells_even_for_the_exact_owner_target() {
-        let mut plan = MountPlan::default();
+    fn terminals_require_exact_oauth_target() {
         let host = toml::from_str::<Host>("").unwrap();
-        add(
-            &mut plan,
-            &[],
-            "alice@relay.example",
-            "alice@relay.example",
-            &host,
-        )
-        .unwrap();
-        assert!(plan.routes.is_empty());
         for (target, destination) in [
-            ("alice@relay.example", "alice@relay.example"),
             ("alias", "alice@relay.example"),
-            ("alice@receiver.local", "alice@receiver.local"),
             ("alice@receiver.LOCAL.", "alice@receiver.LOCAL."),
         ] {
-            assert_eq!(
-                add(&mut plan, &[Shell::Cmd], target, destination, &host)
-                    .unwrap_err()
-                    .to_string(),
-                OWNER_EXEC_REQUIRED
-            );
-            assert!(plan.routes.is_empty());
+            assert!(check_target(&[Shell::Cmd], target, destination, &host).is_err());
         }
+        assert!(
+            check_target(
+                &[Shell::Cmd],
+                "alice@relay.example",
+                "alice@relay.example",
+                &host
+            )
+            .is_ok()
+        );
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn capability_probe_fails_closed_without_authenticated_owner_execution() {
+    fn capability_probe_fails_closed_on_other_platforms() {
         assert_eq!(
             capabilities(),
             serde_json::json!({"cmd": false, "powershell": false})

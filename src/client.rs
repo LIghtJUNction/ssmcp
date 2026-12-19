@@ -25,7 +25,7 @@ Use login to save authorization without publishing; auth list shows saved identi
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate the effective configuration without connecting.
---windows-shell cmd|powershell is disabled pending authenticated owner-only relay execution.
+--windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
 --windows-shells-capabilities prints available Windows shell capabilities without connecting.
 Put launch options before the target, --background, --check-config, local shell or mount.
 -F FILE reads FILE and its sorted .d fragments. -F - reads UTF-8 TOML from stdin to EOF.
@@ -168,8 +168,11 @@ pub async fn run() -> Result<ExitCode> {
         }
     };
     if !launch.windows_shells.is_empty() {
-        windows_shells::foreground(args)?;
-        return Err(windows_shells::OWNER_EXEC_REQUIRED.into());
+        let (target, browser) = windows_shells::foreground(args)?;
+        windows_shells::check_local(&launch.windows_shells)?;
+        let selected = launch.windows_shells.clone();
+        let (config, _) = launch.load(true)?;
+        return publish_plan(&config, target, Some(browser), None, &selected).await;
     }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
@@ -375,8 +378,8 @@ async fn publish_plan(
     windows_shells: &[windows_shells::Shell],
 ) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
-    let mut plan = config.mounts_for(destination, host)?;
-    windows_shells::add(&mut plan, windows_shells, target, destination, host)?;
+    windows_shells::check_target(windows_shells, target, destination, host)?;
+    let plan = config.mounts_for(destination, host)?;
     report_mount_diagnostics(&plan);
     let mounts = plan.routes;
     let (username, _) = destination.split_once('@').ok_or("expected user@server")?;
@@ -395,7 +398,9 @@ async fn publish_plan(
     let proxy = PublisherProxy::new(mounts);
     #[cfg(target_os = "android")]
     let status = android::PublisherStatus::from_env(destination.to_owned());
-    let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser).await?;
+    let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser)
+        .await?
+        .with_owner_terminal(windows_shells)?;
     #[cfg(target_os = "linux")]
     proxy.set_mcpfs_directory(config.mcpfs_directory(destination)?);
     #[cfg(target_os = "linux")]
