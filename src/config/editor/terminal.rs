@@ -28,12 +28,23 @@ pub(super) fn describe(
     windows: bool,
 ) -> Value {
     let source = config.origins.get(&vec!["windows_terminal".into()]);
+    let fresh = windows && main_absent && snapshot.fragments.is_empty();
+    let effective = if fresh {
+        WindowsTerminal {
+            cmd: false,
+            powershell: true,
+        }
+    } else if windows {
+        config.windows_terminal.unwrap_or_default()
+    } else {
+        WindowsTerminal::default()
+    };
     json!({
         "configured": config.windows_terminal,
-        "effective": if windows { config.windows_terminal.unwrap_or_default() } else { WindowsTerminal::default() },
+        "effective": effective,
         "source_file": source,
         "editable": windows && source.is_none_or(|source| source == path),
-        "fresh_default_available": windows && main_absent && snapshot.fragments.is_empty()
+        "fresh_default_available": fresh
     })
 }
 
@@ -136,9 +147,13 @@ mod tests {
         assert!(initial["configured"].is_null());
         assert_eq!(
             initial["effective"],
-            json!({"cmd":false, "powershell":false})
+            json!({"cmd":false, "powershell":true})
         );
         assert_eq!(initial["fresh_default_available"], true);
+        assert_eq!(
+            review(&path, false)["effective"],
+            json!({"cmd":false, "powershell":false})
+        );
         assert!(!path.parent().unwrap().exists());
         assert!(edit(&path, change(&path, false, true, true), false).is_err());
         assert!(!path.exists());
