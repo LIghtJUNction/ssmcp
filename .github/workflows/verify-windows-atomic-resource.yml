@@ -1,0 +1,24 @@
+name: Config atomic resource fixture
+on:
+  push:
+    branches: [verify/windows-atomic-resource-editor-20261219]
+permissions:
+  contents: read
+jobs:
+  config:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run the exact config editor fixture
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked config::editor::mounts::tests -- --test-threads=1 | tee editor.log
+          grep -F 'resource_and_mount_are_saved_together_or_unchanged ... ok' editor.log
