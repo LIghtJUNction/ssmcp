@@ -581,18 +581,54 @@ fn capture(pipe: &OwnedHandle, out: &mut Vec<u8>) -> io::Result<bool> {
 
 pub(super) async fn run(shell: Shell, args: &[String], deadline: Duration) -> io::Result<Value> {
     let until = Instant::now() + deadline;
+    #[cfg(test)]
+    let trace = std::env::var_os("SSMCP_WINDOWS_SMOKE_TRACE").is_some();
+    #[cfg(test)]
+    if trace {
+        eprintln!("diag {shell:?}: resolving pinned executable");
+    }
     let pinned = system_shell(shell)?;
+    #[cfg(test)]
+    if trace {
+        eprintln!(
+            "diag {shell:?}: starting pinned executable at {:?}",
+            Instant::now() + deadline - until
+        );
+    }
     let Child {
         process,
         job,
         stdout,
         stderr,
     } = start(shell, &pinned, args)?;
+    #[cfg(test)]
+    if trace {
+        eprintln!(
+            "diag {shell:?}: resumed, reader pending, elapsed {:?}",
+            Instant::now() + deadline - until
+        );
+    }
     // A synchronous Win32 pipe call can block within the kernel. Keep the
     // sole kill-on-close job handle in this async request, not in the blocking
     // reader, so a deadline or cancellation still kills every writer and
     // can unblock the reader. No child ever inherits that handle.
-    let reader = tokio::task::spawn_blocking(move || wait_output(process, stdout, stderr, until));
+    let reader = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        if trace {
+            eprintln!("diag {shell:?}: reader entered");
+        }
+        let captured = wait_output(process, stdout, stderr, until);
+        #[cfg(test)]
+        if trace {
+            eprintln!(
+                "diag {shell:?}: reader result {:?}",
+                captured
+                    .as_ref()
+                    .map(|(code, out, err)| (*code, out.len(), err.len()))
+            );
+        }
+        captured
+    });
     let captured = tokio::time::timeout(until.saturating_duration_since(Instant::now()), reader)
         .await
         .map_err(|_| io::Error::other("Windows shell timed out"))?
@@ -617,11 +653,22 @@ fn wait_output(
 ) -> io::Result<(u32, Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
+    #[cfg(test)]
+    let mut first = std::env::var_os("SSMCP_WINDOWS_SMOKE_TRACE").is_some();
     loop {
         if Instant::now() >= until {
             return Err(io::Error::other("Windows shell timed out"));
         }
+        #[cfg(test)]
+        if first {
+            eprintln!("diag: entering first pipe poll");
+        }
         let progress = capture(&stdout, &mut out)? | capture(&stderr, &mut errors)?;
+        #[cfg(test)]
+        if first {
+            eprintln!("diag: first pipe poll returned ({progress})");
+            first = false;
+        }
         // SAFETY: the live process handle is polled with zero wait.
         match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
             WAIT_OBJECT_0 => {
@@ -739,6 +786,9 @@ mod tests {
             );
             return;
         }
+        let diagnostic = std::env::var_os("SSMCP_WINDOWS_SMOKE_TRACE").is_some();
+        let deadline = Duration::from_secs(if diagnostic { 25 } else { 5 });
+        let mut failures = Vec::new();
         for (shell, args) in [
             (Shell::Cmd, ["/C", "echo SSMCP-WIN-READY"]),
             (
@@ -747,15 +797,19 @@ mod tests {
             ),
         ] {
             let args = args.map(str::to_owned);
-            let result = run(shell, &args, Duration::from_secs(5)).await.unwrap();
-            assert_eq!(result["isError"], false);
-            assert_eq!(
-                result["structuredContent"]["stdout"]
-                    .as_str()
-                    .unwrap()
-                    .trim(),
-                "SSMCP-WIN-READY"
-            );
+            match run(shell, &args, deadline).await {
+                Ok(result)
+                    if result["isError"] == false
+                        && result["structuredContent"]["stdout"]
+                            .as_str()
+                            .is_some_and(|out| out.trim() == "SSMCP-WIN-READY") =>
+                {
+                    eprintln!("{shell:?}: verified exact smoke stdout")
+                }
+                Ok(result) => failures.push(format!("{shell:?}: unexpected result {result}")),
+                Err(error) => failures.push(format!("{shell:?}: {error}")),
+            }
         }
+        assert!(failures.is_empty(), "{}", failures.join("; "));
     }
 }
