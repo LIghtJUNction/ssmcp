@@ -112,12 +112,12 @@ fn mount_rows(base: &Path, mounts: &MountConfig) -> Vec<Mount> {
         .collect()
 }
 
-fn source_revision(path: &Path, contents: Option<&str>) -> Result<String> {
+pub(super) fn source_revision(path: &Path, contents: Option<&str>) -> Result<String> {
     let snapshot = crate::config::sources::Snapshot::with_main(path, contents.unwrap_or_default())?;
     snapshot_revision(contents, &snapshot)
 }
 
-fn snapshot_revision(
+pub(super) fn snapshot_revision(
     contents: Option<&str>,
     snapshot: &crate::config::sources::Snapshot,
 ) -> Result<String> {
@@ -247,7 +247,8 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
         "hosts": hosts,
         "shared": shared,
         "resources": local,
-        "capabilities": {"atomic_resource_mount": true},
+        "capabilities": {"atomic_resource_mount": true, "windows_terminal_config": true},
+        "windows_terminal": super::terminal::describe(path, contents.is_none(), &sources, &config, cfg!(windows)),
         "unavailable": unavailable,
     }))
 }

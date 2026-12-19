@@ -26,6 +26,7 @@ Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate the effective configuration without connecting.
 --windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
+--windows-config-shell cmd|powershell selects a reviewed shell still enabled in persistent config.
 --windows-shells-capabilities prints available Windows shell capabilities without connecting.
 Put launch options before the target, --background, --check-config, local shell or mount.
 -F FILE reads FILE and its sorted .d fragments. -F - reads UTF-8 TOML from stdin to EOF.
@@ -171,7 +172,14 @@ pub async fn run() -> Result<ExitCode> {
         let (target, browser) = windows_shells::foreground(args)?;
         windows_shells::check_local(&launch.windows_shells)?;
         let selected = launch.windows_shells.clone();
+        let configured = launch.config_windows_shells;
+        if configured {
+            launch.persistent()?;
+        }
         let (config, _) = launch.load(true)?;
+        if configured {
+            windows_shells::check_config(config.windows_terminal, &selected)?;
+        }
         return publish_plan(&config, target, Some(browser), None, &selected).await;
     }
     match args {

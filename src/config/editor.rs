@@ -1,4 +1,5 @@
 mod mounts;
+mod terminal;
 
 use std::{
     ffi::OsString,
@@ -15,7 +16,8 @@ use crate::Result;
 
 pub(crate) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_REQUEST_BYTES: u64 = 14 * MAX_CONFIG_BYTES + 1024;
-const USAGE: &str = "Usage: ssmcp config <read | save | tree | mount | resource> [--system]";
+const USAGE: &str =
+    "Usage: ssmcp config <read | save | tree | mount | resource | terminal> [--system]";
 
 #[derive(Deserialize)]
 struct Update {
@@ -38,6 +40,9 @@ pub(super) fn run_at(action: &OsString, path: &Path) -> Result<ExitCode> {
         println!("{}", mounts::inspect(path)?);
     } else if action == "mount" {
         mounts::edit(path, request()?)?;
+        println!("{}", mounts::inspect(path)?);
+    } else if action == "terminal" {
+        terminal::edit(path, request()?, cfg!(windows))?;
         println!("{}", mounts::inspect(path)?);
     } else if action == "save" {
         let update: Update = request()?;
