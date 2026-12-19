@@ -22,6 +22,7 @@ enum Source {
 pub(super) struct Launch {
     source: Option<Source>,
     overrides: Overrides,
+    pub(super) windows_shells: Vec<super::windows_shells::Shell>,
 }
 
 impl Launch {
@@ -43,6 +44,17 @@ impl Launch {
                     } else {
                         Source::File(value.into())
                     });
+                    args = tail;
+                }
+                Some("--windows-shell") => {
+                    let (value, tail) = rest
+                        .split_first()
+                        .ok_or("--windows-shell expects cmd or powershell")?;
+                    let shell = super::windows_shells::Shell::parse(value)?;
+                    if launch.windows_shells.contains(&shell) {
+                        return Err("a Windows shell may only be selected once".into());
+                    }
+                    launch.windows_shells.push(shell);
                     args = tail;
                 }
                 Some("--set") => {

@@ -145,6 +145,38 @@ Mounts retain the directory structure: remote `/notes/search` appears as `notes/
 
 Native executables expose their original bytes through FUSE. Running them directly uses the mounting computer's kernel, requires readable program bytes, and needs a compatible environment. An execute-only file can run through online `exec` without exposing its bytes, but cannot use this read-dependent FUSE route. Use online shell `exec` to run on the publishing device. See [local mounts](mcpfs.md) for examples, platform requirements, and write limits.
 
+### Windows publishing: explicitly opt in to an own-account shell
+
+The Windows publisher can expose the inbox CMD or Windows PowerShell
+executable for one foreground session. It does not publish shells by default.
+Both the publisher CLI and the consuming relay must allow the operation;
+Windows FUSE and the remote CLI shell are still unavailable.
+
+```powershell
+ssmcp --windows-shells-capabilities
+ssmcp --windows-shell cmd --windows-shell powershell --device-code alice@receiver.example
+```
+
+Select only the needed shell. Use an explicit OAuth `user@host` target and
+start from a standard, interactive Windows process. These flags do not
+modify saved configuration or authorization; they are unavailable for
+background, aliases, and LAN-token connections. An existing overlapping
+mount blocks the opt-in. The mounted paths `/windows/cmd` and
+`/windows/powershell` are owner execute-only, not readable or shareable as
+file transfers. The Windows publisher does not automatically reload the
+selected foreground configuration in this mode; stop and restart to review
+any changes. Controlling the published resource still requires a separate
+MCP consumer login.
+
+`exec` accepts one-shot arguments: `{"args":["/c","echo ready"]}` for CMD
+or `{"args":["-Command","Write-Output ready"]}` for PowerShell. Stdin and
+a caller-selected working directory are not supported. No shell profile
+or CMD AutoRun is loaded. Output and execution time are bounded, and
+descendants are stopped with the command. These are process lifecycle
+controls, not a sandbox: the selected shell can access whatever the
+standard Windows account can access. Do not enable it for an untrusted
+relay or account.
+
 ## 7. Change configuration atomically
 
 ```sh
