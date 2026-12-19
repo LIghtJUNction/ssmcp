@@ -125,6 +125,9 @@ impl Snapshot {
                     current.targets = background.targets;
                 }
             }
+            if part.windows_terminal.is_some() {
+                combined.windows_terminal = part.windows_terminal;
+            }
             if part.mcpfs.is_some() {
                 combined.mcpfs = part.mcpfs;
             }
