@@ -10,6 +10,7 @@ mod reload;
 mod route;
 #[cfg(target_os = "linux")]
 mod systemd;
+pub(crate) mod windows_shells;
 
 use crate::{
     CLIENT_USAGE, Result,
@@ -24,6 +25,8 @@ Use login to save authorization without publishing; auth list shows saved identi
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use --check-config to validate the effective configuration without connecting.
+--windows-shell cmd|powershell opts in a Windows shell for one explicit foreground target.
+--windows-shells-capabilities prints available Windows shell capabilities without connecting.
 Put launch options before the target, --background, --check-config, local shell or mount.
 -F FILE reads FILE and its sorted .d fragments. -F - reads UTF-8 TOML from stdin to EOF.
 --config-toml TOML takes a complete TOML string. Prefer stdin for private settings.
@@ -71,6 +74,10 @@ pub async fn run() -> Result<ExitCode> {
         return android::shell::sudo(env::args().skip(1).collect());
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag == "--windows-shells-capabilities") {
+        println!("{}", windows_shells::capabilities());
+        return Ok(ExitCode::SUCCESS);
+    }
     #[cfg(target_os = "linux")]
     if matches!(
         args.first().and_then(|arg| arg.to_str()),
@@ -160,6 +167,9 @@ pub async fn run() -> Result<ExitCode> {
             return Ok(code);
         }
     };
+    if !launch.windows_shells.is_empty() {
+        return publish_with_windows_shells(launch, args).await;
+    }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
             println!("{CLIENT_USAGE}\n\n{HELP}");
@@ -263,6 +273,26 @@ pub async fn run() -> Result<ExitCode> {
     }
 }
 
+async fn publish_with_windows_shells(
+    launch: launch::Launch,
+    args: &[std::ffi::OsString],
+) -> Result<ExitCode> {
+    let (target, browser) = windows_shells::foreground(args)?;
+    #[cfg(not(windows))]
+    {
+        let _ = (launch, target, browser);
+        return Err("Windows shell mounts require Windows".into());
+    }
+    #[cfg(windows)]
+    {
+        let selected = launch.windows_shells.clone();
+        let (config, _) = launch.load(true)?;
+        // Keep these capabilities tied to the reviewed foreground snapshot;
+        // changing anything on disk requires an explicit restart.
+        publish_plan(&config, target, Some(browser), None, &selected).await
+    }
+}
+
 async fn background(config: config::Config, file: Option<reload::ConfigFile>) -> Result<ExitCode> {
     let targets: Vec<String> = config
         .background_targets()
@@ -353,8 +383,19 @@ async fn publish(
     browser: Option<Browser>,
     file: Option<reload::ConfigFile>,
 ) -> Result<ExitCode> {
+    publish_plan(config, target, browser, file, &[]).await
+}
+
+async fn publish_plan(
+    config: &config::Config,
+    target: &str,
+    browser: Option<Browser>,
+    file: Option<reload::ConfigFile>,
+    windows_shells: &[windows_shells::Shell],
+) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
-    let plan = config.mounts_for(destination, host)?;
+    let mut plan = config.mounts_for(destination, host)?;
+    windows_shells::add(&mut plan, windows_shells, target, destination, host)?;
     report_mount_diagnostics(&plan);
     let mounts = plan.routes;
     let (username, _) = destination.split_once('@').ok_or("expected user@server")?;

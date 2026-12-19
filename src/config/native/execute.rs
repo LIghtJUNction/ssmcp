@@ -58,6 +58,13 @@ impl NativeMount {
         if self.read_only {
             return Err("permission denied: this file is not executable".into());
         }
+        #[cfg(windows)]
+        if let Some(shell) = self.windows_shell {
+            if !path.is_empty() || cwd.is_some() {
+                return Err("Windows shell must use its fixed system working directory".into());
+            }
+            return crate::client::windows_shells::execute(shell, arguments, permits).await;
+        }
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             let (directory, name) = self.file_location(path)?;

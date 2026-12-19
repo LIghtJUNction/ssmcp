@@ -145,6 +145,26 @@ Linux 和 Android 的原生访问权限由内核针对固定的文件描述符�
 
 原生可执行文件通过 FUSE 暴露原始字节，直接运行时由挂载电脑的内核执行，需要可读取的程序字节及兼容运行环境。纯执行授权可以通过在线 `exec` 运行文件而不暴露字节，但不能使用这条依赖读取的 FUSE 路径。需要在发布设备执行时，用在线 `shell` 的 `exec`。详细示例、平台要求、写入限制见[本地挂载说明](mcpfs.zh-CN.md)。
 
+### Windows 发布：按次启用仅账号本人可执行的命令行
+
+Windows 发布端不会默认共享 CMD 或 Windows PowerShell。只在需要时为一个明确的
+OAuth `user@host` 前台会话启用：
+
+```powershell
+ssmcp --windows-shells-capabilities
+ssmcp --windows-shell cmd --windows-shell powershell --device-code alice@receiver.example
+```
+
+该选项要求普通、交互式、未提权的 Windows 进程；不支持后台、别名或 LAN token。它只向
+所选账号发布 `/windows/cmd` 和 `/windows/powershell` 中已选择的执行入口，不改写配置或
+登录状态，不将程序开放为可下载文件。已有挂载冲突时拒绝启动；停止并重新启动后才会应用
+配置变化。调用方仍须单独取得 MCP 消费授权。
+
+`exec` 接受单次命令参数：CMD 使用 `{"args":["/c","echo ready"]}`，PowerShell 使用
+`{"args":["-Command","Write-Output ready"]}`。不接受 stdin 或自选工作目录。禁止自动
+加载配置文件和 CMD AutoRun，并限制执行时长、输出及子进程生命周期。**这不是权限沙箱**：
+启用的命令行能访问该 Windows 用户本来就能访问的资源。不要将它发布到不信任的中继或账号。
+
 ## 7. 原子地维护配置
 
 ```sh
