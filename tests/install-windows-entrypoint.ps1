@@ -43,4 +43,3 @@ try {
 } finally {
     [Environment]::SetEnvironmentVariable($envKey, $oldValue)
 }
-
