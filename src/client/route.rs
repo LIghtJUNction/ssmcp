@@ -262,12 +262,19 @@ async fn owner_terminal(
     {
         return Err("Windows terminal requires an exact OAuth USER@RELAY".into());
     }
-    let session = Session::for_root(relay, host, None).await?;
+    let session = Session::for_root(relay, host, None)
+        .await
+        .map_err(|e| format!("Windows terminal [session]: {e}"))?;
     let session = match meter_owner_profile {
-        Some(profile) => session.with_meter_owner_profile(profile, relay)?,
+        Some(profile) => session
+            .with_meter_owner_profile(profile, relay)
+            .map_err(|e| format!("Windows terminal [profile]: {e}"))?,
         None => session,
     };
-    let authorization = session.header(None).await?;
+    let authorization = session
+        .header(None)
+        .await
+        .map_err(|e| format!("Windows terminal [authorization]: {e}"))?;
     let mut url = session.tunnel_url();
     url.set_scheme("https").map_err(|_| "invalid SSMCP URL")?;
     url.set_path(protocol::PUBLIC);
@@ -277,8 +284,12 @@ async fn owner_terminal(
         QUERY_TIMEOUT,
         tunnel::connect_tls(&session.tls(), &url, host.tunnel_connect.as_ref()),
     )
-    .await??;
-    session.verify_tunnel_peer(stream.get_ref().1.peer_certificates(), None)?;
+    .await
+    .map_err(|e| format!("Windows terminal [tls-timeout]: {e}"))?
+    .map_err(|e| format!("Windows terminal [tls-connect]: {e}"))?;
+    session
+        .verify_tunnel_peer(stream.get_ref().1.peer_certificates(), None)
+        .map_err(|e| format!("Windows terminal [tls-peer]: {e}"))?;
     let argv = match terminal {
         protocol::Terminal::Cmd => ["/c", command],
         protocol::Terminal::Powershell => ["-Command", command],
@@ -294,16 +305,26 @@ async fn owner_terminal(
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CONNECTION, "close")
         .body(Body::from(encoded))?;
-    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|e| format!("Windows terminal [http-handshake]: {e}"))?;
     // One shot only. Never retry an uncertain command against any relay.
     let exchange = async {
-        let (parts, body) = sender.send_request(request).await?.into_parts();
+        let (parts, body) = sender
+            .send_request(request)
+            .await
+            .map_err(|e| format!("Windows terminal [http-request]: {e}"))?
+            .into_parts();
         if !parts.status.is_success() {
             return Err(format!("Windows terminal request returned HTTP {}", parts.status).into());
         }
-        let bytes = to_bytes(Body::new(body), 4 * 1024 * 1024).await?;
-        let value: Value = serde_json::from_slice(&bytes)?;
-        let code = owner_terminal_exit(&value)?;
+        let bytes = to_bytes(Body::new(body), 4 * 1024 * 1024)
+            .await
+            .map_err(|e| format!("Windows terminal [http-body]: {e}"))?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Windows terminal [response-json]: {e}"))?;
+        let code = owner_terminal_exit(&value)
+            .map_err(|e| format!("Windows terminal [response-schema]: {e}"))?;
         Ok::<_, crate::Error>((value, code))
     };
     tokio::pin!(exchange);
@@ -312,12 +333,13 @@ async fn owner_terminal(
             biased;
             result = &mut exchange => result,
             result = connection => {
-                result?;
+                result.map_err(|e| format!("Windows terminal [http-connection]: {e}"))?;
                 exchange.await
             },
         }
     })
-    .await??;
+    .await
+    .map_err(|e| format!("Windows terminal [exchange-timeout]: {e}"))??;
     println!("{value}");
     Ok(code)
 }
