@@ -224,11 +224,34 @@ fn choose(probes: &[Probe], prefer_lan: bool) -> Option<&Probe> {
 }
 
 fn owner_terminal_exit(value: &Value) -> Result<ExitCode> {
-    match value.get("isError").and_then(Value::as_bool) {
-        Some(false) => Ok(ExitCode::SUCCESS),
-        Some(true) => Ok(ExitCode::FAILURE),
-        None => Err("invalid Windows terminal response: expected boolean isError".into()),
+    let is_error = value
+        .get("isError")
+        .and_then(Value::as_bool)
+        .ok_or("invalid Windows terminal response: expected boolean isError")?;
+    let structured = value
+        .get("structuredContent")
+        .and_then(Value::as_object)
+        .ok_or("invalid Windows terminal response: missing structured output")?;
+    let code = structured
+        .get("exitCode")
+        .and_then(Value::as_u64)
+        .and_then(|code| u32::try_from(code).ok())
+        .ok_or("invalid Windows terminal response: expected unsigned 32-bit exit code")?;
+    if structured.get("stdout").and_then(Value::as_str).is_none()
+        || structured.get("stderr").and_then(Value::as_str).is_none()
+    {
+        return Err("invalid Windows terminal response: missing stdout or stderr".into());
     }
+    if is_error != (code != 0) {
+        return Err("invalid Windows terminal response: inconsistent exit status".into());
+    }
+    // Preserve the actual Windows u32 exit code in the JSON response. CLI
+    // status is portable across controller hosts and indicates success/failure.
+    Ok(if is_error {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 // HTTP/1's connection driver can deliver the final framed response and then
@@ -495,16 +518,25 @@ pub(super) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn terminal_result(code: u32) -> Value {
+        json!({
+            "isError": code != 0,
+            "structuredContent": {"exitCode": code, "stdout": "output", "stderr": "error"}
+        })
+    }
+
     #[test]
-    fn owner_terminal_result_requires_boolean_error_flag() {
+    fn owner_terminal_result_requires_complete_consistent_output() {
         assert_eq!(
-            owner_terminal_exit(&json!({"isError": false})).unwrap(),
+            owner_terminal_exit(&terminal_result(0)).unwrap(),
             ExitCode::SUCCESS
         );
-        assert_eq!(
-            owner_terminal_exit(&json!({"isError": true})).unwrap(),
-            ExitCode::FAILURE
-        );
+        for code in [1, 7, u32::MAX] {
+            assert_eq!(
+                owner_terminal_exit(&terminal_result(code)).unwrap(),
+                ExitCode::FAILURE
+            );
+        }
         for value in [
             json!(null),
             json!([]),
@@ -512,6 +544,13 @@ mod tests {
             json!({"isError": null}),
             json!({"isError": "false"}),
             json!({"isError": 0}),
+            json!({"isError": false}),
+            json!({"isError": false, "structuredContent": {"exitCode": 0}}),
+            json!({"isError": false, "structuredContent": {"exitCode": 7, "stdout": "", "stderr": ""}}),
+            json!({"isError": true, "structuredContent": {"exitCode": 0, "stdout": "", "stderr": ""}}),
+            json!({"isError": true, "structuredContent": {"exitCode": -1, "stdout": "", "stderr": ""}}),
+            json!({"isError": true, "structuredContent": {"exitCode": 4_294_967_296u64, "stdout": "", "stderr": ""}}),
+            json!({"isError": false, "structuredContent": {"exitCode": 0, "stdout": 42, "stderr": ""}}),
         ] {
             assert!(owner_terminal_exit(&value).is_err());
         }
@@ -526,9 +565,7 @@ mod tests {
             Ok((value, code))
         };
         let connection = async {
-            deliver
-                .send(json!({"isError": false, "structuredContent": {"exitCode": 0}}))
-                .unwrap();
+            deliver.send(terminal_result(0)).unwrap();
             Err::<(), _>(std::io::Error::other("fixture transport close"))
         };
         let (value, code) = finish_terminal_exchange(exchange, connection)
