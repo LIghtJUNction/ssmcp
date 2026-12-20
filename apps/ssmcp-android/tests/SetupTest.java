@@ -22,6 +22,8 @@ public final class SetupTest {
         for(String bad:new String[]{"", "0.25.0\n{}", "garbage\n{\"state\":\"connected\"}",
                 "0.25.0\n{\"state\":\"unknown\"}", "0.25.0\n{broken"})
             check(!ModuleControl.parse(0,bad).ready());
+        check(ModuleControl.parse(0,"0.28.1\npid=4321\n{\"state\":\"connected\"}").pid.equals("4321"));
+        check(!ModuleControl.parse(0,"0.28.1\npid=invalid\n{\"state\":\"connected\"}").ready());
         String status=ModuleControl.command("status");
         check(status.contains("id -u") && status.contains("module.prop") && status.contains("bin/ssmcp"));
         check(!status.contains("ctl start") && !status.contains("ctl stop"));

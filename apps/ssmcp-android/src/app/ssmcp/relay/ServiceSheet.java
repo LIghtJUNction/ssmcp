@@ -22,13 +22,13 @@ final class ServiceSheet implements ServiceConnection {
     private final String epoch,scope;
     private final URI origin;
     private final Dialog sheet;
-    private final LinearLayout buttons,module;
-    private final TextView status,moduleState;
+    private final LinearLayout buttons;
+    private final TextView status;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Messenger inbox=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
     private Messenger service;
     private Bundle last;
-    private boolean bound,rootBusy,updateAvailable;
+    private boolean bound,updateAvailable;
     private String previous="",account="";
     private final Runnable poll=this::check;
     private String t(String zh,String en){return a.lang(zh,en);}
@@ -46,10 +46,8 @@ final class ServiceSheet implements ServiceConnection {
         status=a.text(page,"",15,a.ink,true);
         buttons=a.add(page,a.line(true));
         a.row(page,"doc",t("共享配置","Shared configuration"),t("所有中继共用 · config.toml","One config.toml for all relays"),a.sub,this::edit);
-        a.section(page,t("Magisk 或 KernelSU 模块","Magisk or KernelSU module"));
-        moduleState=a.text(page,t("授权后核对 SSMCP 模块版本和运行状态。","Grant root to check the SSMCP module version and status."),14,a.sub,false);
-        module=a.add(page,a.line(true));
-        identifyModule();
+        a.row(page,"shield",t("本机 Root 服务与 Android MCP","Local root service and Android MCP"),
+                t("进程 · 配置 · 安装","Process · Configuration · Install"),a.sub,()->new LocalModuleSheet(a));
         a.row(page,"settings",t("切换运行方式","Change setup"),null,a.sub,this::sheetDismissForSetup);
         sheet=a.sheet(page);
         sheet.setOnDismissListener(d->{main.removeCallbacksAndMessages(null);detach();});
@@ -281,41 +279,4 @@ final class ServiceSheet implements ServiceConnection {
         editor.setSelection(Math.min(editor.length(),start+text.length()));
     }
 
-    private void identifyModule(){
-        a.row(module,"shield",t("授权 Root 并识别模块","Grant root and detect module"),null,a.blue,()->runModule("status"));
-    }
-    private void control(String op){
-        if(rootBusy)return;
-        String label="start".equals(op)?t("启动模块","Start module"):"stop".equals(op)?t("停止模块","Stop module"):
-                t("重启模块","Restart module");
-        String warning="start".equals(op)?
-                t("模块将使用已有配置和 Root 权限运行。","The module will run with root using its existing configuration."):
-                t("停止或重启会断开该模块的现有连接。","Stopping or restarting disconnects the module’s current clients.");
-        confirm(label,warning,label,()->runModule(op));
-    }
-    private void runModule(String op){
-        if(rootBusy || !sheet.isShowing())return;
-        rootBusy=true;
-        module.removeAllViews();
-        moduleState.setText(t("等待 Root 授权和模块响应","Waiting for root approval and module response"));
-        new Thread(()->{
-            ModuleControl.Result result=ModuleControl.run(op);
-            a.runOnUiThread(()->{
-                rootBusy=false;
-                if(!sheet.isShowing() || a.isDestroyed())return;
-                moduleState.setText(result.label(a));
-                if(!result.ready()){
-                    identifyModule();
-                    return;
-                }
-                a.row(module,"refresh",t("刷新状态","Refresh status"),null,a.sub,()->runModule("status"));
-                if("stopped".equals(result.state)){
-                    a.row(module,"power",t("启动模块","Start module"),null,a.blue,()->control("start"));
-                }else{
-                    a.row(module,"refresh",t("重启模块","Restart module"),null,a.blue,()->control("restart"));
-                    a.row(module,"power",t("停止模块","Stop module"),null,a.red,()->control("stop"));
-                }
-            });
-        },"Module-control").start();
-    }
 }

@@ -10,8 +10,9 @@ final class ModuleControl {
     private ModuleControl(){}
 
     static final class Result {
-        final String state,version;
-        private Result(String state,String version){this.state=state;this.version=version;}
+        final String state,version,pid;
+        private Result(String state,String version,String pid){this.state=state;this.version=version;this.pid=pid;}
+        private Result(String state,String version){this(state,version,"");}
         private Result(String state){this(state,"");}
 
         // A valid module can be offline, e.g. while the user is fixing a login.
@@ -22,7 +23,7 @@ final class ModuleControl {
             }
         }
         String label(Main a){
-            String title="SSMCP "+version+" · ";
+            String title="SSMCP "+version+(pid.isEmpty()?"":" · PID "+pid)+" · ";
             switch(state){
                 case "connected":return title+a.lang("在线","Online");
                 case "partial":return title+a.lang("部分在线","Partially connected");
@@ -44,7 +45,7 @@ final class ModuleControl {
 
     // No relay, editor or intent data is ever interpolated into a root command.
     // Check the installed module on every call, including after permission changes.
-    private static final String CHECK=
+    static final String CHECK=
         "export PATH=/system/bin:/system/xbin\n"+
         "[ \"$(id -u)\" = 0 ] || exit 1\n"+
         "m=/data/adb/modules/ssmcp\n"+
@@ -72,7 +73,10 @@ final class ModuleControl {
             case "restart":action="ctl stop >/dev/null && ctl start >/dev/null || exit 46\nsleep 1\n";break;
             default:throw new IllegalArgumentException();
         }
-        return CHECK+action+"printf '%s\\n' \"$version\"\nctl status || exit 46\n";
+        return CHECK+action+"printf '%s\\n' \"$version\"\n"+
+                "MODDIR=$m; SSMCP_STATE=/data/adb/ssmcp; . \"$m/state.sh\"\n"+
+                "pid=$(live_ssmcp_pid 2>/dev/null) || pid=\n"+
+                "printf 'pid=%s\\n' \"$pid\"\nctl status || exit 46\n";
     }
 
     static Result parse(int code,String output){
@@ -91,8 +95,16 @@ final class ModuleControl {
         String version=output.substring(0,end);
         if(!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?"))return new Result("invalid");
         try{
-            String state=new JSONObject(output.substring(end+1)).getString("state");
-            Result result=new Result(state,version);
+            String body=output.substring(end+1),pid="";
+            if(body.startsWith("pid=")){
+                int line=body.indexOf('\n');
+                if(line<0)return new Result("invalid");
+                pid=body.substring(4,line);
+                if(!pid.isEmpty()&&!pid.matches("[1-9][0-9]{0,8}"))return new Result("invalid");
+                body=body.substring(line+1);
+            }
+            String state=new JSONObject(body).getString("state");
+            Result result=new Result(state,version,pid);
             if(result.ready())return result;
         }catch(org.json.JSONException ignored){}
         return new Result("invalid");
@@ -109,19 +121,46 @@ final class ModuleControl {
         return root(request.replyCommand(approved),(code,body)->code==0,error->false);
     }
 
+    static final class Raw {
+        final int code;
+        final String output;
+        Raw(int code,String output){this.code=code;this.output=output;}
+        boolean ok(){return code==0;}
+    }
+    // Only called with fixed, local operations. Editor text and APK bytes go via
+    // stdin, never through a shell command or intent.
+    static Raw config(String action, byte[] input){
+        switch(action){
+            case "read":case "save":case "tree":case "resource":case "validate":case "get /resources/~1local~1android":break;
+            default:throw new IllegalArgumentException("Invalid config action");
+        }
+        String guard="s=/data/adb/ssmcp\n"+
+                "[ -d \"$s\" ] && [ ! -L \"$s\" ] && [ \"$(stat -c %u:%a \"$s\")\" = 0:700 ] || exit 45\n"+
+                "[ -f \"$s/config.toml\" ] && [ ! -L \"$s/config.toml\" ] && [ \"$(stat -c %u:%h \"$s/config.toml\")\" = 0:1 ] || exit 45\n"+
+                "[ ! -L \"$s/config.toml.lock\" ] && [ ! -L \"$s/config.d\" ] || exit 45\n";
+        return raw(CHECK+guard+"exec \"$m/bin/ssmcp\" -F \"$s/config.toml\" config "+action,
+                input, 8*1024*1024);
+    }
+    static Raw androidResource(){return config("get /resources/~1local~1android",new byte[0]);}
+    static Raw raw(String cmd, byte[] input,int limit){
+        return root(cmd,input,limit,(code,body)->new Raw(code,body),error->new Raw(-1,error));
+    }
     private static <T> T root(String cmd,BiFunction<Integer,String,T> parse,Function<String,T> failure){
+        return root(cmd,new byte[0],32768,parse,failure);
+    }
+    private static <T> T root(String cmd,byte[] input,int limit,BiFunction<Integer,String,T> parse,Function<String,T> failure){
         Process p;
         try{
             p=new ProcessBuilder("su","-c",cmd).redirectError(new File("/dev/null")).start();
         }catch(IOException | SecurityException e){return failure.apply("no_su");}
         // Drain while the process runs so a large status document cannot fill the pipe.
         FutureTask<T> read=new FutureTask<>(()->{
-            p.getOutputStream().close();
+            try(OutputStream out=p.getOutputStream()){out.write(input);}
             try(InputStream in=p.getInputStream()){
                 ByteArrayOutputStream buf=new ByteArrayOutputStream();
                 byte[] block=new byte[1024];
                 for(int n;(n=in.read(block))>0;){
-                    if(buf.size()+n>32768)return failure.apply("invalid");
+                    if(buf.size()+n>limit)return failure.apply("invalid");
                     buf.write(block,0,n);
                 }
                 return parse.apply(p.waitFor(),buf.toString("UTF-8"));
