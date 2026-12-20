@@ -43,6 +43,11 @@ mkdir -p "$work/device-approval-checks"
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/DeviceApproval.java tests/DeviceApprovalTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.DeviceApprovalTest
+javac -encoding UTF-8 -d "$work/device-approval-checks" \
+    src/app/ssmcp/relay/PinCredential.java tests/PinCredentialTest.java \
+    src/app/ssmcp/relay/AppLockPolicy.java tests/AppLockPolicyTest.java
+java -cp "$work/device-approval-checks" app.ssmcp.relay.PinCredentialTest
+java -cp "$work/device-approval-checks" app.ssmcp.relay.AppLockPolicyTest
 # Package a separately signed companion, installed only after the user chooses it.
 service=build/ssmcp-service.apk
 if [[ ${1:-} != --release ]]; then service=build/ssmcp-service-debug.apk; fi

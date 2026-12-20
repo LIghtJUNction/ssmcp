@@ -29,6 +29,7 @@ public final class Main extends Surface {
     private float swipeX,swipeY;
     private boolean swiping,eligible;
     @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(gate.blocked())return true;
         int action=event.getActionMasked();
         float dx=event.getX()-swipeX,dy=event.getY()-swipeY;
         if(action==MotionEvent.ACTION_DOWN){
@@ -58,7 +59,9 @@ public final class Main extends Surface {
         }
         return super.dispatchTouchEvent(event);
     }
-    @Override void afterUnlock(){if(setup!=null)setup.resume();else desk.afterUnlock();}
+    @Override void afterUnlock(){
+        if(visible)resumeUnlocked();
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(setup!=null){setup.result(request);return;}
@@ -96,9 +99,9 @@ public final class Main extends Surface {
         IO.execute(()->{
             try{
                 T t=job.load();
-                runOnUiThread(()->{if(ticket==generation && !isDestroyed())done.accept(t);});
+                runOnUiThread(()->{if(ticket==generation&&!isDestroyed())gate.whenUnlocked(()->{if(ticket==generation&&!isDestroyed())done.accept(t);});});
             }catch(Exception e){
-                runOnUiThread(()->{if(ticket==generation && !isDestroyed())fail.accept(e);});
+                runOnUiThread(()->{if(ticket==generation&&!isDestroyed())gate.whenUnlocked(()->{if(ticket==generation&&!isDestroyed())fail.accept(e);});});
             }
         });
     }
@@ -149,7 +152,11 @@ public final class Main extends Surface {
     @Override protected void onResume(){
         super.onResume();
         visible=true;
+        if(!gate.blocked())resumeUnlocked();
+    }
+    private void resumeUnlocked(){
         if(setup!=null){setup.resume();return;}
+        desk.afterUnlock();
         UpdateSheet.resumed(this);
         if(awaitingBrowser && retrySignIn!=null)retrySignIn.setVisibility(View.VISIBLE);
         clock.removeCallbacks(releaseConnection);
@@ -190,6 +197,7 @@ public final class Main extends Surface {
     }
     @Override public void onBackPressed(){goBack();}
     private void goBack(){
+        if(gate.blocked())return;
         if(setup!=null){finish();return;}
         if(adding){
             if(busy){connect(pendingUrl,byToken);return;}
