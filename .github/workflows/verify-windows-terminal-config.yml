@@ -1,7 +1,7 @@
 name: Effective Windows terminal configuration verification
 on:
   push:
-    branches: [verify/windows-terminal-config-20261219]
+    branches: [main]
 permissions:
   contents: read
 jobs:

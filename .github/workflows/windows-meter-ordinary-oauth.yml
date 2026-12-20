@@ -3,7 +3,7 @@ name: Windows Meter OAuth compatibility
 on:
   workflow_dispatch:
   push:
-    branches: [main, test/windows-meter-ordinary-ci-20261219]
+    branches: [main]
     paths:
       - '.github/workflows/windows-meter-ordinary-oauth.yml'
       - 'tests/windows-meter-ordinary-oauth.py'
