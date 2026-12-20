@@ -84,8 +84,7 @@ function Clear-OwnedFixtureProfile([string]$Sid) {
         }
         if (($attempt -eq 10) -or ($attempt -gt 10 -and $attempt % 10 -eq 0)) {
             $targets = Get-CimInstance -ClassName Win32_Process | Where-Object {
-                $_.ProcessId -ne $PID -and $_.CommandLine -and
-                $_.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+                $_.ProcessId -ne $PID
             }
             foreach ($target in $targets) {
                 $owner = Invoke-CimMethod -InputObject $target -MethodName GetOwnerSid
