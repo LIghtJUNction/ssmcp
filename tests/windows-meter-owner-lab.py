@@ -271,8 +271,9 @@ def native_lab(cli, ready):
         # on the lifetime of the preceding CMD publisher session.
         for shell, operation, marker in (PROBE_CMD, PROBE_PS):
             shell_env = clean_environment(work, f'fixture-shell-{shell}')
+            text_run([str(cli), 'trust', 'add', origin.netloc, p['spki']], work, shell_env)
             publication = pinned + ['--windows-shell', shell, target, '--device-code']
-            with events(publication, shell_env) as (proc, q):
+            with events(publication, work, shell_env) as (proc, q):
                 event = wait_event(proc, q, lambda item: item.get('type') == 'device_code',
                                    f'{shell} publisher device consent')
                 approve(p, 'device_code', event, 'owner')
@@ -281,7 +282,7 @@ def native_lab(cli, ready):
                            f'{shell} authenticated publisher')
                 print(f'PASS enrolled native publisher device grant: {shell}', flush=True)
                 args = ['route','terminal',target,p['device'],shell,operation]
-                result = json.loads(text_run(pinned + args, work, shell_env, case=f'{shell} owner').stdout)
+                result = json.loads(text_run(pinned + args, work, owner_env, case=f'{shell} owner').stdout)
                 structured = result.get('structuredContent')
                 require(result.get('isError') is False and isinstance(structured, dict)
                         and structured.get('exitCode') == 0 and structured.get('stdout','').strip() == marker,
