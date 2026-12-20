@@ -30,6 +30,16 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.29.0
+
+[Source `0fa830f`](https://github.com/LIghtJUNction/ssmcp/commit/0fa830fb9fe61a114d0f8208462bba2d0b00641b) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.29.0) · [Build 50663367366](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663367366) · [Installers 50664313248](https://github.com/LIghtJUNction/ssmcp/actions/runs/50664313248)
+
+All six Linux, macOS and Windows native build and installer jobs passed, on x86-64 and ARM64. All 23 published files matched the local sizes and SHA-256 digests. The SHA-256 of [SHA256SUMS](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.29.0/SHA256SUMS) is `c6a10caf7a0416f42a42053c7d6dc02630dcf96a2355dea821e7113f8d5661ef`. Both module feeds, both module ZIPs, the app APK and app feed were verified before promotion to latest.
+
+The frozen Linux checkout passed 316 Rust tests with four specialized fixtures ignored by the default run. The Android TLS fixtures and separate user-namespace shell identity test passed independently. The [paired real Windows/Meter workflow](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663282362), [ordinary OAuth](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663282460), [native relay VM](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663282324), [terminal configuration](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663282396), and [atomic resource configuration](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663282338) also passed from the exact release source.
+
+Kam 0.6.16 and Android NDK 30.0.16248370 built the ARM64 module. Its ZIP SHA-256 is `1a664baebe2ae7606565cdb5797db6671065f9c08e71e578e32ba70455770b62`. The companion APK is the independently signed Android 0.2.11 release. This release verification did not update or test an installed rooted device.
+
 ## Release verification for v0.27.2
 
 [Source `5f62c6e`](https://github.com/LIghtJUNction/ssmcp/commit/5f62c6e7e365cceba89f8727cbb5118e399748dd) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) · [Build 49230749882](https://github.com/LIghtJUNction/ssmcp/actions/runs/49230749882) · [Installers 49232735158](https://github.com/LIghtJUNction/ssmcp/actions/runs/49232735158)
