@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Run the native CLI only against an explicitly provisioned loopback fixture."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from http import HTTPStatus
 import json
+from io import StringIO
 import os
 from pathlib import Path
 from queue import Empty, Queue
@@ -27,6 +28,11 @@ MAX_RESPONSE = 8_192
 PROBE_CMD = ('cmd', 'echo SSMCP-METER-LAB-CMD', 'SSMCP-METER-LAB-CMD')
 PROBE_PS = ('powershell', "Write-Output 'SSMCP-METER-LAB-PS'", 'SSMCP-METER-LAB-PS')
 MAX_READY = 16_384
+# Owner commands have an 8s TLS connect and 75s CLI exchange budget.
+# The fixture must not kill the controller before it can return a definitive
+# response or its own timeout. Other cases keep the shorter fail-closed bound.
+OWNER_PROCESS_TIMEOUT = 100
+OTHER_PROCESS_TIMEOUT = 35
 
 
 class LabError(RuntimeError):
@@ -207,13 +213,18 @@ def native_diagnostic(proc):
 
 
 def text_run(args, work, env, expected=True, case=None):
+    deadline = OWNER_PROCESS_TIMEOUT if case in ('cmd owner', 'powershell owner') else OTHER_PROCESS_TIMEOUT
     try:
         proc = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
-    except (OSError, subprocess.TimeoutExpired):
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=deadline)
+    except subprocess.TimeoutExpired:
         if case:
-            print(f'CHECK native fixture {case}: execution unavailable', flush=True)
-        raise LabError('Fixed native command did not complete') from None
+            print(f'CHECK native fixture {case}: process deadline expired', flush=True)
+        raise LabError('Fixed native command exceeded process deadline') from None
+    except OSError:
+        if case:
+            print(f'CHECK native fixture {case}: process launch failed', flush=True)
+        raise LabError('Fixed native command could not start') from None
     if case:
         detail = native_diagnostic(proc)
         print(f'CHECK native fixture {case}: exit={proc.returncode}; {detail}', flush=True)
@@ -408,6 +419,29 @@ class InputValidation(unittest.TestCase):
         self.assertEqual(report(b'', b'{"isError":true,"structuredContent":{"exitCode":9,"stderr":"secret"}}'),
                          'terminal command exit 9')
         self.assertEqual(report(b'', b'private fixture data', 0), 'no HTTP error')
+
+    def test_native_process_deadlines_are_bounded_and_fail_closed(self):
+        captured = StringIO()
+        with redirect_stdout(captured):
+            completed = subprocess.CompletedProcess([], 0, b'', b'')
+            with patch(__name__+'.subprocess.run', return_value=completed) as mocked:
+                text_run([], '.', {}, case='powershell owner')
+                self.assertEqual(mocked.call_args.kwargs['timeout'], OWNER_PROCESS_TIMEOUT)
+                text_run([], '.', {}, case='cmd owner')
+                self.assertEqual(mocked.call_args.kwargs['timeout'], OWNER_PROCESS_TIMEOUT)
+                text_run([], '.', {}, case='powershell other')
+                self.assertEqual(mocked.call_args.kwargs['timeout'], OTHER_PROCESS_TIMEOUT)
+            for exc, message in (
+                (subprocess.TimeoutExpired([], 100, output=b'private fixture data'), 'exceeded process deadline'),
+                (OSError('private fixture data'), 'could not start'),
+            ):
+                with patch(__name__+'.subprocess.run', side_effect=exc) as mocked:
+                    with self.assertRaisesRegex(LabError, message):
+                        text_run([], '.', {}, case='powershell owner')
+                    self.assertEqual(mocked.call_count, 1)  # never replay a command
+        self.assertIn("process deadline expired", captured.getvalue())
+        self.assertIn("process launch failed", captured.getvalue())
+        self.assertNotIn("private fixture data", captured.getvalue())
 
     def test_disposable_windows_paths_do_not_get_real_homes(self):
         with TemporaryDirectory() as temp:
