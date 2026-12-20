@@ -705,6 +705,10 @@ public final class Main extends Surface {
         // Meter keeps a first-party browser session independent of the app's MCP grant.
         // Let its browser own cookies, prompts and TLS. No token or JS bridge is injected.
         if(!url.startsWith(current.origin+"/")){note(lang("授权页面与当前中继不匹配","Approval address does not match the current relay"));return;}
+        openAccessTab(url,current.origin);
+    }
+    // This is browser-only: no app session or management token is exported.
+    private void openAccessTab(String url,String origin){
         Intent tabIntent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
         Bundle options=new Bundle();
         options.putBinder("android.support.customtabs.extra.SESSION",null);
@@ -730,7 +734,7 @@ public final class Main extends Surface {
             }catch(ActivityNotFoundException|SecurityException unavailable){returningFromAccess=false;}
         }
         new AlertDialog.Builder(this).setTitle(lang("需要在中继确认","Confirm on the relay"))
-                .setMessage("当前浏览器不支持应用内标签。可以选择在浏览器中打开 "+current.origin+"。")
+                .setMessage("当前浏览器不支持应用内标签。可以选择在浏览器中打开 "+origin+"。")
                 .setNegativeButton(lang("取消","Cancel"),null).setPositiveButton(lang("打开浏览器","Open browser"),(d,i)->{
                     returningFromAccess=true;browser(url);
                 }).show();
@@ -831,20 +835,43 @@ public final class Main extends Surface {
     }
     private void code(){
         LinearLayout l=line(true);
-        text(l,lang("授权新设备","Authorize a device"),23,ink,true);space(l,10);text(l,current.origin,14,sub,false);
+        String issuer=current.portal(profile,"device");
+        text(l,lang("授权新设备","Authorize a device"),23,ink,true);space(l,10);
+        text(l,lang("当前授权页：","Current approval page: ")+issuer,14,sub,false);
         space(l,22);
-        EditText value=add(l,input("XXXX-XXXX"));
-        value.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        value.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16),new InputFilter.AllCaps()});
-        value.setTextSize(22);value.setTypeface(Typeface.MONOSPACE);value.setGravity(Gravity.CENTER);
-        space(l,10);text(l,lang("输入新设备显示的 8 位短码，核对设备名称后确认。","Enter the eight-character code and confirm the device name."),14,sub,false);
+        EditText value=add(l,input(lang("XXXX-XXXX 或授权链接","XXXX-XXXX or approval link")));
+        value.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        value.setSingleLine(true);
+        value.setImeOptions(EditorInfo.IME_ACTION_GO|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        value.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1024)});
+        value.setTextSize(16);value.setTypeface(Typeface.MONOSPACE);
+        space(l,10);
+        text(l,lang("优先粘贴新设备完整授权链接。手动输入短码时，必须选择签发该码的中继，且新设备仍在等待授权。",
+                "Prefer pasting the full link. A short code works only on its issuing relay while the new device is awaiting approval."),14,sub,false);
         space(l,22);
         TextView go=add(l,button(lang("继续","Continue"),true,()->{}));Dialog d=sheet(l);
-        go.setOnClickListener(v->{
-            String raw=value.getText().toString().replaceAll("[- ]","").toUpperCase(Locale.ROOT);
-            if(!raw.matches("[A-HJ-NP-Z2-9]{8}")){value.setError(lang("请核对设备码","Check the device code"));return;}
-            d.dismiss();
-            openAccess(current.portal(profile,"device")+"?user_code="+raw.substring(0,4)+"-"+raw.substring(4));
+        Runnable submit=()->{
+            DeviceApproval request;
+            try{request=DeviceApproval.parse(value.getText().toString(),issuer);}
+            catch(IllegalArgumentException invalid){
+                value.setError(lang("请粘贴完整 HTTPS 授权链接或输入有效的 8 位短码",
+                        "Paste a complete HTTPS approval link or enter a valid eight-character code"));return;
+            }
+            if(request.differentIssuer){
+                // A complete link may target another issuer, e.g. the hosted relay.
+                // Do not silently send it to the selected relay or inject a token.
+                new AlertDialog.Builder(this).setTitle(lang("此链接来自其他授权页","Different authorization page"))
+                        .setMessage(lang("请在新设备上核对以下授权地址后继续：","Confirm the address on the new device before continuing: ")+
+                                "\n"+request.origin+request.path)
+                        .setNegativeButton(lang("取消","Cancel"),null)
+                        .setPositiveButton(lang("打开授权链接","Open approval link"),(a,i)->{d.dismiss();openAccessTab(request.url,request.origin);}).show();
+                return;
+            }
+            d.dismiss();openAccessTab(request.url,request.origin);
+        };
+        go.setOnClickListener(v->submit.run());
+        value.setOnEditorActionListener((v,action,event)->{
+            if(action==EditorInfo.IME_ACTION_GO){submit.run();return true;}return false;
         });
         value.requestFocus();value.postDelayed(()->getSystemService(InputMethodManager.class).showSoftInput(value,0),190);
     }
