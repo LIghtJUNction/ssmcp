@@ -848,7 +848,10 @@ impl Session {
         }
         let callback: Result<Callback> = async {
             let prompt = self.present("", &authorization, 300)?;
-            if prompt.is_none() {
+            if prompt.is_none()
+                && std::env::var_os("SSMCP_TEST_NO_BROWSER").as_deref()
+                    != Some(std::ffi::OsStr::new("1"))
+            {
                 let browser = open_browser(&authorization);
                 if !show_url {
                     let mut opener = browser?;

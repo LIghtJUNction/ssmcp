@@ -155,7 +155,7 @@ def clean_environment(work, label):
         (home / folder).mkdir()
     e.update(HOME=str(home), USERPROFILE=str(home), XDG_STATE_HOME=str(home/'state'),
              XDG_CONFIG_HOME=str(home/'config'), LOCALAPPDATA=str(home/'local'), APPDATA=str(home/'roam'),
-             SSMCP_DESKTOP_EVENTS='1')
+             SSMCP_DESKTOP_EVENTS='1', SSMCP_TEST_NO_BROWSER='1')
     return e
 
 
