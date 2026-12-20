@@ -272,7 +272,10 @@ public final class Main extends Surface {
         TextView alternative=add(page,button(token?lang("返回浏览器登录","Sign in with a browser"):lang("使用访问令牌","Use an access token"),false,()->connect(address.getText().toString(),!token)));
         hit(alternative,0,26,()->connect(address.getText().toString(),!token));
         if(token)alternative.setTextSize(14);else {alternative.setTextColor(sub);alternative.setTextSize(14);}
-        if(current==null)add(page,button(lang("切换运行方式","Change setup"),false,()->Setup.choose(this)));
+        if(current==null){
+            add(page,button(lang("本机服务","Local service"),false,()->new LocalModuleSheet(this)));
+            add(page,button(lang("切换运行方式","Change setup"),false,()->Setup.choose(this)));
+        }
         fill(page);space(page,22);
         enter(page);
     }
@@ -898,7 +901,7 @@ public final class Main extends Surface {
         section(l,lang("语言","Language"));
         choices(l,d,prefs,"language",new String[]{lang("跟随系统","System"),"简体中文","English"});
         space(l,20);
-        row(l,"lock",lang("指纹与应用锁","App lock"),AppLock.enabled(this)?lang("已开启","Enabled"):lang("指纹或锁屏密码","Biometrics or screen lock"),blue,()->{d.dismiss();gate.toggle();});
+        row(l,"lock",lang("应用锁","App lock"),AppLock.description(this),blue,()->{d.dismiss();gate.configure();});
     }
     private void choices(LinearLayout l,Dialog d,SharedPreferences prefs,String key,String[] labels){
         int selected=prefs.getInt(key,0);

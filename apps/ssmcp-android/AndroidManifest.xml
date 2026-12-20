@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ssmcp.relay" android:versionCode="21" android:versionName="0.2.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ssmcp.relay" android:versionCode="22" android:versionName="0.2.10">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <queries>
         <package android:name="app.ssmcp.publisher"/>
+        <package android:name="io.github.lightjunction.androidmcp.core"/>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>

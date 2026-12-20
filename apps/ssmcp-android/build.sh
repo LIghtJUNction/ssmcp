@@ -46,9 +46,18 @@ java -cp "$work/device-approval-checks" app.ssmcp.relay.DeviceApprovalTest
 # Package a separately signed companion, installed only after the user chooses it.
 service=build/ssmcp-service.apk
 if [[ ${1:-} != --release ]]; then service=build/ssmcp-service-debug.apk; fi
-SSMCP_KEYSTORE="$key" bash extension/build.sh "${1:---debug}"
 mkdir -p "$work/assets"
-cp "$service" "$work/assets/ssmcp-service.apk"
+if [[ -n ${SSMCP_REUSE_SERVICE_APK:-} ]]; then
+  # Manager-only release: reuse the exact already-published 0.26.0.1 companion.
+  # A new core/extension release must still compile and verify both native ABIs.
+  [[ ${1:-} == --release ]] || { echo 'Companion reuse is release-only' >&2; exit 1; }
+  cp -- "$SSMCP_REUSE_SERVICE_APK" "$work/assets/ssmcp-service.apk"
+  printf '%s  %s\n' '3b6ad8c0d1f7ea6c8d436dc86cde2c73942f4ebffb5fcab9567ae38dc01c965d' "$work/assets/ssmcp-service.apk" | sha256sum -c -
+  "$tools/apksigner" verify "$work/assets/ssmcp-service.apk"
+else
+  SSMCP_KEYSTORE="$key" bash extension/build.sh "${1:---debug}"
+  cp "$service" "$work/assets/ssmcp-service.apk"
+fi
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$manifest" --java "$work/java" "${extra[@]}" -o "$work/base.apk" "$work/res.zip"
 find src "$work/java" -name '*.java' > "$work/files"
@@ -76,6 +85,11 @@ fi
 "$tools/apksigner" verify "$out"
 if [[ ${1:-} == --release ]]; then
   cert=$("$tools/apksigner" verify --print-certs "$out")
+  if [[ -n ${SSMCP_REUSE_SERVICE_APK:-} ]]; then
+    companion_cert=$("$tools/apksigner" verify --print-certs "$work/assets/ssmcp-service.apk" | grep 'certificate SHA-256 digest:')
+    manager_cert=$(printf '%s\n' "$cert" | grep 'certificate SHA-256 digest:')
+    [[ "$manager_cert" == "$companion_cert" ]] || { rm -f "$out"; echo 'Manager and companion signing key mismatch' >&2; exit 1; }
+  fi
   if [[ "$cert" == *"CN=Android Debug"* ]]; then
     echo "Refusing a debug-signed release" >&2
     exit 1

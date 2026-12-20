@@ -57,6 +57,14 @@
 
 已安装 SSMCP Magisk 或 KernelSU 模块的用户可在「本机服务」中手动授权 Root，查看状态并启动、停止或重启模块。模块继续使用原有配置，管理应用不会自动覆盖它。
 
+从 0.2.10 起，连接页无需登录即可打开「本机服务」，也可从已登录的「本机服务 → 本机 Root 服务与 Android MCP」进入。点击授权 Root 后可查看状态、启动、停止、重启，或直接编辑模块的 `/data/adb/ssmcp/config.toml`。保存时使用 CLI 的 `config save`，校验主文件和全部启用的 `config.d` 片段，若磁盘内容在编辑期间变化则拒绝覆盖。挂载改动遵循原有热加载逻辑；连接设置修改后手动重启。不会自动改写片段、环境文件、授权策略或重启现有连接。
+
+### 一键安装并配置 Android MCP
+
+在 Android 12+ 的主用户、已授权 Root 的模块模式下，点击「一键安装并配置 Android MCP」，核对共享提示并确认。安装器仅在缺少或官方签名版本过旧时下载固定校验的 Android MCP 1.21.16，不会降级或覆盖非官方签名包。新配置原子写入 `/local/android` stdio resource 和 `/android` 共享挂载（模式 0700），调用时以 Android shell（UID 2000）启动，不开放 HTTP 监听端口。共享范围遵循当前中继与设备授权；插件、接管、设备安装及无人值守的授权政策仍由 Android MCP 独立管理。
+
+重复执行不会添加重复挂载、启动重复服务或覆盖已有同名资源。已经配置的官方 stdio 入口或本地 HTTP `127.0.0.1:17843/mcp` 入口保持不变，HTTP 进程与令牌不由本安装器管理。如果已有其他同名资源、主机独立挂载冲突或配置在执行过程中改变，则拒绝写入。普通模式不能取得 Android shell 权限，不提供该安装配置入口。
+
 ### 本机 sudo 验证
 
 从管理应用 0.2.7 起，Android 11 及以上可在 Root 模式下验证模块发来的 `sudo` 请求。默认免验证。要启用验证，请在[模块控制页](../../packaging/magisk/README.md)打开 `shell.toml`，将 `auth` 设为 `"device"`（强生物识别或锁屏凭据）、`"biometric"`（仅强生物识别）或 `"credential"`（仅系统 PIN、图案或密码）。按 `nopasswd` 规则匹配的命令可免验证。
@@ -102,6 +110,7 @@ adb install -r build/ssmcp-android.apk
 ```
 
 设置 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指向已安装的 SDK。构建脚本先签名扩展，再将扩展 APK 放入管理应用的 assets。默认使用本机 Android 调试签名。正式包使用 `./build.sh --release`，须指定 `SSMCP_KEYSTORE` 和 `SSMCP_STORE_PASS_FILE` 或 `SSMCP_STORE_PASS`。迁移签名时可通过 `SSMCP_SIGNING_LINEAGE` 传入 Android 签名历史文件。签名材料保存在仓库之外。正式包禁用调试、明文 HTTP 和备份。
+如果只是管理应用更新、扩展源码未变化，可通过 `SSMCP_REUSE_SERVICE_APK=/path/to/ssmcp-service.apk ./build.sh --release` 重用 0.2.9 发布中完全相同、签名匹配且 SHA-256 已固定的 0.26.0.1 扩展。完整核心/扩展升级仍需重新构建两个 ABI。
 
 ## 本地验收
 
@@ -130,6 +139,10 @@ mkdir -p build/tests
 javac -cp "$ANDROID_JSON_JAR" -d build/tests src/app/ssmcp/relay/SudoRequest.java tests/SudoRequestTest.java
 java -cp "build/tests:$ANDROID_JSON_JAR" app.ssmcp.relay.SudoRequestTest
 ```
+
+### Android MCP 配置计划测试
+
+使用真实 Android 的 org.json 或通过 `ANDROID_JSON_JAR` 指向兼容 JVM 实现，编译并运行 `AndroidMcpPlanTest.java` 与 `AndroidMcpPlan.java`。测试覆盖新配置、重复配置、已存在的 HTTP、错误 stdio 参数、冲突以及缺少原子编辑能力，不执行 Root 命令或安装应用。
 
 ### 模拟器 fixture
 
