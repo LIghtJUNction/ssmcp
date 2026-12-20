@@ -1,14 +1,12 @@
 package app.ssmcp.relay;
-
 import org.json.*;
 
-/** Pure JSON tests; no su, installation, networking or configuration writes. */
+/** Pure JSON tests: no su, installation, networking or configuration writes. */
 public final class AndroidMcpPlanTest {
     private static void check(boolean ok){if(!ok)throw new AssertionError();}
     private static JSONObject tree() throws Exception {
         return new JSONObject().put("revision","fixture").put("shared",new JSONArray())
-                .put("hosts",new JSONArray()).put("resources",new JSONArray())
-                .put("capabilities",new JSONObject().put("atomic_resource_mount",true));
+                .put("hosts",new JSONArray()).put("resources",new JSONArray());
     }
     private static JSONObject resource(String transport,String source) throws Exception {
         return new JSONObject().put("path",AndroidMcpPlan.RESOURCE).put("transport",transport)
@@ -20,21 +18,26 @@ public final class AndroidMcpPlanTest {
     public static void main(String[] args)throws Exception{
         JSONObject t=tree();
         check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.NEW);
-        JSONObject request=AndroidMcpPlan.request(t);
-        check(request.getString("revision").equals("fixture"));
-        check(request.getJSONObject("mount").getString("mode").equals("0700"));
-        check(request.getJSONArray("args").getString(0).equals("2000"));
+        String original="# comment\n[mounts]\n";
+        JSONObject request=AndroidMcpPlan.saveRequest(t,original);
+        check(request.getString("original").equals(original));
+        String contents=request.getString("contents");
+        check(contents.startsWith(original));
+        check(contents.contains("[resources.\"/local/android\"]"));
+        check(contents.contains("[mounts.\"/android\"]"));
+        check(contents.contains("bearer_token_file = \"android-mcp-managed.token\""));
+        check(contents.contains("url = \"http://127.0.0.1:17843/mcp\""));
         t.getJSONArray("shared").put(mount("resource:/local/android"));
         t.getJSONArray("resources").put(resource("http",AndroidMcpPlan.HTTP));
         check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.HTTP);
-        try{AndroidMcpPlan.request(t);throw new AssertionError();}catch(IllegalArgumentException expected){}
-        t.getJSONArray("resources").put(0,resource("stdio",AndroidMcpPlan.SU));
-        check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.STDIO);
-        JSONObject declaration=new JSONObject().put("command",AndroidMcpPlan.SU)
-                .put("args",request.getJSONArray("args"));
-        check(AndroidMcpPlan.matchesStdio(declaration));
-        declaration.put("args",new JSONArray().put("0"));
-        check(!AndroidMcpPlan.matchesStdio(declaration));
+        check("existing_http".equals(AndroidMcpPlan.configure(t,(action,body)->{throw new AssertionError("no writes");})));
+        try{AndroidMcpPlan.saveRequest(t,original);throw new AssertionError();}catch(IllegalArgumentException expected){}
+        JSONObject managed=new JSONObject().put("type","streamable-http").put("url",AndroidMcpPlan.HTTP)
+                .put("bearer_token_file",AndroidMcpPlan.TOKEN);
+        check(AndroidMcpPlan.managed(managed));managed.put("bearer_token_file","other.token");
+        check(!AndroidMcpPlan.managed(managed));
+        t.getJSONArray("resources").put(0,resource("stdio","/system/bin/su"));
+        check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.CONFLICT);
         t.getJSONArray("resources").put(0,resource("http","https://unrelated.example/mcp"));
         check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.CONFLICT);
         t=tree();t.getJSONArray("shared").put(mount("/sdcard"));
@@ -43,8 +46,6 @@ public final class AndroidMcpPlanTest {
         check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.CONFLICT);
         t=tree();t.getJSONArray("hosts").put(new JSONObject().put("mounts",new JSONArray().put(mount("/sdcard"))));
         check(AndroidMcpPlan.inspect(t)==AndroidMcpPlan.State.CONFLICT);
-        t=tree();t.getJSONObject("capabilities").put("atomic_resource_mount",false);
-        try{AndroidMcpPlan.request(t);throw new AssertionError();}catch(IllegalArgumentException expected){}
-        System.out.println("PASS new config, idempotent HTTP/stdio, command validation, conflicting mounts, unsupported atomic edit");
+        System.out.println("PASS HTTP plan, managed token, retries, conflicts and restricted stdio refusal");
     }
 }
