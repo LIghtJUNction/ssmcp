@@ -60,7 +60,7 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 
 | What you want to do | What to install |
 | --- | --- |
-| Android 9+ manager | [Download the 0.2.9 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.9/ssmcp-android.apk). Choose a setup mode before signing in. |
+| Android 9+ manager | [Download the 0.2.11 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.11/ssmcp-android.apk). Choose a setup mode before signing in. |
 | Android setup | Install the [CLI extension](apps/ssmcp-android/README.md#本机服务) without root, or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
 | Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
 | Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`. |
