@@ -227,7 +227,7 @@ public final class Review extends Surface {
         }
     }
     private void submit(boolean approve){
-        if(!alive() || busy || item==null) return;
+        if(!alive() || !foreground || gate.blocked() || busy || item==null) return;
         if(locked(this)){status(lang("请先解锁手机","Unlock your phone first"));return;}
         if(!relay.current(epoch) || item.optLong("expires_at")<=Relay.now()){expired();return;}
         String number=approve && digits!=null ? digits.getText().toString() : "";
@@ -241,7 +241,7 @@ public final class Review extends Surface {
         io.execute(()->{
             try{
                 JSONObject current=fresh();
-                if(!foreground || isFinishing() || isDestroyed() || locked(this))
+                if(!foreground || gate.blocked() || isFinishing() || isDestroyed() || locked(this))
                     throw new IOException(lang("请解锁后重新确认","Unlock and confirm again"));
                 relay.decide(current,approve,number,epoch);
                 Watch.dismiss(this,relay,expected);
