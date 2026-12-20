@@ -172,12 +172,38 @@ def text_run(args, work, env, expected=True, case=None):
         # kinds enter public logs. Never publish the original process output.
         status = re.search(rb'Windows terminal request returned HTTP ([1-5][0-9][0-9])', proc.stderr)
         detail = f'HTTP {status[1].decode("ascii")}' if status else 'no HTTP error'
-        if b'publishing authorization required' in proc.stderr:
-            detail = 'no enrolled cache'
-        elif b'could not refresh publishing authorization' in proc.stderr:
-            detail = 'credential refresh failed'
-        elif b'not supported' in proc.stderr.lower():
-            detail = 'unsupported operation'
+        categories = (
+            (b'publishing authorization required', 'no enrolled cache'),
+            (b'could not refresh publishing authorization', 'credential refresh failed'),
+            (b'refusing Meter owner-terminal profile', 'enrollment profile rejected'),
+            (b'cached OAuth grant does not match', 'credential client mismatch'),
+            (b'cannot discover SSMCP publishing', 'relay discovery failed'),
+            (b'expected an exact device name', 'invalid device name'),
+            (b'invalid Windows terminal response', 'invalid terminal response'),
+            (b'Windows terminal requires', 'invalid terminal route'),
+            (b'not supported', 'unsupported operation'),
+            (b'connection closed', 'connection closed'),
+            (b'incomplete message', 'incomplete response'),
+            (b'timed out', 'timeout'),
+            (b'elapsed', 'timeout'),
+            (b'certificate', 'certificate verification failed'),
+        )
+        if not status:
+            for needle, category in categories:
+                if needle.lower() in proc.stderr.lower():
+                    detail = category
+                    break
+            else:
+                if len(proc.stdout) <= MAX_RESPONSE:
+                    try:
+                        value = json.loads(proc.stdout)
+                        structured = value.get('structuredContent')
+                        if value.get('isError') is True and isinstance(structured, dict):
+                            code = structured.get('exitCode')
+                            if type(code) is int and 0 <= code <= 4294967295:
+                                detail = f'terminal command exit {code}'
+                    except (ValueError, AttributeError, TypeError):
+                        pass
         print(f'CHECK native fixture {case}: exit={proc.returncode}; {detail}', flush=True)
     require((proc.returncode == 0) == expected, 'Unexpected status from fixed native CLI action')
     return proc
