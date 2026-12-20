@@ -40,7 +40,7 @@ Network Fabric: publish an explicit network resource; use net help in the root M
 Network sharing defaults off. net run sets a child-process proxy; it does not isolate arbitrary applications.
 On first connection, verify and accept the displayed TLS public-key fingerprint.
 Device-code login uses a signed-in phone or computer; no callback port is required.
-Use --device-code to require it, or --browser for a local browser callback.
+Use --device-code to require it, --mobile to ask the SSMCP Android app for confirmation, or --browser for a local browser callback.
 Older OAuth servers use browser authorization. A .local host can use a private lan_token_file and ca_file instead.
 Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
@@ -262,8 +262,10 @@ pub async fn run() -> Result<ExitCode> {
         [flag] if flag == "--background" => (None, None),
         [flag, target] if flag == "--background" => (Some(target), None),
         [flag, target] if flag == "--device-code" => (Some(target), Some(Browser::DeviceCode)),
+        [flag, target] if flag == "--mobile" => (Some(target), Some(Browser::Mobile)),
         [flag, target] if flag == "--browser" => (Some(target), Some(Browser::Local)),
         [target, flag] if flag == "--device-code" => (Some(target), Some(Browser::DeviceCode)),
+        [target, flag] if flag == "--mobile" => (Some(target), Some(Browser::Mobile)),
         [target, flag] if flag == "--browser" => (Some(target), Some(Browser::Local)),
         [target] => (Some(target), Some(Browser::Terminal)),
         _ => return Ok(usage()),

@@ -41,6 +41,8 @@ struct Metadata {
     token_endpoint: Url,
     registration_endpoint: Option<Url>,
     device_authorization_endpoint: Option<Url>,
+    #[serde(default)]
+    ssmcp_mobile_device_approval: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +163,7 @@ pub(crate) struct Session {
 pub(crate) enum Browser {
     Terminal,
     DeviceCode,
+    Mobile,
     Local,
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     AndroidMenu,
@@ -168,7 +171,14 @@ pub(crate) enum Browser {
 
 impl Browser {
     fn is_terminal(self) -> bool {
-        matches!(self, Self::Terminal | Self::DeviceCode | Self::Local)
+        matches!(
+            self,
+            Self::Terminal | Self::DeviceCode | Self::Mobile | Self::Local
+        )
+    }
+
+    fn is_mobile(self) -> bool {
+        matches!(self, Self::Mobile)
     }
 }
 
@@ -641,6 +651,10 @@ impl Session {
             );
         }
         let metadata = self.metadata().await?;
+        if matches!(browser, Browser::Mobile) && metadata.ssmcp_mobile_device_approval != Some(true)
+        {
+            return Err("this server does not support mobile confirmation yet; update Meter or use --device-code".into());
+        }
         if !matches!(browser, Browser::Local) {
             if let Some(endpoint) = metadata.device_authorization_endpoint.clone() {
                 return device::authorize(self, metadata, endpoint, browser).await;
