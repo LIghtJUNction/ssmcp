@@ -38,6 +38,11 @@ if [[ -z ${SSMCP_KEYSTORE:-} ]]; then
     keytool -genkeypair -keystore "$key" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
   fi
 fi
+# Exercise issuer binding and untrusted-link handling before assembling an APK.
+mkdir -p "$work/device-approval-checks"
+javac -encoding UTF-8 -d "$work/device-approval-checks" \
+    src/app/ssmcp/relay/DeviceApproval.java tests/DeviceApprovalTest.java
+java -cp "$work/device-approval-checks" app.ssmcp.relay.DeviceApprovalTest
 # Package a separately signed companion, installed only after the user chooses it.
 service=build/ssmcp-service.apk
 if [[ ${1:-} != --release ]]; then service=build/ssmcp-service-debug.apk; fi
