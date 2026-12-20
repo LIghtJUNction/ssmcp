@@ -224,10 +224,58 @@ fn choose(probes: &[Probe], prefer_lan: bool) -> Option<&Probe> {
 }
 
 fn owner_terminal_exit(value: &Value) -> Result<ExitCode> {
-    match value.get("isError").and_then(Value::as_bool) {
-        Some(false) => Ok(ExitCode::SUCCESS),
-        Some(true) => Ok(ExitCode::FAILURE),
-        None => Err("invalid Windows terminal response: expected boolean isError".into()),
+    let is_error = value
+        .get("isError")
+        .and_then(Value::as_bool)
+        .ok_or("invalid Windows terminal response: expected boolean isError")?;
+    let structured = value
+        .get("structuredContent")
+        .and_then(Value::as_object)
+        .ok_or("invalid Windows terminal response: missing structured output")?;
+    let code = structured
+        .get("exitCode")
+        .and_then(Value::as_u64)
+        .and_then(|code| u32::try_from(code).ok())
+        .ok_or("invalid Windows terminal response: expected unsigned 32-bit exit code")?;
+    if structured.get("stdout").and_then(Value::as_str).is_none()
+        || structured.get("stderr").and_then(Value::as_str).is_none()
+    {
+        return Err("invalid Windows terminal response: missing stdout or stderr".into());
+    }
+    if is_error != (code != 0) {
+        return Err("invalid Windows terminal response: inconsistent exit status".into());
+    }
+    // Preserve the actual Windows u32 exit code in the JSON response. CLI
+    // status is portable across controller hosts and indicates success/failure.
+    Ok(if is_error {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+// HTTP/1's connection driver can deliver the final framed response and then
+// report a transport close in the same poll. Polling the exchange before the
+// driver is necessary but not sufficient to observe that completed response.
+// Drain the already-dispatched exchange once the driver finishes. Never send
+// a second request; an incomplete or invalid response remains an error.
+async fn finish_terminal_exchange<T, E: std::fmt::Display>(
+    exchange: impl std::future::Future<Output = Result<T>>,
+    connection: impl std::future::Future<Output = std::result::Result<(), E>>,
+) -> Result<T> {
+    tokio::pin!(exchange);
+    tokio::select! {
+        biased;
+        result = &mut exchange => result,
+        result = connection => match exchange.await {
+            Ok(response) => Ok(response),
+            Err(response_error) => match result {
+                Ok(()) => Err(response_error),
+                Err(error) => Err(format!(
+                    "Windows terminal [http-connection]: {error}; {response_error}"
+                ).into()),
+            },
+        },
     }
 }
 
@@ -327,17 +375,10 @@ async fn owner_terminal(
             .map_err(|e| format!("Windows terminal [response-schema]: {e}"))?;
         Ok::<_, crate::Error>((value, code))
     };
-    tokio::pin!(exchange);
-    let (value, code) = timeout(Duration::from_secs(75), async {
-        tokio::select! {
-            biased;
-            result = &mut exchange => result,
-            result = connection => {
-                result.map_err(|e| format!("Windows terminal [http-connection]: {e}"))?;
-                exchange.await
-            },
-        }
-    })
+    let (value, code) = timeout(
+        Duration::from_secs(75),
+        finish_terminal_exchange(exchange, connection),
+    )
     .await
     .map_err(|e| format!("Windows terminal [exchange-timeout]: {e}"))??;
     println!("{value}");
@@ -477,16 +518,25 @@ pub(super) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn terminal_result(code: u32) -> Value {
+        json!({
+            "isError": code != 0,
+            "structuredContent": {"exitCode": code, "stdout": "output", "stderr": "error"}
+        })
+    }
+
     #[test]
-    fn owner_terminal_result_requires_boolean_error_flag() {
+    fn owner_terminal_result_requires_complete_consistent_output() {
         assert_eq!(
-            owner_terminal_exit(&json!({"isError": false})).unwrap(),
+            owner_terminal_exit(&terminal_result(0)).unwrap(),
             ExitCode::SUCCESS
         );
-        assert_eq!(
-            owner_terminal_exit(&json!({"isError": true})).unwrap(),
-            ExitCode::FAILURE
-        );
+        for code in [1, 7, u32::MAX] {
+            assert_eq!(
+                owner_terminal_exit(&terminal_result(code)).unwrap(),
+                ExitCode::FAILURE
+            );
+        }
         for value in [
             json!(null),
             json!([]),
@@ -494,8 +544,58 @@ mod tests {
             json!({"isError": null}),
             json!({"isError": "false"}),
             json!({"isError": 0}),
+            json!({"isError": false}),
+            json!({"isError": false, "structuredContent": {"exitCode": 0}}),
+            json!({"isError": false, "structuredContent": {"exitCode": 7, "stdout": "", "stderr": ""}}),
+            json!({"isError": true, "structuredContent": {"exitCode": 0, "stdout": "", "stderr": ""}}),
+            json!({"isError": true, "structuredContent": {"exitCode": -1, "stdout": "", "stderr": ""}}),
+            json!({"isError": true, "structuredContent": {"exitCode": 4_294_967_296u64, "stdout": "", "stderr": ""}}),
+            json!({"isError": false, "structuredContent": {"exitCode": 0, "stdout": 42, "stderr": ""}}),
         ] {
             assert!(owner_terminal_exit(&value).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn terminal_exchange_retains_complete_response_delivered_before_transport_close() {
+        let (deliver, receive) = tokio::sync::oneshot::channel();
+        let exchange = async {
+            let value: Value = receive.await?;
+            let code = owner_terminal_exit(&value)?;
+            Ok((value, code))
+        };
+        let connection = async {
+            deliver.send(terminal_result(0)).unwrap();
+            Err::<(), _>(std::io::Error::other("fixture transport close"))
+        };
+        let (value, code) = finish_terminal_exchange(exchange, connection)
+            .await
+            .unwrap();
+        assert_eq!(value["structuredContent"]["exitCode"], 0);
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[tokio::test]
+    async fn terminal_exchange_fails_closed_on_missing_or_invalid_response_after_close() {
+        for response in [None, Some(json!({"isError": "false"}))] {
+            let (deliver, receive) = tokio::sync::oneshot::channel();
+            let exchange = async {
+                let value: Value = receive.await?;
+                owner_terminal_exit(&value)
+            };
+            let connection = async {
+                if let Some(response) = response {
+                    deliver.send(response).unwrap();
+                }
+                Err::<(), _>(std::io::Error::other("fixture transport close"))
+            };
+            let result = finish_terminal_exchange(exchange, connection).await;
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("[http-connection]")
+            );
         }
     }
 

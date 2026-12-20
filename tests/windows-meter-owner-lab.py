@@ -27,6 +27,15 @@ MAX_EVENT = 16_384
 MAX_RESPONSE = 8_192
 PROBE_CMD = ('cmd', 'echo SSMCP-METER-LAB-CMD', 'SSMCP-METER-LAB-CMD')
 PROBE_PS = ('powershell', "Write-Output 'SSMCP-METER-LAB-PS'", 'SSMCP-METER-LAB-PS')
+REPEATED_PROBES = {
+    'cmd': ('echo SSMCP-CMD-OUT & echo SSMCP-CMD-ERR 1>&2 & exit /b 7',
+            'echo SSMCP-CMD-RECOVERED', 'SSMCP-CMD-OUT', 'SSMCP-CMD-ERR',
+            'SSMCP-CMD-RECOVERED'),
+    'powershell': ("Write-Output 'SSMCP-PS-OUT'; [Console]::Error.WriteLine('SSMCP-PS-ERR'); exit 7",
+                   "Write-Output 'SSMCP-PS-RECOVERED'", 'SSMCP-PS-OUT', 'SSMCP-PS-ERR',
+                   'SSMCP-PS-RECOVERED'),
+}
+
 MAX_READY = 16_384
 # Owner commands have an 8s TLS connect and 75s CLI exchange budget.
 # The fixture must not kill the controller before it can return a definitive
@@ -275,6 +284,19 @@ def wait_event(proc, q, predicate, label):
     raise LabError('Timed out waiting for ' + label)
 
 
+def validate_probe(proc, code, out, err):
+    # No fixture output, credentials or arbitrary exception details enter public logs.
+    require(len(proc.stdout) <= MAX_RESPONSE, 'Fixed benign terminal result too large')
+    result = json.loads(proc.stdout)
+    require(isinstance(result, dict), 'Fixed benign terminal result is not an object')
+    structured = result.get('structuredContent')
+    require(result.get('isError') is (code != 0) and isinstance(structured, dict)
+            and type(structured.get('exitCode')) is int and structured['exitCode'] == code
+            and isinstance(structured.get('stdout'), str) and structured['stdout'].strip() == out
+            and isinstance(structured.get('stderr'), str) and structured['stderr'].strip() == err,
+            'Fixed benign terminal streams or exit code did not match')
+
+
 def native_lab(cli, ready):
     require(sys.platform == 'win32' and cli.name.lower() == 'ssmcp.exe', 'Expected native Windows CLI')
     p, origin, ca = receipt(ready)
@@ -359,11 +381,38 @@ def native_lab(cli, ready):
                                 'Explicit owner profile did not fail closed on missing enrolled state')
                 print('PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: ' + shell,
                       flush=True)
+                # Keep the same authorized publisher and controller grant, without a
+                # new login or restart. Each command is separate, not replayed.
+                fail, recover, out, err, recovered = REPEATED_PROBES[shell]
+                failed = text_run(pinned + args[:-1] + [fail], work, owner_env,
+                                  expected=False, case=f'{shell} owner')
+                validate_probe(failed, 7, out, err)
+                success = text_run(pinned + args[:-1] + [recover], work, owner_env,
+                                   case=f'{shell} owner')
+                validate_probe(success, 0, recovered, '')
+                require(proc.poll() is None, 'Publisher stopped during repeated commands')
+                print('PASS same publisher handles independent commands and recovers after nonzero exit: ' + shell,
+                      flush=True)
     # Enter the final PASS only after the temporary state was actually removed.
     print('PASS private Meter native Windows owner fixture; no production relay used', flush=True)
 
 
 class InputValidation(unittest.TestCase):
+    def test_repeated_probe_validates_exit_and_separate_streams(self):
+        def response(code, out, err, is_error):
+            return subprocess.CompletedProcess([], int(is_error), json.dumps({
+                'isError': is_error, 'structuredContent': {
+                    'exitCode': code, 'stdout': out, 'stderr': err
+                }
+            }).encode(), b'')
+        validate_probe(response(7, 'OUT\r\n', 'ERR\r\n', True), 7, 'OUT', 'ERR')
+        validate_probe(response(0, 'RECOVERED\n', '', False), 0, 'RECOVERED', '')
+        for value in (response(0, 'OUT', 'ERR', True),
+                      response(7, 'ERR', 'OUT', True),
+                      response(7, 'OUT', 'ERR', False)):
+            with self.assertRaises(LabError):
+                validate_probe(value, 7, 'OUT', 'ERR')
+
     def test_pins_loopback_and_disables_redirects(self):
         url('http://127.0.0.1:45124/callback', 'http', {'127.0.0.1'})
         for unsafe in ('http://localhost:45124/callback','http://api.lmm.best:45124/callback',
