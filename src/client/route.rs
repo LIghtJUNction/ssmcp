@@ -335,7 +335,7 @@ pub(super) async fn run(
         .ok_or("transfer paths must be valid UTF-8")?;
     if argv == ["--help"] || argv == ["-h"] {
         println!(
-            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code]\n       ssmcp [-F FILE] route terminal USER@RELAY DEVICE cmd|powershell COMMAND\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. Compatible publishers try an authenticated LAN transfer first and fall back to the selected relay."
+            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code | --mobile]\n       ssmcp [-F FILE] route terminal USER@RELAY DEVICE cmd|powershell COMMAND\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. Compatible publishers try an authenticated LAN transfer first and fall back to the selected relay."
         );
         return Ok(ExitCode::SUCCESS);
     }
