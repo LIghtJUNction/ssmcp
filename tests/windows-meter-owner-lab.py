@@ -159,6 +159,53 @@ def clean_environment(work, label):
     return e
 
 
+def native_diagnostic(proc):
+    # Only staged enum labels, decimal exits and allowlisted diagnostic
+    # kinds enter public logs. Never publish the original process output.
+    status = re.search(rb'Windows terminal request returned HTTP ([1-5][0-9][0-9])', proc.stderr)
+    detail = f'HTTP {status[1].decode("ascii")}' if status else 'unclassified failure' if proc.returncode else 'no HTTP error'
+    categories = (
+        (b'publishing authorization required', 'no enrolled cache'),
+        (b'could not refresh publishing authorization', 'credential refresh failed'),
+        (b'refusing Meter owner-terminal profile', 'enrollment profile rejected'),
+        (b'cached OAuth grant does not match', 'credential client mismatch'),
+        (b'cannot discover SSMCP publishing', 'relay discovery failed'),
+        (b'expected an exact device name', 'invalid device name'),
+        (b'invalid Windows terminal response', 'invalid terminal response'),
+        (b'Windows terminal requires', 'invalid terminal route'),
+        (b'not supported', 'unsupported operation'),
+        (b'connection closed', 'connection closed'),
+        (b'incomplete message', 'incomplete response'),
+        (b'timed out', 'timeout'),
+        (b'elapsed', 'timeout'),
+        (b'certificate', 'certificate verification failed'),
+    )
+    if not status:
+        for needle, category in categories:
+            if needle.lower() in proc.stderr.lower():
+                detail = category
+                break
+        else:
+            stage = re.search(
+                rb'(?m)^ssmcp: Windows terminal \[('
+                rb'session|profile|authorization|tls-timeout|tls-connect|tls-peer|'
+                rb'http-handshake|http-request|http-body|response-json|response-schema|'
+                rb'http-connection|exchange-timeout)\]:', proc.stderr)
+            if stage:
+                detail = 'stage ' + stage[1].decode('ascii')
+            if len(proc.stdout) <= MAX_RESPONSE:
+                try:
+                    value = json.loads(proc.stdout)
+                    structured = value.get('structuredContent')
+                    if value.get('isError') is True and isinstance(structured, dict):
+                        code = structured.get('exitCode')
+                        if type(code) is int and 0 <= code <= 4294967295:
+                            detail = f'terminal command exit {code}'
+                except (ValueError, AttributeError, TypeError):
+                    pass
+    return detail
+
+
 def text_run(args, work, env, expected=True, case=None):
     try:
         proc = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL,
@@ -168,42 +215,7 @@ def text_run(args, work, env, expected=True, case=None):
             print(f'CHECK native fixture {case}: execution unavailable', flush=True)
         raise LabError('Fixed native command did not complete') from None
     if case:
-        # Only staged enum labels, decimal exits and allowlisted diagnostic
-        # kinds enter public logs. Never publish the original process output.
-        status = re.search(rb'Windows terminal request returned HTTP ([1-5][0-9][0-9])', proc.stderr)
-        detail = f'HTTP {status[1].decode("ascii")}' if status else 'no HTTP error'
-        categories = (
-            (b'publishing authorization required', 'no enrolled cache'),
-            (b'could not refresh publishing authorization', 'credential refresh failed'),
-            (b'refusing Meter owner-terminal profile', 'enrollment profile rejected'),
-            (b'cached OAuth grant does not match', 'credential client mismatch'),
-            (b'cannot discover SSMCP publishing', 'relay discovery failed'),
-            (b'expected an exact device name', 'invalid device name'),
-            (b'invalid Windows terminal response', 'invalid terminal response'),
-            (b'Windows terminal requires', 'invalid terminal route'),
-            (b'not supported', 'unsupported operation'),
-            (b'connection closed', 'connection closed'),
-            (b'incomplete message', 'incomplete response'),
-            (b'timed out', 'timeout'),
-            (b'elapsed', 'timeout'),
-            (b'certificate', 'certificate verification failed'),
-        )
-        if not status:
-            for needle, category in categories:
-                if needle.lower() in proc.stderr.lower():
-                    detail = category
-                    break
-            else:
-                if len(proc.stdout) <= MAX_RESPONSE:
-                    try:
-                        value = json.loads(proc.stdout)
-                        structured = value.get('structuredContent')
-                        if value.get('isError') is True and isinstance(structured, dict):
-                            code = structured.get('exitCode')
-                            if type(code) is int and 0 <= code <= 4294967295:
-                                detail = f'terminal command exit {code}'
-                    except (ValueError, AttributeError, TypeError):
-                        pass
+        detail = native_diagnostic(proc)
         print(f'CHECK native fixture {case}: exit={proc.returncode}; {detail}', flush=True)
     require((proc.returncode == 0) == expected, 'Unexpected status from fixed native CLI action')
     return proc
@@ -378,6 +390,24 @@ class InputValidation(unittest.TestCase):
                 with self.assertRaises(LabError):
                     approve(p,'browser_authorization',event,'owner')
                 self.assertEqual(mocked.call_count,1)
+
+    def test_native_diagnostics_do_not_emit_credentials_or_untrusted_output(self):
+        def report(stderr, stdout=b'', code=1):
+            proc = subprocess.CompletedProcess([], code, stdout, stderr)
+            return native_diagnostic(proc)
+        self.assertEqual(report(b'ssmcp: Windows terminal [http-body]: private data'),
+                         'stage http-body')
+        self.assertEqual(report(b'ssmcp: Windows terminal [response-json]: private context'),
+                         'stage response-json')
+        self.assertEqual(report(b'ssmcp: Windows terminal [arbitrary token]: private data'),
+                         'unclassified failure')
+        self.assertEqual(report(b'ssmcp: Windows terminal request returned HTTP 403 Forbidden'),
+                         'HTTP 403')
+        self.assertEqual(report(b'ssmcp: Windows terminal [authorization]: publishing authorization required'),
+                         'no enrolled cache')
+        self.assertEqual(report(b'', b'{"isError":true,"structuredContent":{"exitCode":9,"stderr":"secret"}}'),
+                         'terminal command exit 9')
+        self.assertEqual(report(b'', b'private fixture data', 0), 'no HTTP error')
 
     def test_disposable_windows_paths_do_not_get_real_homes(self):
         with TemporaryDirectory() as temp:
