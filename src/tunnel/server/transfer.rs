@@ -756,6 +756,7 @@ mod tests {
                 b"transfer-test-signing-key",
             )),
             meter: None,
+            native_owner_terminal: false,
             public_url: "https://receiver.example".into(),
             accounts: Mutex::new(std::collections::BTreeMap::new()),
             publishers_changed: tokio::sync::Notify::new(),

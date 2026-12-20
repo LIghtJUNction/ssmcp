@@ -1,0 +1,190 @@
+name: Windows owner-terminal and Meter compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, verify/owner-terminal-native-ci-20261219]
+    paths:
+      - '.github/workflows/windows-meter-owner-paired.yml'
+      - 'tests/windows-meter-owner-*.ps1'
+      - 'tests/windows-meter-owner-lab.py'
+      - 'tests/windows-meter-wsl-preflight.ps1'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'src/client.rs'
+      - 'src/client/**'
+      - 'src/config/native/**'
+      - 'src/publisher_oauth.rs'
+      - 'src/publisher_oauth/**'
+      - 'src/tunnel/**'
+  schedule:
+    - cron: '41 6 * * 3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-meter-owner-paired-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Source pin. Do not enable this workflow on main until this immutable exact
+  # Meter tree has been approved and published normally by its project owner.
+  # It is not a prebuilt private archive or runtime state.
+  METER_REF: 0ebb4cfeb9a3353e1047d729b042f030b247dc29
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  linux-fixture:
+    name: Build and check exact synthetic Linux sidecar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LIghtJUNction/meter
+          ref: ${{ env.METER_REF }}
+          path: .meter-source
+          persist-credentials: false
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .meter-source/target
+            target
+          key: meter-owner-linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.meter-source/Cargo.lock', '.meter-source/rust-toolchain.toml') }}
+      - name: Build clean receiver and real Meter from public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .meter-source rev-parse HEAD)" = "$METER_REF"
+          cargo build --locked --bin ssmcpd
+          (cd .meter-source; cargo build --locked --bin meter)
+      - name: Check fixture-only owner/role/ordinary consent server cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .meter-source/tests/owner_terminal_consent.py --meter .meter-source/target/debug/meter
+          python3 tests/windows-meter-owner-lab.py --self-test
+      - name: Package only public build outputs and three test scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public-fixture/tests meter-owner-artifact
+          install -m 0755 target/debug/ssmcpd public-fixture/ssmcpd
+          install -m 0755 .meter-source/target/debug/meter public-fixture/meter
+          for script in device_login.py mount_browser.py standalone_windows_meter_lab.py; do
+            install -m 0444 ".meter-source/tests/$script" "public-fixture/tests/$script"
+          done
+          (cd public-fixture; sha256sum meter ssmcpd >SHA256SUMS)
+          tar -C public-fixture --owner=0 --group=0 --numeric-owner -czf meter-owner-artifact/sidecar.tgz             meter ssmcpd SHA256SUMS tests/device_login.py tests/mount_browser.py tests/standalone_windows_meter_lab.py
+          printf '%s\n' "$METER_REF" >meter-owner-artifact/meter-revision
+          printf '%s\n' "$GITHUB_SHA" >meter-owner-artifact/ssmcp-revision
+          (cd meter-owner-artifact; sha256sum sidecar.tgz >SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paired-owner-terminal-public-build
+          path: meter-owner-artifact/*
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-cli:
+    name: Compile exact native Windows CLI
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: meter-owner-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Parse all PowerShell wrappers before compiling
+        shell: pwsh
+        run: |
+          foreach ($name in @('windows-meter-owner-hosted.ps1','windows-meter-owner-hosted-guest.ps1','windows-meter-wsl-preflight.ps1')) {
+            $lexemes = $null
+            $syntaxErrors = $null
+            $path = (Resolve-Path -LiteralPath "tests/$name").Path
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$lexemes, [ref]$syntaxErrors)
+            if ($syntaxErrors.Count) {
+              $syntaxErrors | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $name,$_.Extent.StartLineNumber,$_.ErrorId) }
+              throw 'Invalid PowerShell fixture bootstrap source'
+            }
+            Write-Host ("PASS exact PowerShell AST parser: {0}" -f $name)
+          }
+      - name: Build bounded native CLI test input
+        shell: pwsh
+        run: |
+          cargo build --locked --bin ssmcp
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows build failed' }
+          New-Item -ItemType Directory -Path native-cli-build | Out-Null
+          Copy-Item target/debug/ssmcp.exe native-cli-build/
+          (Get-FileHash -Algorithm SHA256 native-cli-build/ssmcp.exe).Hash |
+            Set-Content -LiteralPath native-cli-build/sha256
+          $env:GITHUB_SHA | Set-Content -LiteralPath native-cli-build/source-revision
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paired-owner-terminal-native-cli
+          path: native-cli-build/*
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-paired:
+    name: Real nonadmin Windows CLI with actual paired Meter and receiver
+    needs: [linux-fixture, windows-cli]
+    runs-on: windows-2025
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paired-owner-terminal-public-build
+          path: meter-owner-artifact
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paired-owner-terminal-native-cli
+          path: native-cli-build
+      - name: Verify exact artifact sources/bytes and run owner-only fixed test
+        shell: pwsh
+        run: |
+          foreach ($record in @(
+            @{ file='meter-owner-artifact/meter-revision'; value=$env:METER_REF },
+            @{ file='meter-owner-artifact/ssmcp-revision'; value=$env:GITHUB_SHA },
+            @{ file='native-cli-build/source-revision'; value=$env:GITHUB_SHA }
+          )) {
+            if ((Get-Content -Raw -LiteralPath $record.file).Trim() -cne $record.value) {
+              throw 'Fixture was not built by this exact authorized verification run'
+            }
+          }
+          $cliSha = (Get-Content -Raw -LiteralPath native-cli-build/sha256).Trim()
+          if ($cliSha -cnotmatch '^[0-9A-F]{64}$' -or
+              (Get-FileHash -Algorithm SHA256 native-cli-build/ssmcp.exe).Hash -cne $cliSha) {
+            throw 'Exact native CLI executable mismatch'
+          }
+          New-Item -ItemType Directory -Path target/debug -Force | Out-Null
+          Copy-Item -LiteralPath native-cli-build/ssmcp.exe -Destination target/debug/ssmcp.exe
+          $manifest = (Get-Content -Raw -LiteralPath meter-owner-artifact/SHA256SUMS).Trim()
+          $archiveMatch = [regex]::Match($manifest, '^([0-9a-f]{64})  sidecar\.tgz$')
+          if (!$archiveMatch.Success) { throw 'Invalid sidecar checksum format' }
+          $archiveSha = $archiveMatch.Groups[1].Value
+          ./tests/windows-meter-wsl-preflight.ps1
+          ./tests/windows-meter-owner-hosted.ps1 -Archive meter-owner-artifact/sidecar.tgz -ExpectedSha256 $archiveSha
+
+# Cleanup wait remains bounded to the exact disposable account profile.
+
+# Re-run owner terminal proof with bounded cleanup warning.

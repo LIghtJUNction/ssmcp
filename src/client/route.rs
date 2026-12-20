@@ -237,6 +237,7 @@ async fn owner_terminal(
     device: &str,
     shell: &str,
     command: &str,
+    meter_owner_profile: Option<&std::path::Path>,
 ) -> Result<ExitCode> {
     use tunnel::owner_terminal as protocol;
     let terminal = match shell {
@@ -262,6 +263,10 @@ async fn owner_terminal(
         return Err("Windows terminal requires an exact OAuth USER@RELAY".into());
     }
     let session = Session::for_root(relay, host, None).await?;
+    let session = match meter_owner_profile {
+        Some(profile) => session.with_meter_owner_profile(profile, relay)?,
+        None => session,
+    };
     let authorization = session.header(None).await?;
     let mut url = session.tunnel_url();
     url.set_scheme("https").map_err(|_| "invalid SSMCP URL")?;
@@ -317,7 +322,12 @@ async fn owner_terminal(
     Ok(code)
 }
 
-pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> Result<ExitCode> {
+pub(super) async fn run(
+    config: &Config,
+    args: &[OsString],
+    transfer: bool,
+    meter_owner_profile: Option<&std::path::Path>,
+) -> Result<ExitCode> {
     let argv = args
         .iter()
         .map(|value| value.to_str())
@@ -330,7 +340,7 @@ pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> R
         return Ok(ExitCode::SUCCESS);
     }
     if !transfer && let ["terminal", target, device, shell, command] = argv.as_slice() {
-        return owner_terminal(config, target, device, shell, command).await;
+        return owner_terminal(config, target, device, shell, command, meter_owner_profile).await;
     }
     if !transfer && argv.first() == Some(&"terminal") {
         return Err("usage: ssmcp route terminal USER@RELAY DEVICE cmd|powershell COMMAND".into());
@@ -349,7 +359,17 @@ pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> R
             }
         };
         let (relay, host) = config.host(target)?;
+        if meter_owner_profile.is_some() && (relay != *target || !matches!(browser, Browser::Local))
+        {
+            return Err(
+                "Meter owner-terminal access requires exact USER@RELAY and --browser".into(),
+            );
+        }
         let session = Session::for_root(relay, host, Some(browser)).await?;
+        let session = match meter_owner_profile {
+            Some(profile) => session.with_meter_owner_profile(profile, relay)?,
+            None => session,
+        };
         let _ = session.header(Some(browser)).await?;
         println!("Authorized MCP routing for {relay}");
         return Ok(ExitCode::SUCCESS);
