@@ -23,6 +23,7 @@ pub(super) struct Launch {
     source: Option<Source>,
     overrides: Overrides,
     pub(super) config_windows_shells: bool,
+    pub(super) meter_owner_profile: Option<PathBuf>,
     pub(super) windows_shells: Vec<super::windows_shells::Shell>,
 }
 
@@ -45,6 +46,19 @@ impl Launch {
                     } else {
                         Source::File(value.into())
                     });
+                    args = tail;
+                }
+                Some("--meter-owner-profile") => {
+                    let (file, tail) = rest
+                        .split_first()
+                        .ok_or("--meter-owner-profile requires a local file")?;
+                    let path = PathBuf::from(file);
+                    if !path.is_absolute() || launch.meter_owner_profile.is_some() {
+                        return Err(
+                            "--meter-owner-profile requires exactly one absolute local path".into(),
+                        );
+                    }
+                    launch.meter_owner_profile = Some(path);
                     args = tail;
                 }
                 Some("--windows-shell" | "--windows-config-shell") => {

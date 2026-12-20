@@ -176,11 +176,28 @@ pub async fn run() -> Result<ExitCode> {
         if configured {
             launch.persistent()?;
         }
+        let meter_owner_profile = launch.meter_owner_profile.clone();
+        if meter_owner_profile.is_some() && !matches!(browser, Browser::DeviceCode) {
+            return Err("Meter owner-terminal publishing requires --device-code".into());
+        }
         let (config, _) = launch.load(true)?;
         if configured {
             windows_shells::check_config(config.windows_terminal, &selected)?;
         }
-        return publish_plan(&config, target, Some(browser), None, &selected).await;
+        return publish_plan(
+            &config,
+            target,
+            Some(browser),
+            None,
+            &selected,
+            meter_owner_profile.as_deref(),
+        )
+        .await;
+    }
+    if launch.meter_owner_profile.is_some()
+        && !matches!(args, [route, operation, ..] if route == "route" && (operation == "login" || operation == "terminal"))
+    {
+        return Err("--meter-owner-profile is only valid for foreground Windows terminal publishing or explicit route login/terminal".into());
     }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
@@ -201,8 +218,15 @@ pub async fn run() -> Result<ExitCode> {
                 .await;
         }
         if command == "route" || command == "transfer" {
+            let meter_owner_profile = launch.meter_owner_profile.clone();
             let (config, _) = launch.load(false)?;
-            return route::run(&config, rest, command == "transfer").await;
+            return route::run(
+                &config,
+                rest,
+                command == "transfer",
+                meter_owner_profile.as_deref(),
+            )
+            .await;
         }
         if command == "config" {
             return config::commands::command(rest, launch.persistent()?);
@@ -377,7 +401,7 @@ async fn publish(
     browser: Option<Browser>,
     file: Option<reload::ConfigFile>,
 ) -> Result<ExitCode> {
-    publish_plan(config, target, browser, file, &[]).await
+    publish_plan(config, target, browser, file, &[], None).await
 }
 
 async fn publish_plan(
@@ -386,6 +410,7 @@ async fn publish_plan(
     browser: Option<Browser>,
     file: Option<reload::ConfigFile>,
     windows_shells: &[windows_shells::Shell],
+    meter_owner_profile: Option<&std::path::Path>,
 ) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
     windows_shells::check_target(windows_shells, target, destination, host)?;
@@ -408,9 +433,15 @@ async fn publish_plan(
     let proxy = PublisherProxy::new(mounts);
     #[cfg(target_os = "android")]
     let status = android::PublisherStatus::from_env(destination.to_owned());
-    let tunnel = tunnel::Client::new(destination, host, proxy.clone(), browser)
-        .await?
-        .with_owner_terminal(windows_shells)?;
+    let tunnel = tunnel::Client::new(
+        destination,
+        host,
+        proxy.clone(),
+        browser,
+        meter_owner_profile,
+    )
+    .await?
+    .with_owner_terminal(windows_shells)?;
     #[cfg(target_os = "linux")]
     proxy.set_mcpfs_directory(config.mcpfs_directory(destination)?);
     #[cfg(target_os = "linux")]

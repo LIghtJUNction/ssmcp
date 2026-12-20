@@ -19,6 +19,7 @@ fn relay() -> Arc<Relay> {
             b"legacy-session-activity-test",
         )),
         meter: None,
+        native_owner_terminal: false,
         public_url: "https://receiver.test".into(),
         accounts: Default::default(),
         publishers_changed: Default::default(),

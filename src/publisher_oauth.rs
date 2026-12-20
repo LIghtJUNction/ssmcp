@@ -1,6 +1,7 @@
 //! OAuth authorization for the publisher. Account sign-in is provided by Meter.
 pub(crate) mod accounts;
 mod device;
+mod terminal_profile;
 use std::{
     env,
     fs::{self, File, OpenOptions},
@@ -156,6 +157,7 @@ pub(crate) struct Session {
     lan_token_file: Option<PathBuf>,
     device_name: Option<String>,
     scope: &'static str,
+    terminal_profile: Option<terminal_profile::Approved>,
     generation: Mutex<Option<String>>,
 }
 
@@ -551,8 +553,88 @@ impl Session {
                 host.publisher_name.clone()
             },
             scope: if root { "mcp" } else { "publish" },
+            terminal_profile: None,
             generation: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn with_meter_owner_profile(
+        mut self,
+        path: &Path,
+        destination: &str,
+    ) -> Result<Self> {
+        use terminal_profile::{Flow, PilotProfile, Role};
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Enrollment {
+            issuer: Url,
+            publisher_client: String,
+            consumer_client: String,
+            consumer_callback_port: std::num::NonZeroU16,
+        }
+        if self.lan_token_file.is_some() {
+            return Err("Meter owner terminal requires an HTTPS OAuth relay".into());
+        }
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() || metadata.len() > 16_384 {
+            return Err(
+                "Meter owner-terminal profile must be a regular local file (at most 16 KiB)".into(),
+            );
+        }
+        let mut input = String::new();
+        File::open(path)?.take(16_385).read_to_string(&mut input)?;
+        if input.len() > 16_384 {
+            return Err("Meter owner-terminal profile is larger than 16 KiB".into());
+        }
+        let enrollment: Enrollment =
+            toml::from_str(&input).map_err(|_| "invalid Meter owner-terminal profile")?;
+        if enrollment.issuer.scheme() != "https" || !plain_endpoint(&enrollment.issuer) {
+            return Err("Meter owner-terminal profile must pin a plain HTTPS issuer".into());
+        }
+        let (owner, _) = destination
+            .split_once('@')
+            .ok_or("expected exact OAuth USER@RELAY")?;
+        let role = if self.scope == "mcp" {
+            Role::Consumer
+        } else {
+            Role::Publisher
+        };
+        let flow = if self.scope == "mcp" {
+            Flow::Browser
+        } else {
+            Flow::Device
+        };
+        let approval = PilotProfile::new(
+            enrollment.issuer.as_str(),
+            &enrollment.publisher_client,
+            &enrollment.consumer_client,
+            enrollment.consumer_callback_port,
+        )
+        .and_then(|profile| {
+            profile.request(
+                role,
+                flow,
+                self.issuer.as_str(),
+                same_origin_endpoint(&self.issuer, &self.resource)
+                    && same_origin_endpoint(&self.issuer, &self.requested)
+                    && self.requested.path() == self.resource.path(),
+                self.resource.path(),
+                owner,
+            )
+        })
+        .map_err(|error| format!("refusing Meter owner-terminal profile: {error:?}"))?;
+        let root = self
+            .path
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("missing OAuth state root")?;
+        let parent = root.join("owner-terminal-v1");
+        let directory = approval.state_directory(root);
+        prepare_private_directory(&parent)?;
+        prepare_private_directory(&directory)?;
+        self.path = directory.join(format!("{}.json", approval.credential_key()));
+        self.terminal_profile = Some(approval);
+        Ok(self)
     }
 
     pub(crate) fn tls(&self) -> Arc<ClientConfig> {
@@ -650,6 +732,14 @@ impl Session {
                 "Connection name {name:?} is not registered. Register it in your browser or run ssmcp again with a different name."
             );
         }
+        if self.terminal_profile.is_some()
+            && !matches!(
+                (self.scope, browser),
+                ("publish", Browser::DeviceCode) | ("mcp", Browser::Local)
+            )
+        {
+            return Err("Meter owner-terminal publishing requires explicit device code; access requires explicit browser consent".into());
+        }
         let metadata = self.metadata().await?;
         if matches!(browser, Browser::Mobile) && metadata.ssmcp_mobile_device_approval != Some(true)
         {
@@ -663,21 +753,44 @@ impl Session {
                 return Err("this server does not support device-code login yet; update Meter or use --browser".into());
             }
         }
-        let registration_endpoint = metadata.registration_endpoint.ok_or_else(|| {
+        let show_url = browser.is_terminal();
+        let listener = if let Some(approved) = &self.terminal_profile {
+            let listener = approved.bind_browser().map_err(|error| {
+                format!("Meter owner-terminal callback port is unavailable: {error}")
+            })?;
+            listener.set_nonblocking(true)?;
+            TcpListener::from_std(listener)?
+        } else {
+            TcpListener::bind(("127.0.0.1", 0)).await?
+        };
+        let redirect = format!("http://{}/callback", listener.local_addr()?);
+        if let Some(approved) = &self.terminal_profile
+            && approved.browser_redirect().as_deref() != Some(redirect.as_str())
+        {
+            return Err(
+                "Meter owner-terminal callback does not match the registered address".into(),
+            );
+        }
+        let registration: Registration = if let Some(approved) = &self.terminal_profile {
+            // Meter registration IDs include issuance-derived expiry. Reissuing
+            // the same metadata is not enrollment of this exact client.
+            Registration {
+                client_id: approved.enrolled_client().into(),
+            }
+        } else {
+            let registration_endpoint = metadata.registration_endpoint.ok_or_else(|| {
             format!(
                 "{} does not advertise OAuth client registration for SSMCP publishing. Use your SSMCP relay address",
                 self.issuer.origin().ascii_serialization(),
             )
         })?;
-        let show_url = browser.is_terminal();
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let redirect = format!("http://{}/callback", listener.local_addr()?);
-        let registration: Registration = self.json(Method::POST, registration_endpoint,
+            self.json(Method::POST, registration_endpoint,
             Some(("application/json", serde_json::json!({
                 "client_name": if self.scope == "mcp" {"SSMCP Route"} else {"SSMCP Publisher"},"redirect_uris":[redirect],
                 "token_endpoint_auth_method":"none",
                 "grant_types":["authorization_code","refresh_token"],"response_types":["code"]
-            }).to_string()))).await?;
+            }).to_string()))).await?
+        };
         if !valid_value(&registration.client_id) {
             return Err("invalid OAuth client ID".into());
         }
@@ -696,6 +809,14 @@ impl Session {
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ]);
+        if let Some(approved) = &self.terminal_profile {
+            let [_, marker] = approved
+                .request_parameters(&registration.client_id)
+                .map_err(|_| "Meter browser client does not match its explicitly enrolled role")?;
+            authorization
+                .query_pairs_mut()
+                .append_pair(marker.0, marker.1);
+        }
         let (send, receive) = oneshot::channel();
         let (stop, stopping) = oneshot::channel::<()>();
         let app = Router::new()
@@ -719,7 +840,11 @@ impl Session {
                     "expires_in": 300,
                 })
             });
-            eprintln!("Authorize this publisher in your browser:\n{authorization}");
+            if self.terminal_profile.is_some() {
+                eprintln!("Review owner-terminal access in your browser:\n{authorization}");
+            } else {
+                eprintln!("Authorize this publisher in your browser:\n{authorization}");
+            }
         }
         let callback: Result<Callback> = async {
             let prompt = self.present("", &authorization, 300)?;
@@ -871,6 +996,13 @@ impl Session {
 
     fn load(&self, browser: Option<Browser>) -> Result<Option<Saved>> {
         let record = accounts::read(&self.path)?;
+        if let (Some(profile), Some(saved)) = (&self.terminal_profile, &record)
+            && !profile.client_matches(&saved.client_id)
+        {
+            return Err(
+                "cached OAuth grant does not match the enrolled Meter terminal client".into(),
+            );
+        }
         self.check_generation(record.as_ref())?;
         if browser.is_none() && record.as_ref().is_some_and(|saved| !saved.active()) {
             return Err(accounts::LoggedOut.into());
@@ -1022,22 +1154,27 @@ fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {
     if !oauth {
         return Ok(directory);
     }
+    prepare_private_directory(&directory)?;
+    Ok(directory)
+}
+
+fn prepare_private_directory(directory: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    match builder.create(&directory) {
+    match builder.create(directory) {
         Ok(()) => (),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
         Err(error) => return Err(error.into()),
     }
-    let metadata = fs::symlink_metadata(&directory)?;
+    let metadata = fs::symlink_metadata(directory)?;
     if !metadata.is_dir() || !private(&metadata) {
         return Err("OAuth credential directory must be private and owned by you".into());
     }
-    Ok(directory)
+    Ok(())
 }
 
 fn private(metadata: &fs::Metadata) -> bool {

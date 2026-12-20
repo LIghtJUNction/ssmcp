@@ -31,6 +31,8 @@ struct Listener {
     key: PathBuf,
     token_key_env: Option<String>,
     public_url: Option<String>,
+    #[serde(default)]
+    owner_terminal_enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +157,9 @@ pub async fn run() -> Result<()> {
     if config.lan.is_some() && (config.meter.is_some() || config.server.token_key_env.is_some()) {
         return Err("LAN accounts and OAuth settings require separate ssmcpd instances".into());
     }
+    if config.server.owner_terminal_enabled && (config.lan.is_some() || config.meter.is_some()) {
+        return Err("server.owner_terminal_enabled requires native OAuth and no Meter; metered deployments use meter.owner_terminal_enabled".into());
+    }
     config.transfer.validate()?;
     if matches!(command, [flag] if flag == "--check-config") {
         if config.lan.is_some() {
@@ -229,7 +234,8 @@ pub async fn run() -> Result<()> {
         config.meter,
         public_url,
         config.transfer,
-    )?;
+    )?
+    .with_native_owner_terminal(config.server.owner_terminal_enabled)?;
     tokio::select! {
         result = server.run() => result,
         result = shutdown() => result,
