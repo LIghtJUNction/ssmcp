@@ -4,7 +4,7 @@ use std::{ffi::OsString, fs::TryLockError, io::Write, process::ExitCode};
 
 const HELP: &str = "\
 Usage: ssmcp [-F FILE] auth <login | logout | list | forget> [OPTIONS]
-       ssmcp [-F FILE] login <user@host | alias> [--device-code | --browser] [--json]
+       ssmcp [-F FILE] login <user@host | alias> [--device-code | --mobile | --browser] [--json]
        ssmcp [-F FILE] logout <user@host | alias> [--json]
        ssmcp logout --id ID [--json]
        ssmcp logout --all [--json]
@@ -547,6 +547,7 @@ pub(crate) async fn command(args: &[OsString], explicit: Option<&Path>) -> Resul
                 match *arg {
                     "--json" if !json => json = true,
                     "--device-code" if browser.is_none() => browser = Some(Browser::DeviceCode),
+                    "--mobile" if browser.is_none() => browser = Some(Browser::Mobile),
                     "--browser" if browser.is_none() => browser = Some(Browser::Local),
                     value if !value.starts_with('-') && target.is_none() => target = Some(value),
                     _ => return Ok(usage(false)),

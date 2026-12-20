@@ -340,9 +340,11 @@ pub(super) async fn run(config: &Config, args: &[OsString], transfer: bool) -> R
             [] => Browser::Terminal,
             ["--browser"] => Browser::Local,
             ["--device-code"] => Browser::DeviceCode,
+            ["--mobile"] => Browser::Mobile,
             _ => {
                 return Err(
-                    "usage: ssmcp route login USER@RELAY [--browser | --device-code]".into(),
+                    "usage: ssmcp route login USER@RELAY [--browser | --device-code | --mobile]"
+                        .into(),
                 );
             }
         };

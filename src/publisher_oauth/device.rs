@@ -132,18 +132,22 @@ pub(super) async fn authorize(
         })
         .filter(|name| !name.is_empty() && name.len() <= 100 && !name.chars().any(char::is_control))
         .unwrap_or_else(|| "SSMCP Publisher".into());
+    let mut form = vec![
+        ("client_id", registration.client_id.as_str()),
+        ("resource", session.resource.as_str()),
+        ("scope", session.scope),
+        ("device_name", device_name.as_str()),
+    ];
+    if browser.is_mobile() {
+        form.push(("approval_mode", "mobile"));
+    }
     let authorization: Authorization = session
         .json(
             Method::POST,
             endpoint,
             Some((
                 "application/x-www-form-urlencoded",
-                serde_urlencoded::to_string([
-                    ("client_id", registration.client_id.as_str()),
-                    ("resource", session.resource.as_str()),
-                    ("scope", session.scope),
-                    ("device_name", device_name.as_str()),
-                ])?,
+                serde_urlencoded::to_string(form)?,
             )),
         )
         .await?;
@@ -152,19 +156,31 @@ pub(super) async fn authorize(
     let _prompt = session.present(&authorization.user_code, link, authorization.expires_in)?;
     if browser.is_terminal() {
         let relay = session.requested.origin().ascii_serialization();
+        let event_type = if browser.is_mobile() {
+            "mobile_confirmation"
+        } else {
+            "device_code"
+        };
         crate::client::desktop::event(|| {
             serde_json::json!({
-                "type": "device_code",
+                "type": event_type,
                 "relay": relay,
                 "code": authorization.user_code,
                 "url": link,
                 "expires_in": authorization.expires_in,
             })
         });
-        eprintln!(
-            "Relay: {relay}\nDevice code: {}\nOpen this link and confirm the code and device:\n{}\nExpires in {} seconds.",
-            authorization.user_code, link, authorization.expires_in
-        );
+        if browser.is_mobile() {
+            eprintln!(
+                "Relay: {relay}\nMobile confirmation sent to SSMCP Android for device {}.\nExpires in {} seconds.",
+                authorization.user_code, authorization.expires_in
+            );
+        } else {
+            eprintln!(
+                "Relay: {relay}\nDevice code: {}\nOpen this link and confirm the code and device:\n{}\nExpires in {} seconds.",
+                authorization.user_code, link, authorization.expires_in
+            );
+        }
     }
     let expires = authorization.expires_in;
     let poll = async {
