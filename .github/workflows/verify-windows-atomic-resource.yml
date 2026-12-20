@@ -1,7 +1,7 @@
 name: Config atomic resource fixture
 on:
   push:
-    branches: [verify/windows-atomic-resource-editor-20261219]
+    branches: [main]
 permissions:
   contents: read
 jobs:

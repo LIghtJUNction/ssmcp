@@ -3,7 +3,7 @@ name: Windows owner-terminal and Meter compatibility
 on:
   workflow_dispatch:
   push:
-    branches: [main, verify/owner-terminal-native-ci-20261219]
+    branches: [main]
     paths:
       - '.github/workflows/windows-meter-owner-paired.yml'
       - 'tests/windows-meter-owner-*.ps1'
