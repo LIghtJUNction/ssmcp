@@ -84,7 +84,7 @@ function Clear-OwnedFixtureProfile([string]$Sid) {
         }
         Start-Sleep -Milliseconds 500
     }
-    Write-Warning 'Exact disposable profile remained loaded after bounded cleanup wait; leaving it for the disposable runner teardown.'
+    throw 'Exact disposable profile remained loaded after bounded cleanup wait'
 }
 
 try {
@@ -162,24 +162,42 @@ fi
     $stdout = Join-Path $results 'stdout.txt'
     $stderr = Join-Path $results 'stderr.txt'
     $credential = [Management.Automation.PSCredential]::new((".\" + $name), $secret)
-    $child = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $root -ArgumentList @(
+    $child = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Credential $credential -UseNewEnvironment -WorkingDirectory $root -ArgumentList @(
         '-NoLogo','-NoProfile','-NonInteractive','-File',('"' + $guestScript + '"'),'-ExpectedSid',$sid
     ) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     if (!$child.WaitForExit(240000)) { throw 'Native private fixture runtime exceeded deadline' }
+    $child.WaitForExit()
+    $childExit = $child.ExitCode
+    Write-Host "CHECK native fixture guest exit=$childExit"
     $lines = Get-Content -LiteralPath $stdout
     # Print only known evidence. Authorization URLs or child stderr are never emitted.
     $lines | Where-Object { $_ -match '^(Secondary standard token: elevated=0, session=[0-9]+, UIAccess=0, integrity=8192|PASS enrolled native browser consumer grants for two separate synthetic users|PASS independently consented ordinary consumer token; no owner-terminal authority|PASS enrolled native publisher device grant: (cmd|powershell)|PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: (cmd|powershell)|PASS private Meter native Windows owner fixture; no production relay used)$' } | ForEach-Object { Write-Host $_ }
     $lines | Where-Object { $_ -match '^CHECK native fixture (cmd|powershell) (owner|other|ordinary|isolated): (execution unavailable|exit=-?[0-9]{1,10}; (HTTP [1-5][0-9][0-9]|no HTTP error|no enrolled cache|credential refresh failed|unsupported operation|enrollment profile rejected|credential client mismatch|relay discovery failed|invalid device name|invalid terminal response|invalid terminal route|connection closed|incomplete response|timeout|certificate verification failed|terminal command exit [0-9]{1,10}))$' } | ForEach-Object { Write-Host $_ }
-    if ($child.ExitCode -ne 0 -or 'PASS private Meter native Windows owner fixture; no production relay used' -cnotin $lines) {
+    if ($childExit -ne 0 -or 'PASS private Meter native Windows owner fixture; no production relay used' -cnotin $lines) {
         Get-Content -LiteralPath $stderr | Where-Object {
-            $_ -match '^Private Meter fixture failed: (Fixed native command did not complete|Unexpected status from fixed native CLI action|Fixed benign terminal validation did not match|Denied fixture attempt returned probe output|Expected authorization denial was not observed|Explicit owner profile did not fail closed on missing enrolled state|Native CLI exited before (cmd|powershell) (publisher device consent|authenticated publisher)|Timed out waiting for (cmd|powershell) (publisher device consent|authenticated publisher))$'
+            $_ -match '^Private Meter fixture failed: (Fixed native command did not complete|Unexpected status from fixed native CLI action|Fixed benign terminal validation did not match|Denied fixture attempt returned probe output|Expected authorization denial was not observed|Explicit owner profile did not fail closed on missing enrolled state|Fixture event reader did not stop|fixture filesystem or cleanup error|Native CLI exited before (cmd|powershell) (publisher device consent|authenticated publisher)|Timed out waiting for (cmd|powershell) (publisher device consent|authenticated publisher))$'
         } | ForEach-Object { Write-Host $_ }
+        if (@(Get-Content -LiteralPath $stderr | Where-Object { $_ -ceq 'Private Meter fixture failed with unexpected transport or test data' }).Count -gt 0) { Write-Host 'Private Meter fixture failed with unexpected transport or test data' }
         throw 'Native standard-account Meter fixture did not finish verified proof'
     }
 } finally {
     try {
-        if ($child -and !$child.HasExited) { & taskkill.exe /PID $child.Id /T /F | Out-Null; $null = $child.WaitForExit(10000) }
-        if ($sidecar -and !$sidecar.HasExited) { $sidecar.Kill($true); $null = $sidecar.WaitForExit(5000) }
+        if ($child) {
+            try {
+                if (!$child.HasExited) {
+                    & taskkill.exe /PID $child.Id /T /F | Out-Null
+                    if (!$child.WaitForExit(10000)) { throw 'Fixture guest process did not stop' }
+                }
+            } finally { $child.Dispose() }
+        }
+        if ($sidecar) {
+            try {
+                if (!$sidecar.HasExited) {
+                    $sidecar.Kill($true)
+                    if (!$sidecar.WaitForExit(5000)) { throw 'Fixture sidecar process did not stop' }
+                }
+            } finally { $sidecar.Dispose() }
+        }
         if ($linuxStarted) { & $wsl --terminate $distro 2>&1 | Out-Null }
     } finally {
         try {
@@ -194,3 +212,5 @@ fi
         }
     }
 }
+
+Write-Host 'PASS disposable Windows fixture process and profile cleanup'

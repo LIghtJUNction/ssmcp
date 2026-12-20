@@ -223,7 +223,8 @@ def events(args, work, env):
                             q.put_nowait(data)
                     except Exception:
                         continue
-        Thread(target=trace, daemon=True).start()
+        reader = Thread(target=trace, daemon=True)
+        reader.start()
         try:
             yield proc, q
         finally:
@@ -234,6 +235,8 @@ def events(args, work, env):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=5)
+            reader.join(timeout=5)
+            require(not reader.is_alive(), 'Fixture event reader did not stop')
 
 
 def wait_event(proc, q, predicate, label):
@@ -253,7 +256,9 @@ def native_lab(cli, ready):
     require(sys.platform == 'win32' and cli.name.lower() == 'ssmcp.exe', 'Expected native Windows CLI')
     p, origin, ca = receipt(ready)
     target = p['owner'] + '@' + origin.hostname
-    with TemporaryDirectory(prefix='win-meter-owner-') as w:
+    # Store all temporary credentials beneath the ACL-restricted fixture root.
+    # No real user profile or machine-wide temporary directory is needed.
+    with TemporaryDirectory(prefix='win-meter-owner-', dir=ready.parent / 'results') as w:
         work = Path(w)
         ca_path = work / 'ca.pem'
         ca_path.write_bytes(ca)
@@ -331,7 +336,8 @@ def native_lab(cli, ready):
                                 'Explicit owner profile did not fail closed on missing enrolled state')
                 print('PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: ' + shell,
                       flush=True)
-        print('PASS private Meter native Windows owner fixture; no production relay used', flush=True)
+    # Enter the final PASS only after the temporary state was actually removed.
+    print('PASS private Meter native Windows owner fixture; no production relay used', flush=True)
 
 
 class InputValidation(unittest.TestCase):
@@ -397,6 +403,9 @@ if __name__ == '__main__':
             native_lab(args.cli.resolve(strict=True), args.ready)
         except LabError as exc:
             print('Private Meter fixture failed: ' + str(exc), file=sys.stderr)
+            sys.exit(1)
+        except OSError:
+            print('Private Meter fixture failed: fixture filesystem or cleanup error', file=sys.stderr)
             sys.exit(1)
         except Exception:
             # Exception data may embed the test nonce, authorization URL, callback
