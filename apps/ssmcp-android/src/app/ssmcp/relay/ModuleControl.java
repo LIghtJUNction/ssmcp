@@ -145,13 +145,30 @@ final class ModuleControl {
     static Raw raw(String cmd, byte[] input,int limit){
         return root(cmd,input,limit,(code,body)->new Raw(code,body),error->new Raw(-1,error));
     }
+    static Raw rawAndroid(String cmd,byte[] input,int limit){
+        return root(cmd,input,limit,(code,body)->new Raw(code,body),error->new Raw(-1,error),true);
+    }
     private static <T> T root(String cmd,BiFunction<Integer,String,T> parse,Function<String,T> failure){
         return root(cmd,new byte[0],32768,parse,failure);
     }
     private static <T> T root(String cmd,byte[] input,int limit,BiFunction<Integer,String,T> parse,Function<String,T> failure){
+        return root(cmd,input,limit,parse,failure,false);
+    }
+    private static <T> T root(String cmd,byte[] input,int limit,BiFunction<Integer,String,T> parse,Function<String,T> failure,boolean androidRuntime){
         Process p;
         try{
-            p=new ProcessBuilder("su","-c",cmd).redirectError(new File("/dev/null")).start();
+            ProcessBuilder builder=androidRuntime?new ProcessBuilder("su","-p","-c",cmd):new ProcessBuilder("su","-c",cmd);
+            if(androidRuntime){
+                java.util.Map<String,String> env=builder.environment();
+                env.clear();env.put("PATH","/system/bin:/system/xbin");
+                env.put("HOME","/data/local/tmp");
+                for(String key:new String[]{"ANDROID_ROOT","ANDROID_DATA","ANDROID_ART_ROOT","ANDROID_I18N_ROOT","ANDROID_TZDATA_ROOT",
+                    "BOOTCLASSPATH","DEX2OATBOOTCLASSPATH","SYSTEMSERVERCLASSPATH","ANDROID_STORAGE","ANDROID_ASSETS"}){
+                    String value=System.getenv(key);
+                    if(value!=null && value.startsWith("/"))env.put(key,value);
+                }
+            }
+            p=builder.redirectError(new File("/dev/null")).start();
         }catch(IOException | SecurityException e){return failure.apply("no_su");}
         // Drain while the process runs so a large status document cannot fill the pipe.
         FutureTask<T> read=new FutureTask<>(()->{

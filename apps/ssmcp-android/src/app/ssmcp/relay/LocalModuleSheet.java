@@ -133,14 +133,15 @@ final class LocalModuleSheet {
     }
     private void showSetup(String result){
         switch(result){
-            case "configured":status.setText(t("已安装并创建 /android · 下次调用启动 MCP","Installed and configured /android · MCP starts on demand"));break;
+            case "configured":status.setText(t("已安装并创建 /android · 本地 HTTP 服务已就绪","Installed and configured /android · Local HTTP service ready"));break;
+            case "managed_ready":status.setText(t("本地 HTTP 服务已就绪 · 配置不变","Managed HTTP service ready · Configuration unchanged"));break;
             case "existing_http":status.setText(t("已安装 · 保留现有 HTTP /android 配置（未重启服务）","Installed · Existing HTTP /android kept (service not restarted)"));break;
-            case "existing_stdio":status.setText(t("已安装并配置 · 无需修改","Already installed and configured · No changes"));break;
             case "conflict":status.setText(t("已有同名资源或挂载冲突，未覆盖","Resource or mount conflict. Nothing overwritten."));break;
             case "signer":case "integrity":status.setText(t("APK 签名或校验失败，已停止","APK signature or integrity check failed. Stopped."));break;
             case "legacy_update":status.setText(t("现有 HTTP 服务需单独更新 Android MCP，未重启","Update the existing HTTP service separately. Not restarted."));break;
             case "port_in_use":status.setText(t("本地 17843 端口已使用，未创建第二个服务","Local port 17843 is in use. No second service configured."));break;
             case "unsupported":status.setText(t("需 Android 12+ 主用户及 Root 模式","Android 12+ primary user and root required"));break;
+            case "service_start":status.setText(t("Android MCP 本地服务启动或验证失败，请重试","Local Android MCP startup or verification failed. Retry."));break;
             case "shell":status.setText(t("无法以 Android shell 身份启动，请检查 Root 实现","Cannot launch as Android shell. Check the root implementation."));break;
             default:status.setText(t("配置未完成，请检查网络、权限和配置后重试","Setup incomplete. Check network, permissions and configuration, then retry."));
         }

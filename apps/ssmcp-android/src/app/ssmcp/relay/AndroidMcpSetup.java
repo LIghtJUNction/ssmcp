@@ -33,20 +33,15 @@ final class AndroidMcpSetup {
         try{return c.getPackageManager().getPackageInfo(AndroidMcpPlan.PACKAGE,PackageManager.GET_SIGNING_CERTIFICATES);}
         catch(PackageManager.NameNotFoundException e){return null;}
     }
-    private static JSONObject tree() throws Exception {
-        ModuleControl.Raw reply=ModuleControl.config("tree",EMPTY);
-        if(!reply.ok())throw new IOException("config");
-        return new JSONObject(reply.output);
-    }
+    private static final AndroidMcpPlan.Runner CONFIG=(action,request)->{
+        ModuleControl.Raw reply=ModuleControl.config(action,request.getBytes(StandardCharsets.UTF_8));
+        return reply.ok()?reply.output:null;
+    };
     static String setup(Context c) throws Exception {
         if(Build.VERSION.SDK_INT<31 || android.os.Process.myUid()/100000!=0)return "unsupported";
-        JSONObject before=tree();
+        JSONObject before=AndroidMcpPlan.tree(CONFIG);
         AndroidMcpPlan.State state=AndroidMcpPlan.inspect(before);
         if(state==AndroidMcpPlan.State.CONFLICT)return "conflict";
-        if(state==AndroidMcpPlan.State.STDIO){
-            ModuleControl.Raw declaration=ModuleControl.androidResource();
-            if(!declaration.ok() || !AndroidMcpPlan.matchesStdio(new JSONObject(declaration.output)))return "conflict";
-        }
         PackageInfo current=installed(c);
         if(current!=null && !trusted(current))return "signer";
         if(current==null || current.getLongVersionCode()<CODE){
@@ -65,22 +60,12 @@ final class AndroidMcpSetup {
             current=installed(c);
             if(!trusted(current) || current.getLongVersionCode()<CODE)return "install";
         }
-        if(state!=AndroidMcpPlan.State.NEW)return state==AndroidMcpPlan.State.HTTP?"existing_http":"existing_stdio";
-        // Do not start a second instance or overwrite an unknown local HTTP server.
-        try(java.net.Socket socket=new java.net.Socket()){
-            socket.connect(new java.net.InetSocketAddress("127.0.0.1",17843),500);
-            return "port_in_use";
-        }catch(java.net.ConnectException e){/* no listener */ }
-        // Check the exact capabilities of su on this device before registering.
-        ModuleControl.Raw shell=ModuleControl.raw(ModuleControl.CHECK+
-                "exec /system/bin/su 2000 -c '/system/bin/id -u'",EMPTY,8192);
-        if(!shell.ok() || !"2000".equals(shell.output.trim()))return "shell";
-        byte[] request=AndroidMcpPlan.request(before).toString().getBytes(StandardCharsets.UTF_8);
-        ModuleControl.Raw write=ModuleControl.config("resource",request);
-        if(!write.ok())return "config_changed";
-        if(AndroidMcpPlan.inspect(tree())!=AndroidMcpPlan.State.STDIO)return "config";
-        ModuleControl.Raw declaration=ModuleControl.androidResource();
-        if(!declaration.ok() || !AndroidMcpPlan.matchesStdio(new JSONObject(declaration.output)))return "config";
-        return "configured";
+        if(state==AndroidMcpPlan.State.HTTP && !AndroidMcpPlan.managed(CONFIG))return "existing_http";
+        // A separately authorized local Root process runs as Android shell.
+        // Do not attempt to elevate a normal, deliberately restricted stdio resource.
+        String service=AndroidMcpService.ensure();
+        if(!"ready".equals(service))return service;
+        if(state==AndroidMcpPlan.State.HTTP)return "managed_ready";
+        return AndroidMcpPlan.configure(before,CONFIG);
     }
 }
