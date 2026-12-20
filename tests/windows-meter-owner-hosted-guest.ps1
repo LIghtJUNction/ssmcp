@@ -2,6 +2,9 @@
 param([Parameter(Mandatory)][string]$ExpectedSid)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Keep compiler and Python temporary data under the already restricted fixture ACL.
+$env:TEMP = Join-Path $PSScriptRoot 'results'
+$env:TMP = $env:TEMP
 
 Add-Type -TypeDefinition @'
 using System;
@@ -74,3 +77,5 @@ if ($flags[0] -ne 0 -or $flags[1] -eq 0 -or $flags[2] -ne 0 -or $flags[3] -ne 81
 $tools = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture-tools.json') -Raw | ConvertFrom-Json
 & $tools.python (Join-Path $PSScriptRoot 'e2e.py') --ready (Join-Path $PSScriptRoot 'ready.json') --cli (Join-Path $PSScriptRoot 'ssmcp.exe')
 if ($LASTEXITCODE -ne 0) { throw 'The native Meter fixture did not pass' }
+
+exit 0
