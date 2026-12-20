@@ -231,6 +231,31 @@ fn owner_terminal_exit(value: &Value) -> Result<ExitCode> {
     }
 }
 
+// HTTP/1's connection driver can deliver the final framed response and then
+// report a transport close in the same poll. Polling the exchange before the
+// driver is necessary but not sufficient to observe that completed response.
+// Drain the already-dispatched exchange once the driver finishes. Never send
+// a second request; an incomplete or invalid response remains an error.
+async fn finish_terminal_exchange<T, E: std::fmt::Display>(
+    exchange: impl std::future::Future<Output = Result<T>>,
+    connection: impl std::future::Future<Output = std::result::Result<(), E>>,
+) -> Result<T> {
+    tokio::pin!(exchange);
+    tokio::select! {
+        biased;
+        result = &mut exchange => result,
+        result = connection => match exchange.await {
+            Ok(response) => Ok(response),
+            Err(response_error) => match result {
+                Ok(()) => Err(response_error),
+                Err(error) => Err(format!(
+                    "Windows terminal [http-connection]: {error}; {response_error}"
+                ).into()),
+            },
+        },
+    }
+}
+
 async fn owner_terminal(
     config: &Config,
     target: &str,
@@ -327,17 +352,10 @@ async fn owner_terminal(
             .map_err(|e| format!("Windows terminal [response-schema]: {e}"))?;
         Ok::<_, crate::Error>((value, code))
     };
-    tokio::pin!(exchange);
-    let (value, code) = timeout(Duration::from_secs(75), async {
-        tokio::select! {
-            biased;
-            result = &mut exchange => result,
-            result = connection => {
-                result.map_err(|e| format!("Windows terminal [http-connection]: {e}"))?;
-                exchange.await
-            },
-        }
-    })
+    let (value, code) = timeout(
+        Duration::from_secs(75),
+        finish_terminal_exchange(exchange, connection),
+    )
     .await
     .map_err(|e| format!("Windows terminal [exchange-timeout]: {e}"))??;
     println!("{value}");
@@ -496,6 +514,51 @@ mod tests {
             json!({"isError": 0}),
         ] {
             assert!(owner_terminal_exit(&value).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn terminal_exchange_retains_complete_response_delivered_before_transport_close() {
+        let (deliver, receive) = tokio::sync::oneshot::channel();
+        let exchange = async {
+            let value: Value = receive.await?;
+            let code = owner_terminal_exit(&value)?;
+            Ok((value, code))
+        };
+        let connection = async {
+            deliver
+                .send(json!({"isError": false, "structuredContent": {"exitCode": 0}}))
+                .unwrap();
+            Err::<(), _>(std::io::Error::other("fixture transport close"))
+        };
+        let (value, code) = finish_terminal_exchange(exchange, connection)
+            .await
+            .unwrap();
+        assert_eq!(value["structuredContent"]["exitCode"], 0);
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[tokio::test]
+    async fn terminal_exchange_fails_closed_on_missing_or_invalid_response_after_close() {
+        for response in [None, Some(json!({"isError": "false"}))] {
+            let (deliver, receive) = tokio::sync::oneshot::channel();
+            let exchange = async {
+                let value: Value = receive.await?;
+                owner_terminal_exit(&value)
+            };
+            let connection = async {
+                if let Some(response) = response {
+                    deliver.send(response).unwrap();
+                }
+                Err::<(), _>(std::io::Error::other("fixture transport close"))
+            };
+            let result = finish_terminal_exchange(exchange, connection).await;
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("[http-connection]")
+            );
         }
     }
 
