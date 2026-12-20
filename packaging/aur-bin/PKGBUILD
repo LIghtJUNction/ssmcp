@@ -1,6 +1,6 @@
 # Maintainer: LIghtJUNction (https://github.com/LIghtJUNction)
 pkgname=ssmcp-bin
-pkgver=0.28.1
+pkgver=0.29.0
 pkgrel=1
 pkgdesc='Mount and forward local MCP services over HTTPS (official binaries)'
 arch=('x86_64' 'aarch64')
@@ -16,8 +16,8 @@ conflicts=('ssmcp' 'ssmcp-git')
 options=('!strip' '!debug')
 source_x86_64=("ssmcp-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/ssmcp-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("ssmcp-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/ssmcp-aarch64-unknown-linux-gnu.tar.gz")
-sha256sums_x86_64=('07af51d495e5a99c36f6db4ba02feab1fef2dca4cbbb018c5e3eac5d968dcf10')
-sha256sums_aarch64=('66435b6493d2d1d53a9d93f8018a991dacffd3095fe97b5e7b75957f800474ca')
+sha256sums_x86_64=('2efdca59d48127a28dd4e4d41a51d0c100c953ccd14476044a3484f689212f8e')
+sha256sums_aarch64=('02d797e1ecd3d6551b88f83bd578b69c6231d419628048287141793a13485c13')
 
 package() {
   local scope template
