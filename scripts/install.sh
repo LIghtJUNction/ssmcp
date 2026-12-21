@@ -9,20 +9,21 @@ fail() {
 
 usage() {
     cat <<'USAGE'
-Usage: sh install.sh [--version vMAJOR.MINOR.PATCH] [--dir DIRECTORY]
+Usage: sh install.sh [--component ssmcp|ssmcpd] [--version vMAJOR.MINOR.PATCH] [--dir DIRECTORY]
 
-Installs the latest stable ssmcp client to ~/.local/bin by default.
+Installs the latest stable ssmcp client (or ssmcpd receiver) to ~/.local/bin by default.
 Linux x86_64/ARM64 requires glibc 2.35 or newer; macOS supports Intel/Apple Silicon.
 SSMCP_VERSION and SSMCP_INSTALL_DIR provide the same defaults as the options.
 Downloads are verified against the release's SHA256SUMS before installation.
 USAGE
 }
 
+component=ssmcp
 release_version=${SSMCP_VERSION:-latest}
 install_dir=${SSMCP_INSTALL_DIR:-"$HOME/.local/bin"}
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --version|--dir)
+        --version|--dir|--component)
             [ "$#" -ge 2 ] || fail "$1 requires a value"
             case "$2" in
                 -h|--*) fail "$1 requires a value" ;;
@@ -30,6 +31,7 @@ while [ "$#" -gt 0 ]; do
             case "$1" in
                 --version) release_version=$2 ;;
                 --dir) install_dir=$2 ;;
+                --component) component=$2 ;;
             esac
             shift 2
             ;;
@@ -37,6 +39,7 @@ while [ "$#" -gt 0 ]; do
         *) fail "unknown option: $1" ;;
     esac
 done
+case "$component" in ssmcp|ssmcpd) ;; *) fail "unknown component: $component" ;; esac
 [ -n "$install_dir" ] || fail 'installation directory cannot be empty'
 
 if [ "$release_version" != latest ]; then
@@ -155,30 +158,31 @@ for download_source in \
 done
 [ "$verified" = true ] || fail 'all public download routes failed verification; existing installation was preserved'
 
-tar -xzf "$work_dir/$archive" -C "$work_dir" ssmcp
-binary=$work_dir/ssmcp
+tar -xzf "$work_dir/$archive" -C "$work_dir" "$component"
+binary=$work_dir/$component
 if [ ! -f "$binary" ] || [ -L "$binary" ]; then
-    fail 'release archive does not contain a regular ssmcp executable'
+    fail "release archive does not contain a regular $component executable"
 fi
 chmod 755 "$binary"
 reported=$("$binary" --version) || fail 'downloaded executable cannot run on this system'
-printf '%s\n' "$reported" | grep -Eq '^ssmcp [0-9]+\.[0-9]+\.[0-9]+$' || fail 'unexpected executable version output'
+printf '%s\n' "$reported" | grep -Eq "^$component [0-9]+\.[0-9]+\.[0-9]+$" || fail 'unexpected executable version output'
 if [ "$release_version" != latest ]; then
-    [ "$reported" = "ssmcp ${release_version#v}" ] || fail 'executable version differs from the requested release'
+    [ "$reported" = "$component ${release_version#v}" ] || fail 'executable version differs from the requested release'
 fi
 
 mkdir -p "$install_dir"
-destination=$install_dir/ssmcp
+destination=$install_dir/$component
 # Do not follow executable links or replace other filesystem objects.
 if [ -L "$destination" ] || { [ -e "$destination" ] && { [ ! -f "$destination" ] || [ ! -x "$destination" ]; }; }; then
     fail "refusing to replace a symlink, non-regular file or non-executable file: $destination"
 fi
-pending=$(mktemp "$install_dir/.ssmcp.XXXXXXXX")
+pending=$(mktemp "$install_dir/.$component.XXXXXXXX")
 cat "$binary" > "$pending"
 chmod 755 "$pending"
 mv -f "$pending" "$destination"
 pending=
-printf 'Installed %s → %s/ssmcp\n' "$reported" "$install_dir"
+printf 'Installed %s → %s\n' "$reported" "$destination"
+[ "$component" = ssmcp ] || exit 0
 
 # Resolve the executable a fresh shell will find. Merely finding an
 # installation directory in PATH does not account for an older copy ahead of it.

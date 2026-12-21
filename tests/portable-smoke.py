@@ -1,6 +1,9 @@
 """Run native publisher, receiver, and MCP checks on Linux, macOS, and Windows."""
 
 import argparse
+import hashlib
+import shutil
+import tarfile
 import contextlib
 import http.client
 import http.server
@@ -137,6 +140,63 @@ def verify_cli(client, scratch):
     print("PASS stdin, inline TOML and temporary overrides preserve original files")
 
 
+def verify_live_update(programs, scratch, env):
+    """Patch actual executable images with a valid trailing marker; only transport is mocked."""
+    fixture = scratch / "update-fixture"
+    fixture.mkdir()
+    curl = fixture / "curl"
+    curl.write_text("""#!/bin/sh
+asset=archive
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        */SHA256SUMS) asset=SHA256SUMS ;;
+        --output) shift; output=$1 ;;
+    esac
+    shift
+done
+cp "$UPDATE_FIXTURE/$asset" "$output"
+""")
+    curl.chmod(0o755)
+    fixture_env = dict(env, PATH=str(fixture) + os.pathsep + os.environ["PATH"],
+                       UPDATE_FIXTURE=str(fixture))
+    import platform
+    arch = {"x86_64": "x86_64", "amd64": "x86_64",
+            "aarch64": "aarch64", "arm64": "aarch64"}[platform.machine().lower()]
+    target = arch + ("-apple-darwin" if sys.platform == "darwin" else "-unknown-linux-gnu")
+    before = {program: program.read_bytes() for program in programs}
+    for program in programs:
+        candidate = fixture / program.name
+        candidate.write_bytes(before[program] + b"SSMCP_TEST_UPDATE")
+        candidate.chmod(0o755)
+    archive = fixture / "archive"
+    with tarfile.open(archive, "w:gz") as tar:
+        for program in programs:
+            tar.add(fixture / program.name, arcname=program.name)
+    checksum = fixture / "SHA256SUMS"
+    good = hashlib.sha256(archive.read_bytes()).hexdigest() + f"  ssmcp-{target}.tar.gz\n"
+    checksum.write_text(good)
+    for program in programs:
+        backup = program.with_name("." + program.name + "-previous")
+        def run(*args, check=True):
+            return subprocess.run([program, "update", *args], env=fixture_env,
+                                  check=check, capture_output=True, timeout=60)
+        run("--check")
+        assert program.read_bytes() == before[program] and not backup.exists()
+        checksum.write_text("0" * 64 + f"  ssmcp-{target}.tar.gz\n")
+        assert run(check=False).returncode != 0
+        assert program.read_bytes() == before[program] and not backup.exists()
+        checksum.write_text(good)
+        run()
+        assert program.read_bytes() == (fixture / program.name).read_bytes()
+        assert backup.read_bytes() == before[program]
+        run()
+        assert backup.read_bytes() == before[program]
+        run("--rollback")
+        assert program.read_bytes() == before[program]
+        assert not list(program.parent.glob("." + program.name + "-update-*"))
+    print("PASS verified check, checksum rejection, live executable replacement, no-op and offline rollback for both programs")
+
+
 def verify_shell_scripts(connect, token, shell):
     script = """for word in one two; do
     if [ "$word" = two ]; then printf '%s' "$word"; fi
@@ -200,6 +260,11 @@ def main():
             prefix="native smoke ", dir=temporary,
         ))).resolve()
         verify_cli(client, scratch)
+        if sys.platform.startswith("linux") or os.name == "nt":
+            isolated = scratch / "update installation"
+            isolated.mkdir()
+            client, daemon = [Path(shutil.copy2(program, isolated / program.name))
+                              for program in (client, daemon)]
         home = scratch / "home with spaces"
         folder = home / "work files"
         write(folder / "note.txt", "native note\n")
@@ -363,6 +428,25 @@ env = {{ SSMCP_NATIVE_VALUE = "${{NATIVE_VALUE}}" }}
                 time.sleep(0.05)
             third = resumed.structured(f"resume {context} {echo}")
             assert third["pid"] == second["pid"] and third["calls"] == 3
+
+            if sys.platform.startswith("linux"):
+                verify_live_update((client, daemon), scratch, env)
+                after = resumed.structured(f"resume {context} {echo}")
+                assert after["pid"] == third["pid"] and after["calls"] == 4
+                assert publisher.poll() is None and receiver.poll() is None
+
+            if os.name == "nt":
+                for program in (client, daemon):
+                    before = program.read_bytes()
+                    backup = program.with_name("." + program.stem + "-previous.exe")
+                    backup.write_bytes(before + b"SSMCP_TEST_UPDATE")
+                    subprocess.run([program, "update", "--rollback"], env=env,
+                                   check=True, capture_output=True, timeout=30)
+                    assert program.read_bytes() == backup.read_bytes()
+                after = resumed.structured(f"resume {context} {echo}")
+                assert after["pid"] == third["pid"] and after["calls"] == 4
+                assert publisher.poll() is None and receiver.poll() is None
+                print("PASS offline Windows executable replacement while the publisher and receiver remain active")
 
             native = resumed.structured("stat /cli")
             if sys.platform.startswith("linux"):

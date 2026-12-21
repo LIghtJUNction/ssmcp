@@ -30,6 +30,18 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
+### Update without stopping the running connection
+
+From v0.29.1 on native Linux, macOS and Windows:
+
+```sh
+ssmcp update --check
+ssmcp update
+ssmcpd update
+```
+
+The updater verifies the release, replaces only the selected executable, and retains one previous version. Use `ssmcp update --rollback` or `ssmcpd update --rollback` to restore it. Running processes keep their existing image; restart them separately to activate the new one. On Arch, use the package manager for its installations. On Android, use the module manager. [Update details](docs/cli-management.md#native-updates)
+
 ## One chat, your authorized devices
 
 [Watch the SSMCP introduction on Douyin (Chinese)](https://www.douyin.com/video/7720101235069006521)

@@ -30,6 +30,18 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
+### 不停止当前连接地更新
+
+从 v0.29.1 开始，Linux、macOS 和 Windows 原生 CLI 支持：
+
+```sh
+ssmcp update --check
+ssmcp update
+ssmcpd update
+```
+
+更新器验证官方发布文件，只替换对应的程序，并保留上一版本。使用 `ssmcp update --rollback` 或 `ssmcpd update --rollback` 离线恢复。运行中的进程保留旧映像，稍后再重启以启用新版。Arch 软件包由包管理器更新；Android 模块继续通过模块管理器更新。[更新细节](docs/cli-management.zh-CN.md#原生程序更新)
+
 ## 一个聊天框，连接你授权的设备
 
 [观看 SSMCP 介绍视频：用一个聊天框控制我所有设备（抖音）](https://www.douyin.com/video/7720101235069006521)

@@ -18,15 +18,15 @@ INSTALL_PIPELINE = re.search(r"^```sh\n([^\n]+)\n```", (ROOT / "README.md").read
 
 class InstallerTests(unittest.TestCase):
     def run_install(self, *, checksum_ok=True, binary_version='1.2.3',
-                    default=False, path_mode='missing', collision='normal'):
+                    default=False, path_mode='missing', collision='normal', component='ssmcp'):
         with tempfile.TemporaryDirectory(prefix='ssmcp installer ') as directory:
             root = Path(directory)
             fixtures = root / 'fixtures'
             fixtures.mkdir()
-            payload = f'#!/bin/sh\nprintf "ssmcp {binary_version}\\n"\n'.encode()
+            payload = f'#!/bin/sh\nprintf "{component} {binary_version}\\n"\n'.encode()
             archive = fixtures / 'archive'
             with tarfile.open(archive, 'w:gz') as output:
-                entry = tarfile.TarInfo('ssmcp')
+                entry = tarfile.TarInfo(component)
                 entry.size = len(payload)
                 entry.mode = 0o755
                 output.addfile(entry, io.BytesIO(payload))
@@ -62,7 +62,7 @@ cp "$FIXTURES/$asset" "$output"
             home = root / 'home dir'
             destination = home / '.local/bin' if default else root / 'local bin'
             destination.mkdir(parents=True)
-            installed = destination / 'ssmcp'
+            installed = destination / component
             old = b'#!/bin/sh\nprintf "ssmcp 1.2.2\\n"\n'
             if collision == 'symlink':
                 foreign = root / 'foreign'
@@ -98,7 +98,7 @@ cp "$FIXTURES/$asset" "$output"
                        FIXTURES=str(fixtures), INSTALLER=str(INSTALLER))
             env.pop('SSMCP_VERSION', None)
             env.pop('SSMCP_INSTALL_DIR', None)
-            command = ['/bin/sh', str(INSTALLER), '--version', 'v1.2.3', '--dir', str(destination)]
+            command = ['/bin/sh', str(INSTALLER), '--component', component, '--version', 'v1.2.3', '--dir', str(destination)]
             if default:
                 # Use the README pipeline, stubbing only the HTTP transport.
                 command = ['/bin/sh', '-c', INSTALL_PIPELINE]
@@ -108,6 +108,12 @@ cp "$FIXTURES/$asset" "$output"
             self.assertEqual(legacy.read_bytes(), old)
             self.assertEqual(installed.is_symlink(), collision == 'symlink')
             return result, contents, payload
+
+    def test_install_receiver(self):
+        result, contents, payload = self.run_install(component='ssmcpd')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(contents, payload)
+        self.assertIn('ssmcpd 1.2.3', result.stdout)
 
     def test_install_to_path_with_spaces(self):
         result, contents, payload = self.run_install()
