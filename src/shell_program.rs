@@ -14,6 +14,8 @@ Example: read /notes | exec /bash -- grep -i todo | head";
 pub(crate) fn tool() -> Value {
     json!({
         "name":"shell",
+        // A mounted interpreter can change files and contact external services.
+        "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true},
         "description":"Operate authorized mounts. Use help for syntax. Chain operations with &&, ||, ; or | exec. For full shell syntax use interpreter or exec PATH -- SCRIPT.",
         "inputSchema":{
             "type":"object",
@@ -375,6 +377,14 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_declares_effects_of_mounted_commands() {
+        let hints = &tool()["annotations"];
+        assert_eq!(hints["readOnlyHint"], false);
+        assert_eq!(hints["destructiveHint"], true);
+        assert_eq!(hints["openWorldHint"], true);
+    }
 
     #[test]
     fn scripts_are_one_literal_argument_even_with_resume() {
