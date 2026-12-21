@@ -30,6 +30,14 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.29.2
+
+[Source `c563156`](https://github.com/LIghtJUNction/ssmcp/commit/c563156176c9fd4babcf518f35f317aa6a8ac860) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.29.2) · [Build 50709834255](https://github.com/LIghtJUNction/ssmcp/actions/runs/50709834255) · [Installers](https://github.com/LIghtJUNction/ssmcp/actions/runs/50710988125)
+
+All six native builds and versioned installer verification jobs passed before promotion. The release controller compared all 23 published asset sizes and SHA-256 values with the assembled files. SHA-256 of SHA256SUMS: `aaefee2acab56f952ec569d1dff22872ca1d0fddbecca6d10c458f5372e2fb9d`. Android was built with kam 0.6.16 and NDK 30.0.16248370; the module SHA-256 is `9cf6c2af0d39fe1c0dbd3fb7ebb17836a507bc2e59791650989c5296a29236e5`. Both Android feeds and the previously signed app companion were verified.
+
+The frozen Linux source passed 319 Rust tests (four ignored), nine offline installer tests, and a real TLS/MCP smoke test during both components' staged update, integrity failure, no-op and offline rollback. The existing stdio MCP service retained its process identity and call count. The initial v0.29.1 Linux updater also verified both components against the saved, checksum-verified official v0.29.0 archive: implicit downgrade rejected, explicit downgrade and offline restoration succeeded. Strict Clippy reports a pre-existing collapsible-if warning in src/config/native.rs; the ordinary Clippy run completed. The v0.29.1 online Windows installer gate failed on a verbatim drive path; its public release was marked as a pre-release, and the corrected v0.29.2 version reran all six build and published installer jobs. No production receiver, publisher, or rooted phone was restarted or updated in these checks.
+
 ## Release verification for v0.29.0
 
 [Source `0fa830f`](https://github.com/LIghtJUNction/ssmcp/commit/0fa830fb9fe61a114d0f8208462bba2d0b00641b) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.29.0) · [Build 50663367366](https://github.com/LIghtJUNction/ssmcp/actions/runs/50663367366) · [Installers 50664313248](https://github.com/LIghtJUNction/ssmcp/actions/runs/50664313248)
