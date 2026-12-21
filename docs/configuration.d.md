@@ -91,3 +91,18 @@ The packaged system-level systemd services use `DynamicUser` and a private runti
 System snapshots support fragment-only configurations without `/etc/ssmcp/config.toml`. The read-only commands `config list --system`, `config get KEY --system`, and `config validate --system` also accept fragment-only configurations. They report absence if neither the main file nor an enabled direct TOML fragment exists; an empty main file or empty enabled TOML fragment counts as an explicitly configured source. This check does not change service snapshot preparation or implicit-default startup.
 
 The [Magisk guide](../packaging/magisk/README.md#configuration-fragments) covers the Android state directory and Action menu.
+
+
+### Temporary file references
+
+On Unix, `ssmcp -F config.toml config share-files` accepts a JSON array
+of 1–32 objects on stdin with `source` (absolute local file path), `device`
+and `inode` from the user-selected readable file descriptor. It atomically
+creates a managed `config.d/ssmcp-share-<id>.toml` fragment containing
+read-only `/shared-files/...` mounts. The response contains agent paths
+and the 24-hour expiration (Unix seconds). This does not copy any file.
+The publisher refuses new reads when the expiry or file identity no longer
+matches, omits unavailable files from new listings, and removes expired
+managed fragments during reload maintenance. Ordinary permanent mounts
+and original files are unchanged. Temporary mounts are not public-export
+sources. Already downloaded data cannot be revoked.

@@ -175,6 +175,7 @@ struct MountOptions {
     #[serde(default)]
     source: String,
     mode: Option<ModeSpec>,
+    temporary: Option<native::TemporaryFile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +211,12 @@ impl ModeSpec {
 }
 
 impl MountSpec {
+    fn temporary(&self) -> Option<native::TemporaryFile> {
+        match self {
+            Self::Options(options) => options.temporary,
+            Self::Reference(_) => None,
+        }
+    }
     fn resource(&self) -> &str {
         match self {
             Self::Reference(source) => source,
@@ -445,7 +452,15 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         {
             return Err(format!("{section} mount {path:?} has an invalid resource path").into());
         }
-        mounts[path].get_ref().mode()?;
+        let spec = mounts[path].get_ref();
+        let mode = spec.mode()?;
+        if spec.temporary().is_some()
+            && (!Path::new(resource).is_absolute() || mode != 0o400 || !cfg!(unix))
+        {
+            return Err(
+                "temporary mounts require an absolute native file and mode 0400 on Unix".into(),
+            );
+        }
     }
     Ok(())
 }
@@ -772,6 +787,17 @@ impl Config {
             ..MountPlan::default()
         };
         for (_, path, source, target) in mounts {
+            // A missing/replaced/expired temporary source must not break the
+            // rest of the device's configuration or reserve another mount.
+            let temporary = match target {
+                MountTarget::Reference(spec) => spec.temporary().map(|identity| {
+                    native::NativeMount::open_temporary(Path::new(spec.resource()), identity)
+                }),
+                _ => None,
+            };
+            if temporary.as_ref().is_some_and(|result| result.is_err()) {
+                continue;
+            }
             if !plan.claim(path, source.clone()) {
                 continue;
             }
@@ -784,7 +810,10 @@ impl Config {
                 }
             };
             let reference = declaration.resource();
-            let mount = self.resolve_mount(path, reference)?;
+            let mount = match temporary {
+                Some(Ok(native)) => Mount::Native(Arc::new(native)),
+                _ => self.resolve_mount(path, reference)?,
+            };
             if let Mount::Native(native) = &mount {
                 if path == "/" && !native.is_directory() {
                     return Err("a native file cannot replace the mount root".into());

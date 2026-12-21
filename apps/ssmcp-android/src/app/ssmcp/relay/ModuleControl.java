@@ -131,7 +131,7 @@ final class ModuleControl {
     // stdin, never through a shell command or intent.
     static Raw config(String action, byte[] input){
         switch(action){
-            case "read":case "save":case "tree":case "resource":case "validate":case "get /resources/~1local~1android":break;
+            case "read":case "save":case "tree":case "resource":case "validate":case "share-files":case "get /resources/~1local~1android":break;
             default:throw new IllegalArgumentException("Invalid config action");
         }
         String guard="s=/data/adb/ssmcp\n"+

@@ -36,9 +36,46 @@ pub(crate) struct NativeMount {
     root: Dir,
     file: Option<OsString>,
     read_only: bool,
+    temporary: Option<TemporaryFile>,
     writes: Mutex<()>,
     #[cfg(windows)]
     windows_shell: Option<crate::client::windows_shells::Shell>,
+}
+
+/// Identity and hard publisher-side deadline of a no-copy file reference.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TemporaryFile {
+    pub(crate) expires_at: u64,
+    pub(crate) device: u64,
+    pub(crate) inode: u64,
+}
+
+impl TemporaryFile {
+    pub(crate) fn expired(self) -> bool {
+        std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(true, |now| now.as_secs() >= self.expires_at)
+    }
+    fn check(self, metadata: &Metadata) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use cap_std::fs::MetadataExt as _;
+            if !self.expired()
+                && metadata.is_file()
+                && metadata.dev() == self.device
+                && metadata.ino() == self.inode
+            {
+                return Ok(());
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = metadata;
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "temporary reference expired or source changed",
+        ))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -213,12 +250,37 @@ impl NativeMount {
             root,
             file,
             read_only,
+            temporary: None,
             writes: Mutex::new(()),
             #[cfg(windows)]
             windows_shell: None,
         };
         mount.info("")?;
         Ok(mount)
+    }
+
+    pub(crate) fn open_temporary(path: &Path, identity: TemporaryFile) -> Result<Self> {
+        if identity.expired() {
+            return Err("temporary reference expired".into());
+        }
+        let mut mount = Self::open(path, false, true)?;
+        mount.temporary = Some(identity);
+        mount.info("")?;
+        mount.open_read("")?;
+        Ok(mount)
+    }
+
+    pub(crate) fn temporary_unavailable(&self) -> bool {
+        self.temporary.is_some() && self.info("").is_err()
+    }
+
+    fn open_read(&self, path: &str) -> io::Result<File> {
+        let (dir, name) = self.file_location(path)?;
+        let file = open_regular(&dir, name, Access::Read)?;
+        if let Some(identity) = self.temporary {
+            identity.check(&file.metadata()?)?;
+        }
+        Ok(file)
     }
 
     #[cfg(windows)]
@@ -303,7 +365,13 @@ impl NativeMount {
             }
             (meta, effective)
         };
+        if let Some(identity) = self.temporary {
+            identity.check(&meta)?;
+        }
         let mut info = Info::from_metadata(meta, effective)?.restrict(self.read_only);
+        if self.temporary.is_some() {
+            info.exportable = false;
+        }
         if let Some(name) = &self.file {
             info.exportable &= name.to_str().is_some_and(export_segment);
         }
@@ -348,8 +416,11 @@ impl NativeMount {
     /// Check the inode actually opened for the response, even if its name was
     /// replaced after a directory listing or an earlier metadata check.
     pub(crate) fn export_reader(&self, path: &str) -> io::Result<std::fs::File> {
-        let (dir, name) = self.file_location(path)?;
-        let file = open_regular(&dir, name, Access::Read)?;
+        if self.temporary.is_some() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (_, name) = self.file_location(path)?;
+        let file = self.open_read(path)?;
         if !name.to_str().is_some_and(export_segment)
             || !exportable(&file.metadata()?, file_permissions(&file)?)
         {
@@ -359,8 +430,7 @@ impl NativeMount {
     }
 
     pub(crate) fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        let (dir, name) = self.file_location(path)?;
-        read_bounded(open_regular(&dir, name, Access::Read)?)
+        read_bounded(self.open_read(path)?)
     }
 
     pub(crate) fn read_range(
@@ -369,8 +439,7 @@ impl NativeMount {
         offset: u64,
         limit: usize,
     ) -> io::Result<ReadChunk> {
-        let (dir, name) = self.file_location(path)?;
-        let file = open_regular(&dir, name, Access::Read)?;
+        let file = self.open_read(path)?;
         let size = file.metadata()?.len();
         read_range(file, size, offset, limit)
     }
