@@ -75,6 +75,12 @@ pub async fn run() -> Result<ExitCode> {
         return android::shell::sudo(env::args().skip(1).collect());
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, rest @ ..] = args.as_slice()
+        && command == "update"
+    {
+        crate::update::run("ssmcp", rest)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if matches!(args.as_slice(), [flag] if flag == "--windows-shells-capabilities") {
         println!("{}", windows_shells::capabilities());
         return Ok(ExitCode::SUCCESS);

@@ -126,6 +126,13 @@ jobs:
           install="$RUNNER_TEMP/ssmcp installed/bin"
           sh scripts/install.sh --version "$RELEASE_TAG" --dir "$install"
           [[ $("$install/ssmcp" --version) == "ssmcp ${RELEASE_TAG#v}" ]]
+          sh scripts/install.sh --component ssmcpd --version "$RELEASE_TAG" --dir "$install"
+          [[ $("$install/ssmcpd" --version) == "ssmcpd ${RELEASE_TAG#v}" ]]
+          for component in ssmcp ssmcpd; do
+            "$install/$component" update --check --version "$RELEASE_TAG"
+            "$install/$component" update --version "$RELEASE_TAG"
+            [[ ! -e "$install/.$component-previous" ]]
+          done
       - name: Install this exact release on Windows
         if: runner.os == 'Windows'
         shell: powershell
@@ -135,4 +142,13 @@ jobs:
           $reported = (& (Join-Path $install 'ssmcp.exe') --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $reported -ne ('ssmcp ' + $env:RELEASE_TAG.TrimStart('v'))) {
             throw 'Installed executable does not match the requested release.'
+          }
+          & .\scripts\install.ps1 -Component ssmcpd -Version $env:RELEASE_TAG -InstallDir $install -NoModifyPath
+          foreach ($component in @('ssmcp', 'ssmcpd')) {
+            $exe = Join-Path $install "$component.exe"
+            & $exe update --check --version $env:RELEASE_TAG
+            if ($LASTEXITCODE -ne 0) { throw "$component update check failed." }
+            & $exe update --version $env:RELEASE_TAG
+            if ($LASTEXITCODE -ne 0) { throw "$component idempotent update failed." }
+            if (Test-Path (Join-Path $install ".$component-previous.exe")) { throw 'No-op created a rollback file.' }
           }

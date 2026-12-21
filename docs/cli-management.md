@@ -230,3 +230,25 @@ ssmcp --help
 ssmcp auth --help
 ssmcp config --help
 ```
+
+
+## Native updates
+
+Use the executable's own `update` command on manually installed Linux, macOS and Windows binaries. Both components have the same interface:
+
+| Command | Action |
+| --- | --- |
+| `ssmcp update --check` | Download and validate the latest candidate without replacing the installed executable. |
+| `ssmcp update` | Install the latest verified stable client. |
+| `ssmcpd update` | Install the latest verified stable receiver. |
+| `ssmcpd update --version v0.29.1` | Choose an exact release, allowing an intentional downgrade. |
+| `ssmcp update --rollback` | Restore the saved previous client offline; for the receiver use `ssmcpd update --rollback`. |
+| `ssmcpd update --dir /usr/local/bin` | Explicitly select an existing manual installation directory rather than the running CLI's location. |
+
+The updater uses the embedded official installer and the release's SHA256SUMS (fetched from GitHub, never from a mirror), validates the executable identity/version, and stages on the target filesystem. A per-component lock rejects competing updaters. An unchanged binary is a no-op; implicit downgrades are refused. Failed downloads never replace the installed binary. One previous executable is retained, not an accumulating per-release history. A successful rollback restores the saved image without downloading anything; it does not toggle versions.
+
+On Unix the public executable path is atomically replaced; a process that already loaded it remains running with its old image. On Windows the updater renames the previous executable before publishing the replacement; it may keep one retired executable until the old process exits. If Windows interrupts the rename sequence, restore the retained retired executable before relaunching. Check requires permission to stage in the destination directory.
+
+Updates do not modify configuration, authorization or server trust, and do not restart services automatically. A single receiver cannot transfer its in-memory MCP sessions or running commands to a new process; activate one relay at a time with another route available, verify new connections and only then move to the next relay. A running publisher needs a restart to use the new binary; new requests on another independent route may continue, but outstanding commands on the stopped process cannot be assumed to resume. Do not restart the only relay or publisher that carries the maintenance session. Check the real process version after restarting, not just the on-disk CLI version.
+
+Use the package manager for installations that it owns (the implicit /usr/bin update is refused). Use Magisk/KernelSU for Android modules. For first-time receiver installation from the public installer, select `--component ssmcpd` in install.sh or `-Component ssmcpd` in install.ps1.

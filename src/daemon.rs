@@ -119,6 +119,11 @@ fn lan_public_url(listen: SocketAddr, configured: Option<String>) -> Result<Stri
 /// Run the HTTPS receiver or manage locally provisioned LAN accounts.
 pub async fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, rest @ ..] = args.as_slice()
+        && command == "update"
+    {
+        return crate::update::run("ssmcpd", rest);
+    }
     let (path, command) = match args.as_slice() {
         [flag, path, rest @ ..] if flag == "-F" => (PathBuf::from(path), rest),
         args => (PathBuf::from(DEFAULT_CONFIG), args),
@@ -128,7 +133,7 @@ pub async fn run() -> Result<()> {
         [flag] if flag == "--check-config" => {}
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE] [--check-config]\n       ssmcpd [-F FILE] accounts add USERNAME\n       ssmcpd [-F FILE] accounts list\n       ssmcpd [-F FILE] accounts revoke USERNAME\n\nReceive MCP mounts over HTTPS using OAuth or local LAN accounts. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE] [--check-config]\n       ssmcpd update [--check | --rollback] [--version VERSION] [--dir DIRECTORY]\n       ssmcpd [-F FILE] accounts add USERNAME\n       ssmcpd [-F FILE] accounts list\n       ssmcpd [-F FILE] accounts revoke USERNAME\n\nReceive MCP mounts over HTTPS using OAuth or local LAN accounts. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }

@@ -3,7 +3,8 @@
 param(
     [string]$Version = $env:SSMCP_VERSION,
     [string]$InstallDir = $env:SSMCP_INSTALL_DIR,
-    [switch]$NoModifyPath
+    [switch]$NoModifyPath,
+    [ValidateSet('ssmcp', 'ssmcpd')][string]$Component = 'ssmcp'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -133,8 +134,8 @@ function Invoke-BoundedDownload {
     }
 }
 function Expand-VerifiedRelease {
-    param([string]$Archive, [string]$Destination)
-    # Copy only the client executable with an
+    param([string]$Archive, [string]$Destination, [string]$Executable = 'ssmcp.exe')
+    # Copy only the selected executable with an
     # independent expanded-byte counter, so path normalization never decides a destination.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     Add-Type -AssemblyName System.IO.Compression
@@ -142,14 +143,14 @@ function Expand-VerifiedRelease {
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
         if ($zip.Entries.Count -gt 64) { throw 'Release archive contains too many entries.' }
-        $entries = @($zip.Entries | Where-Object { $_.FullName -ceq 'ssmcp.exe' })
-        if ($entries.Count -ne 1) { throw 'Release archive must contain exactly one root ssmcp.exe.' }
+        $entries = @($zip.Entries | Where-Object { $_.FullName -ceq $Executable })
+        if ($entries.Count -ne 1) { throw 'Release archive must contain exactly one root executable.' }
         $entry = $entries[0]
         if ((($entry.ExternalAttributes -shr 16) -band 61440) -eq 40960 -or ($entry.ExternalAttributes -band 1024) -ne 0) { throw 'Archive links are not accepted.' }
         if ($entry.Length -le 0 -or $entry.Length -gt 268435456) { throw 'Release executable exceeds its expanded size limit.' }
         [IO.Directory]::CreateDirectory($Destination) | Out-Null
         $source = $entry.Open()
-        $destinationPath = Join-Path $Destination 'ssmcp.exe'
+        $destinationPath = Join-Path $Destination $Executable
         $output = [IO.File]::Open($destinationPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try {
             $buffer = New-Object byte[] 65536
@@ -194,7 +195,8 @@ function Remove-RetiredClients {
 
 $pending = $null
 $backup = $null
-$installed = Join-Path $InstallDir 'ssmcp.exe'
+$executable = "$Component.exe"
+$installed = Join-Path $InstallDir $executable
 try {
     [IO.Directory]::CreateDirectory($workDir) | Out-Null
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -223,14 +225,14 @@ try {
         }
     }
     if (-not $verified) { throw "All public download routes failed verification; existing installation was preserved. $lastFailure" }
-    Expand-VerifiedRelease (Join-Path $workDir $archive) (Join-Path $workDir 'unpacked')
-    $binary = Join-Path $workDir 'unpacked\ssmcp.exe'
-    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Release archive is missing ssmcp.exe.' }
+    Expand-VerifiedRelease (Join-Path $workDir $archive) (Join-Path $workDir 'unpacked') $executable
+    $binary = Join-Path (Join-Path $workDir 'unpacked') $executable
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Release archive is missing $executable." }
     $reported = (& $binary --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $reported -notmatch '^ssmcp [0-9]+\.[0-9]+\.[0-9]+$') {
+    if ($LASTEXITCODE -ne 0 -or $reported -notmatch ('^' + $Component + ' [0-9]+\.[0-9]+\.[0-9]+$')) {
         throw 'Downloaded executable cannot run on this system.'
     }
-    if ($Version -ne 'latest' -and $reported -ne ('ssmcp ' + $Version.TrimStart('v'))) {
+    if ($Version -ne 'latest' -and $reported -ne ($Component + ' ' + $Version.TrimStart('v'))) {
         throw 'Executable version differs from the requested release.'
     }
     [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
@@ -260,7 +262,7 @@ try {
         if ($InstallDir -notin @($env:Path -split ';')) { $env:Path = "$InstallDir;$env:Path" }
     }
     Write-Host "Installed $reported -> $installed"
-    Write-Host 'Set up your MCP mounts, then run: ssmcp USERNAME@RECEIVER_HOST'
+    if ($Component -eq 'ssmcp') { Write-Host 'Set up your MCP mounts, then run: ssmcp USERNAME@RECEIVER_HOST' }
 } finally {
     if ($pending -and (Test-Path -LiteralPath $pending)) { Remove-Item -LiteralPath $pending -Force }
     if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
