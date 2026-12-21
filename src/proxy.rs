@@ -296,6 +296,7 @@ fn mount_catalog(proxy: &Proxy) -> serde_json::Value {
     let entries: Vec<_> = proxy
         .mounts
         .iter()
+        .filter(|(_, mount)| !matches!(mount.unrestricted(), Mount::Native(native) if native.temporary_unavailable()))
         .map(|(path, mount)| {
             let mut info = match mount.unrestricted() {
                 Mount::Native(native) => native
@@ -363,8 +364,9 @@ async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {
         }
         return proxy
             .mounts
-            .keys()
-            .cloned()
+            .iter()
+            .filter(|(_, mount)| !matches!(mount.unrestricted(), Mount::Native(native) if native.temporary_unavailable()))
+            .map(|(path, _)| path.clone())
             .collect::<Vec<_>>()
             .join("\n")
             .into_response();

@@ -61,8 +61,7 @@ impl Drop for StagedUpload {
 
 impl NativeMount {
     pub(crate) fn open_download(&self, path: &str, maximum: u64) -> io::Result<(fs::File, Stamp)> {
-        let (dir, name) = self.file_location(path)?;
-        let file = open_regular(&dir, name, Access::Read)?.into_std();
+        let file = self.open_read(path)?.into_std();
         let stamp = Stamp::of(&file)?;
         if stamp.size > maximum {
             return Err(io::Error::other("transfer exceeds 8 GiB"));
@@ -99,8 +98,7 @@ impl NativeMount {
     }
 
     pub(crate) fn download_reader(&self, path: &str, expected: &Stamp) -> io::Result<fs::File> {
-        let (dir, name) = self.file_location(path)?;
-        let file = open_regular(&dir, name, Access::Read)?.into_std();
+        let file = self.open_read(path)?.into_std();
         if Stamp::of(&file)? != *expected {
             return Err(io::Error::other("file changed; request a new download"));
         }

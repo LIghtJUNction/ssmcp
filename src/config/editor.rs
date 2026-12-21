@@ -1,4 +1,5 @@
 mod mounts;
+pub(crate) mod temporary;
 mod terminal;
 
 use std::{
@@ -49,6 +50,8 @@ pub(super) fn run_at(action: &OsString, path: &Path) -> Result<ExitCode> {
             terminal::stock_default(path),
         )?;
         println!("{}", mounts::inspect(path)?);
+    } else if action == "share-files" {
+        println!("{}", temporary::share(path, request()?)?);
     } else if action == "save" {
         let update: Update = request()?;
         if update.contents.len() as u64 > MAX_CONFIG_BYTES {

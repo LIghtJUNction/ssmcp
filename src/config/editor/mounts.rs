@@ -103,7 +103,7 @@ fn mount_rows(base: &Path, mounts: &MountConfig) -> Vec<Mount> {
                 key: key.clone(),
                 source: source.to_owned(),
                 kind,
-                editable: true,
+                editable: entry.get_ref().temporary().is_none(),
                 order: entry.span().start,
                 mode: format!("{:04o}", entry.get_ref().mode().expect("validated mode")),
                 source_file: None,
@@ -218,7 +218,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
         for (key, entry) in mounts {
             let path = canonical_mount(key);
             let source = entry.get_ref().resource();
-            if source.starts_with("resource:") {
+            if entry.get_ref().temporary().is_some() || source.starts_with("resource:") {
                 continue;
             }
             if source.is_empty() {

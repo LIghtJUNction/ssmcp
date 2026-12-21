@@ -89,9 +89,18 @@ impl ConfigFile {
         let mut rejected = None;
         let mut pending = None;
         let mut read_error = None;
+        let mut next_prune = tokio::time::Instant::now();
         loop {
             tokio::time::sleep(CONFIG_POLL_INTERVAL).await;
             let source = path.clone();
+            if tokio::time::Instant::now() >= next_prune {
+                let prune_path = path.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::config::editor::temporary::prune(&prune_path)
+                })
+                .await?;
+                next_prune = tokio::time::Instant::now() + Duration::from_secs(60);
+            }
             let contents =
                 match tokio::task::spawn_blocking(move || Snapshot::read(&source)).await? {
                     Ok(contents) => {

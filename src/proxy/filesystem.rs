@@ -376,8 +376,13 @@ impl Filesystem {
             if name.is_empty() || name.contains('/') {
                 continue;
             }
-            let info = self.unchecked(proxy, mounts, child).await?;
-            entries.insert(name.into(), info);
+            let info = self.unchecked(proxy, mounts, child).await;
+            if info.is_err()
+                && matches!(mounts[child].unrestricted(), Mount::Native(native) if native.temporary_unavailable())
+            {
+                continue;
+            }
+            entries.insert(name.into(), info?);
         }
         if path == "/" {
             // A native root or provider may also advertise the old guide name.
