@@ -2,6 +2,8 @@
 
 **lightjunction　·　开源论文正式版 v1.1　·　2026-12-17　·　45 页**
 
+独立复现补充批次：[2026-12-21 证据目录](reproductions/2026-12-21/) · [补充说明](../docs/release-notes-paper-reproduction-20261221.md) · [GitHub Release paper-v1.1.1](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1.1)
+
 [阅读 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [固定版本](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1) · [正文源码](ssmcp-paper.md) · [复核记录](review.md) · [BibTeX](citation.bib) · [CC BY 4.0](LICENSE)
 
 [从空目录复现实验](#从空目录复现实验) · [复算原始数据](#离线复算-e4-至-e7) · [在线读回两个版本](#在线读回两个版本) · [复现历史批次](#复现历史批次)
@@ -41,6 +43,19 @@ SSMCP 是一个私有 MCP 网关，只负责把用户选定的资源挂载到统
 ![图 8.6　含进程启动的本机命令计时](figures/e7.svg)
 
 E0 至 E4 沿用原归档。E5、E6 使用调用方的规则和合成文件，通知由试验程序控制。E7 使用本机单次命令，计时不含广域网和中继。各组的计数单位不同。恢复策略由调用方实现，SSMCP 不会替业务方认定某项检查已经完成。
+
+## 2026-12-21 独立复跑批次
+
+在相同的 SSMCP 0.27.2 Linux x86_64 客户端上，另行执行并逐轮保存了 E4–E7 的原始 JSON。新批次与 paper-v1.1 原始归档分开保存，不能把它们合并成单一统计批次。
+
+| 实验 | 逐次记录 | 结果 |
+| --- | --- | --- |
+| E4 | 72 条 | 6 场景 × 4 策略 × 3 轮，全部与原归档对应格一致 |
+| E5 | 60 条 | 两种补读规则仍分别读取 24 次和 21 次 |
+| E6 | 45 条 | 15 对最终文件逐字节一致，6 对处置决定不同 |
+| E7 | 180 条 | 180/180 返回选定站点标识 |
+
+E7 新批次中位数为 3.6554465 ms（原生文件读取）、35.163701 ms（MCP 资源读取）和 36.050883 ms（MCP 工具调用）。该计时包含独立 CLI 进程启动，数值只适用于本机和合成站点夹具。记录、哈希和检查程序见 paper/reproductions/2026-12-21/；在仓库根目录执行 python3 paper/check_reproduction_batch.py paper/reproductions/2026-12-21 可离线核验。
 
 ## 从空目录复现实验
 

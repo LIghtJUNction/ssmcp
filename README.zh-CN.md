@@ -149,7 +149,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 `login` 只保存授权，随后退出，不开始共享。`--background` 复用已保存的服务器信任和授权，不再交互询问，进程仍占用当前终端。要自动启动，按下方服务说明配置，并使用相同的配置文件、操作系统账号和状态目录。
 
-[后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](apps/ssmcp-android/README.md) · [开源论文 v1.1](paper/README.md) · [论文 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+[后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](apps/ssmcp-android/README.md) · [开源论文 v1.1 + 2026-12-21 复现补充](paper/README.md) · [论文 PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
 
 ## 复现实验
 
@@ -169,7 +169,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 python3 paper/reproduce.py
 ```
 
-脚本在第一行打印结果目录。`archive/` 中的 9 份 CSV 应与 [paper-v1.1 发行数据](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1)逐字节一致。脚本也会校验 E0 至 E3 的归档，重建历史环境的步骤见[分版本说明](paper/README.md#复现历史批次)。
+脚本在第一行打印结果目录。新的独立批次已提交到 `paper/reproductions/2026-12-21/`，可运行 `python3 paper/check_reproduction_batch.py paper/reproductions/2026-12-21` 核验 357 条记录。`archive/` 中的 9 份 CSV 应与 [paper-v1.1 发行数据](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1)逐字节一致。脚本也会校验 E0 至 E3 的归档，重建历史环境的步骤见[分版本说明](paper/README.md#复现历史批次)。
 
 **第二步，采集新数据。** 在 Linux x86_64 上准备 `/usr/bin/python3`，从同一项目根目录运行下面的命令。只解出 [v0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) 的客户端，校验压缩包及程序摘要，保留系统已安装的版本。
 

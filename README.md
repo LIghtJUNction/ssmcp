@@ -149,7 +149,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 `login` saves authorization and exits without publishing. `--background` reuses saved trust and authorization without prompting. It keeps running in this terminal. For automatic startup, use the service instructions below with the same configuration, OS account and state directory.
 
-[Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](apps/ssmcp-android/README.md) · [Research paper v1.1](paper/README.md) · [PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+[Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](apps/ssmcp-android/README.md) · [Research paper v1.1 + 2026-12-21 reproduction supplement](paper/README.md) · [PDF](https://github.com/LIghtJUNction/ssmcp/releases/download/paper-v1.1/ssmcp-paper.pdf) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
 
 ## Reproduce the experiments
 
@@ -169,7 +169,7 @@ The mount restricts this access path. Check the privileges of other exposed prog
 python3 paper/reproduce.py
 ```
 
-The first line prints the output directory. All nine CSVs under `archive/` should match the [paper-v1.1 release data](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1) byte for byte. The runner also verifies archived E0–E3 inputs. Follow the [version-specific steps](paper/README.md#复现历史批次) to rebuild those environments.
+The first line prints the output directory. A new independent batch is committed under `paper/reproductions/2026-12-21/`. Validate its 357 records with `python3 paper/check_reproduction_batch.py paper/reproductions/2026-12-21`. All nine CSVs under `archive/` should match the [paper-v1.1 release data](https://github.com/LIghtJUNction/ssmcp/releases/tag/paper-v1.1) byte for byte. The runner also verifies archived E0–E3 inputs. Follow the [version-specific steps](paper/README.md#复现历史批次) to rebuild those environments.
 
 **Step 2. Collect fresh observations.** On Linux x86_64 with `/usr/bin/python3`, run this in the same project root. The commands verify the archive and extract only the [v0.27.2](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.27.2) client. The runner checks the executable digest. Your installed version stays in place.
 
