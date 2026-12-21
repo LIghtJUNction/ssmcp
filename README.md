@@ -6,7 +6,7 @@
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+views+%28estimate%29&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Configure](#share-one-read-only-file) · [AI reference](README.ai.md) · [Reproduce](#reproduce-the-experiments)
+**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Reproduce](#reproduce-the-experiments)
 
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
@@ -29,6 +29,24 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 ```powershell
 $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
+
+## Set up your first relay
+
+**Recommended after installation** — run the wizard in an interactive terminal.
+
+```sh
+ssmcp setup
+```
+
+1. Press Enter for English or choose 简体中文. Enter your relay domain and connection name, or replace the example in `alice@relay.example.com`. You can also use a saved alias, `alice@relay.example.com:8443` or an HTTPS URL ending in `/mcp`.
+2. Confirm the device name. On Linux and Android, choose a shell such as `bash` and a free path such as `/bash`, or press Enter to skip. **A shell can run arbitrary commands as the publisher and reach files outside mounted folders.** New shells get execute-only mode `0100` on the selected relay. Active publishers may reload the change immediately.
+3. Choose your login method and review the mounts. Select **1** to sign in, save and publish in this terminal, or **2** to save without starting another publisher. Verify the TLS fingerprint with the operator before typing `yes`. Confirm the device code on a signed-in device or authorize in your browser. Keep the publishing terminal open. Ctrl-C stops publishing.
+4. Copy the printed **MCP Server URL**. In [ChatGPT Plugins](https://developers.openai.com/plugins/deploy/connect-chatgpt), choose **+ → Add custom MCP server**, enter a name and description, paste the URL, select OAuth and review permissions. Create and install the plugin, then select it with `@` in a new chat. Your workspace must permit custom servers and the HTTPS endpoint must be reachable. For other agents choose **Streamable HTTP** and authorize separately. Keep publisher credentials private.
+5. Ask the agent to run `ls /_hosts` with its MCP `shell` tool. For a device named `laptop` with Bash at `/bash`, try `exec /_hosts/laptop/bash -- echo SSMCP_OK`. The wizard prints commands for your configuration, including Codex CLI and how to reconnect.
+
+Run `ssmcp setup` again to reuse valid credentials, device names and existing shells. It preserves other relays and configuration fragments, skips unchanged writes and never installs a service. The first relay becomes the background target if none exists. Use `ssmcp -F ./work.toml setup` for a separate file or `ssmcp --interactive --lang zh-CN` for Chinese.
+
+Windows supports PowerShell and cmd in owner-only foreground sessions on compatible relays. Use the printed launch command to opt in again. macOS can publish files and MCP services. Native executable mounts require Linux or Android. [Manual setup](#share-one-read-only-file) · [Background publishing](docs/getting-started.md#run-in-the-background)
 
 ### Update without stopping the running connection
 
@@ -72,7 +90,7 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 
 | What you want to do | What to install |
 | --- | --- |
-| Android 9+ manager | [Download the 0.2.11 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.11/ssmcp-android.apk). Choose a setup mode before signing in. |
+| Android 9+ manager | [Download the 0.2.12 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.0/ssmcp-android.apk). Choose a setup mode before signing in. |
 | Android setup | Install the [CLI extension](apps/ssmcp-android/README.md#本机服务) without root, or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
 | Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
 | Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`. |

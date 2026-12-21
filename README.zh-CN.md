@@ -6,7 +6,7 @@
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+%E6%9F%A5%E7%9C%8B%E6%AC%A1%E6%95%B0%EF%BC%88%E4%BC%B0%E7%AE%97%EF%BC%89&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [配置](#只读分享一个文件) · [给 AI 的操作手册](README.ai.md) · [复现实验](#复现实验)
+[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [复现实验](#复现实验)
 
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
@@ -29,6 +29,24 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 ```powershell
 $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
+
+## 首次登录与配置
+
+**推荐安装后直接在终端运行交互向导。**
+
+```sh
+ssmcp setup --lang zh-CN
+```
+
+1. 运行 `ssmcp setup` 可在开头选择语言，回车默认英文。输入中继域名和连接名，也可以按 `alice@relay.example.com` 的格式一次填完。支持已有别名、带端口的地址和以 `/mcp` 结尾的 HTTPS 地址。
+2. 确认设备名。在 Linux 或 Android 上，可选择 `bash` 等 Shell 并确认挂载路径，例如 `/bash`。默认 `skip` 跳过。**Shell 能以发布进程的身份执行任意命令，还能访问挂载目录外的文件。** 新挂载仅对所选中继生效，权限为只执行 `0100`。已有发布进程可能立即加载它。
+3. 选择登录方式，核对中继和挂载清单。选 **1** 登录、保存并在当前终端发布，已有发布进程时可选 **2** 仅登录和保存。首次连接先向管理员核对 TLS 指纹，再输入 `yes`。在已登录的设备上核对设备码，或在浏览器中完成授权。发布期间保持终端打开，按 Ctrl-C 停止。
+4. 复制登录后显示的 **MCP Server URL**。在 [ChatGPT 插件](https://developers.openai.com/plugins/deploy/connect-chatgpt) 中点 **+ → 添加自定义 MCP 服务器**，填写名称和描述，粘贴地址，选择 OAuth，核对权限后创建并安装。在新对话中用 `@` 选择插件。工作区须允许自定义服务器，ChatGPT 也要能访问该 HTTPS 地址。其他智能体选择 **Streamable HTTP** 并单独授权，请勿粘贴发布端令牌。
+5. 让智能体用 MCP 的 `shell` 工具执行 `ls /_hosts`。如果设备名是 `laptop`，挂载路径是 `/bash`，可用 `exec /_hosts/laptop/bash -- echo SSMCP_OK` 验证。向导会按你的实际配置打印验证命令、Codex CLI 接入命令和下次启动命令。
+
+重复运行会复用有效授权、设备名和已有 Shell。配置相同时不重写文件，保留其他中继和配置片段。没有后台目标时会记下第一个中继，向导不会安装系统服务。可用 `ssmcp -F ./work.toml setup` 指定配置文件，或用 `ssmcp --interactive` 启动相同向导。
+
+Windows 可在支持仅限所有者会话的中继上选择 PowerShell 或 cmd，下次需要使用提示中的命令明确启动前台终端。macOS 支持登录和发布文件、MCP 服务，原生可执行文件挂载仅支持 Linux 和 Android。[手动配置](#只读分享一个文件) · [后台运行](docs/getting-started.zh-CN.md)
 
 ### 不停止当前连接地更新
 
@@ -72,7 +90,7 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 
 | 你想做什么 | 选这个 |
 | --- | --- |
-| Android 9+ 管理设备 | [下载 0.2.11 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.11/ssmcp-android.apk)，首次登录前选择运行方式。 |
+| Android 9+ 管理设备 | [下载 0.2.12 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.0/ssmcp-android.apk)，首次登录前选择运行方式。 |
 | Android 首次启动 | 普通模式安装 [CLI 服务扩展](apps/ssmcp-android/README.md#本机服务)，或授权 Root 并识别已刷入的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md)。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
 | Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`。 |
