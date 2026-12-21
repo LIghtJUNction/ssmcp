@@ -58,7 +58,7 @@ ssmcp update
 ssmcpd update
 ```
 
-更新器验证官方发布文件，只替换对应的程序，并保留上一版本。使用 `ssmcp update --rollback` 或 `ssmcpd update --rollback` 离线恢复。运行中的进程保留旧映像，稍后再重启以启用新版。Arch 软件包由包管理器更新；Android 模块继续通过模块管理器更新。[更新细节](docs/cli-management.zh-CN.md#原生程序更新)
+更新器验证官方发布文件，只替换对应的程序，并保留上一版本。使用 `ssmcp update --rollback` 或 `ssmcpd update --rollback` 离线恢复。运行中的进程重启后才会加载新版。Linux 用户请先[检查重启可能关闭的应用](docs/cli-management.zh-CN.md#重启-systemd-服务前)。Arch 软件包由包管理器更新；Android 模块继续通过模块管理器更新。[更新细节](docs/cli-management.zh-CN.md#原生程序更新)
 
 ## 一个聊天框，连接你授权的设备
 

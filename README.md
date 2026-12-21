@@ -58,7 +58,7 @@ ssmcp update
 ssmcpd update
 ```
 
-The updater verifies the release, replaces only the selected executable, and retains one previous version. Use `ssmcp update --rollback` or `ssmcpd update --rollback` to restore it. Running processes keep their existing image; restart them separately to activate the new one. On Arch, use the package manager for its installations. On Android, use the module manager. [Update details](docs/cli-management.md#native-updates)
+The updater verifies the release, replaces only the selected executable, and retains one previous version. Use `ssmcp update --rollback` or `ssmcpd update --rollback` to restore it. Restart running processes separately to load the new version. On Linux, [check which applications the service may stop](docs/cli-management.md#before-restarting-a-systemd-service) first. On Arch, use the package manager for its installations. On Android, use the module manager. [Update details](docs/cli-management.md#native-updates)
 
 ## One chat, your authorized devices
 

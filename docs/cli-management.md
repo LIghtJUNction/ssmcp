@@ -252,3 +252,16 @@ On Unix the public executable path is atomically replaced; a process that alread
 Updates do not modify configuration, authorization or server trust, and do not restart services automatically. A single receiver cannot transfer its in-memory MCP sessions or running commands to a new process; activate one relay at a time with another route available, verify new connections and only then move to the next relay. A running publisher needs a restart to use the new binary; new requests on another independent route may continue, but outstanding commands on the stopped process cannot be assumed to resume. Do not restart the only relay or publisher that carries the maintenance session. Check the real process version after restarting, not just the on-disk CLI version.
 
 Use the package manager for installations that it owns (the implicit /usr/bin update is refused). Use Magisk/KernelSU for Android modules. For first-time receiver installation from the public installer, select `--component ssmcpd` in install.sh or `-Component ssmcpd` in install.ps1.
+
+### Before restarting a systemd service
+
+A restart can close applications launched through a mounted shell, even after the shell disconnects. Check the service's process tree on the device. Choose the command for the service you use and substitute its actual unit name.
+
+```sh
+# System service
+systemd-cgls --no-pager --unit=ssmcp.service
+# User service
+systemd-cgls --no-pager --user-unit=ssmcp.service
+```
+
+Save open work and let active jobs finish before restarting. For a job that must survive a publisher restart, launch it under its own service or from a separate local session. Keep a second way to reach the device and confirm the first connection works again before restarting another relay.
