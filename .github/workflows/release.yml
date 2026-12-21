@@ -65,6 +65,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
           "$python" tests/portable-smoke.py --bin-dir target/release
           if [[ "$RUNNER_OS" == Linux ]]; then
+            "$python" tests/auth-cli.py --bin-dir target/release
             "$python" tests/https-tunnel.py --bin-dir target/release
             "$python" tests/file-transfer.py --bin-dir target/release
             "$python" tests/network-fabric.py --bin-dir target/release

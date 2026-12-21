@@ -188,9 +188,20 @@ pub(super) async fn authorize(
                 authorization.user_code, authorization.expires_in
             );
         } else {
+            use crate::client::setup::tr;
             eprintln!(
-                "Relay: {relay}\nDevice code: {}\nOpen this link and confirm the code and device:\n{}\nExpires in {} seconds.",
-                authorization.user_code, link, authorization.expires_in
+                "{}: {relay}\n{}: {}\n{}\n{}\n{} {} {}",
+                tr("Relay", "中继"),
+                tr("Device code", "设备码"),
+                authorization.user_code,
+                tr(
+                    "Open this link and confirm the code and device:",
+                    "打开此链接，核对设备码和设备后确认登录："
+                ),
+                link,
+                tr("Expires in", "有效期"),
+                authorization.expires_in,
+                tr("seconds.", "秒。")
             );
         }
     }

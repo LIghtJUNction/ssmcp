@@ -161,6 +161,7 @@ impl Client {
         proxy: Arc<PublisherProxy>,
         browser: Option<Browser>,
         meter_owner_profile: Option<&std::path::Path>,
+        authorized: Option<Session>,
     ) -> Result<Self> {
         #[cfg(not(target_os = "linux"))]
         if config
@@ -180,7 +181,11 @@ impl Client {
                 Ok::<_, crate::Error>(HeaderValue::from_str(name)?)
             })
             .transpose()?;
-        let authorization = Session::new(destination, config, browser).await?;
+        // Setup has already verified the relay, which may differ from the login host.
+        let authorization = match authorized {
+            Some(session) => session,
+            None => Session::new(destination, config, browser).await?,
+        };
         let authorization = Arc::new(match meter_owner_profile {
             Some(profile) => authorization.with_meter_owner_profile(profile, destination)?,
             None => authorization,

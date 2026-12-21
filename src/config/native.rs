@@ -586,14 +586,13 @@ impl NativeMount {
             }
             temp.sync_all()?;
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            if let Some((file, _)) = &original {
-                if replacement_metadata::Snapshot::capture(file)?
+            if let Some((file, _)) = &original
+                && replacement_metadata::Snapshot::capture(file)?
                     != *security.as_ref().expect("existing file snapshot")
-                {
-                    return Err(io::Error::other(
-                        "file security metadata changed; inspect before retrying",
-                    ));
-                }
+            {
+                return Err(io::Error::other(
+                    "file security metadata changed; inspect before retrying",
+                ));
             }
             drop(temp);
             if create {

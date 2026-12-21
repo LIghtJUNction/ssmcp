@@ -1,4 +1,5 @@
 mod mounts;
+pub(crate) mod setup;
 pub(crate) mod temporary;
 mod terminal;
 

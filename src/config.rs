@@ -366,7 +366,7 @@ const fn https_port() -> u16 {
     443
 }
 
-fn valid_destination(destination: &str) -> bool {
+pub(crate) fn valid_destination(destination: &str) -> bool {
     let Some((username, host)) = destination.split_once('@') else {
         return false;
     };
@@ -415,7 +415,7 @@ fn open_native(base: &Path, path: &str) -> Result<Mount> {
     Ok(Mount::Native(Arc::new(mount)))
 }
 
-fn reserved_mount(path: &str) -> bool {
+pub(crate) fn reserved_mount(path: &str) -> bool {
     ["/_hosts", "/_host", "/_users", "/_skills", "/_teams", "/_"]
         .iter()
         .any(|reserved| {

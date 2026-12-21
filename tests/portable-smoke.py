@@ -41,7 +41,7 @@ def verify_cli(client, scratch):
 
     def run(arguments, **options):
         return subprocess.run(
-            [client, *arguments], env=env, capture_output=True, text=True,
+            [client, *arguments], env=env, capture_output=True, text=True, encoding="utf-8",
             timeout=5, **options,
         )
 
@@ -53,6 +53,12 @@ def verify_cli(client, scratch):
                 assert result.stdout.startswith("Usage: ssmcp "), result.stdout
             else:
                 assert result.stdout == f"ssmcp {version}\n", result.stdout
+
+    for command in ("setup", "--interactive"):
+        result = run(["-F", malformed, command, "--help"])
+        assert result.returncode == 0 and "--lang en|zh-CN" in result.stdout
+        result = run(["-F", missing, command, "--lang", "en"], stdin=subprocess.DEVNULL)
+        assert result.returncode != 0 and not missing.exists()
 
     invalid = [
         ["--set"], ["--set", "missing-value", "--check-config"],

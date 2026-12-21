@@ -527,7 +527,11 @@ fn change(
     Ok(json!({"changed": changed, "path": target, "key": pointer(key)}))
 }
 
-fn edit_table(table: &mut dyn TableLike, key: &[String], new: Option<Item>) -> Result<()> {
+pub(super) fn edit_table(
+    table: &mut dyn TableLike,
+    key: &[String],
+    new: Option<Item>,
+) -> Result<()> {
     let (name, rest) = key.split_first().ok_or("empty key")?;
     if rest.is_empty() {
         if let Some(mut new) = new {
