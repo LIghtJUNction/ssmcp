@@ -17,6 +17,7 @@ import socket
 import socketserver
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -93,6 +94,68 @@ class TunnelProxy(socketserver.ThreadingTCPServer):
         self.shutdown()
         self.server_close()
         self.worker.join(timeout=2)
+
+
+def guided_setup(client, root, env, origin, port, connect, secrets):
+    """Run both languages on a real terminal and use the resulting MCP shell."""
+    path = root / "guided setup.toml"
+    parts = path.with_suffix(".d")
+    parts.mkdir()
+    fragment = parts / "relay.toml"
+    original = (f'[hosts."github-1@localhost"]\nalias="lab"\nserver_port={port}\n'
+                'ca_file="cert.pem"\n[mounts]\n"/taken"=""\n')
+    fragment.write_text(original, encoding="utf-8")
+
+    @contextlib.contextmanager
+    def wizard(args, replies):
+        master, slave = os.openpty()
+        with contextlib.ExitStack() as stack:
+            stack.callback(os.close, master)
+            stack.callback(os.close, slave)
+            process = subprocess.Popen([client, "-F", path, *args], env=env, stdin=slave,
+                                       stdout=subprocess.PIPE, stderr=slave, text=True)
+            try:
+                os.write(master, ("\n".join(replies) + "\n").encode())
+                yield process
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                output = process.communicate(timeout=10)[0]
+                diagnostic = bytearray()
+                while select.select([master], [], [], 0.1)[0]:
+                    diagnostic.extend(os.read(master, 8192))
+                process.transcript = output + diagnostic.decode()
+                assert not any(secret in process.transcript for secret in secrets)
+
+    with wizard(["setup"], ["", "lab", "guide", "skip", "", "3"]) as process:
+        assert process.wait(timeout=8) == 0
+    assert "Cancelled" in process.transcript and not path.exists()
+    with wizard(["setup", "--lang", "en"],
+                ["ghost@127.0.0.1:1", "guide", "sh", "", "", "2"]) as process:
+        assert process.wait(timeout=8) != 0
+    assert not path.exists(), "failed discovery wrote an executable mount"
+    with wizard(["--interactive", "--lang", "zh-CN"],
+                ["lab", "guide", "sh", "/taken", "/test-sh", "", "1"]) as process:
+        fixture.wait_for_publisher(connect, process, "fixture-oauth:1", "/mcp/_hosts/guide")
+        with contextlib.closing(fixture.Meta(connect, "fixture-oauth:1")) as meta:
+            result = meta.structured("exec /_hosts/guide/test-sh -- echo SSMCP_OK")
+            assert result["exitCode"] == 0 and result["stdout"].strip() == "SSMCP_OK"
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=8) == 0
+    assert "路径已占用" in process.transcript and "已登录" in process.transcript
+    assert origin + "/mcp" in process.transcript and "ChatGPT" in process.transcript
+    assert "exec /_hosts/guide/test-sh -- echo SSMCP_OK" in process.transcript
+    stat = path.stat()
+    assert stat.st_mode & 0o077 == 0
+    contents = path.read_bytes()
+    with wizard(["setup", "--lang", "en"], ["", "", "2"]) as process:
+        assert process.wait(timeout=8) == 0
+    assert "Keeping existing shell" in process.transcript
+    assert "No configuration write needed" in process.transcript
+    assert "codex mcp add ssmcp --url " + origin + "/mcp" in process.transcript
+    assert path.read_bytes() == contents and path.stat().st_ino == stat.st_ino
+    assert fragment.read_text(encoding="utf-8") == original
+    print("PASS guided setup: cancellation, scoped exec via TLS, Chinese, English, no rewrite")
 
 
 def main():
@@ -219,6 +282,10 @@ def main():
             return fixture.oauth_fixture_connection(
                 http.client.HTTPSConnection("localhost", port, context=tls, timeout=5), secret, origin
             )
+
+        if sys.platform.startswith("linux"):
+            guided_setup(client, root, env, origin, port, connect, secrets)
+            assert [json.loads(path.read_text()) for path in paths] == snapshots
 
         prefix = "/mcp/_hosts/auth-cli"
 

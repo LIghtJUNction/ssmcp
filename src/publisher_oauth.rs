@@ -729,7 +729,12 @@ impl Session {
                 .is_some_and(|status| status.status == "available")
         {
             eprintln!(
-                "Connection name {name:?} is not registered. Register it in your browser or run ssmcp again with a different name."
+                "{} {name:?} {}",
+                crate::client::setup::tr("Connection name", "连接名"),
+                crate::client::setup::tr(
+                    "is not registered. Register it in your browser or run ssmcp again with a different name.",
+                    "尚未注册，请在浏览器注册，或重新运行并选择其他名称。"
+                )
             );
         }
         if self.terminal_profile.is_some()
@@ -843,7 +848,13 @@ impl Session {
             if self.terminal_profile.is_some() {
                 eprintln!("Review owner-terminal access in your browser:\n{authorization}");
             } else {
-                eprintln!("Authorize this publisher in your browser:\n{authorization}");
+                eprintln!(
+                    "{}\n{authorization}",
+                    crate::client::setup::tr(
+                        "Authorize this publisher in your browser:",
+                        "请在浏览器中授权此发布端："
+                    )
+                );
             }
         }
         let callback: Result<Callback> = async {

@@ -8,6 +8,7 @@ mod launch;
 mod mcpfs;
 mod reload;
 mod route;
+pub(crate) mod setup;
 #[cfg(target_os = "linux")]
 mod systemd;
 pub(crate) mod windows_shells;
@@ -21,6 +22,7 @@ use crate::{
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
+Run ssmcp setup (or --interactive) for guided login, shell mounting and MCP client instructions.
 Use login to save authorization without publishing; auth list shows saved identities and history.
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
@@ -197,6 +199,7 @@ pub async fn run() -> Result<ExitCode> {
             None,
             &selected,
             meter_owner_profile.as_deref(),
+            None,
         )
         .await;
     }
@@ -233,6 +236,9 @@ pub async fn run() -> Result<ExitCode> {
                 meter_owner_profile.as_deref(),
             )
             .await;
+        }
+        if command == "setup" || command == "--interactive" {
+            return Box::pin(setup::run(rest, launch.persistent()?)).await;
         }
         if command == "config" {
             return config::commands::command(rest, launch.persistent()?);
@@ -407,7 +413,7 @@ async fn publish(
     browser: Option<Browser>,
     file: Option<reload::ConfigFile>,
 ) -> Result<ExitCode> {
-    publish_plan(config, target, browser, file, &[], None).await
+    publish_plan(config, target, browser, file, &[], None, None).await
 }
 
 async fn publish_plan(
@@ -417,6 +423,7 @@ async fn publish_plan(
     file: Option<reload::ConfigFile>,
     windows_shells: &[windows_shells::Shell],
     meter_owner_profile: Option<&std::path::Path>,
+    authorized: Option<crate::publisher_oauth::Session>,
 ) -> Result<ExitCode> {
     let (destination, host) = config.host(target)?;
     windows_shells::check_target(windows_shells, target, destination, host)?;
@@ -439,12 +446,14 @@ async fn publish_plan(
     let proxy = PublisherProxy::new(mounts);
     #[cfg(target_os = "android")]
     let status = android::PublisherStatus::from_env(destination.to_owned());
+    let guided = authorized.is_some();
     let tunnel = tunnel::Client::new(
         destination,
         host,
         proxy.clone(),
         browser,
         meter_owner_profile,
+        authorized,
     )
     .await?
     .with_owner_terminal(windows_shells)?;
@@ -457,6 +466,13 @@ async fn publish_plan(
     let tunnel = tunnel.with_android_status(status);
     let result = tokio::select! {
         result = tunnel.run(browser, |publisher_name| {
+            if guided {
+                // /_hosts/... is a shell path, never a second MCP server URL.
+                let name = publisher_name.unwrap_or("default");
+                eprintln!("{} https://{authority}{}   {} /_hosts/{name}",
+                    setup::tr("Online at", "已上线"),tunnel::MCP_ROOT,setup::tr("Device", "设备"));
+                return;
+            }
             let endpoint = match publisher_name {
                 Some(name) => tunnel::endpoint(&format!("{}/{name}", tunnel::PUBLISHERS_DIR)),
                 None => tunnel::endpoint("/"),

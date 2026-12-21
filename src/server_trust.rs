@@ -353,18 +353,42 @@ impl Store {
             }
             .into());
         }
+        use crate::client::setup::tr;
         eprintln!(
-            "First connection for {purpose}: https://{host}\nThe TLS certificate and hostname passed normal verification.\nTLS public key (SPKI): {key}\nVerify this fingerprint with the server operator before trusting this endpoint for SSMCP publishing."
+            "{} {purpose}: https://{host}\n{}\nTLS {} (SPKI): {key}\n{}",
+            tr("First connection for", "首次连接"),
+            tr(
+                "The TLS certificate and hostname passed normal verification.",
+                "TLS 证书与主机名已通过基础验证。"
+            ),
+            tr("public key", "公钥"),
+            tr(
+                "Verify this fingerprint with the server operator before trusting this endpoint for SSMCP publishing.",
+                "请先向中继管理员核对指纹，再信任该地址。"
+            )
         );
-        eprint!("Trust this exact server identity? Type yes to continue [no]: ");
+        eprint!(
+            "{}",
+            tr(
+                "Trust this exact server identity? Type yes to continue [no]: ",
+                "是否信任此服务器身份？输入 yes 继续 [no]："
+            )
+        );
         io::stderr().flush()?;
         let mut answer = String::new();
         io::stdin().lock().take(129).read_line(&mut answer)?;
         if !answer.ends_with('\n') || answer.len() > 128 || answer.trim() != "yes" {
-            return Err("server identity was not accepted; connection blocked".into());
+            return Err(tr(
+                "server identity was not accepted; connection blocked",
+                "未确认服务器身份，已阻止连接。",
+            )
+            .into());
         }
         self.add(&host, &key)?;
-        eprintln!("Trusted TLS identity for https://{host}.");
+        eprintln!(
+            "{} https://{host}.",
+            tr("Trusted TLS identity for", "已信任此 TLS 身份")
+        );
         Ok(())
     }
 }
