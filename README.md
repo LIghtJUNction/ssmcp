@@ -32,7 +32,7 @@ $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/L
 
 ### Update without stopping the running connection
 
-From v0.29.1 on native Linux, macOS and Windows:
+From v0.29.2 on native Linux, macOS and Windows:
 
 ```sh
 ssmcp update --check

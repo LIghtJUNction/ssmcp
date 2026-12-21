@@ -241,7 +241,7 @@ Use the executable's own `update` command on manually installed Linux, macOS and
 | `ssmcp update --check` | Download and validate the latest candidate without replacing the installed executable. |
 | `ssmcp update` | Install the latest verified stable client. |
 | `ssmcpd update` | Install the latest verified stable receiver. |
-| `ssmcpd update --version v0.29.1` | Choose an exact release, allowing an intentional downgrade. |
+| `ssmcpd update --version v0.29.2` | Choose an exact release, allowing an intentional downgrade. |
 | `ssmcp update --rollback` | Restore the saved previous client offline; for the receiver use `ssmcpd update --rollback`. |
 | `ssmcpd update --dir /usr/local/bin` | Explicitly select an existing manual installation directory rather than the running CLI's location. |
 
