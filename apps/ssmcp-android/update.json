@@ -1,7 +1,7 @@
 {
-  "tag": "android-v0.2.11",
-  "versionCode": 23,
-  "versionName": "0.2.11",
-  "size": 5763704,
-  "sha256": "2f6b361732205dc4694d54ef9bc9003fd570f5fabf33e20dbbefd29000c6c13e"
+  "tag": "v0.30.0",
+  "versionCode": 24,
+  "versionName": "0.2.12",
+  "size": 5767800,
+  "sha256": "54eb0bc9d7d0ee26c21bcacafefc397f5763e9946a6c5a25574958375d01cc8f"
 }

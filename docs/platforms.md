@@ -30,6 +30,14 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.30.0
+
+[Source `855a34b`](https://github.com/LIghtJUNction/ssmcp/commit/855a34b901fa16f98705e55e7d72c220eff4cc9e) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.0) · [Native build](https://github.com/LIghtJUNction/ssmcp/actions/runs/50837821805) · [Published installers](https://github.com/LIghtJUNction/ssmcp/actions/runs/50842155995)
+
+The six native builds and six installer checks passed. All 23 published assets matched the local sizes and SHA-256 values. The digest of `SHA256SUMS` is `87e02c1187baf77a844be5aa98e4a25ea196119dfde69f765d34dcf53785d301`. The Android ARM64 module was built with kam 0.6.16 and NDK 30.0.16248370. Its SHA-256 is `a705f083c087e09696ee89eecea0fe725274c3f42bb08e316a32cffc34e683d6`. The signed companion application is 0.2.12.
+
+The tagged Linux build passed 327 Rust tests with four ignored, strict Clippy, formatting, nine offline installer tests, portable smoke, server trust, authentication and multi-relay tests. The Linux terminal fixture in `tests/auth-cli.py` exercised cancellation, failed discovery, path collisions, a shell command over TLS and a second setup without rewriting the file or credentials. An isolated Meter instance exercised Chinese device-code login, explicit fingerprint approval and an English rerun with the same authorization. The packaged CLI also passed three cancellation checks, including an IPv6 relay and an explicit config path. A separate default-English run first skipped shell access, then added a custom shell path and reused the same authorization on the third run. These checks used synthetic accounts.
+
 ## Release verification for v0.29.2
 
 [Source `c563156`](https://github.com/LIghtJUNction/ssmcp/commit/c563156176c9fd4babcf518f35f317aa6a8ac860) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.29.2) · [Build 50709834255](https://github.com/LIghtJUNction/ssmcp/actions/runs/50709834255) · [Installers](https://github.com/LIghtJUNction/ssmcp/actions/runs/50710988125)
