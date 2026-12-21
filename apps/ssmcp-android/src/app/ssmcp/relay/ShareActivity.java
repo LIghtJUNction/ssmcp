@@ -140,7 +140,12 @@ public final class ShareActivity extends Surface {
                 try{
                     JSONArray rows=new JSONObject(response.output).getJSONArray("files");
                     ArrayList<String> values=new ArrayList<>();
-                    for(int i=0;i<rows.length();i++)values.add(rows.getJSONObject(i).getString("reference"));
+                    for(int i=0;i<rows.length();i++){
+                        JSONObject row=rows.getJSONObject(i);
+                        JSONArray aliases=row.optJSONArray("references");
+                        if(aliases==null)values.add(row.getString("reference"));
+                        else for(int j=0;j<aliases.length();j++)values.add(aliases.getString(j));
+                    }
                     success(values);
                 }catch(Exception e){error(text("无法读取引用结果。请在设备资源的 shared-files 中检查。",
                         "Could not read the reference result. Check shared-files in the device resources."));}
@@ -149,8 +154,8 @@ public final class ShareActivity extends Surface {
     }
     private void success(List<String> references){
         reset(text("文件引用已创建","File references created"));
-        text(panel,text("24 小时后自动失效。发布端在线时，Agent 可以通过以下路径找到文件。",
-                "Expires after 24 hours. Agents can find the files at these paths when the publisher is online."),15,sub,false);
+        text(panel,text("24 小时后自动失效。不同中继可能使用不同设备名，复制与 Agent 当前中继匹配的引用。",
+                "Expires after 24 hours. Different relays may use different device names; copy the references matching the agent’s current relay."),15,sub,false);
         for(String ref:references){space(panel,14);TextView v=text(panel,ref,14,ink,false);v.setTextIsSelectable(true);}
         space(panel,24);
         add(panel,button(text("复制全部引用","Copy all references"),true,()->{

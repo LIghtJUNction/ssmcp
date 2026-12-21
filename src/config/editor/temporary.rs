@@ -160,12 +160,24 @@ pub(super) fn share(path: &Path, files: Vec<Request>) -> Result<serde_json::Valu
                 }
             }
         }
-        let device = config.publisher_name.as_deref().unwrap_or("");
-        references.push(
-            serde_json::json!({"path":alias,"reference":if device.is_empty() {
-            alias.clone()
-        } else { format!("/_hosts/{device}{alias}") }}),
-        );
+        let mut devices = std::collections::BTreeSet::new();
+        if let Some(device) = config.publisher_name.as_deref() {
+            devices.insert(device);
+        }
+        for target in config.background_targets() {
+            let (_, host) = config.host(target)?;
+            if let Some(device) = host.publisher_name.as_deref() {
+                devices.insert(device);
+            }
+        }
+        let mut paths: Vec<_> = devices
+            .into_iter()
+            .map(|device| format!("/_hosts/{device}{alias}"))
+            .collect();
+        if paths.is_empty() {
+            paths.push(alias.clone());
+        }
+        references.push(serde_json::json!({"path":alias,"reference":paths[0],"references":paths}));
         mounts.insert(
             alias,
             Entry {
@@ -202,7 +214,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ssmcp-temp-test-{}", nonce().unwrap()));
         fs::create_dir(&dir).unwrap();
         let config = dir.join("config.toml");
-        fs::write(&config, "publisher_name = \"phone\"\n").unwrap();
+        fs::write(&config, "publisher_name = \"phone\"\n[background]\ntargets = [\"alice@one\", \"alice@two\"]\n[hosts.\"alice@two\"]\npublisher_name = \"my-phone\"\n").unwrap();
         let file = dir.join("a b.txt");
         fs::write(&file, "original").unwrap();
         let meta = fs::metadata(&file).unwrap();
@@ -214,6 +226,9 @@ mod tests {
         let result = share(&config, vec![req()]).unwrap();
         let alias = result["files"][0]["path"].as_str().unwrap();
         assert!(alias.ends_with("a_20b.txt"));
+        let paths = result["files"][0]["references"].as_array().unwrap();
+        assert!(paths.contains(&serde_json::json!(format!("/_hosts/phone{alias}"))));
+        assert!(paths.contains(&serde_json::json!(format!("/_hosts/my-phone{alias}"))));
         let snapshot = Snapshot::read(&config).unwrap();
         let (fragment, content) = &snapshot.fragments[0];
         let mut doc: Fragment = toml::from_str(content).unwrap();
