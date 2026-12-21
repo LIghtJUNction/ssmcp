@@ -192,6 +192,38 @@ Use the package manager for package-managed installations.";
         Ok(file)
     }
 
+    /// Rust uses verbatim paths for Windows filesystem operations. Windows
+    /// PowerShell 5.1's path provider cannot resolve the verbatim drive
+    /// prefix, so pass only normal drive/UNC paths to the embedded installer.
+    #[cfg(windows)]
+    fn powershell_path(path: &Path) -> Result<PathBuf> {
+        use std::path::{Component, Prefix};
+        let mut parts = path.components();
+        let mut normalized = match parts.next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:\\", char::from(drive))),
+                Prefix::VerbatimUNC(server, share) => {
+                    let mut unc = OsString::from(r"\\");
+                    unc.push(server);
+                    unc.push(r"\");
+                    unc.push(share);
+                    PathBuf::from(unc)
+                }
+                Prefix::Disk(_) | Prefix::UNC(_, _) => return Ok(path.to_owned()),
+                _ => return Err("unsupported Windows device path for the installer".into()),
+            },
+            _ => return Err("expected an absolute Windows installer path".into()),
+        };
+        for part in parts {
+            match part {
+                Component::RootDir => {}
+                Component::Normal(name) => normalized.push(name),
+                _ => return Err("unexpected component in the canonical installer path".into()),
+            }
+        }
+        Ok(normalized)
+    }
+
     fn download(stage: &Path, component: &str, release: &str) -> Result<PathBuf> {
         #[cfg(unix)]
         let status = {
@@ -218,7 +250,7 @@ Use the package manager for package-managed installations.";
                 "Bypass",
                 "-File",
             ])
-            .arg(script)
+            .arg(powershell_path(&script)?)
             .args([
                 "-Component",
                 component,
@@ -227,7 +259,7 @@ Use the package manager for package-managed installations.";
                 "-NoModifyPath",
                 "-InstallDir",
             ])
-            .arg(stage)
+            .arg(powershell_path(stage)?)
             .status()?
         };
         if !status.success() {
@@ -397,6 +429,22 @@ Use the package manager for package-managed installations.";
             assert!(acquire_lock(&lock).is_ok());
             drop(stage);
             assert!(!path.exists());
+        }
+        #[cfg(windows)]
+        #[test]
+        fn powershell_accepts_drive_and_unc_paths() {
+            for (input, expected) in [
+                (r"\\?\D:\a\ssmcp installed\bin", r"D:\a\ssmcp installed\bin"),
+                (r"\\?\UNC\server\share\some dir", r"\\server\share\some dir"),
+                (r"C:\ordinary\path", r"C:\ordinary\path"),
+                (r"\\server\share\ordinary", r"\\server\share\ordinary"),
+            ] {
+                assert_eq!(
+                    powershell_path(Path::new(input)).unwrap(),
+                    PathBuf::from(expected)
+                );
+            }
+            assert!(powershell_path(Path::new(r"\\?\GLOBALROOT\Device")).is_err());
         }
         #[cfg(unix)]
         #[test]

@@ -239,7 +239,7 @@ ssmcp config --help
 | `ssmcp update --check` | 下载、验证候选版本，但不替换已安装程序。 |
 | `ssmcp update` | 更新客户端至官方最新稳定版。 |
 | `ssmcpd update` | 更新接收端至官方最新稳定版。 |
-| `ssmcpd update --version v0.29.1` | 指定发布版本，允许明确选择降级。 |
+| `ssmcpd update --version v0.29.2` | 指定发布版本，允许明确选择降级。 |
 | `ssmcp update --rollback` | 无须联网，恢复上一版本；接收端使用 `ssmcpd update --rollback`。 |
 | `ssmcpd update --dir /usr/local/bin` | 明确指定现有的手动安装位置。 |
 

@@ -32,7 +32,7 @@ $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/L
 
 ### 不停止当前连接地更新
 
-从 v0.29.1 开始，Linux、macOS 和 Windows 原生 CLI 支持：
+从 v0.29.2 开始，Linux、macOS 和 Windows 原生 CLI 支持：
 
 ```sh
 ssmcp update --check
