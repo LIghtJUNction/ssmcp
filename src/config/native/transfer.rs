@@ -222,8 +222,13 @@ impl NativeMount {
             rename_new(&staged.dir, &staged.temp, &staged.target)
         }?;
         drop(_guard);
-        #[cfg(target_os = "android")]
-        media::published(&staged.dir, &staged.target);
+        #[cfg(any(
+            target_os = "android",
+            target_os = "linux",
+            target_os = "macos",
+            windows
+        ))]
+        media::published(&staged.dir, &staged.target, staged.original.is_none());
         Ok(())
     }
 }

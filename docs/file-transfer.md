@@ -58,7 +58,7 @@ Source files need read permission. Uploads require the corresponding file permis
 
 Choose the final destination inside an approved mount before transferring the file. A completed transfer confirms the bytes on disk. It does not confirm that a gallery or music player has indexed them.
 
-On Android, the native publisher requests a media scan after a successful atomic write or upload of a supported photo, video or audio file. It resolves the mount to its real path on shared storage, targets the owning Android user for emulated storage and skips hidden paths, Android app directories and folders marked with `.nomedia`. Staged bytes and incremental appends do not trigger a scan. Requests use a bounded background queue. If the queue is full or Android denies the request, the file stays in place.
+On Android, the native publisher requests a media scan after a successful atomic write or upload of a supported photo, video or audio file. It resolves the mount to its real path on shared storage, targets the owning Android user for emulated storage and skips hidden paths, Android app directories and folders marked with `.nomedia`. Staged bytes and incremental appends do not trigger a scan. A second scan follows after about two seconds to cover late filesystem visibility. Both passes recheck the current file and exclusions. Requests use bounded background queues with a five-second timeout for each helper process. If the queue is full or Android denies the request, the file stays in place.
 
 A later move by a separate shell or file manager is outside the transfer. After a successful move, run this on the Android device with the **new** path. The Magisk module installs the executable at `/data/adb/modules/ssmcp/bin/ssmcp`.
 
@@ -66,7 +66,11 @@ A later move by a separate shell or file manager is outside the transfer. After 
 ssmcp --android-media-scan "/sdcard/Download/演示 01.mp4" --moved-from "/sdcard/Download/SSMCP/Incoming/演示 01.mp4"
 ```
 
-The optional `--moved-from` asks Android to refresh the missing old path so it can remove a stale index entry. The old directory must still exist. Omit this option to refresh a single existing file. If visibility matters, verify its final location in MediaStore or the target app. On Linux, macOS and Windows, SSMCP leaves file discovery to the OS and individual applications. It does not import files into a photo library.
+The optional `--moved-from` asks Android to refresh the missing old path so it can remove a stale index entry. The old directory must still exist. Omit this option to refresh a single existing file. If visibility matters, verify its final location in MediaStore or the target app. Desktop publishers send best-effort notifications for supported media files after atomic publication. Hidden path components and directories marked with `.nomedia` are skipped. The platform decides when the result appears. These notifications never import files into a photo library or clear application caches.
+
+- Windows sends a create or update event to the Shell for local drive paths that fit the Shell path limit.
+- macOS asks Spotlight to index the file with `mdimport -i`.
+- Linux sends a KIO directory refresh signal through `/usr/bin/dbus-send` on an existing non-root session bus. Other file managers and indexers can use their normal filesystem watchers. No session bus is started.
 
 ## Receive a ChatGPT file
 
