@@ -1,5 +1,9 @@
 package app.ssmcp.relay;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
 
@@ -31,6 +35,27 @@ final class Directory {
         int split = path.lastIndexOf('/');
         return split > 0 && account(path.substring(0, split))
                 && path.startsWith("~", split + 1) && path.length() > split + 2;
+    }
+
+    static boolean scope(String path) {
+        return path.equals("/") || path.equals("/_users/me") || path.equals("/_host")
+                || device(path) || (path.startsWith("/_hosts/") && path.length() > 8
+                && path.indexOf('/', 8) < 0);
+    }
+
+    private static int rank(String name) {
+        if (name.equals("AGENTS.md")) return 0;
+        if (name.equals("_skills")) return 1;
+        if (name.equals("$$skills")) return 3;
+        return 2;
+    }
+
+    // Sort a copy before pagination. Keep the full original item for tap and access actions.
+    static <T> List<T> ordered(List<T> input, Function<T,String> name) {
+        List<T> result = new ArrayList<>(input);
+        result.sort(Comparator.comparingInt((T item) -> rank(name.apply(item)))
+                .thenComparing(name, String.CASE_INSENSITIVE_ORDER).thenComparing(name));
+        return result;
     }
 
     static String basename(String path) {

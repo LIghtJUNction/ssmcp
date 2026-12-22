@@ -603,7 +603,18 @@ public final class Main extends Surface {
         });
     }
     private void entries(LinearLayout l,Snapshot s,boolean home){
-        final JSONArray items=s.items;
+        String parent=home?(s.single?"/":"/_hosts"):location;
+        boolean scoped=Directory.scope(parent);
+        JSONArray items=s.items;
+        if(scoped){
+            List<JSONObject> entries=new ArrayList<>();
+            for(int i=0;i<items.length();i++){
+                JSONObject entry=items.optJSONObject(i);
+                if(entry!=null)entries.add(entry);
+            }
+            items=new JSONArray(Directory.ordered(entries,item->
+                    Directory.name(item.optString("name"),item.optString("path"))));
+        }
         int count=items.length();
         if(home){
             LinearLayout summary=add(l,line(false));
@@ -638,7 +649,16 @@ public final class Main extends Surface {
             String detail=host?null:dir?lang("目录","Folder"):executable?lang("可执行挂载","Executable"):item.has("size")?
                     android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
             Runnable click=dir?()->browse(path):executable&&Workbench.interpreter(path)?()->desk.terminal(current,path):executable?()->properties(item):()->file(path);
-            LinearLayout r=row(rows,glyph,name,detail,host||dir?blue:sub,click);
+            String title=name;
+            if(scoped && dir && "$$skills".equals(name)){
+                title=lang("本地技能（旧挂载）","Local skills (legacy mount)");
+                detail=lang("独立共享目录","Separate share");
+            }else if(scoped && dir && "_skills".equals(name)){
+                detail=lang("中继技能","Relay skills");
+            }else if(scoped && !dir && "AGENTS.md".equals(name)){
+                detail=lang("使用指南","Instructions");
+            }
+            LinearLayout r=row(rows,glyph,title,detail,host||dir?blue:sub,click);
             r.setOnLongClickListener(v->{
                 if(host&&dir)deviceSheet(item,name,path);else properties(item);return true;
             });
