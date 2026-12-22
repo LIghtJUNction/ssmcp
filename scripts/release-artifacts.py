@@ -479,7 +479,7 @@ def replace_assignment(text, name, value):
 def mcpfs_aur_recipe(recipe, binary):
     # Published recipes retain their old archive hashes. Adapt only the recipes
     # generated for this release, whose source and Linux archives contain mcpfs.
-    recipe = replace_assignment(recipe, "license", "('MIT' 'Apache-2.0')")
+    recipe = replace_assignment(recipe, "license", "('LicenseRef-MITNC-1.0' 'Apache-2.0')")
     optional = re.search(r"(?ms)^optdepends=\((.*?)\)$", recipe)
     require(optional is not None, "recipe must contain optdepends")
     dependencies = optional[1]

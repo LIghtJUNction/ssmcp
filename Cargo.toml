@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.100"
 description = "Share files, directories and executable MCP files over HTTPS"
 default-run = "ssmcp"
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/LIghtJUNction/ssmcp"
 include = [
     "/src/**",

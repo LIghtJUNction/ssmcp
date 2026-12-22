@@ -4,7 +4,7 @@ id: ssmcp
 name: SSMCP
 summary: Publish configured MCP mounts from arm64 Android at boot. Set the startup command and mount configuration in plain text files.
 description: packaging/magisk/README.md
-license: MIT
+license: LicenseRef-MITNC-1.0
 homepage: https://github.com/LIghtJUNction/ssmcp
 support: https://github.com/LIghtJUNction/ssmcp/issues
 tags: [mcp, tools]
