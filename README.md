@@ -19,11 +19,64 @@
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
+## Download and install
+
+Choose the latest **stable release** for the component you need. The core, Android app, Windows desktop and companion projects are released independently; their version numbers need not match.
+
+### Desktop, CLI and native relay
+
+| Platform / package | Download | Installation |
+| --- | --- | --- |
+| **Windows desktop · Full MSI (x64)** | [Download v0.2.7 · 52.4 MiB](https://github.com/LIghtJUNction/ssmcp-win/releases/download/v0.2.7/ssmcp-win-v0.2.7-x64.msi) | Install for the current user; includes .NET desktop runtime and CLI. |
+| **Windows desktop · Light MSI (x64)** | [Download v0.2.7 · 3.2 MiB](https://github.com/LIghtJUNction/ssmcp-win/releases/download/v0.2.7/ssmcp-win-v0.2.7-x64-light.msi) | Same features and CLI; requires [Microsoft .NET 11 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/11.0). |
+| Windows desktop · Portable ZIP (x64) | [Download v0.2.7 · 65.5 MiB](https://github.com/LIghtJUNction/ssmcp-win/releases/download/v0.2.7/ssmcp-win-v0.2.7-x64.zip) | Unzip the entire directory and run `SSMCP.exe`; includes runtime and CLI. |
+| Windows CLI / `ssmcpd` | [x64 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-x86_64-pc-windows-msvc.zip) · [ARM64 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-aarch64-pc-windows-msvc.zip) | [PowerShell installer](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1) or unzip both executables. |
+| Linux CLI / `ssmcpd` | [x86_64](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-aarch64-unknown-linux-gnu.tar.gz) | [Shell installer](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh) or extract both executables. |
+| macOS CLI / `ssmcpd` | [Intel](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-x86_64-apple-darwin.tar.gz) · [Apple Silicon](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-aarch64-apple-darwin.tar.gz) | [Shell installer](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh) or extract both executables. |
+| Arch Linux | [ssmcp-bin](https://aur.archlinux.org/packages/ssmcp-bin) · [ssmcp](https://aur.archlinux.org/packages/ssmcp) · [ssmcp-git](https://aur.archlinux.org/packages/ssmcp-git) | [AUR installs](#install-the-cli); upstream also provides the [v0.30.1 x86_64 package](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-bin-0.30.1-1-x86_64.pkg.tar.zst) and [AUR recipes](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-0.30.1-aur-recipes.tar.gz). |
+| Source build | [v0.30.1 source archive](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-0.30.1-source.tar.gz) | [Build from source](docs/getting-started.md#build-from-source) with Rust; installs both executables. |
+
+[Latest Windows desktop release](https://github.com/LIghtJUNction/ssmcp-win/releases/latest) · [Desktop SHA-256](https://github.com/LIghtJUNction/ssmcp-win/releases/latest/download/SHA256SUMS.txt) · [Latest core release](https://github.com/LIghtJUNction/ssmcp/releases/latest) · [Core SHA-256](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/SHA256SUMS)
+
+Versioned MSI/ZIP and Android APK links are the verified current releases; use their latest-release or update-feed links to check for newer versions. The desktop packages are not code-signed; verify the published checksums before installation.
+
+The x64 desktop editions are independently versioned (currently v0.2.7, bundled CLI v0.28.1); the standalone CLI and native relay are currently v0.30.1. ARM64 has a native CLI ZIP; there is no published ARM64 graphical MSI. The CLI installers above install only the `ssmcp` client; the platform archives include the separate `ssmcpd` server executable. [Server deployment guide](README.ai.md#run-the-server).
+
+### Android
+
+| Package | Download | Installation |
+| --- | --- | --- |
+| Android 9+ manager (no root required) | [Latest Android v0.2.13 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.13) | Install the APK, choose Ordinary or Root mode before signing in. |
+| Android Publisher / CLI service extension | [v0.2.13 service APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-service.apk) | Normally installed from the manager's Ordinary-mode setup; ARM64 / x86-64. |
+| Magisk / KernelSU · Core only (ARM64, Android 8+) | [Latest module ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64.zip) | Flash in the root manager and reboot. |
+| Magisk / KernelSU · Core + manager (ARM64, Android 9+) | [Latest module + APK ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64-with-app.zip) | Flash the combined offline package and reboot. |
+
+[Android setup guide](apps/ssmcp-android/README.md) · [Android update feed](apps/ssmcp-android/update.json) · [Manager SHA-256](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk.sha256) · [Publisher SHA-256](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-service.apk.sha256) · [Root module guide](packaging/magisk/README.md)
+
+The Android app has its own release track and in-app updater. Use its independently published APK rather than assuming the newest core tag contains the newest manager.
+
+### Companion projects and integrations
+
+| Project | Download / installation |
+| --- | --- |
+| **Orca plugin** | [Latest release](https://github.com/LIghtJUNction/ssmcp-orca/releases/latest) · [Install in Orca](#ssmcp-for-orca) |
+| **p2mcp** | [Latest release](https://github.com/LIghtJUNction/p2mcp/releases/latest) · [Linux/macOS installer](https://github.com/LIghtJUNction/p2mcp/releases/latest/download/install.sh) · [AUR](https://aur.archlinux.org/packages/p2mcp) · [Setup guide](https://github.com/LIghtJUNction/p2mcp) |
+| **SSMCP Worker** | [Latest source release](https://github.com/LIghtJUNction/ssmcp-worker/releases/latest) · [Cloudflare deployment guide](https://github.com/LIghtJUNction/ssmcp-worker) (no standalone binary) |
+| Android MCP extensions | [Source and installation guides](https://github.com/LIghtJUNction/android-mcp-extensions) (no public binary release; Android MCP Core is distributed separately) |
+
+For p2mcp manual downloads: [Linux x86_64](https://github.com/LIghtJUNction/p2mcp/releases/latest/download/p2mcp-x86_64-unknown-linux-musl.tar.gz) · [Linux ARM64](https://github.com/LIghtJUNction/p2mcp/releases/latest/download/p2mcp-aarch64-unknown-linux-musl.tar.gz) · [macOS Intel](https://github.com/LIghtJUNction/p2mcp/releases/latest/download/p2mcp-x86_64-apple-darwin.tar.gz) · [macOS Apple Silicon](https://github.com/LIghtJUNction/p2mcp/releases/latest/download/p2mcp-aarch64-apple-darwin.tar.gz) · [SHA-256](https://github.com/LIghtJUNction/p2mcp/releases/latest/download/SHA256SUMS).
+
+Requires Linux 5.8+ with glibc 2.35+ or macOS 12+ for the SSMCP native client. If new terminals cannot find `ssmcp`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`.
+
+The script installs the `ssmcp` client, but does not install or start background services. A relay connects your devices to the AI. You can use an existing relay address or [host your own native relay](README.ai.md#run-the-server) or Cloudflare Worker.
+
+<a href="docs/getting-started.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-packages.gif" alt="Choose a platform and open its installation guide." width="100%" /></a>
+
 ## SSMCP for Orca
 
 **Use your authorized devices, files and MCP tools inside Orca agents.** [SSMCP for Orca](https://github.com/LIghtJUNction/ssmcp-orca) is an independent, native community plugin that contributes the hosted SSMCP MCP endpoint.
 
-[![SSMCP for Orca](https://img.shields.io/badge/Orca%20plugin-v0.1.0-131518?style=flat-square)](https://github.com/LIghtJUNction/ssmcp-orca/releases/tag/v0.1.0) · [Orca community listing](https://orca.dev/plugins/lightjunction/ssmcp-orca) · [Plugin source and setup](https://github.com/LIghtJUNction/ssmcp-orca)
+[![SSMCP for Orca](https://img.shields.io/badge/Orca%20plugin-v0.1.0-131518?style=flat-square)](https://github.com/LIghtJUNction/ssmcp-orca/releases/latest) · [Orca community listing](https://orca.dev/plugins/lightjunction/ssmcp-orca) · [Plugin source and setup](https://github.com/LIghtJUNction/ssmcp-orca)
 
 Requires Orca 1.4.276 or newer:
 
@@ -55,11 +108,11 @@ $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/L
 
 **Arch Linux (AUR)**
 
-Choose one [AUR package](https://aur.archlinux.org/packages/ssmcp-bin) and run its command with your AUR helper:
+Choose one of the AUR packages and run its command with your AUR helper. AUR versions may lag upstream (at this check, both stable packages are v0.24.0 while GitHub has v0.30.1). To get the newest official build, use the installers or [downloads](#download-and-install) above.
 
 ```sh
-paru -S ssmcp-bin  # Prebuilt stable release
-paru -S ssmcp      # Build the stable release from source
+paru -S ssmcp-bin  # Prebuilt AUR version
+paru -S ssmcp      # Build AUR's packaged version from source
 paru -S ssmcp-git  # Build the latest development version from Git
 ```
 
@@ -118,24 +171,6 @@ The first line reads a saved file, the second gets a live reading, and the third
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="A laptop sends a copy of beat.wav through a relay to a phone. Open the file transfer and resume guide." width="100%" /></a>
 
 Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and check the result. The relay authorizes the copy. Devices on the same private IPv4 subnet try an authenticated LAN connection first. If it fails, the relay carries the remaining bytes. [Automatic relay selection in the CLI](docs/routing.md) · [Share with others](docs/access.md)
-
-## Download and install
-
-<a href="docs/getting-started.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-packages.gif" alt="Choose the Android APK, Windows desktop ZIP or Linux and macOS installer. Open the installation guide." width="100%" /></a>
-
-| What you want to do | What to install |
-| --- | --- |
-| Android 9+ manager | [Download the 0.2.13 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk). Choose a setup mode before signing in. |
-| Android setup | Install the [CLI extension](apps/ssmcp-android/README.md#本机服务) without root, or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
-| Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
-| Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`. |
-| Linux / macOS | Use the CLI install block above. The installer selects x86_64 or ARM64. Arch users can use the AUR commands above. |
-
-Run the [CLI install block](#install-the-cli) above.
-
-Requires Linux 5.8+ with glibc 2.35+ or macOS 12+. If new terminals cannot find `ssmcp`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`.
-
-The script installs the `ssmcp` client, but does not install or start background services. A relay connects your devices to the AI. You can use an existing relay address. To host a relay, deploy a [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) or use `ssmcpd` from a [release archive](https://github.com/LIghtJUNction/ssmcp/releases/latest) and follow the [server guide](README.ai.md#run-the-server).
 
 <a name="configuration-reference"></a>
 
