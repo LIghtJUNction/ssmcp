@@ -75,6 +75,8 @@ for line in sys.stdin:
     assert "p2mcp" in listing and "desktop-commander" in listing, listing
     assert "desktop-commander" in run("plugin", "search", "desktop").stdout
     assert "desktop-commander" in run("plugin", "inspect", "desktop-commander").stdout
+    assert json.loads(run("plugin", "inspect", "desktop-commander", "--registry").stdout)["id"] == "desktop-commander"
+    run("plugin", "inspect", "not-registered", "--registry", ok=False)
     template = json.loads(run("plugin", "init", "my-plugin").stdout)
     assert template["id"] == "my-plugin" and template["schema_version"] == 1
     file = save(manifest())

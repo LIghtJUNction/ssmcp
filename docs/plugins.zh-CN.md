@@ -59,7 +59,7 @@ npm 软件包的安装由用户独立执行，SSMCP 直接启动已安装的本�
 
 Windows npm 通常生成 `desktop-commander.cmd` 启动文件。安装前，通过 `ssmcp plugin inspect desktop-commander --json` 获取预设，保存为 UTF-8 JSON 文件，将嵌入 TOML 中的 `command` 修改为 `desktop-commander.cmd`，再安装本地文件。Windows 服务对应账号的 PATH 也需要能找到程序。可以在本地清单中配置等价的原生执行文件或审核过的程序绝对路径。
 
-Desktop Commander 的文件和终端工具以发布端系统账号的权限运行，仅给可信用户启用并限定运行环境。挂载路径本身不是进程沙箱；程序仍可以访问该系统账号有权访问的其他文件。
+Desktop Commander 的文件和终端工具以发布端系统账号的权限运行，仅给可信用户启用并限定运行环境。挂载路径本身不是进程沙箱；程序仍可以访问该系统账号有权访问的其他文件。stdio 子进程继承发布进程的环境；清单不含凭据并不意味着程序无法访问环境中的凭据。
 
 ## 管理插件
 
@@ -68,6 +68,7 @@ Desktop Commander 的文件和终端工具以发布端系统账号的权限运�
 | `ssmcp plugin search [QUERY]` | 搜索内置注册表。 |
 | `ssmcp plugin list` | 枚举已安装插件及其启用/禁用状态。 |
 | `ssmcp plugin inspect ID\|FILE` | 按 ID 查看已安装清单，否则查看注册表清单；也可指定本地文件。 |
+| `ssmcp plugin inspect ID --registry` | 预览内置注册表版本，即使已安装另一版本。 |
 | `ssmcp plugin init ID` | 输出初始清单模板，再由开发者保存和编辑。 |
 | `ssmcp plugin publish FILE` | 输出已验证的注册表清单 JSON，不自动上传。 |
 | `ssmcp plugin validate FILE` | 校验本地清单，不安装。 |
@@ -147,6 +148,6 @@ ssmcp plugin disable notes
 3. 向 [SSMCP 仓库](https://github.com/LIghtJUNction/ssmcp) 提交 Pull Request，将完整 manifest 对象加入 [`plugins/registry.json`](../plugins/registry.json) 的 `plugins` 数组。附复现命令和测试证据，保留唯一 ID，提交内容不含 API Key、本机凭据、生成的可执行文件或安装脚本。
 4. 注册表变更的 PR 自动运行 Rust 和插件 CLI 验证，维护者审核 manifest 与资源定义后合入注册表。后续 SSMCP 构建/发行中的 `ssmcp plugin search` 即可发现它。
 
-更新官方插件时，提高 manifest 的版本并向同一注册表条目提交审核变更。用户将对应构建版本中的注册表新条目与已安装清单（`inspect ID`）比较后，再执行 `ssmcp plugin update ID`，需要时显式确认。内置注册表是 SSMCP 构建时的快照，随 SSMCP 版本更新；独立发布或尚未收录的插件可以继续使用本地 manifest 安装。
+更新官方插件时，提高 manifest 的版本并向同一注册表条目提交审核变更。用户先用 `inspect ID --registry` 查看注册表新条目，再与已安装清单（`inspect ID`）比较后，再执行 `ssmcp plugin update ID`，需要时显式确认。内置注册表是 SSMCP 构建时的快照，随 SSMCP 版本更新；独立发布或尚未收录的插件可以继续使用本地 manifest 安装。
 
 [官方注册表](../plugins/registry.json) · [Manifest 格式](../plugins/manifest.schema.json) · [配置片段](configuration.d.md)

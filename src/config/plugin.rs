@@ -25,6 +25,7 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
   search [QUERY]                  Search the bundled, reviewed registry
   list                            List installed plugins and whether enabled
   inspect ID|MANIFEST             Print the full manifest, including commands
+  inspect ID --registry           Preview bundled manifest before updating
   init ID                         Print a developer manifest template
   validate MANIFEST               Validate a manifest (no changes)
   publish MANIFEST                Print reviewed registry-ready JSON; no upload
@@ -39,7 +40,8 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
 
 Plugins contain only namespaced mount and MCP resource declarations in a
 single managed .d fragment. Review all executable commands before activation:
-they run as the publisher user, not inside a sandbox. Enabling or updating an
+they run as the publisher user, inherit its process environment, and are not
+sandboxed. Enabling or updating an
 active plugin may cause an existing publisher to reload and use the resource.
 These commands themselves never start a process, install a package, connect
 to a relay, grant another account access, or execute installation scripts.
@@ -659,6 +661,7 @@ struct Options {
     system: bool,
     yes: bool,
     enable: bool,
+    registry: bool,
     operands: Vec<String>,
 }
 
@@ -674,6 +677,7 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
             "--json" => {}
             "--yes" if matches!(action, "enable" | "update") && !options.yes => options.yes = true,
             "--enable" if action == "install" && !options.enable => options.enable = true,
+            "--registry" if action == "inspect" && !options.registry => options.registry = true,
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown plugin option {flag:?}").into());
             }
@@ -733,7 +737,13 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
         "list" => list(&directory)?,
         "inspect" => {
             let operand = &options.operands[0];
-            let manifest = if check_id(operand).is_ok() && ensure_directory(&directory, false)? {
+            let manifest = if options.registry {
+                check_id(operand)?;
+                registry
+                    .get(operand)
+                    .cloned()
+                    .ok_or("plugin is not in the bundled registry")?
+            } else if check_id(operand).is_ok() && ensure_directory(&directory, false)? {
                 installed(&directory, operand)?
                     .map(|p| p.manifest)
                     .map_or_else(|| from_operand(operand, &registry), Ok)?

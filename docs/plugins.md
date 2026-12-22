@@ -59,7 +59,7 @@ The npm command is a separate, voluntary installation step. SSMCP runs the insta
 
 On Windows, the npm executable is normally a `desktop-commander.cmd` shim. Before installation, obtain the preset JSON with `ssmcp plugin inspect desktop-commander --json`, save the output as UTF-8 JSON, change the embedded TOML `command` to `desktop-commander.cmd`, and install the local file. Windows services must see the executable on their own PATH. An equivalent native executable or approved absolute program path can be supplied in a local manifest.
 
-Desktop Commander offers file and terminal tools that execute under the publisher's operating-system user. Only enable it for a trusted user and environment; mount paths are not a process sandbox. Its underlying commands can reach files outside a mount if the process has those privileges.
+Desktop Commander offers file and terminal tools that execute under the publisher's operating-system user. Only enable it for a trusted user and environment; mount paths are not a process sandbox. Its underlying commands can reach files outside a mount if the process has those privileges; stdio children also inherit the publisher process environment. A manifest without credentials does not make the program unable to read them.
 
 ## Manage plugins
 
@@ -68,6 +68,7 @@ Desktop Commander offers file and terminal tools that execute under the publishe
 | `ssmcp plugin search [QUERY]` | Search the embedded registry. |
 | `ssmcp plugin list` | List managed installed plugins and their active/disabled state. |
 | `ssmcp plugin inspect ID\|FILE` | Display the installed manifest by ID, otherwise a registry manifest or a local file. |
+| `ssmcp plugin inspect ID --registry` | Preview bundled registry content, even when a different version is installed. |
 | `ssmcp plugin init ID` | Print a starter manifest; save and customize it yourself. |
 | `ssmcp plugin publish FILE` | Print validated manifest JSON for a registry submission; no upload. |
 | `ssmcp plugin validate FILE` | Validate a local manifest without installing it. |
@@ -147,6 +148,6 @@ To add a plugin to the official searchable registry:
 3. Open a pull request to [SSMCP](https://github.com/LIghtJUNction/ssmcp) adding the manifest object to [`plugins/registry.json`](../plugins/registry.json). Include reproducible commands and test evidence; do not include API keys, local credentials, generated executables or installation scripts. The ID must not collide with an existing plugin.
 4. Registry-changing pull requests automatically run the Rust and plugin CLI checks. Maintainers review the manifest and its resource definitions before inclusion. The bundled registry becomes discoverable via `ssmcp plugin search` in a subsequent build/release.
 
-To update your registered plugin, increment its manifest version and submit a reviewed change to the same registry object. Users may compare the updated entry in the registry bundled in their build with their installed manifest (shown by `inspect ID`), then run `ssmcp plugin update ID` with explicit confirmation where required. An embedded registry is a snapshot of the SSMCP build, not a live remote package manager; updating SSMCP obtains its new registry. Using a local JSON manifest is the path for new or independently distributed plugins.
+To update your registered plugin, increment its manifest version and submit a reviewed change to the same registry object. Users may compare the updated registry manifest (`inspect ID --registry`) with their installed manifest (`inspect ID`), then run `ssmcp plugin update ID` with explicit confirmation where required. An embedded registry is a snapshot of the SSMCP build, not a live remote package manager; updating SSMCP obtains its new registry. Using a local JSON manifest is the path for new or independently distributed plugins.
 
 [Registry](../plugins/registry.json) · [Manifest shape](../plugins/manifest.schema.json) · [Configuration fragments](configuration.d.md)
