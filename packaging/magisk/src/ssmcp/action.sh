@@ -8,11 +8,17 @@ export SSMCP_STATE
 CONTROL=$MODDIR/control.sh
 GUIDE=https://github.com/LIghtJUNction/ssmcp/blob/main/packaging/magisk/README.md
 
+open_menu() {
+    /system/bin/sh "$CONTROL" status >/dev/null || return 1
+    nohup "$MODDIR/bin/ssmcp" --android-menu "$MODDIR" "$SSMCP_STATE" </dev/null >"$SSMCP_STATE/menu.log" 2>&1 &
+    ssmcp_text opening_menu
+}
+
 if [ -t 0 ]; then
     while :; do
         printf '\nSSMCP\n'
         number=1
-        for key in guide start stop refresh recent_log reset app_action; do
+        for key in guide start stop refresh recent_log reset app_action plugins_title; do
             printf '%s) %s\n' "$number" "$(ssmcp_text "$key")"
             number=$((number + 1))
         done
@@ -39,6 +45,7 @@ if [ -t 0 ]; then
                 ssmcp_text app_pending
                 "$MODDIR/bin/ssmcp" --android-app "$MODDIR" "$SSMCP_STATE"
                 ;;
+            8) open_menu ;;
             0) exit 0 ;;
             *) ssmcp_text invalid_option ;;
         esac
@@ -46,6 +53,4 @@ if [ -t 0 ]; then
 fi
 
 # Manager action consoles have no terminal input. Open the local menu in a browser.
-/system/bin/sh "$CONTROL" status >/dev/null || exit 1
-nohup "$MODDIR/bin/ssmcp" --android-menu "$MODDIR" "$SSMCP_STATE" </dev/null >"$SSMCP_STATE/menu.log" 2>&1 &
-ssmcp_text opening_menu
+open_menu || exit 1

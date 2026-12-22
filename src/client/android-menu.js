@@ -30,6 +30,15 @@ const reset = document.querySelector("#reset");
 const reload = document.querySelector("#refresh");
 const approve = document.querySelector("#trust-approve");
 const reject = document.querySelector("#trust-reject");
+const plugins = document.querySelector("#plugins");
+const pluginsRefresh = document.querySelector("#plugins-refresh");
+const pluginsRows = document.querySelector("#plugins-rows");
+const pluginsMessage = document.querySelector("#plugins-message");
+const pluginReview = document.querySelector("#plugin-review");
+const presetIds = new Set(["p2mcp", "desktop-commander"]);
+let pluginCatalog;
+let pluginBusy = false;
+let pluginFeedback = "";
 const headers = { Authorization: "Bearer " + token };
 const preferred = (navigator.languages || [navigator.language])
   .find(tag => /^(zh|en)([-_]|$)/i.test(tag));
@@ -179,6 +188,7 @@ function renderApp() {
 
 function render() {
   renderApp();
+  renderPlugins();
   const count = renderRelays();
   const feedback = view?.start;
   const redundant = count && ["start_pending", "start_success", "trust_required"].includes(feedback?.key);
@@ -225,6 +235,100 @@ function render() {
   sync(document.querySelector("#trust-purpose"), "textContent", peer?.purpose || "");
   sync(approve, "disabled", disabled || !peer);
   sync(reject, "disabled", disabled || !peer);
+}
+
+function renderPlugins() {
+  const unavailable = !view || disconnected || busy || pluginBusy || view?.start?.key === "start_pending";
+  sync(pluginsRefresh, "disabled", unavailable);
+  sync(pluginsMessage, "textContent", pluginFeedback ? text(pluginFeedback) : "");
+  // Avoid rebuilding the selected buttons on every status poll.
+  const key = JSON.stringify([language.value, unavailable, pluginCatalog, pluginBusy]);
+  if (pluginsRows.renderKey === key) return;
+  pluginsRows.renderKey = key;
+  pluginsRows.replaceChildren();
+  if (!pluginCatalog) return;
+  const installed = new Map((pluginCatalog.installed || []).map(item => [item.id, item]));
+  const registry = new Map((pluginCatalog.registry || []).map(item => [item.id, item]));
+  for (const id of new Set([...registry.keys(), ...installed.keys()])) {
+    const item = installed.get(id), preset = registry.get(id);
+    const row = element(pluginsRows, "div", "relay");
+    element(row, "h2", "", (item || preset).name + " · " + id);
+    element(row, "p", "detail", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available"));
+    if (preset?.description) element(row, "p", "detail", preset.description);
+    if (!presetIds.has(id) || !preset) {
+      element(row, "p", "detail", text("plugin_cli_only"));
+      continue;
+    }
+    const actions = element(row, "div", "choices");
+    for (const action of item ? ["inspect", "inspect_registry", item.enabled ? "disable" : "enable", "update", "remove"]
+      : ["inspect_registry", "install"]) {
+      const button = element(actions, "button", "secondary", text("plugin_" + action));
+      button.disabled = unavailable;
+      button.onclick = () => managePlugin(id, action);
+    }
+  }
+}
+
+async function readPluginCatalog() {
+  const response = await fetch("/plugins", { headers, cache: "no-store" });
+  if (!response.ok) throw new Error("plugin_failure");
+  pluginCatalog = await response.json();
+}
+
+async function loadPlugins() {
+  if (pluginBusy || busy || disconnected || !view) return;
+  pluginBusy = true;
+  pluginFeedback = "";
+  renderPlugins();
+  try { await readPluginCatalog(); }
+  catch { pluginFeedback = "plugin_failure"; }
+  finally { pluginBusy = false; renderPlugins(); }
+}
+
+async function pluginRequest(id, action, reviewed) {
+  const response = await fetch("/plugins", {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ id, action, reviewed }),
+  });
+  const value = await response.json().catch(() => null);
+  if (!response.ok || !value) throw new Error(value?.key || "plugin_failure");
+  return value;
+}
+
+async function managePlugin(id, action) {
+  if (!presetIds.has(id) || pluginBusy || busy || disconnected || !view) return;
+  if (!config.hidden && editor.value !== savedConfig) {
+    pluginFeedback = "start_save_required";
+    renderPlugins();
+    return;
+  }
+  pluginBusy = true;
+  pluginFeedback = "";
+  pluginReview.hidden = true;
+  renderPlugins();
+  try {
+    const inspection = ["inspect", "inspect_registry"].includes(action);
+    const reviewAction = action === "enable" || action === "inspect" ? "inspect" : "inspect_registry";
+    let reviewed;
+    if (inspection || ["install", "enable", "update"].includes(action)) {
+      reviewed = await pluginRequest(id, reviewAction);
+      if (reviewed.id !== id || typeof reviewed.config !== "string") throw new Error("plugin_failure");
+      pluginReview.textContent = reviewed.name + " · " + reviewed.version + "\n\n" + reviewed.config;
+      pluginReview.hidden = false;
+    }
+    if (!inspection) {
+      const reviewText = reviewed ? "\n\n" + pluginReview.textContent : "";
+      if (!window.confirm(text("plugin_" + action) + " " + id + "?\n" + text("plugins_warning") + reviewText)) return;
+      await pluginRequest(id, action, reviewed);
+      pluginFeedback = "plugin_config_changed";
+      await readPluginCatalog();
+    }
+  } catch (error) {
+    pluginFeedback = ["plugin_review_stale", "config_busy"].includes(error.message) ? error.message : "plugin_failure";
+  } finally {
+    pluginBusy = false;
+    renderPlugins();
+  }
 }
 
 function describe(feedback) {
@@ -461,6 +565,8 @@ logs.ontoggle = async () => {
   if (refreshTask && !requestedLog) await refreshTask;
   if (logs.open && !document.hidden) await refresh();
 };
+plugins.ontoggle = () => plugins.open && loadPlugins();
+pluginsRefresh.onclick = loadPlugins;
 language.onchange = translate;
 editor.oninput = updateSave;
 cancel.onclick = () => {

@@ -725,6 +725,21 @@ mod runtime {
         target: String,
     }
 
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PluginRequest {
+        id: String,
+        action: String,
+        #[serde(default)]
+        reviewed: Option<Value>,
+    }
+
+    // Privileged Action only exposes the two reviewed presets. No arbitrary
+    // file paths, shell strings, arguments, package install, or remote URLs.
+    fn menu_plugin(id: &str) -> bool {
+        matches!(id, "p2mcp" | "desktop-commander")
+    }
+
     #[derive(Clone, Copy)]
     enum MenuFile {
         Publisher,
@@ -808,6 +823,107 @@ mod runtime {
                 StatusCode::NO_CONTENT.into_response()
             } else {
                 StatusCode::SERVICE_UNAVAILABLE.into_response()
+            }
+        }
+
+        async fn plugin_cli(&self, args: &[&str]) -> Result<Value> {
+            let mut command = Command::new(self.status.module.join("bin/ssmcp"));
+            command
+                .arg("-F")
+                .arg(self.status.state.join("config.toml"))
+                .arg("plugin")
+                .args(args)
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
+            let result = timeout(Duration::from_secs(12), command.output()).await??;
+            if !result.status.success() {
+                return Err(
+                    "Plugin command failed; check the module configuration and CLI.".into(),
+                );
+            }
+            if result.stdout.len() > 1024 * 1024 {
+                return Err("Plugin command response was too large.".into());
+            }
+            Ok(serde_json::from_slice(&result.stdout)?)
+        }
+
+        async fn plugin_catalog(&self, headers: &HeaderMap) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let result: Result<Value> = async {
+                let installed = self.plugin_cli(&["list"]).await?;
+                let registry = self.plugin_cli(&["search"]).await?;
+                Ok(json!({
+                    "installed": installed["plugins"], "registry": registry["plugins"]
+                }))
+            }
+            .await;
+            match result {
+                Ok(value) => json_response(StatusCode::OK, value),
+                Err(_) => json_response(StatusCode::BAD_REQUEST, json!({"key":"plugin_failure"})),
+            }
+        }
+
+        async fn plugin_action(&self, headers: &HeaderMap, contents: &str) -> Response {
+            if !self.authorized(headers) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let Ok(request) = serde_json::from_str::<PluginRequest>(contents) else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            if !menu_plugin(&request.id) {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            let id = request.id.as_str();
+            let action = request.action.as_str();
+            let Ok(_operation) = self.operation.try_lock() else {
+                return json_response(StatusCode::CONFLICT, json!({"key":"config_busy"}));
+            };
+            let Ok(_lock) = control_lock(&self.status.state) else {
+                return json_response(StatusCode::CONFLICT, json!({"key":"config_busy"}));
+            };
+            if self.busy() {
+                return json_response(StatusCode::CONFLICT, json!({"key":"config_busy"}));
+            }
+            // Root Action never enables a locally substituted manifest:
+            // installed configuration must equal the bundled reviewed preset.
+            let result = async {
+                match action {
+                    "inspect" => self.plugin_cli(&["inspect", id]).await,
+                    "inspect_registry" => self.plugin_cli(&["inspect", id, "--registry"]).await,
+                    "install" | "enable" | "update" | "disable" | "remove" => {
+                        if matches!(action, "install" | "enable" | "update") {
+                            let registry = self.plugin_cli(&["inspect", id, "--registry"]).await?;
+                            let observed = if action == "enable" {
+                                let installed = self.plugin_cli(&["inspect", id]).await?;
+                                if installed != registry {
+                                    return Err("plugin_review_stale".into());
+                                }
+                                installed
+                            } else {
+                                registry
+                            };
+                            if request.reviewed.as_ref() != Some(&observed) {
+                                return Err("plugin_review_stale".into());
+                            }
+                        }
+                        if matches!(action, "enable" | "update") {
+                            self.plugin_cli(&[action, id, "--yes"]).await
+                        } else {
+                            self.plugin_cli(&[action, id]).await
+                        }
+                    }
+                    _ => Err("invalid plugin action".into()),
+                }
+            }
+            .await;
+            match result {
+                Ok(value) => json_response(StatusCode::OK, value),
+                Err(error) if error.to_string() == "plugin_review_stale" => {
+                    json_response(StatusCode::CONFLICT, json!({"key":"plugin_review_stale"}))
+                }
+                Err(_) => json_response(StatusCode::BAD_REQUEST, json!({"key":"plugin_failure"})),
             }
         }
 
@@ -1203,6 +1319,11 @@ mod runtime {
                 let response = menu.save_config(&headers, MenuFile::Shell, &contents).await;
                 menu.shell_response(response).await
             }).layer(DefaultBodyLimit::max(shell::CONFIG_LIMIT)))
+            .route("/plugins", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
+                menu.plugin_catalog(&headers).await
+            }).post(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                menu.plugin_action(&headers, &contents).await
+            }).layer(DefaultBodyLimit::max(32 * 1024)))
             .route("/app", post(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 if !menu.authorized(&headers) {
                     return StatusCode::UNAUTHORIZED.into_response();

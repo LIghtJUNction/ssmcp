@@ -8,12 +8,22 @@ on:
       - 'plugins/**'
       - 'src/config/plugin.rs'
       - 'tests/plugin-cli.py'
+      - 'src/client/android*'
+      - 'tests/magisk-menu.js'
+      - 'packaging/magisk/**'
+      - 'apps/ssmcp-android/**'
+      - 'website/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'plugins/**'
       - 'src/config/plugin.rs'
       - 'tests/plugin-cli.py'
+      - 'src/client/android*'
+      - 'tests/magisk-menu.js'
+      - 'packaging/magisk/**'
+      - 'apps/ssmcp-android/**'
+      - 'website/**'
       - '.github/workflows/rust.yml'
 
 permissions:
@@ -44,6 +54,12 @@ jobs:
         run: cargo build --locked --bins
       - name: Check plugin registry and real local MCP lifecycle
         run: python3 tests/plugin-cli.py target/debug/ssmcp
+      - name: Check Android plugin command bridge
+        run: bash apps/ssmcp-android/tests/plugin-bridge.sh "$GITHUB_WORKSPACE/target/debug/ssmcp"
+      - name: Check Magisk Action menu
+        run: node tests/magisk-menu.js
+      - name: Check website plugin catalog generation
+        run: python3 -m unittest discover -s website
       - name: Check filesystem subcommand help and argument parsing
         run: python3 tests/filesystem-help.py --binary target/debug/ssmcp
       - name: Exercise multiple targets over real TLS

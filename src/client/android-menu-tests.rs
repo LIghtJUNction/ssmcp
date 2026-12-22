@@ -429,3 +429,51 @@ async fn app_action_requires_authorized_post_and_excludes_parallel_installers() 
     assert_eq!(code, 409);
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["key"], "app_busy");
 }
+
+
+#[tokio::test]
+async fn android_plugin_routes_only_offer_reviewed_presets_and_exact_confirmation() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new(None).await;
+    let state = &fixture.menu.status.state;
+    let bin = state.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let executable = bin.join("ssmcp");
+    let manifest = json!({"id":"p2mcp","name":"p2mcp","version":"1.0.0",
+        "config":"[mounts]\n\"/p2mcp\" = \"resource:/p2mcp\"\n"});
+    let script = format!(r#"#!/bin/sh
+[ "$1" = -F ] && [ "$2" = "{}/config.toml" ] && [ "$3" = plugin ] || exit 1
+case "$4" in
+list|search) printf '%s\n' '{{"plugins":[]}}' ;;
+inspect) [ "$5" = p2mcp ] || exit 1; printf '%s\n' '{}' ;;
+install|enable|update|disable|remove)
+  [ "$5" = p2mcp ] || exit 1
+  case "$4" in enable|update) [ "$6" = --yes ] || exit 1;; esac
+  printf '%s\n' "$4" >> "{}/plugin-changes"
+  printf '%s\n' '{{"changed":true}}' ;;
+*) exit 1;;
+esac
+"#, state.display(), manifest, state.display());
+    fs::write(&executable, script).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(fixture.request("GET", "/plugins", "", &[("Authorization", None)]).await.0, 401);
+    assert_eq!(fixture.request("GET", "/plugins", "", &[]).await.0, 200);
+    let req = |id: &str, action: &str, reviewed: Option<Value>| {
+        json!({"id":id,"action":action,"reviewed":reviewed}).to_string()
+    };
+    let stale = req("p2mcp", "enable", Some(json!({"id":"p2mcp","config":"wrong"})));
+    assert_eq!(fixture.request("POST", "/plugins", &stale, &[]).await.0, 409);
+    assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "install", None), &[]).await.0, 409);
+    assert_eq!(fixture.request("POST", "/plugins", &req("../anything", "enable", None), &[]).await.0, 400);
+    assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "exec", None), &[]).await.0, 400);
+    assert!(!state.join("plugin-changes").exists());
+    let valid = req("p2mcp", "install", Some(manifest.clone()));
+    assert_eq!(fixture.request("POST", "/plugins", &valid, &[("Origin", Some("http://wrong"))]).await.0, 401);
+    assert_eq!(fixture.request("POST", "/plugins", &valid, &[]).await.0, 200);
+    let review = req("p2mcp", "inspect_registry", None);
+    let (code, body) = fixture.request("POST", "/plugins", &review, &[]).await;
+    assert_eq!(code, 200);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), manifest);
+    assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "enable", Some(manifest)), &[]).await.0, 200);
+    assert_eq!(fs::read_to_string(state.join("plugin-changes")).unwrap(), "install\nenable\n");
+}

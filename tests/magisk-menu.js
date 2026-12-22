@@ -56,6 +56,9 @@ async function fixture(initiallyConnected = true) {
   let failure = false;
   let connected = initiallyConnected;
   let statusCode = 200;
+  const pluginManifest = {id:"p2mcp",name:"p2mcp", version:"1.0.0", config:"[mounts]\\n/p2mcp"};
+  let pluginInstalled = null;
+
   let timerId = 0;
   const timers = new Map();
   const context = vm.createContext({
@@ -79,6 +82,18 @@ async function fixture(initiallyConnected = true) {
         const snapshot = structuredClone(view);
         if (path !== "/status") delete snapshot.log;
         return { ok: statusCode === 200, status: statusCode, json: async () => snapshot };
+      }
+      if (path === "/plugins") {
+        calls.push([path, options]);
+        if (options.method !== "POST") return { ok:true, json: async () => ({
+          installed:pluginInstalled ? [pluginInstalled] : [],
+          registry:[pluginManifest] }) };
+        const request = JSON.parse(options.body);
+        assert.equal(request.id, "p2mcp");
+        if (request.action.startsWith("inspect")) return {ok:true,json:async()=>pluginManifest};
+        if (["install","enable","update"].includes(request.action)) assert.deepEqual(request.reviewed,pluginManifest);
+        pluginInstalled = {...pluginManifest, enabled: request.action === "enable"};
+        return {ok:true,json:async()=>({changed:true})};
       }
       if (path === "/shell") {
         calls.push([path, options]);
@@ -462,6 +477,24 @@ async function main() {
       if (!hint.hidden) assert.equal(hint.textContent, locales["zh-CN"]["verifier_" + state]);
       ui.elements.get("#cancel").onclick();
     }
+  }
+  {
+    const ui = await fixture();
+    const rows = ui.elements.get("#plugins-rows");
+    await ui.elements.get("#plugins-refresh").onclick();
+    const install = find(rows, "button").find(b => b.textContent === locales.en.plugin_install);
+    assert.ok(install);
+    ui.consent(false);
+    await install.onclick();
+    assert.ok(ui.confirms.at(-1).includes("p2mcp"));
+    assert.ok(ui.confirms.at(-1).includes("[mounts]"));
+    assert.equal(ui.calls.filter(([p,o]) => p==="/plugins" && o.body && JSON.parse(o.body).action==="install").length, 0);
+    ui.consent(true);
+    await find(rows,"button").find(b=>b.textContent===locales.en.plugin_install).onclick();
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.plugin_disabled));
+    await find(rows,"button").find(b=>b.textContent===locales.en.plugin_enable).onclick();
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.plugin_enabled));
+    assert.ok(ui.confirms.at(-1).includes(locales.en.plugins_warning));
   }
   console.log("PASS Android menu Bash and sudo settings, app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
 }
