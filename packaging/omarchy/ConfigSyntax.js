@@ -63,7 +63,7 @@ ${harnessPresets.map(([name, path, prefix]) => `# ${name} → /mcp${prefix}/…
 #
 # "/empty" = { mode = "0755" }
 # "/bin/bash" = { source = "/usr/bin/bash", mode = "0500" }
-# "/skills" = "~/.agents/skills"
+# "/project/skills/" = "~/.agents/skills"
 # "/notes.txt" = "~/Documents/notes.txt"
 # "/project" = { source = "~/Documents/project", mode = "0700" }
 #
@@ -130,14 +130,10 @@ function complete(text, cursor) {
     from = start + assignment[1].length
     if (text[cursor] === '"' || text[cursor] === "'") to++
     search = assignment[2]
-    if (mounts && /\/\$\$[^/"']*\/?["']?\s*=/.test(assignment[1])) {
-      values = ['"~/.agents/skills"']
-    } else if (mounts && /\/\$[^/"']*\/?["']?\s*=/.test(assignment[1])) {
-      values = ['"~/.agents/skills/skill_a"']
-    } else if (mounts) {
+    if (mounts) {
       values = matches(text, /^\s*\[resources\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify("resource:" + (match[2] || match[3])))
-      values.push('"meta"', ...cliExamples.map(([_, program]) => JSON.stringify(program)))
+      values.push('"meta"', '"~/.agents/skills"', '"~/.agents/skills/skill_a"')
     } else {
       values = matches(text, /^\s*\[hosts\.("([^"\n]+)"|'([^'\n]+)')\]/gm)
         .map(match => JSON.stringify(match[2] || match[3]))
@@ -149,8 +145,8 @@ function complete(text, cursor) {
     values = sections.concat(['publisher_name = ""'])
   } else if (mounts) {
     values = ['"/example" = "resource:/local/example"',
-      ...cliExamples.map(([path, program]) => `"${path}" = "${program}"`),
-      '"/project/skills/skill_a" = "~/.agents/skills/skill_a"',
+      '"/empty" = { mode = "0755" }',
+      '"/project/skill_a" = "~/.agents/skills/skill_a"',
       '"/project/skills/" = "~/.agents/skills"']
   } else {
     values = keys[section] || []
