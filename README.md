@@ -30,6 +30,18 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
+**Arch Linux (AUR)**
+
+Choose one [AUR package](https://aur.archlinux.org/packages/ssmcp-bin) and run its command with your AUR helper:
+
+```sh
+paru -S ssmcp-bin  # Prebuilt stable release
+paru -S ssmcp      # Build the stable release from source
+paru -S ssmcp-git  # Build the latest development version from Git
+```
+
+Use `yay` instead of `paru` if that is your AUR helper.
+
 ## Set up your first relay
 
 **Recommended after installation** — run the wizard in an interactive terminal.
@@ -94,7 +106,7 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 | Android setup | Install the [CLI extension](apps/ssmcp-android/README.md#本机服务) without root, or grant root and verify the installed [Magisk or KernelSU module](packaging/magisk/README.md) before signing in. |
 | Windows desktop | [Download the x64 app](https://github.com/LIghtJUNction/ssmcp-win/releases/latest). Extract the entire ZIP and run `SSMCP.exe`. |
 | Windows CLI | On x64 or ARM64, follow the [PowerShell steps](docs/getting-started.md#windows-powershell) to run `install.ps1`. |
-| Linux / macOS | Use the CLI install block above. The installer selects x86_64 or ARM64. On Arch, you can also run `paru -S ssmcp-bin`. |
+| Linux / macOS | Use the CLI install block above. The installer selects x86_64 or ARM64. Arch users can use the AUR commands above. |
 
 Run the [CLI install block](#install-the-cli) above.
 
