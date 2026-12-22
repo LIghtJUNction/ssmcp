@@ -1,6 +1,6 @@
 # SSMCP Android
 
-**[下载已发布的管理应用 0.2.12](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.1)
+**[下载已发布的管理应用 0.2.13](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.13)
 
 一台手机管理多个中继。点左上角切换中继，左右滑动切换「设备」「资源」「授权」。登录后，点右上角菜单进入「账户与管理」「终端」或「本机服务」。
 
