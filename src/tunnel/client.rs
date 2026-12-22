@@ -194,10 +194,7 @@ impl Client {
         let mut nonce = [0; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
             .map_err(|_| "cannot generate tunnel session identity")?;
-        let session = nonce
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let session = data_encoding::HEXLOWER.encode(&nonce);
         let url = authorization.tunnel_url();
         proxy.configure_network(crate::proxy::network::RelayConnection {
             authorization: authorization.clone(),

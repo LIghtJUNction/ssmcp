@@ -263,7 +263,7 @@ pub(crate) fn new_id() -> Result<String> {
     SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| "cannot generate session id")?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(data_encoding::HEXLOWER.encode(&bytes))
 }
 
 pub(crate) fn request_id(message: &Value) -> std::result::Result<Option<String>, StatusCode> {
