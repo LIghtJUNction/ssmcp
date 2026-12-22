@@ -27,33 +27,33 @@
 
 | 平台 / 安装包 | 下载地址 | 安装方式 |
 | --- | --- | --- |
-| **Windows 图形版 · 完整 MSI（x64）** | [下载 v0.2.7 · 52.4 MiB](https://github.com/LIghtJUNction/ssmcp-win/releases/download/v0.2.7/ssmcp-win-v0.2.7-x64.msi) | 双击为当前用户安装，内置 .NET 桌面运行时与 CLI。 |
-| **Windows 图形版 · 轻量 MSI（x64）** | [下载 v0.2.7 · 3.2 MiB](https://github.com/LIghtJUNction/ssmcp-win/releases/download/v0.2.7/ssmcp-win-v0.2.7-x64-light.msi) | 功能及 CLI 与完整版一致；须先装 [Microsoft .NET 11 Desktop Runtime（x64）](https://dotnet.microsoft.com/download/dotnet/11.0)。 |
-| Windows 图形版 · 便携 ZIP（x64） | [下载 v0.2.7 · 65.5 MiB](https://github.com/LIghtJUNction/ssmcp-win/releases/download/v0.2.7/ssmcp-win-v0.2.7-x64.zip) | 完整解压后运行 `SSMCP.exe`，内置运行时与 CLI。 |
+| **Windows 图形版 · 完整 MSI（x64）** | [最新发布](https://github.com/LIghtJUNction/ssmcp-win/releases/latest) → `ssmcp-win-<版本>-x64.msi` | 双击为当前用户安装，内置 .NET 桌面运行时与 CLI。 |
+| **Windows 图形版 · 轻量 MSI（x64）** | [最新发布](https://github.com/LIghtJUNction/ssmcp-win/releases/latest) → `ssmcp-win-<版本>-x64-light.msi` | 功能及 CLI 与完整版一致；须先装该版本发布说明指定的 [Microsoft .NET Desktop Runtime（x64）](https://dotnet.microsoft.com/download/dotnet)。 |
+| Windows 图形版 · 便携 ZIP（x64） | [最新发布](https://github.com/LIghtJUNction/ssmcp-win/releases/latest) → `ssmcp-win-<版本>-x64.zip` | 完整解压后运行 `SSMCP.exe`，内置运行时与 CLI。 |
 | Windows CLI / `ssmcpd` | [x64 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-x86_64-pc-windows-msvc.zip) · [ARM64 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-aarch64-pc-windows-msvc.zip) | [PowerShell 安装脚本](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1)，或解压使用两个程序。 |
 | Linux CLI / `ssmcpd` | [x86_64](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-x86_64-unknown-linux-gnu.tar.gz) · [ARM64](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-aarch64-unknown-linux-gnu.tar.gz) | [Shell 安装脚本](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh)，或解压使用两个程序。 |
 | macOS CLI / `ssmcpd` | [Intel](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-x86_64-apple-darwin.tar.gz) · [Apple Silicon](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-aarch64-apple-darwin.tar.gz) | [Shell 安装脚本](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.sh)，或解压使用两个程序。 |
-| Arch Linux | [ssmcp-bin](https://aur.archlinux.org/packages/ssmcp-bin) · [ssmcp](https://aur.archlinux.org/packages/ssmcp) · [ssmcp-git](https://aur.archlinux.org/packages/ssmcp-git) | [AUR 安装命令](#安装-cli)；上游还提供 [v0.30.1 x86_64 安装包](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-bin-0.30.1-1-x86_64.pkg.tar.zst) 和 [AUR 构建配方](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-0.30.1-aur-recipes.tar.gz)。 |
-| 从源码构建 | [v0.30.1 源码压缩包](https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.1/ssmcp-0.30.1-source.tar.gz) | [Rust 源码构建指南](docs/getting-started.zh-CN.md#从源码构建)，安装两个程序。 |
+| Arch Linux | [ssmcp-bin](https://aur.archlinux.org/packages/ssmcp-bin) · [ssmcp](https://aur.archlinux.org/packages/ssmcp) · [ssmcp-git](https://aur.archlinux.org/packages/ssmcp-git) | [AUR 安装命令](#安装-cli)；[核心最新发布](https://github.com/LIghtJUNction/ssmcp/releases/latest) 的 Assets 也提供 x86_64 `ssmcp-bin-*.pkg.tar.zst` 安装包与 `ssmcp-*-aur-recipes.tar.gz` AUR 配方。 |
+| 从源码构建 | [核心最新发布](https://github.com/LIghtJUNction/ssmcp/releases/latest) → `ssmcp-*-source.tar.gz` | [Rust 源码构建指南](docs/getting-started.zh-CN.md#从源码构建)，安装两个程序。 |
 
 [Windows 图形版最新发布](https://github.com/LIghtJUNction/ssmcp-win/releases/latest) · [图形版 SHA-256](https://github.com/LIghtJUNction/ssmcp-win/releases/latest/download/SHA256SUMS.txt) · [核心最新发布](https://github.com/LIghtJUNction/ssmcp/releases/latest) · [核心 SHA-256](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/SHA256SUMS)
 
-带版本号的 MSI / ZIP 和 Android APK 是本次核验的最新正式版；可通过最新发布页或更新源查看后续版本。Windows 图形安装包目前没有代码签名，安装前请核对已发布的校验和。
+Windows 图形版的 MSI / ZIP 文件名包含发布版本号，请在最新发布的 **Assets**（资源）中选择对应文件；其他具备固定文件名的包保持最新版本直链。安装前请核对发布的校验和及发布说明中的签名信息。
 
-Windows x64 图形版独立发版（当前 v0.2.7，内置 CLI v0.28.1）；独立 CLI 和原生中继当前为 v0.30.1。ARM64 有原生命令行 ZIP，暂未发布 ARM64 图形版 MSI。安装脚本只安装 `ssmcp` 客户端；各平台压缩包内还包含独立服务端 `ssmcpd`。[原生中继部署指南](README.ai.md#run-the-server)。
+Windows 图形版与独立 CLI / 原生中继各自发版，图形版内置的客户端版本以发布说明为准。ARM64 可选择原生命令行 ZIP。安装脚本只安装 `ssmcp` 客户端；各平台压缩包内还包含独立服务端 `ssmcpd`。[原生中继部署指南](README.ai.md#run-the-server)。
 
 ### Android
 
 | 安装包 | 下载地址 | 安装方式 |
 | --- | --- | --- |
-| Android 9+ 管理应用（普通模式无需 Root） | [最新 Android v0.2.13 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk) · [发布说明](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.13) | 安装 APK，首次登录前选择普通或 Root 模式。 |
-| Android Publisher / CLI 服务扩展 | [v0.2.13 服务扩展 APK](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-service.apk) | 普通模式通常由管理应用引导安装；ARM64 / x86-64。 |
+| Android 9+ 管理应用（普通模式无需 Root） | [Android 发布列表](https://github.com/LIghtJUNction/ssmcp/releases?q=android) → `ssmcp-android.apk` | 安装 APK，首次登录前选择普通或 Root 模式。 |
+| Android Publisher / CLI 服务扩展 | [Android 发布列表](https://github.com/LIghtJUNction/ssmcp/releases?q=android) → `ssmcp-service.apk` | 普通模式通常由管理应用引导安装；ARM64 / x86-64。 |
 | Magisk / KernelSU · 仅核心（ARM64、Android 8+） | [最新模块 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64.zip) | 在 Root 管理器里刷入，重启。 |
 | Magisk / KernelSU · 核心 + 管理应用（ARM64、Android 9+） | [最新模块 + APK ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64-with-app.zip) | 刷入完整离线包，重启。 |
 
-[Android 配置指南](apps/ssmcp-android/README.md) · [Android 应用更新源](apps/ssmcp-android/update.json) · [管理应用 SHA-256](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk.sha256) · [服务扩展 SHA-256](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-service.apk.sha256) · [Root 模块指南](packaging/magisk/README.md)
+[Android 配置指南](apps/ssmcp-android/README.md) · [Android 应用更新源](apps/ssmcp-android/update.json) · [Root 模块指南](packaging/magisk/README.md)
 
-Android 应用有自己的发布流程和应用内更新功能，应使用独立发布的管理 APK，而非假定最新核心标签里的 APK 就是最新管理应用。
+Android 应用独立发版并支持应用内更新。请先查看上方官方 Android 应用更新源中的 `tag`，在 Android 发布列表打开该标签对应的正式版，再从 Assets 下载所需 APK 及匹配的 `.sha256` 文件。不要把最新核心发布中的 APK 当作最新管理应用。
 
 ### 衍生项目与集成
 
@@ -76,14 +76,14 @@ SSMCP 原生命令行客户端需 Linux 内核 5.8+ 和 glibc 2.35+，或 macOS 
 
 **让 Orca 中的智能体访问你明确授权的设备、文件和 MCP 工具。** [SSMCP for Orca](https://github.com/LIghtJUNction/ssmcp-orca) 是独立开发的原生社区插件，为 Orca 接入托管的 SSMCP MCP 服务。
 
-[![SSMCP for Orca](https://img.shields.io/badge/Orca%20plugin-v0.1.0-131518?style=flat-square)](https://github.com/LIghtJUNction/ssmcp-orca/releases/latest) · [Orca 社区目录](https://orca.dev/plugins/lightjunction/ssmcp-orca) · [插件源码与使用指南](https://github.com/LIghtJUNction/ssmcp-orca)
+[![SSMCP for Orca](https://img.shields.io/github/v/release/LIghtJUNction/ssmcp-orca?label=Orca%20plugin&style=flat-square&color=131518)](https://github.com/LIghtJUNction/ssmcp-orca/releases/latest) · [Orca 社区目录](https://orca.dev/plugins/lightjunction/ssmcp-orca) · [插件源码与使用指南](https://github.com/LIghtJUNction/ssmcp-orca)
 
 需要 Orca 1.4.276 或更新版本：
 
-1. 打开 **Settings → Plugins → Add plugin → From a Git URL**，填入：
+1. 在 Orca 社区插件目录搜索 SSMCP；如需从 Git 安装，请复制[插件最新正式版](https://github.com/LIghtJUNction/ssmcp-orca/releases/latest)的标签，打开 **Settings → Plugins → Add plugin → From a Git URL**，将下方的 `RELEASE_TAG` 替换为该标签：
 
    ```text
-   https://github.com/LIghtJUNction/ssmcp-orca.git#v0.1.0
+   https://github.com/LIghtJUNction/ssmcp-orca.git#RELEASE_TAG
    ```
 2. 确认插件声明的 Streamable HTTP MCP 服务。在 **Settings → MCP servers → From plugins** 找到 SSMCP，完成 OAuth 登录，并选择允许访问的智能体和工作区。
 3. 使用 [SSMCP 配置向导](#首次登录与配置) 发布你愿意共享的资源。新建 Orca 智能体会话，让它通过 `ls /_hosts` 查看已授权设备。
@@ -108,7 +108,7 @@ $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/L
 
 **Arch Linux（AUR）**
 
-选择下列 AUR 包之一，并执行对应命令。AUR 版本可能滞后于上游（本次核验两个稳定包均为 v0.24.0，GitHub 正式版为 v0.30.1）。需要最新官方构建请使用脚本或上方[下载链接](#下载与安装)。
+选择下列 AUR 包之一，并执行对应命令。AUR 版本可能滞后于上游，请比较软件包版本和核心最新发布。需要最新官方构建请使用脚本或上方[下载链接](#下载与安装)。
 
 ```sh
 paru -S ssmcp-bin  # AUR 预编译版本
