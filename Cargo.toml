@@ -29,6 +29,7 @@ include = [
     "/tests/route-select.py",
     "/tests/portable-smoke.py",
     "/tests/config-selection.py",
+    "/tests/mount-management.py",
     "/examples/quickstart.toml",
     "/examples/network.toml",
     "/examples/modular.toml",

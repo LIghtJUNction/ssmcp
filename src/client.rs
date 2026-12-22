@@ -26,6 +26,7 @@ Run ssmcp setup (or --interactive) for guided login, shell mounting and MCP clie
 Use login to save authorization without publishing; auth list shows saved identities and history.
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
+Use mount list/add/set/remove and resource list/add/set/remove for persistent declarations.
 Use --check-config to validate the effective configuration without connecting.
 --windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
 --windows-config-shell cmd|powershell selects a reviewed shell still enabled in persistent config.
@@ -222,6 +223,26 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     if let [command, rest @ ..] = args {
+        if command == "mount" && config::commands::is_mount_command(rest) {
+            let file = if matches!(rest, [flag] if flag == "--help" || flag == "-h") {
+                None
+            } else {
+                launch.persistent()?
+            };
+            return config::commands::manage("mount", rest, file);
+        }
+        if command == "resource" {
+            if let Some(args) = config::commands::live_ls_args(rest) {
+                return filesystem_command("shell", &args?, launch).await;
+            }
+            let file =
+                if rest.is_empty() || matches!(rest, [flag] if flag == "--help" || flag == "-h") {
+                    None
+                } else {
+                    launch.persistent()?
+                };
+            return config::commands::manage("resource", rest, file);
+        }
         if command == "shell" || command == "mount" {
             return filesystem_command(command.to_str().expect("known command"), rest, launch)
                 .await;

@@ -145,6 +145,64 @@ Replace example paths with your actual directories. New fields go into the main 
 
 Changes are validated as a combined configuration before being saved. Mount edits follow the existing reload rules. Connection settings such as target, port, CA, or publisher name require a publisher restart. See [modular configuration](configuration.d.md).
 
+## Manage mounts and resources
+
+```sh
+ssmcp mount list
+ssmcp mount add /notes /srv/notes --mode 0500 --fragment 20-notes.toml
+ssmcp mount show /notes
+ssmcp mount set /notes /srv/new-notes
+ssmcp mount set /notes --mode 0700
+ssmcp mount remove /notes
+
+ssmcp resource list
+ssmcp resource add /local/example '{ command = "/usr/local/bin/example", args = ["--stdio"] }'
+ssmcp mount add /example resource:/local/example
+ssmcp resource show /local/example
+ssmcp mount remove /example
+ssmcp resource remove /local/example
+```
+
+Replace the example paths with your own. Output is JSON. Add is create-only;
+set and remove require an existing declaration. Mount set changes only the
+supplied source and/or mode, including for legacy string declarations; new
+mounts default to owner-only `0700`. A read-only declaration such as `0500`
+has no write bits; actual access is still subject to filesystem and receiver
+permissions. Empty source declares a virtual directory.
+
+Mount list includes shared and host-scoped declarations; use
+`--host ALIAS|USER@HOST` to list shared and one host. Show and mutations address
+the shared scope by default or exactly the selected host with `--host`.
+Imports are read locally for names and marked non-editable; modify the
+original imported file to change them. Source files and editable/temporary
+flags help locate declarations. Resource list/show omit command arguments,
+environment, headers, URLs and credentials. Resource set replaces the complete
+inline TOML declaration, and removal fails while a configured mount refers to
+it. The imported entry's `import_source` identifies the configuration to edit.
+Add fails if unavailable imports prevent checking name collisions. Keep secrets
+in config files or environment references rather than passing them as CLI arguments.
+
+Use `ssmcp -F FILE mount ...` or `ssmcp resource ... --system` to select a
+persistent config; `--fragment NAME.toml` explicitly chooses a drop-in for a
+new entry or its existing source. The same atomic, locked, validated editing
+used by `config` preserves unrelated fields, comments and fragments.
+Management never signs in, starts a provider, publishes or restarts the
+service. A running publisher can reload via its existing configuration watcher.
+
+```sh
+ssmcp resource ls /notes
+ssmcp resource ls /notes --target work
+ssmcp resource ls /_hosts/device --remote https://receiver.example/mcp --token-env MCP_TOKEN
+```
+
+Unlike declaration enumeration, `resource ls PATH` lists one level of actual
+entries through the existing filesystem shell, with the same access checks.
+Selecting an MCP resource may start its already-configured provider; selecting
+a remote endpoint requires existing consumer authorization. No additional
+network access is inferred from configuration listing. `resource ls` without
+a path is an alias of `resource list`. Existing `ssmcp mount DIRECTORY` still
+exposes the FUSE filesystem on Linux; use `./list` for a directory named list.
+
 ## Scan existing MCP configuration
 
 Scanning reads known local files and reports their names, paths, server counts, and errors. It does not probe the network, run MCP programs, or write SSMCP configuration.

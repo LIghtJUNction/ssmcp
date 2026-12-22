@@ -142,6 +142,24 @@ Look for `Hello, SSMCP!` in the output. `-F` selects a file for this command. Ru
 
 [Folders and MCP tools](docs/getting-started.md#add-files-directories-and-mcp-connections) · [Split a configuration](docs/configuration.d.md) · [Permissions](docs/filesystem.md) · [Full configuration reference](README.ai.md#configuration-reference)
 
+### Manage mounts and resources from the CLI
+
+Use the selected persistent config directly, without opening a text editor:
+
+```sh
+ssmcp mount list
+ssmcp mount add /notes /path/to/notes --mode 0500
+ssmcp mount set /notes --mode 0700
+ssmcp resource list
+ssmcp resource ls /notes
+ssmcp mount remove /notes
+```
+
+Choose a real local path before adding. Management writes the TOML file only;
+a running publisher may pick up the change through its existing reload watcher.
+See [mount and resource management](docs/cli-management.md#manage-mounts-and-resources)
+for host scopes, fragments, permission modes, and resource declarations.
+
 ## Read it from your AI
 
 <a href="docs/getting-started.md#read-the-published-tree-from-an-mcp-client"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="The AI reads /_hosts/laptop/hello.txt and gets the file contents. Open the MCP connection guide." width="100%" /></a>

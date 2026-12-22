@@ -142,6 +142,23 @@ ssmcp -F ./config.toml shell 'read /hello.txt'
 
 [挂载目录与 MCP 工具](docs/getting-started.zh-CN.md#添加文件目录与-mcp-连接) · [拆分配置](docs/configuration.d.md) · [文件权限](docs/filesystem.zh-CN.md) · [完整配置参考](README.ai.md#configuration-reference)
 
+### 从命令行管理挂载和资源
+
+直接查看及修改持久配置，无需手工编辑：
+
+```sh
+ssmcp mount list
+ssmcp mount add /notes /path/to/notes --mode 0500
+ssmcp mount set /notes --mode 0700
+ssmcp resource list
+ssmcp resource ls /notes
+ssmcp mount remove /notes
+```
+
+新增前请替换为实际目录。管理命令只编辑 TOML；运行中的发布端可能按原有
+监听机制重载。主机范围、配置片段、权限模式和资源声明见
+[挂载和资源管理](docs/cli-management.zh-CN.md#管理挂载和资源)。
+
 ## 让 AI 读到这个文件
 
 <a href="docs/getting-started.zh-CN.md#从-mcp-客户端读取已发布的树"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="AI 读取 /_hosts/laptop/hello.txt，收到文件内容。点击查看 MCP 接入示例。" width="100%" /></a>

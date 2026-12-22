@@ -1,5 +1,7 @@
 //! Small, composable configuration operations. Reading and discovery never connect.
+mod management;
 mod overrides;
+pub(crate) use management::{command as manage, is_mount_command, live_ls_args};
 pub(crate) use overrides::Overrides;
 
 use std::{
@@ -455,6 +457,24 @@ fn change(
     key: &[String],
     new: Option<Item>,
 ) -> Result<Json> {
+    change_with(
+        path,
+        fragment,
+        action,
+        |_, _| Ok(key.to_vec()),
+        |document, key, _| edit_table(document, key, new),
+    )
+}
+
+// Keep the read/resolve/existence-check/edit/validate cycle under the same
+// locks for specialized configuration commands as for generic config edits.
+fn change_with(
+    path: &Path,
+    fragment: Option<&str>,
+    action: &str,
+    select: impl FnOnce(&Config, &Json) -> Result<Vec<String>>,
+    edit: impl FnOnce(&mut Table, &[String], &Json) -> Result<()>,
+) -> Result<Json> {
     let main = if path.is_symlink() {
         path.canonicalize()?
     } else {
@@ -462,16 +482,20 @@ fn change(
     };
     let _root_lock = editor::lock(&main)?;
     let snapshot = Snapshot::read(path)?;
-    Config::parse_snapshot(path, &snapshot)?;
+    let config = Config::parse_snapshot(path, &snapshot)?;
     let effective = effective(&snapshot)?;
-    let exists = lookup(&effective, key).is_some();
+    let key = select(&config, &effective)?;
+    let exists = lookup(&effective, &key).is_some();
     if action == "add" && exists {
         return Err("configuration key already exists; use set to replace it".into());
     }
-    if new.is_none() && !exists {
-        return Ok(json!({"changed": false, "path": path, "key": pointer(key)}));
+    if matches!(action, "replace" | "remove-existing") && !exists {
+        return Err("configuration entry does not exist".into());
     }
-    let owner = source_owner(path, &snapshot, key)?;
+    if matches!(action, "unset" | "remove") && !exists {
+        return Ok(json!({"changed": false, "path": path, "key": pointer(&key)}));
+    }
+    let owner = source_owner(path, &snapshot, &key)?;
     let chosen = fragment.map(|name| super::sources::directory(path).join(name));
     if let (Some(chosen), Some(owner)) = (&chosen, &owner)
         && chosen != owner
@@ -501,7 +525,7 @@ fn change(
         .as_deref()
         .unwrap_or_default()
         .parse::<DocumentMut>()?;
-    edit_table(document.as_table_mut(), key, new)?;
+    edit(document.as_table_mut(), &key, &effective)?;
     let contents = document.to_string();
     if contents.len() as u64 > editor::MAX_CONFIG_BYTES {
         return Err("configuration exceeds 1 MiB".into());
@@ -524,7 +548,7 @@ fn change(
     if changed {
         editor::replace(&resolved, &contents)?;
     }
-    Ok(json!({"changed": changed, "path": target, "key": pointer(key)}))
+    Ok(json!({"changed": changed, "path": target, "key": pointer(&key)}))
 }
 
 pub(super) fn edit_table(

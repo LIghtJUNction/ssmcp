@@ -143,6 +143,55 @@ ssmcp config unset /mounts/~1notes
 
 配置更改经过组合校验后才落盘。挂载更改遵循现有重载规则；目标、端口、CA 或设备名等连接设置需要重启发布端。参见[模块化配置](configuration.d.md)。
 
+## 管理挂载和资源
+
+```sh
+ssmcp mount list
+ssmcp mount add /notes /srv/notes --mode 0500 --fragment 20-notes.toml
+ssmcp mount show /notes
+ssmcp mount set /notes /srv/new-notes
+ssmcp mount set /notes --mode 0700
+ssmcp mount remove /notes
+
+ssmcp resource list
+ssmcp resource add /local/example '{ command = "/usr/local/bin/example", args = ["--stdio"] }'
+ssmcp mount add /example resource:/local/example
+ssmcp resource show /local/example
+ssmcp mount remove /example
+ssmcp resource remove /local/example
+```
+
+请将示例路径换成自己的实际路径。命令输出 JSON；add 只新增，set/remove
+要求声明已存在。mount set 只修改明确传入的来源或权限，并兼容旧字符串写法。
+新挂载默认为仅属主可访问的 `0700`；如 `0500` 没有写入位，但实际访问仍须
+符合文件系统与接收端权限。空来源表示虚拟目录。
+
+mount list 默认列出共享与主机专属配置；`--host ALIAS|USER@HOST` 查看共享
+和指定主机。show、修改命令默认选择共享范围，传入 --host 时只修改指定
+主机声明。导入配置读取名称并标记不可直接编辑，修改导入资源需回到原文件。
+resource list/show 仅显示类型、名称、声明来源和挂载引用，不显示命令参数、
+URL、环境变量、请求头或凭据；resource set 明确整体替换内联 TOML 声明，
+有挂载引用时不允许删除资源。导入字段 `import_source` 指明原配置。导入文件不可用而无法检查名称冲突时，拒绝新增。
+敏感值应通过配置文件或环境变量引用设置，不要把密钥直接作为命令行参数。
+
+使用 `ssmcp -F FILE mount ...` 或 `ssmcp resource ... --system` 选择持久
+配置；`--fragment NAME.toml` 选择新增字段的片段或原有字段所属片段。编辑
+复用 config 的锁、原子写入与一致性校验，保留无关字段及注释。
+这些管理命令不登录、不执行资源、不启动发布、不重启服务；运行中的发布端
+可以按照原有监听规则重载配置。
+
+```sh
+ssmcp resource ls /notes
+ssmcp resource ls /notes --target work
+ssmcp resource ls /_hosts/device --remote https://receiver.example/mcp --token-env MCP_TOKEN
+```
+
+resource ls PATH 通过现有文件系统 shell 枚举一级真实条目，沿用原权限检查。
+显式选择 MCP 资源时可能启动该资源已声明的服务，选择远端须具备已有消费端授权。
+仅列举配置声明不会额外访问网络；不带路径的 resource ls 等同 resource list。
+旧版 `ssmcp mount DIRECTORY` Linux FUSE 功能保留；若目录名为 list，
+请使用 `./list`。
+
 ## 扫描已有 MCP 配置
 
 扫描只读取已知的本地配置文件，输出来源名、路径、服务数量及错误。它不扫描网络、不启动 MCP 程序，也不写入 SSMCP 配置。
