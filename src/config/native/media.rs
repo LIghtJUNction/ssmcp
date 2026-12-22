@@ -261,19 +261,15 @@ fn notify(path: &Path, _create: bool) {
 }
 
 fn eligible(path: &Path) -> bool {
-    if !path.is_absolute()
-        || !is_media(path)
-        || path
-            .components()
-            .any(|s| s.as_os_str().as_encoded_bytes().starts_with(b"."))
-    {
-        return false;
-    }
     #[cfg(target_os = "android")]
     if shared_file(path).is_none() {
         return false;
     }
-    true
+    path.is_absolute()
+        && is_media(path)
+        && !path
+            .components()
+            .any(|s| s.as_os_str().as_encoded_bytes().starts_with(b"."))
 }
 
 fn refresh(path: &Path, create: bool) {
