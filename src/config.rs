@@ -835,6 +835,11 @@ impl Config {
                     continue;
                 }
             }
+            if path == "/$$skills" && matches!(&mount, Mount::Native(dir) if dir.is_directory()) {
+                plan.notices.push(format!(
+                    "{source} publishes a local directory separately from the relay's /_skills. Remove this mount from the configuration if it is no longer needed."
+                ));
+            }
             let mode = declaration.mode()?;
             plan.routes.insert(
                 path.to_owned(),
@@ -1155,6 +1160,34 @@ url = "http://127.0.0.1:4100/mcp"
             routes["/safe/tool"].resolve().unwrap(),
             Mount::Http { .. }
         ));
+    }
+
+    #[test]
+    fn legacy_skills_mount_is_diagnosed_without_hiding_user_files() {
+        let scratch = super::native::tests::Scratch::new();
+        std::fs::create_dir(scratch.0.join("skills")).unwrap();
+        let config = Config::load_snapshot(
+            &scratch.0.join("config.toml"),
+            &super::sources::Snapshot {
+                contents: r#"[mounts]
+"/project/$$skills" = "skills"
+[hosts."alice@server".mounts]
+"/$$skills" = "skills"
+"#
+                .into(),
+                fragments: Vec::new(),
+            },
+            super::environment::Environment::default(),
+        )
+        .unwrap();
+        let local = config.local_mounts(None).unwrap();
+        assert!(local.notices.is_empty());
+        assert!(local.routes.contains_key("/project/$$skills"));
+        let plan = config.local_mounts(Some("alice@server")).unwrap();
+        assert!(plan.routes.contains_key("/$$skills"));
+        assert_eq!(plan.notices.len(), 1);
+        assert!(plan.notices[0].contains("alice@server"));
+        assert!(plan.notices[0].contains("/_skills"));
     }
 
     #[test]

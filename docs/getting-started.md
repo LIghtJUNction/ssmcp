@@ -257,6 +257,8 @@ Create `notes` and `skills` beside the configuration before adding these example
 
 Edits validate the result and atomically replace the owning configuration file under a lock. Existing entries are changed in their source file, including a configuration fragment. `--fragment NAME.toml` selects a fragment explicitly. Each invocation is one file update; a sequence of invocations is not a transaction across multiple files.
 
+If both `$$skills` and `_skills` appear at a device root, the relay provides `_skills`. On the publisher, check `ssmcp config get '/mounts/~1$$skills'`. If the local directory no longer needs sharing, run `ssmcp config unset '/mounts/~1$$skills'`. This removes the global share across relays and keeps the local files. For a relay-specific mount, check the corresponding `[hosts."user@relay".mounts]` section. Single quotes prevent shell expansion of `$$`.
+
 Discover and import existing MCP definitions:
 
 ```sh

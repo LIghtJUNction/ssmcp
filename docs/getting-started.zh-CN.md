@@ -259,6 +259,8 @@ ssmcp -F ./config.toml config unset /mounts/~1skills
 
 修改会校验结果，在锁内原子替换所属配置文件。已有条目在其原来源文件中修改，包括配置片段；`--fragment NAME.toml` 可明确选择片段。每次调用完成一次文件更新，多次调用不构成跨文件事务。
 
+设备根目录同时出现 `$$skills` 和 `_skills` 时，后者由中继提供。先在发布设备执行 `ssmcp config get '/mounts/~1$$skills'`。如果确认无需继续共享该本地目录，执行 `ssmcp config unset '/mounts/~1$$skills'`。这会撤销所有使用该全局挂载的中继上的共享，保留本地文件。若挂载只属于某个中继，请检查对应的 `[hosts."user@relay".mounts]`。单引号可避免 Shell 展开 `$$`。
+
 发现并导入已有 MCP 定义：
 
 ```sh
