@@ -1,18 +1,41 @@
-# SSMCP
-
-<img src="website/ssmcp-logo.svg" alt="SSMCP product logo" width="88" height="88">
+<div align="center">
+  <img src="website/ssmcp-logo.svg" alt="SSMCP product logo" width="152" height="152">
+  <h1>SSMCP</h1>
+</div>
 
 <!-- readmeter:views -->
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+views+%28estimate%29&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md)
+<div align="center">
 
-**SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
+**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca)
 
 *SSMCP Shares Mounted Capabilities with Permission.*
 
+</div>
+
+**SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
+
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
+
+## SSMCP for Orca
+
+**Use your authorized devices, files and MCP tools inside Orca agents.** [SSMCP for Orca](https://github.com/LIghtJUNction/ssmcp-orca) is an independent, native community plugin that contributes the hosted SSMCP MCP endpoint.
+
+[![SSMCP for Orca](https://img.shields.io/badge/Orca%20plugin-v0.1.0-131518?style=flat-square)](https://github.com/LIghtJUNction/ssmcp-orca/releases/tag/v0.1.0) · [Orca community listing](https://orca.dev/plugins/lightjunction/ssmcp-orca) · [Plugin source and setup](https://github.com/LIghtJUNction/ssmcp-orca)
+
+Requires Orca 1.4.276 or newer:
+
+1. Open **Settings → Plugins → Add plugin → From a Git URL** and enter:
+
+   ```text
+   https://github.com/LIghtJUNction/ssmcp-orca.git#v0.1.0
+   ```
+2. Approve the declared Streamable HTTP MCP server. In **Settings → MCP servers → From plugins**, select SSMCP, complete OAuth sign-in, and choose the agents/workspaces that should have access.
+3. Publish the resources you intend to share using [the SSMCP setup wizard](#set-up-your-first-relay). Start a new Orca agent session and ask it to list the authorized devices with `ls /_hosts`.
+
+The plugin uses the hosted relay by default. For a self-hosted relay, add your own HTTPS `/mcp` address separately under **Settings → MCP servers**. [Self-hosted setup](https://github.com/LIghtJUNction/ssmcp-orca#self-hosted-relay).
 
 ## Install the CLI
 

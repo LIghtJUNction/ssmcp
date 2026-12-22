@@ -1,18 +1,41 @@
-# SSMCP
-
-<img src="website/ssmcp-logo.svg" alt="SSMCP 产品标志" width="88" height="88">
+<div align="center">
+  <img src="website/ssmcp-logo.svg" alt="SSMCP 产品标志" width="152" height="152">
+  <h1>SSMCP</h1>
+</div>
 
 <!-- readmeter:views -->
 ![README](https://github.com/LIghtJUNction/gh-readmeter/releases/download/portfolio-readmeters/repo-1459020791.gif)![README views (estimated)](https://img.shields.io/github/downloads/LIghtJUNction/gh-readmeter/portfolio-readmeters/repo-1459020791.gif.svg?label=README+%E6%9F%A5%E7%9C%8B%E6%AC%A1%E6%95%B0%EF%BC%88%E4%BC%B0%E7%AE%97%EF%BC%89&style=flat-square&labelColor=24292f&color=087f70&displayAssetName=false)
 <!-- /readmeter:views -->
 
-[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md)
+<div align="center">
 
-**SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
+[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca)
 
 *SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
+</div>
+
+**SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
+
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
+
+## SSMCP for Orca
+
+**让 Orca 中的智能体访问你明确授权的设备、文件和 MCP 工具。** [SSMCP for Orca](https://github.com/LIghtJUNction/ssmcp-orca) 是独立开发的原生社区插件，为 Orca 接入托管的 SSMCP MCP 服务。
+
+[![SSMCP for Orca](https://img.shields.io/badge/Orca%20plugin-v0.1.0-131518?style=flat-square)](https://github.com/LIghtJUNction/ssmcp-orca/releases/tag/v0.1.0) · [Orca 社区目录](https://orca.dev/plugins/lightjunction/ssmcp-orca) · [插件源码与使用指南](https://github.com/LIghtJUNction/ssmcp-orca)
+
+需要 Orca 1.4.276 或更新版本：
+
+1. 打开 **Settings → Plugins → Add plugin → From a Git URL**，填入：
+
+   ```text
+   https://github.com/LIghtJUNction/ssmcp-orca.git#v0.1.0
+   ```
+2. 确认插件声明的 Streamable HTTP MCP 服务。在 **Settings → MCP servers → From plugins** 找到 SSMCP，完成 OAuth 登录，并选择允许访问的智能体和工作区。
+3. 使用 [SSMCP 配置向导](#首次登录与配置) 发布你愿意共享的资源。新建 Orca 智能体会话，让它通过 `ls /_hosts` 查看已授权设备。
+
+插件默认连接托管中继。自托管用户可在 **Settings → MCP servers** 单独添加自己的 HTTPS `/mcp` 地址。[自托管配置](https://github.com/LIghtJUNction/ssmcp-orca#self-hosted-relay)。
 
 ## 安装 CLI
 
