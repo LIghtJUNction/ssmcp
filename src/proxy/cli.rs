@@ -321,9 +321,14 @@ mod execute {
                     "fixture",
                     false,
                     &Semaphore::new(1),
-                    &json!({"args":["-c", format!(
-                        "printf '%0{stdout_size}d' 0; printf '%0{stderr_size}d' 0 >&2; exit {code}"
-                    )]}),
+                    &json!({"args":[
+                        "-c",
+                        r#"printf '%0*d' "$1" 0; printf '%0*d' "$2" 0 >&2; exit "$3""#,
+                        "fixture",
+                        stdout_size.to_string(),
+                        stderr_size.to_string(),
+                        code.to_string(),
+                    ]}),
                 )
                 .await
                 .unwrap();
