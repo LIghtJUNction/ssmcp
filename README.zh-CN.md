@@ -30,6 +30,18 @@ curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.c
 $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/LIghtJUNction/ssmcp/releases/latest/download/install.ps1' -OutFile $f -ErrorAction Stop; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
 ```
 
+**Arch Linux（AUR）**
+
+从 [AUR](https://aur.archlinux.org/packages/ssmcp-bin) 选择一种包，执行对应命令：
+
+```sh
+paru -S ssmcp-bin  # 预编译稳定版
+paru -S ssmcp      # 从源码构建稳定版
+paru -S ssmcp-git  # 从 Git 构建开发版
+```
+
+如果使用 `yay`，将 `paru` 替换为 `yay` 即可。
+
 ## 首次登录与配置
 
 **推荐安装后直接在终端运行交互向导。**
@@ -94,7 +106,7 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 | Android 首次启动 | 普通模式安装 [CLI 服务扩展](apps/ssmcp-android/README.md#本机服务)，或授权 Root 并识别已刷入的 [Magisk 或 KernelSU 模块](packaging/magisk/README.md)。 |
 | Windows 图形版 | [下载 x64 版](https://github.com/LIghtJUNction/ssmcp-win/releases/latest)，完整解压 ZIP，运行 `SSMCP.exe`。 |
 | Windows 命令行 | x64 和 ARM64 都可按 [PowerShell 安装步骤](docs/getting-started.zh-CN.md#windows-powershell) 运行 `install.ps1`。 |
-| Linux / macOS | 运行上方的 CLI 安装命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以运行 `paru -S ssmcp-bin`。 |
+| Linux / macOS | 运行上方的 CLI 安装命令，脚本自动选择 x86_64 或 ARM64。Arch 用户也可以使用上方的 AUR 安装命令。 |
 
 运行上方的 [CLI 安装命令](#安装-cli)。
 
