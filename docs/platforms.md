@@ -30,6 +30,14 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.30.1
+
+[Source](https://github.com/LIghtJUNction/ssmcp/commit/6865c186c2e577d7e72a8e137f8cae9e39e11c29) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.1) · [Native builds](https://github.com/LIghtJUNction/ssmcp/actions/runs/50975320733) · [Installer checks](https://github.com/LIghtJUNction/ssmcp/actions/runs/50976741791)
+
+All six native builds and six installer checks passed. The 23 published assets matched their local sizes and digests. The SHA-256 of `SHA256SUMS` is `094717fcc109b6d1451800903425628636594b422347c902655aaf8e55b984a2`. The ARM64 publisher uses version code 3001. The signed manager remains at 0.2.12.
+
+The Linux test run passed 330 tests with four ignored. Strict Clippy reported a media filter warning on the tag. The follow-up on main simplifies the filter. Arch package revision 2 uses the same released binaries and pins the [editor completion fix](https://github.com/LIghtJUNction/ssmcp/commit/03dc6df17b7a83a33e8527cea71359d8584230a8). Run `node tests/omarchy-completion.mjs` to exercise both global and host mount tables.
+
 ## Release verification for v0.30.0
 
 [Source `855a34b`](https://github.com/LIghtJUNction/ssmcp/commit/855a34b901fa16f98705e55e7d72c220eff4cc9e) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.0) · [Native build](https://github.com/LIghtJUNction/ssmcp/actions/runs/50837821805) · [Published installers](https://github.com/LIghtJUNction/ssmcp/actions/runs/50842155995)
