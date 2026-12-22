@@ -281,6 +281,53 @@ async fn android_menu_protects_shell_policy_and_preserves_relay_login() {
 }
 
 #[tokio::test]
+async fn android_control_lock_releases_with_inherited_file_description() {
+    let fixture = Fixture::new(None).await;
+    let state = &fixture.menu.status.state;
+    let guard = control_lock(state).unwrap();
+    let inherited = guard.0.try_clone().unwrap();
+
+    // Simulate a concurrent fork inheriting the open file description.
+    // Keep the duplicate alive when the operation ends.
+    assert!(control_lock(state).is_err());
+    drop(guard);
+    let next = control_lock(state).unwrap();
+    assert!(control_lock(state).is_err());
+    drop(next);
+    drop(inherited);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn android_control_lock_excludes_independent_process_until_guard_drops() {
+    let fixture = Fixture::new(None).await;
+    let state = &fixture.menu.status.state;
+    let guard = control_lock(state).unwrap();
+    let inherited = guard.0.try_clone().unwrap();
+    // A child retains the description as stdin across exec. An independent
+    // flock process must be excluded until the original operation releases it.
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::from(inherited))
+        .spawn().unwrap();
+    let probe = || std::process::Command::new("flock")
+        .args(["-n", "-E", "75"])
+        .arg(state.join("control.lock"))
+        .arg("true")
+        .status();
+    let held = probe();
+    drop(guard);
+    let released = probe();
+    let child_still_running = child.try_wait();
+    let _ = child.kill();
+    child.wait().unwrap();
+
+    assert_eq!(held.unwrap().code(), Some(75));
+    assert!(child_still_running.unwrap().is_none());
+    assert!(released.unwrap().success());
+}
+
+#[tokio::test]
 async fn android_menu_validates_dropins_without_expanding_them_into_main() {
     let fixture = Fixture::new(None).await;
     let main = fixture.menu.status.state.join("config.toml");

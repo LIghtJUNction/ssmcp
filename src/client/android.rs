@@ -447,7 +447,18 @@ mod runtime {
         Ok(config)
     }
 
-    fn control_lock(state: &Path) -> Result<fs::File> {
+    struct ControlLock(fs::File);
+
+    impl Drop for ControlLock {
+        fn drop(&mut self) {
+            // flock is attached to the open file description, not this Rust File.
+            // A concurrently forked subprocess may temporarily retain a copy even
+            // with CLOEXEC. Release the lock before closing our descriptor.
+            let _ = self.0.unlock();
+        }
+    }
+
+    fn control_lock(state: &Path) -> Result<ControlLock> {
         let lock = OpenOptions::new()
             .write(true)
             .create(true)
@@ -459,7 +470,7 @@ mod runtime {
             return Err("invalid Android control lock".into());
         }
         lock.try_lock()?;
-        Ok(lock)
+        Ok(ControlLock(lock))
     }
 
     fn json_response(status: StatusCode, value: Value) -> Response {
