@@ -9,7 +9,7 @@
 
 <div align="center">
 
-[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca)
+[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca)
 
 *SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
@@ -18,6 +18,19 @@
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
+
+## SSMCP 与 Desktop Commander 对比
+
+**客户端与中继服务端，双端完全开源。** SSMCP 原生[客户端（`ssmcp`）](src/bin/ssmcp.rs)和[中继服务端（`ssmcpd`）](src/bin/ssmcpd.rs)均采用 [MIT 许可证](LICENSE)。你可以审计两端源码、自行编译，并将中继部署在自己掌控的基础设施上。
+
+| 对比 | SSMCP | Desktop Commander |
+| --- | --- | --- |
+| 设备端 | MIT 开源原生客户端／发布端 | [MIT 开源本地 MCP 服务及设备代理](https://github.com/wonderwhy-er/DesktopCommanderMCP) |
+| 远程中继 | **MIT 开源原生服务端，实现源码公开** | [远程托管服务](https://github.com/desktop-commander/remote-desktop-commander)为专有服务；文档和清单公开，后端实现未开源 |
+| 部署方式 | 可在自己的网络或服务器上[自建原生中继](README.ai.md#run-the-server) | 本地 MCP 可自行运行；远程访问使用厂商托管中继 |
+| 共享范围 | 显式[挂载文件、命令和 MCP 资源](docs/filesystem.zh-CN.md)，配置权限位与访问授权 | 文件／终端工具以已配对设备的系统用户身份运行，支持[配置限制和撤销设备](https://github.com/desktop-commander/remote-desktop-commander/blob/main/SECURITY.md) |
+
+任意命令执行本身并非沙箱：SSMCP 的可执行 Shell 挂载可以使用发布进程的系统权限。这里的开源声明针对原生核心；可选的 [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) 独立维护，遵循[其单独的许可证](https://github.com/LIghtJUNction/ssmcp-worker/blob/main/LICENSE)。
 
 ## 下载与安装
 

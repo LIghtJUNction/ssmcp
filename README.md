@@ -9,7 +9,7 @@
 
 <div align="center">
 
-**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca)
+**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca)
 
 *SSMCP Shares Mounted Capabilities with Permission.*
 
@@ -18,6 +18,19 @@
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
+
+## SSMCP vs. Desktop Commander
+
+**Open source on both ends.** SSMCP's native [client (`ssmcp`)](src/bin/ssmcp.rs) and [relay server (`ssmcpd`)](src/bin/ssmcpd.rs) are fully open source under the [MIT license](LICENSE). Inspect the code on both sides, build it yourself, and deploy the relay on infrastructure you control.
+
+| | SSMCP | Desktop Commander |
+| --- | --- | --- |
+| Device-side software | MIT-licensed native client/publisher | [MIT-licensed local MCP server and device agent](https://github.com/wonderwhy-er/DesktopCommanderMCP) |
+| Remote relay | **MIT-licensed native server, with public implementation** | [Hosted remote service](https://github.com/desktop-commander/remote-desktop-commander) is proprietary; its docs and manifests are public, not its backend implementation |
+| Deployment | [Self-host the native relay](README.ai.md#run-the-server) on your own network or server | Local MCP can run on your machine; remote access uses the vendor-hosted relay |
+| Shared resources | Explicit [file, command and MCP resource mounts](docs/filesystem.md), with permission modes and access grants | File/terminal tools run with the paired OS user's privileges; [configuration guardrails and device revocation](https://github.com/desktop-commander/remote-desktop-commander/blob/main/SECURITY.md) |
+
+Neither system inherently sandboxes arbitrary commands: an executable shell mount in SSMCP can act with the publisher's OS permissions. The open-source claim here covers the native core; the optional [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) is maintained separately under [its own license](https://github.com/LIghtJUNction/ssmcp-worker/blob/main/LICENSE).
 
 ## Download and install
 
