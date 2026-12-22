@@ -51,6 +51,10 @@ java -cp "$work/device-approval-checks" app.ssmcp.relay.AppLockPolicyTest
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/Directory.java tests/DirectoryTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.DirectoryTest
+javac -encoding UTF-8 -d "$work/device-approval-checks" \
+    src/app/ssmcp/relay/PluginCommand.java tests/PluginCommandTest.java
+java -cp "$work/device-approval-checks" app.ssmcp.relay.PluginCommandTest
+
 # Package a separately signed companion, installed only after the user chooses it.
 service=build/ssmcp-service.apk
 if [[ ${1:-} != --release ]]; then service=build/ssmcp-service-debug.apk; fi

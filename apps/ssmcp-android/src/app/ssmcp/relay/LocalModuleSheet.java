@@ -65,6 +65,7 @@ final class LocalModuleSheet {
                         t("远程连接将断开，直到你在本机重新启动。","Remote connections will disconnect until restarted locally."),()->control("stop")));
             }
             row("doc",t("编辑 config.toml","Edit config.toml"),this::readConfig);
+            row("settings",t("插件管理","Plugin management"),()->new PluginSheet(a));
             row("shield",t("校验配置","Validate configuration"),this::validate);
             row("phone",t("一键安装并配置 Android MCP","Install and configure Android MCP"),this::askSetup);
         });

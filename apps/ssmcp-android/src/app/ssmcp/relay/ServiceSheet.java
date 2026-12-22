@@ -48,6 +48,8 @@ final class ServiceSheet implements ServiceConnection {
         a.row(page,"doc",t("共享配置","Shared configuration"),t("所有中继共用 · config.toml","One config.toml for all relays"),a.sub,this::edit);
         a.row(page,"shield",t("本机 Root 服务与 Android MCP","Local root service and Android MCP"),
                 t("进程 · 配置 · 安装","Process · Configuration · Install"),a.sub,()->new LocalModuleSheet(a));
+        if(!Setup.rootMode(a))a.row(page,"doc",t("插件管理 · Root 模式","Plugins · Root mode"),
+                t("普通模式不执行第三方插件","Standard mode does not run third-party plugins"),a.sub,()->new PluginSheet(a));
         a.row(page,"settings",t("切换运行方式","Change setup"),null,a.sub,this::sheetDismissForSetup);
         sheet=a.sheet(page);
         sheet.setOnDismissListener(d->{main.removeCallbacksAndMessages(null);detach();});

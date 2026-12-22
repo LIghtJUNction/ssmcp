@@ -141,6 +141,12 @@ final class ModuleControl {
         return raw(CHECK+guard+"exec \"$m/bin/ssmcp\" -F \"$s/config.toml\" config "+action,
                 input, 8*1024*1024);
     }
+    // Only the plugin management sheet calls this after an explicit local
+    // Root/module check. Plugin commands never evaluate shell/intent strings.
+    static Raw plugin(String action,String id,byte[] manifest){
+        return raw(CHECK+PluginCommand.build(action,id,manifest.length),
+                manifest,PluginCommand.OUTPUT_LIMIT);
+    }
     static Raw androidResource(){return config("get /resources/~1local~1android",new byte[0]);}
     static Raw raw(String cmd, byte[] input,int limit){
         return root(cmd,input,limit,(code,body)->new Raw(code,body),error->new Raw(-1,error));
