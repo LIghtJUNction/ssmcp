@@ -1,6 +1,6 @@
 # SSMCP Android
 
-**[下载已发布的管理应用 0.2.13](https://github.com/LIghtJUNction/ssmcp/releases/download/android-v0.2.13/ssmcp-android.apk)** · Android 9 及以上 · [发布说明与校验](https://github.com/LIghtJUNction/ssmcp/releases/tag/android-v0.2.13)
+**[下载已发布的管理应用](https://github.com/LIghtJUNction/ssmcp/releases?q=android)** · Android 9 及以上 · [当前正式版本与校验](update.json)
 
 一台手机管理多个中继。点左上角切换中继，左右滑动切换「设备」「资源」「授权」。登录后，点右上角菜单进入「账户与管理」「终端」或「本机服务」。
 
@@ -122,7 +122,7 @@ adb install -r build/ssmcp-android.apk
 ```
 
 设置 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指向已安装的 SDK。构建脚本先签名扩展，再将扩展 APK 放入管理应用的 assets。默认使用本机 Android 调试签名。正式包使用 `./build.sh --release`，须指定 `SSMCP_KEYSTORE` 和 `SSMCP_STORE_PASS_FILE` 或 `SSMCP_STORE_PASS`。迁移签名时可通过 `SSMCP_SIGNING_LINEAGE` 传入 Android 签名历史文件。签名材料保存在仓库之外。正式包禁用调试、明文 HTTP 和备份。
-如果只是管理应用更新、扩展源码未变化，可通过 `SSMCP_REUSE_SERVICE_APK=/path/to/ssmcp-service.apk ./build.sh --release` 重用 0.2.9 发布中完全相同、签名匹配且 SHA-256 已固定的 0.26.0.1 扩展。完整核心/扩展升级仍需重新构建两个 ABI。
+本次核心与扩展同时升级，必须重新构建两个 ABI；旧版 0.26.0.1 扩展不符合新版管理应用的版本门槛。仅管理应用升级且扩展版本未变化时，可在确认正式发行物的 SHA-256、版本和签名后更新构建脚本中的固定校验值，再使用 `SSMCP_REUSE_SERVICE_APK=/path/to/ssmcp-service.apk ./build.sh --release` 重用已审核扩展。发布新 APK 并验证下载后的包名、版本、签名和校验值之后，再更新 `update.json`。
 
 ## 本地验收
 

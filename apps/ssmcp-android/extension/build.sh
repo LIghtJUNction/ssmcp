@@ -54,7 +54,12 @@ pass=env:SSMCP_STORE_PASS
 if [[ -n ${SSMCP_STORE_PASS_FILE:-} ]]; then pass=file:$SSMCP_STORE_PASS_FILE; fi
 out=build/ssmcp-service.apk
 if [[ $1 != --release ]]; then out=build/ssmcp-service-debug.apk; fi
-"$tools/apksigner" sign --ks "$SSMCP_KEYSTORE" --ks-pass "$pass" --out "$out" "$work/aligned.apk"
+sign=()
+if [[ $1 == --release && -n ${SSMCP_SIGNING_LINEAGE:-} ]]; then
+    sign+=(--lineage "$SSMCP_SIGNING_LINEAGE" --rotation-min-sdk-version 28
+           --v1-signing-enabled false --v2-signing-enabled false --v3-signing-enabled true)
+fi
+"$tools/apksigner" sign --ks "$SSMCP_KEYSTORE" --ks-pass "$pass" "${sign[@]}" --out "$out" "$work/aligned.apk"
 cert=$("$tools/apksigner" verify --print-certs "$out")
 [[ $1 != --release || "$cert" != *"CN=Android Debug"* ]] || { echo 'A release signing key is required' >&2; exit 1; }
 for lib in "$work"/lib/*/libssmcp.so; do

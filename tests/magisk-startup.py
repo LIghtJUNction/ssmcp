@@ -37,12 +37,14 @@ def main():
         (module / "bin").mkdir()
         # Run the actual installer as the test user in a private filesystem.
         runtime = base / "runtime"
+        addon = base / "ssmcp-unix"
         shell = module / "shell.sh"
         identity = f"{os.getuid()}:{os.getgid()}"
         script = shell.read_text()
         assert script.count("root=/data/local/ssmcp") == 1
         shell.write_text(
             script.replace("root=/data/local/ssmcp", 'root="$SSMCP_STATE/../runtime"')
+            .replace("addon=/data/adb/modules/ssmcp-unix", f"addon={addon}")
             .replace("owner=0:0", f"owner={identity}")
             .replace("agent=9999:9999", f"agent={identity}")
         )
@@ -171,6 +173,71 @@ def main():
         assert not (tools / "cat").is_symlink()
         assert (tools / "user-link").read_text() == "keep"
         assert policy.read_text() == custom
+
+
+        # Runtime companion: only a complete, explicitly installed API-1
+        # module is selected. The main policy, sudo and HOME stay unchanged.
+        ab = addon / "bin"
+        ab.mkdir(parents=True)
+        addon.chmod(0o755)
+        ab.chmod(0o755)
+        marker = addon / "runtime-api"
+        marker.write_text("1\n")
+        marker.chmod(0o644)
+        for tool in ("bash", "busybox", "jq", "rg"):
+            (ab / tool).write_text("#!/bin/sh\n# independently installed tool\nexit 0\n")
+            (ab / tool).chmod(0o755)
+        (ab / "busybox").write_text("#!/bin/sh\n[ \"$1\" = --list ] && echo 'awk sed'\n")
+        (ab / "sudo").write_text("must never be selected\n")
+        assert not install()
+        for tool in ("bash", "busybox", "jq", "rg"):
+            assert (tools / tool).read_bytes() == (ab / tool).read_bytes()
+        assert (tools / "sed").readlink() == Path("busybox")
+        assert not (tools / "grep").exists()
+        assert (tools / "sudo").read_bytes() == command.read_bytes()
+        assert (tools / "ssmcp-doctor").read_bytes() == (module / "ssmcp-doctor").read_bytes()
+        assert policy.read_text() == custom and (runtime / "home/note").read_text() == "keep"
+
+        def assert_fallback():
+            assert not install()
+            for tool in ("bash", "busybox", "jq", "rg"):
+                assert (tools / tool).read_bytes() == (module / "bin" / tool).read_bytes()
+            assert (tools / "grep").readlink() == Path("busybox")
+            assert not (tools / "sed").is_symlink()
+            assert policy.read_text() == custom
+
+        # Disabled, removed, unknown ABI, unsafe modes, missing files,
+        # symlinks and hard links all fall back as a complete group.
+        for flag in ("disable", "remove"):
+            (addon / flag).touch()
+            assert_fallback()
+            (addon / flag).unlink()
+        marker.write_text("2\n")
+        assert_fallback()
+        marker.write_text("1\n")
+        ab.chmod(0o777)
+        assert_fallback()
+        ab.chmod(0o755)
+        (ab / "jq").chmod(0o777)
+        assert_fallback()
+        (ab / "jq").chmod(0o755)
+        rg = ab / "rg"
+        original = rg.read_bytes()
+        rg.unlink()
+        assert_fallback()
+        rg.symlink_to(ab / "jq")
+        assert_fallback()
+        rg.unlink()
+        os.link(ab / "jq", rg)
+        assert_fallback()
+        rg.unlink()
+        rg.write_bytes(original)
+        rg.chmod(0o755)
+        assert not install()
+        assert (tools / "rg").read_bytes() == original
+        # Return to the bundled runtime before the remaining legacy fixtures.
+        (addon / "disable").touch()
+        assert_fallback()
 
         policy.unlink()
         reject_install()

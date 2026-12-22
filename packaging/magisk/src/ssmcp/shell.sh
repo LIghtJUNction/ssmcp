@@ -1,6 +1,33 @@
 # shellcheck shell=sh
 # Run from the root installer or supervisor, never from the agent's PATH.
 # /data/adb is intentionally inaccessible after dropping privileges.
+# A separately installed Magisk runtime may replace only the four Unix tools.
+# The main module always owns sudo, doctor, HOME, policy and configuration.
+# An incomplete, disabled or unsafe add-on is ignored as a unit.
+ssmcp_unix_payload() (
+    addon=/data/adb/modules/ssmcp-unix
+    for flag in disable remove; do
+        [ ! -e "$addon/$flag" ] && [ ! -L "$addon/$flag" ] || exit 1
+    done
+    for dir in "$addon" "$addon/bin"; do
+        [ -d "$dir" ] && [ ! -L "$dir" ] &&
+            [ "$(stat -c %u:%g:%a "$dir")" = "$owner:755" ] || exit 1
+    done
+    api=$addon/runtime-api
+    [ -f "$api" ] && [ ! -L "$api" ] &&
+        [ "$(stat -c %u:%g:%a:%h:%s "$api")" = "$owner:644:1:2" ] &&
+        [ "$(cat "$api")" = 1 ] || exit 1
+    for name in bash busybox jq rg; do
+        src=$addon/bin/$name
+        [ -f "$src" ] && [ -s "$src" ] && [ ! -L "$src" ] || exit 1
+        case "$(stat -c %u:%g:%a:%h "$src")" in
+            "$owner:755:1"|"$owner:555:1") ;;
+            *) exit 1 ;;
+        esac
+    done
+    printf '%s\n' "$addon/bin"
+)
+
 ssmcp_runtime() (
     root=/data/local/ssmcp
     bin=$root/bin
@@ -8,6 +35,7 @@ ssmcp_runtime() (
     agent=9999:9999
     mode=$1
     umask 077
+    unix=$(ssmcp_unix_payload) || unix=$MODDIR/bin
     [ "$(id -u)" = "${owner%:*}" ] || exit 1
     for dir in "$root" "$bin"; do
         [ ! -L "$dir" ] || exit 1
@@ -29,13 +57,13 @@ ssmcp_runtime() (
             [ -d "$dir" ] && [ "$(stat -c %u:%g "$dir")" = "$agent" ] &&
                 chmod 0700 "$dir" || exit 1
         done
-        applets=$("$MODDIR/bin/busybox" --list) || exit 1
+        applets=$("$unix/busybox" --list) || exit 1
         [ -n "$applets" ] || exit 1
     fi
 
     # Copy to a sibling first. Replacing a running binary never truncates it.
     for name in bash busybox jq rg ssmcp-doctor sudo; do
-        src=$MODDIR/bin/$name
+        src=$unix/$name
         [ "$name" != sudo ] || src=$MODDIR/bin/ssmcp
         [ "$name" != ssmcp-doctor ] || src=$MODDIR/ssmcp-doctor
         if [ "$mode" != remove ]; then

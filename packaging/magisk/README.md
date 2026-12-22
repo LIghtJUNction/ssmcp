@@ -220,3 +220,25 @@ Desktop Commander 预设，检查实际命令或端点，先安装为禁用配�
 在本地特权 CLI 中独立审核管理。不会自动安装依赖；配置启用不代表服务
 就绪。Magisk 发布端具有特权，stdio 进程可能继承发布端权限和环境，
 并非沙箱。请独立验证依赖来源，只启用可信程序。
+
+
+## Optional SSMCP Unix Runtime companion / 独立 Unix 环境插件
+
+Bash, BusyBox, jq and ripgrep can also be installed and updated independently
+as the [SSMCP Unix Runtime](https://github.com/LIghtJUNction/ssmcp-android-unix)
+Magisk companion. Install its reviewed release ZIP in Magisk and reboot.
+The main module keeps a complete bundled fallback and selects the companion
+only if enabled, runtime API 1, root-owned, and all four regular binaries pass
+permission and link checks. Disabling/removing the companion and rebooting
+restores the bundled tools. The companion has no root execution service or
+policy; this is independent of schema-1 MCP plugins. HOME, TMPDIR, sudo,
+authentication, relay configuration and mount authorization remain the main
+module's responsibility.
+
+Bash、BusyBox、jq 和 ripgrep 可通过独立的
+[SSMCP Unix Runtime](https://github.com/LIghtJUNction/ssmcp-android-unix)
+Magisk 环境插件更新。主模块保留完整的内置环境，仅使用显式安装、未禁用、
+ABI 版本兼容、属主与文件权限检查通过的插件。禁用或卸载环境插件后重启，
+主模块即恢复使用自身内置工具。环境插件不包含 sudo 包装器、发布端服务、
+凭据和授权配置；原有主目录、登录、挂载与 sudo 策略保持不动。这套环境插件
+与 schema-1 MCP 插件清单是两种独立机制。

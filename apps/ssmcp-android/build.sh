@@ -70,6 +70,19 @@ else
   SSMCP_KEYSTORE="$key" bash extension/build.sh "${1:---debug}"
   cp "$service" "$work/assets/ssmcp-service.apk"
 fi
+# A reused or freshly built companion must match the installed-version gate.
+# Keep existing pinned SHA and signing checks; don't ship stale bytes
+# merely because their signer is correct.
+expected_code=$(sed -n 's/^[[:space:]]*static final long VERSION_CODE=\([0-9][0-9]*\);$/\1/p' src/app/ssmcp/relay/ServiceApk.java)
+expected_name=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' extension/AndroidManifest.xml)
+manifest_code=$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' extension/AndroidManifest.xml)
+badging=$("$tools/aapt2" dump badging "$work/assets/ssmcp-service.apk")
+if [[ ! $expected_code =~ ^[0-9]+$ || $expected_code != "$manifest_code" ||
+      ! $expected_name =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    ! grep -Fq "package: name='app.ssmcp.publisher' versionCode='$expected_code' versionName='$expected_name'" <<< "$badging"; then
+  echo 'Companion must match the manager version gate and extension manifest; build both current CLI ABIs' >&2
+  exit 1
+fi
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$manifest" --java "$work/java" "${extra[@]}" -o "$work/base.apk" "$work/res.zip"
 find src "$work/java" -name '*.java' > "$work/files"
