@@ -19,6 +19,7 @@ test:
 	$(MAKE) test-cli
 	python3 tests/config-selection.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 	python3 tests/mount-management.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
+	python3 tests/plugin-cli.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 	python3 tests/portable-smoke.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/server-trust.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/auth-cli.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
@@ -40,6 +41,7 @@ test-config:
 	$(CARGO) test --locked --lib --target-dir "$(CARGO_TARGET_DIR)" config::commands::tests::system_selection_requires_main_or_enabled_fragments
 	python3 tests/config-selection.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 	python3 tests/mount-management.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
+	python3 tests/plugin-cli.py "$(CARGO_TARGET_DIR)/debug/ssmcp"
 
 # Linux host gate for the same Action router compiled into the Android module.
 test-magisk:

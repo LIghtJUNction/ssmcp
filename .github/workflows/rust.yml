@@ -2,6 +2,19 @@ name: Rust tests
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - 'src/config/plugin.rs'
+      - 'tests/plugin-cli.py'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'plugins/**'
+      - 'src/config/plugin.rs'
+      - 'tests/plugin-cli.py'
+      - '.github/workflows/rust.yml'
 
 permissions:
   contents: read
@@ -29,6 +42,8 @@ jobs:
         run: cargo test --locked --all-targets
       - name: Build Linux binaries
         run: cargo build --locked --bins
+      - name: Check plugin registry and real local MCP lifecycle
+        run: python3 tests/plugin-cli.py target/debug/ssmcp
       - name: Check filesystem subcommand help and argument parsing
         run: python3 tests/filesystem-help.py --binary target/debug/ssmcp
       - name: Exercise multiple targets over real TLS

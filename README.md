@@ -9,7 +9,7 @@
 
 <div align="center">
 
-**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca)
+**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca) · [Plugins](#plugins-and-registry)
 
 *SSMCP Shares Mounted Capabilities with Permission.*
 
@@ -31,6 +31,32 @@ Check a project from your phone, copy files between devices, or use [p2mcp](http
 | Shared resources | Explicit [file, command and MCP resource mounts](docs/filesystem.md), with permission modes and access grants | File/terminal tools run with the paired OS user's privileges; [configuration guardrails and device revocation](https://github.com/desktop-commander/remote-desktop-commander/blob/main/SECURITY.md) |
 
 Neither system inherently sandboxes arbitrary commands: an executable shell mount in SSMCP can act with the publisher's OS permissions. The open-source claim here covers the native core; the optional [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) is maintained separately under [its own license](https://github.com/LIghtJUNction/ssmcp-worker/blob/main/LICENSE).
+
+## Plugins and registry
+
+Extend SSMCP with independent MCP servers without changing the core. Plugins use the same resource and mount model as ordinary configuration. Managed fragments live beside the main config in `config.d/plugin-<id>.toml` (or `.toml.disabled` while disabled), and the existing publisher loads enabled fragments.
+
+| Official preset | What it connects |
+| --- | --- |
+| `p2mcp` | An independently running local [p2mcp](https://github.com/LIghtJUNction/p2mcp) MCP endpoint for coding-agent sessions |
+| `desktop-commander` | The [open-source Desktop Commander local MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP), without its proprietary hosted relay |
+
+```sh
+ssmcp plugin search
+ssmcp plugin inspect desktop-commander
+ssmcp plugin install desktop-commander
+ssmcp plugin enable desktop-commander --yes
+ssmcp plugin list
+ssmcp plugin disable desktop-commander
+```
+
+For a previously reviewed preset, one command installs and enables the configuration: `ssmcp plugin install p2mcp --enable`.
+
+An installation is disabled by default. Review the exact command, endpoint and mount before enabling; a running publisher can reload enabled fragments. Start/install the upstream dependency separately as described in the [plugin guide](docs/plugins.md). Use the existing resource tree (for example `/_hosts/<device>/desktop-commander`) to discover its tools. `plugin update` and `plugin remove` manage the same fragment.
+
+**Create and publish a plugin:** run `ssmcp plugin init my-plugin` to generate a manifest template, fill in its JSON, then run `ssmcp plugin validate ./ssmcp-plugin.json` and `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` to prepare a validated registry entry (local output only). Distribute the reviewed manifest with your project; users can install it from a local file. Submit a pull request to the [official registry](plugins/registry.json) with its source and manifest for review. The bundled registry tracks reviewed presets as SSMCP is updated; it does not execute installation scripts or silently fetch arbitrary plugins.
+
+[Plugin management, manifest specification and registry submission](docs/plugins.md) · [Registry](plugins/registry.json). These commands require a build that includes the plugin manager.
 
 ## Download and install
 

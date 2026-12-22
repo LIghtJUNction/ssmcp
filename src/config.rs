@@ -3,6 +3,7 @@ pub(crate) mod editor;
 pub(crate) mod environment;
 mod imports;
 pub(crate) mod native;
+pub(crate) mod plugin;
 pub(crate) mod sources;
 #[cfg(target_os = "linux")]
 pub(crate) mod system;

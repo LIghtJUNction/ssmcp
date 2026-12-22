@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "schema_version": 1,
+      "id": "p2mcp",
+      "name": "p2mcp",
+      "version": "1.0.0",
+      "description": "Expose an already running local p2mcp Streamable HTTP MCP server (default 127.0.0.1:7330/mcp).",
+      "homepage": "https://github.com/LIghtJUNction/p2mcp",
+      "config": "[mounts]\n\"/p2mcp\" = \"resource:/p2mcp\"\n\n[resources.\"/p2mcp\"]\ntype = \"streamable-http\"\nurl = \"http://127.0.0.1:7330/mcp\"\n"
+    },
+    {
+      "schema_version": 1,
+      "id": "desktop-commander",
+      "name": "Desktop Commander",
+      "version": "1.0.0",
+      "description": "Mount the locally installed open-source Desktop Commander stdio MCP executable. Install its npm package separately; this preset does not download it.",
+      "homepage": "https://github.com/wonderwhy-er/DesktopCommanderMCP",
+      "config": "[mounts]\n\"/desktop-commander\" = \"resource:/desktop-commander\"\n\n[resources.\"/desktop-commander\"]\ntype = \"stdio\"\ncommand = \"desktop-commander\"\nargs = []\n"
+    }
+  ]
+}

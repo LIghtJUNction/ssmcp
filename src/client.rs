@@ -27,6 +27,7 @@ Use login to save authorization without publishing; auth list shows saved identi
 Use logout to clear one identity, or logout --all for every local OAuth record.
 Use config --help for atomic configuration edits, local discovery and generation.
 Use mount list/add/set/remove and resource list/add/set/remove for persistent declarations.
+Use plugin search/list/inspect/install/enable/disable/update/remove for managed .d fragments.
 Use --check-config to validate the effective configuration without connecting.
 --windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
 --windows-config-shell cmd|powershell selects a reviewed shell still enabled in persistent config.
@@ -223,6 +224,9 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     if let [command, rest @ ..] = args {
+        if command == "plugin" {
+            return config::plugin::command(rest, launch.persistent()?);
+        }
         if command == "mount" && config::commands::is_mount_command(rest) {
             let file = if matches!(rest, [flag] if flag == "--help" || flag == "-h") {
                 None

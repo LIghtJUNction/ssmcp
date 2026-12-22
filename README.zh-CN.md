@@ -9,7 +9,7 @@
 
 <div align="center">
 
-[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca)
+[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca) · [插件与注册表](#插件与注册表)
 
 *SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
@@ -31,6 +31,32 @@
 | 共享范围 | 显式[挂载文件、命令和 MCP 资源](docs/filesystem.zh-CN.md)，配置权限位与访问授权 | 文件／终端工具以已配对设备的系统用户身份运行，支持[配置限制和撤销设备](https://github.com/desktop-commander/remote-desktop-commander/blob/main/SECURITY.md) |
 
 任意命令执行本身并非沙箱：SSMCP 的可执行 Shell 挂载可以使用发布进程的系统权限。这里的开源声明针对原生核心；可选的 [Cloudflare Worker](https://github.com/LIghtJUNction/ssmcp-worker) 独立维护，遵循[其单独的许可证](https://github.com/LIghtJUNction/ssmcp-worker/blob/main/LICENSE)。
+
+## 插件与注册表
+
+无需修改 SSMCP 核心，即可将独立 MCP 服务接入统一的资源树。插件配置保存在主配置同级的 `config.d/plugin-<id>.toml`；禁用时使用 `.toml.disabled` 后缀，继续复用配置片段加载机制。
+
+| 官方预设 | 接入能力 |
+| --- | --- |
+| `p2mcp` | 接入独立运行的本地 [p2mcp](https://github.com/LIghtJUNction/p2mcp) MCP 端点，访问编码智能体会话 |
+| `desktop-commander` | 接入 [Desktop Commander 的开源本地 MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP)，无需其专有托管中继 |
+
+```sh
+ssmcp plugin search
+ssmcp plugin inspect desktop-commander
+ssmcp plugin install desktop-commander
+ssmcp plugin enable desktop-commander --yes
+ssmcp plugin list
+ssmcp plugin disable desktop-commander
+```
+
+已审核的预设可一键导入并启用配置：`ssmcp plugin install p2mcp --enable`。
+
+安装默认为禁用。启用前请查看实际启动命令、端点和挂载；在线发布端可能自动重新加载启用的配置。按[插件使用指南](docs/plugins.zh-CN.md)独立安装或启动上游依赖，之后从 `/_hosts/<设备名>/desktop-commander` 等路径发现工具。使用 `plugin update` 和 `plugin remove` 管理同一个片段。
+
+**开发与上传插件：** 运行 `ssmcp plugin init my-plugin` 生成清单模板，编辑 JSON，再用 `ssmcp plugin validate ./ssmcp-plugin.json` 验证，并运行 `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` 输出审核用注册条目（仅生成本地数据）。清单可以随项目发布，用户下载后直接导入；也可向[官方插件注册表](plugins/registry.json)提交包含源码来源与清单的 PR，由维护者审核。内置注册表随 SSMCP 版本更新，不自动执行安装脚本或静默拉取任意插件。
+
+[插件管理、插件规范与注册流程](docs/plugins.zh-CN.md) · [官方注册表](plugins/registry.json)。需要包含插件管理器的新构建。
 
 ## 下载与安装
 

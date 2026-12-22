@@ -299,7 +299,7 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
     Ok(result)
 }
 
-fn absolute(path: PathBuf) -> Result<PathBuf> {
+pub(super) fn absolute(path: PathBuf) -> Result<PathBuf> {
     Ok(if path.is_absolute() {
         path
     } else {

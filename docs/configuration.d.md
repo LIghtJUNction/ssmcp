@@ -19,6 +19,8 @@ The table is for the **publisher**. The native **receiver** (`ssmcpd`) uses `/et
 
 The main file loads first. SSMCP then reads non-hidden, regular `*.toml` files directly inside the directory, sorted by filename. Subdirectories, symbolic-link entries, hidden files, and other suffixes are ignored. Numbered names such as `10-tools.toml` and `20-files.toml` make the order explicit. Rename `10-tools.toml` to `10-tools.toml.disabled` to disable it.
 
+The [plugin manager](plugins.md) uses this same loader. Managed plugins are stored as `plugin-<id>.toml` or `plugin-<id>.toml.disabled`, with a versioned manifest comment. Use `ssmcp plugin inspect/list/enable/disable/update/remove` to manage them; files with these names but without the expected manifest are never overwritten. Ordinary fragments remain independently editable.
+
 Every relative path resolves from the main file's directory, including paths declared in fragments. For example, `cwd = "./tools"` in `config.d/10-tools.toml` refers to the `tools` directory beside `config.toml`.
 
 ## Define a module
