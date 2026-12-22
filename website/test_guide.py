@@ -3,6 +3,8 @@ import json
 import re
 import unittest
 from html import unescape
+from html.parser import HTMLParser
+from urllib.parse import unquote
 from xml.etree import ElementTree
 
 import build_guide as site
@@ -57,3 +59,41 @@ class PublicPages(unittest.TestCase):
             self.assertIn("read /hello.txt", blocks[3])
             examples.append(blocks)
         self.assertEqual(*examples)
+
+
+class RegistryLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.downloads = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and "download" in attrs:
+            self.downloads[attrs["download"]] = attrs["href"]
+
+
+class PluginCatalog(unittest.TestCase):
+    def test_bilingual_manifest_downloads_match_registry(self):
+        manifests = json.loads((site.ROOT / "plugins/registry.json").read_text())["plugins"]
+        expected = {manifest["id"] + ".json": manifest for manifest in manifests}
+        for language in ("en", "zh-CN"):
+            page = site.guide(language)
+            parser = RegistryLinks()
+            parser.feed(page)
+            self.assertEqual(set(parser.downloads), set(expected))
+            for filename, href in parser.downloads.items():
+                self.assertTrue(href.startswith("data:application/json;charset=utf-8,"))
+                self.assertEqual(json.loads(unquote(href.split(",", 1)[1])), expected[filename])
+                plugin_id = expected[filename]["id"]
+                for command in (f"ssmcp plugin inspect {plugin_id} --registry",
+                                f"ssmcp plugin install {plugin_id}",
+                                f"ssmcp plugin enable {plugin_id} --yes"):
+                    self.assertIn(f'<code class="plugin-command">{command}</code>', page)
+                self.assertIn(expected[filename]["homepage"], page)
+            self.assertIn('id="plugins"', page)
+            self.assertIn('href="#plugins"', page)
+            self.assertIn("plugins/registry.json", page)
+            self.assertIn("plugins/manifest.schema.json", page)
+            self.assertNotIn("plugin install p2mcp --enable", page)
+        self.assertIn('/guide/zh#plugins', site.homepage_filters(*site.install_commands()))
+        self.assertIn('/guide/en#plugins', site.discovery_files()["llms.txt"])

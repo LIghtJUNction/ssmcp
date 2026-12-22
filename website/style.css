@@ -22,3 +22,10 @@ dt { font-weight: 600; }
 dd { margin: 0 0 1rem; color: var(--text); }
 details + details { margin-top: .6rem; }
 .guide-links { margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+.plugin-grid { display: grid; gap: 1.25rem; margin-block: 1.35rem; }
+.plugin-card { min-width: 0; padding: clamp(.85rem, 3vw, 1.35rem); border: 1px solid var(--line); border-radius: .5rem; }
+.plugin-card h3 { margin-top: 0; }
+.plugin-meta { color: var(--muted); font-size: .84rem; }
+.plugin-card pre, #plugins pre { max-width: 100%; overflow-x: auto; }
+.plugin-card summary { cursor: pointer; }
+.plugin-card a:focus-visible, .plugin-card summary:focus-visible { outline: 2px solid currentColor; outline-offset: .2rem; }

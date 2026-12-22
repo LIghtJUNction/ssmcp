@@ -33,3 +33,23 @@ read /_hosts/laptop/hello.txt</code></pre>
 <p>已有服务器可按 <a href="$repo/blob/main/README.ai.md#run-the-server">ssmcpd 部署指南</a>配置域名、证书和服务。也可以部署 <a href="${repo}-worker">Cloudflare Worker</a>。连接时使用自己的中继域名。</p>
 <a href="$repo/blob/main/README.zh-CN.md">中文说明</a> · <a href="$repo/blob/main/docs/filesystem.md">挂载与权限</a>
 </section>
+<section id="plugins" aria-labelledby="plugin-heading">
+<h2 id="plugin-heading">官方插件目录</h2>
+<p>以下是 SSMCP 随软件分发的内置注册表预设。本网页仅供浏览，不代表任何设备已安装、启用或就绪。请使用包含插件管理功能的新版 CLI 或受支持的设备本地 GUI 查看设备状态并修改配置。</p>
+<p>先独立安装上游程序。插件默认安装为 <code>config.d/</code> 中的禁用配置片段；审核实际命令及权限后才启用。stdio 程序使用发布进程所属系统用户的权限运行，不是操作系统沙箱。</p>
+<div class="plugin-grid">$plugin_cards</div>
+<h3>在设备上管理插件</h3>
+<pre><code class="plugin-command">ssmcp plugin search
+ssmcp plugin list</code></pre>
+<p>以下命令按需分别执行；删除配置不卸载上游程序。</p>
+<pre><code class="plugin-command">ssmcp plugin disable p2mcp</code></pre>
+<pre><code class="plugin-command">ssmcp plugin remove p2mcp</code></pre>
+<p>更新已注册插件前，先查看 <code>ssmcp plugin inspect ID --registry</code>，再执行 <code>ssmcp plugin update ID --yes</code>（替换 ID）。如已下载清单，运行 <code>ssmcp plugin validate ./plugin.json</code>，然后 <code>ssmcp plugin install ./plugin.json</code>。启用的配置可能被正在运行的发布端重新加载。</p>
+<h3>开发并提交插件</h3>
+<pre><code class="plugin-command">ssmcp plugin init my-plugin &gt; plugin.json</code></pre>
+<p>编辑并审核清单后，验证及准备注册表条目：</p>
+<pre><code class="plugin-command">ssmcp plugin validate plugin.json
+ssmcp plugin publish plugin.json &gt; registry-entry.json</code></pre>
+<p><code>publish</code> 仅输出已校验的清单，供注册表审核，并不自动上传或执行插件。向官方注册表提交包含条目和来源证明的 Pull Request。</p>
+<p class="guide-links"><a href="$repo/blob/main/plugins/registry.json">官方注册表</a><a href="$repo/blob/main/plugins/manifest.schema.json">JSON Schema</a><a href="$repo/blob/main/docs/plugins.zh-CN.md">插件指南及提交规范</a></p>
+</section>

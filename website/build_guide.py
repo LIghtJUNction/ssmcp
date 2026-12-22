@@ -6,6 +6,7 @@ from html import escape
 from pathlib import Path
 import re
 from string import Template
+from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/LIghtJUNction/ssmcp"
@@ -25,6 +26,7 @@ PAGE = Template("""<!doctype html>
     <nav aria-label="Language">
       <a href="/guide/en" lang="en" $current_en>English</a>
       <a href="/guide/zh" lang="zh-CN" $current_zh>简体中文</a>
+      <a href="#plugins">$plugins_link</a>
     </nav>
   </div>
 </header>
@@ -54,11 +56,11 @@ def install_commands() -> tuple[str, str]:
 SITE = "https://ssmcp.lmm.best"
 PAGES = {
     "/": ("SSMCP | 可自建的 MCP 网关与跨设备文件传输",
-          "通过一个 MCP 地址访问已授权设备上的文件、命令和本地 MCP 服务。查看 SSMCP 客户端安装、只读挂载、局域网直传和自建中继指南。"),
+          "通过一个 MCP 地址访问已授权设备上的文件、命令和本地 MCP 服务。查看 SSMCP 客户端安装、插件目录、只读挂载、局域网直传和自建中继指南。"),
     "/guide/zh": ("SSMCP 使用指南 | 安装、只读文件挂载与 MCP 客户端连接",
-                  "从一个只读文件开始，验证 SSMCP 配置，连接 AI 客户端，了解跨设备传输和自建中继。"),
+                  "从一个只读文件开始，验证 SSMCP 配置，连接 AI 客户端，探索官方插件目录、跨设备传输和自建中继。"),
     "/guide/en": ("SSMCP quickstart | Mount a read-only file and connect an MCP client",
-                  "Install the SSMCP CLI, verify a read-only mount, connect an AI client and learn how LAN file transfers and self-hosted relays work."),
+                  "Install the SSMCP CLI, verify a read-only mount, explore the official plugin registry and learn how LAN file transfers and self-hosted relays work."),
 }
 
 
@@ -90,6 +92,53 @@ def metadata(path: str) -> str:
     return "\n  ".join(tags)
 
 
+
+def plugin_cards(language: str) -> str:
+    """Render the same reviewed manifest data bundled in the CLI, not device state."""
+    zh = language == "zh-CN"
+    registry = json.loads((ROOT / "plugins/registry.json").read_text())
+    if registry.get("schema_version") != 1:
+        raise ValueError("unsupported registry schema")
+    localized = {
+        "p2mcp": "将已在本机运行的 p2mcp Streamable HTTP MCP 服务接入 SSMCP。",
+        "desktop-commander": "将已独立安装的开源 Desktop Commander stdio MCP 程序接入 SSMCP；预设不会自动下载安装程序。",
+    }
+    cards = []
+    ids = set()
+    for manifest in registry["plugins"]:
+        plugin_id = manifest["id"]
+        if (not re.fullmatch(r"[a-z](?:[a-z0-9-]{0,62}[a-z0-9])?", plugin_id)
+                or plugin_id in ids or manifest.get("schema_version") != 1):
+            raise ValueError(f"invalid registry entry: {plugin_id}")
+        ids.add(plugin_id)
+        homepage = urlsplit(manifest["homepage"])
+        if homepage.scheme != "https" or not homepage.hostname or homepage.username or homepage.password:
+            raise ValueError(f"invalid homepage: {plugin_id}")
+        raw = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+        download = "data:application/json;charset=utf-8," + quote(raw, safe="")
+        inspect = f"ssmcp plugin inspect {plugin_id} --registry"
+        install = f"ssmcp plugin install {plugin_id}"
+        enable = f"ssmcp plugin enable {plugin_id} --yes"
+        description = localized.get(plugin_id, manifest["description"]) if zh else manifest["description"]
+        e = escape
+        cards.append(f'''<article class="plugin-card" id="plugin-{e(plugin_id)}">
+<h3>{e(manifest["name"])}</h3>
+<p class="plugin-meta"><code>{e(plugin_id)}</code> · {"清单版本" if zh else "Manifest version"} {e(manifest["version"])}</p>
+<p>{e(description)}</p>
+<p><a href="{e(manifest["homepage"], quote=True)}">{"项目主页" if zh else "Project homepage"}</a> · <a href="{e(download, quote=True)}" download="{e(plugin_id)}.json">{"下载清单 JSON" if zh else "Download manifest JSON"}</a></p>
+<details><summary>{"查看配置与完整清单" if zh else "Review configuration and full manifest"}</summary>
+<pre><code class="plugin-config">{e(manifest["config"])}</code></pre>
+<pre><code class="plugin-manifest">{e(raw)}</code></pre>
+</details>
+<p class="plugin-meta">{"1. 在发布设备上查看当前 CLI 的注册表清单：" if zh else "1. Review the current CLI registry manifest on the publishing device:"}</p>
+<pre><code class="plugin-command">{e(inspect)}</code></pre>
+<p class="plugin-meta">{"2. 安装配置（默认禁用）：" if zh else "2. Install configuration (disabled by default):"}</p>
+<pre><code class="plugin-command">{e(install)}</code></pre>
+<p class="plugin-meta">{"3. 确认信任且依赖已准备好后再启用：" if zh else "3. Enable only after confirming trust and preparing dependencies:"}</p>
+<pre><code class="plugin-command">{e(enable)}</code></pre>
+</article>''')
+    return "\n".join(cards)
+
 def guide(language: str) -> str:
     unix, windows = install_commands()
     lang = "zh" if language == "zh-CN" else "en"
@@ -99,11 +148,13 @@ def guide(language: str) -> str:
         mounts=escape(readme_snippet('"/hello.txt" =', language)),
         check=escape(readme_snippet("config validate", language)),
         publish=escape(readme_snippet("ssmcp -F ./config.toml alice@", language)),
+        plugin_cards=plugin_cards(language),
     )
     return PAGE.substitute(
         language=language, metadata=metadata("/guide/" + lang),
         current_en='aria-current="page"' if lang == "en" else "",
         current_zh='aria-current="page"' if lang == "zh" else "",
+        plugins_link="插件目录" if lang == "zh" else "Plugins",
         content=content,
     )
 
@@ -126,6 +177,9 @@ def discovery_files() -> dict[str, str]:
 - [中文入门]({SITE}/guide/zh): 安装、只读挂载、AI 客户端接入与自建中继。
 - [Source and installation]({REPO}): Client platforms and release links.
 - [Configuration and hosting]({REPO}/blob/main/README.ai.md): CLI and ssmcpd reference.
+- [Plugin catalog]({SITE}/guide/en#plugins): Browse the bundled registry, download manifests and copy local commands.
+- [插件目录]({SITE}/guide/zh#plugins): 浏览官方预设与本地管理命令。
+- [Plugin specification]({REPO}/blob/main/docs/plugins.md): Manifest, installation and registry submission.
 - [Mount permissions]({REPO}/blob/main/docs/filesystem.md): File access modes.
 - [File transfers]({REPO}/blob/main/docs/file-transfer.md): Relay authorization, direct LAN copies and fallback.
 """,
@@ -145,7 +199,7 @@ def homepage_filters(unix: str, windows: str) -> str:
         '<h3>Linux / macOS</h3><pre><code id="install-unix">' + command(unix)
         + '</code></pre><h3>Windows PowerShell</h3><pre><code id="install-windows">'
         + command(windows) + '</code></pre>'
-        '<p><a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/en">English guide</a></p>'
+        '<p><a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
         '</section></main>'
     )
     filters = [

@@ -33,3 +33,23 @@ read /_hosts/laptop/hello.txt</code></pre>
 <p>On your own server, follow the <a href="$repo/blob/main/README.ai.md#run-the-server">ssmcpd setup guide</a> for DNS, TLS and service configuration. You can also deploy a <a href="${repo}-worker">Cloudflare Worker</a>. Use your relay domain when connecting.</p>
 <a href="$repo/blob/main/docs/getting-started.md#add-files-directories-and-mcp-connections">Local MCP services</a> · <a href="$repo/blob/main/docs/filesystem.md">Mount permissions</a>
 </section>
+<section id="plugins" aria-labelledby="plugin-heading">
+<h2 id="plugin-heading">Official plugin catalog</h2>
+<p>These presets are from the registry bundled with SSMCP. This is a read-only catalog, not the installed or enabled state of any device. Use a current CLI with plugin management support, or a supported device-local GUI, to check and change that device’s configuration.</p>
+<p>Install the upstream program separately. Installing a plugin writes a disabled fragment in <code>config.d/</code>; review the actual command and permissions before enabling. A stdio program runs with the publisher user's OS access, not in a sandbox.</p>
+<div class="plugin-grid">$plugin_cards</div>
+<h3>Manage plugins locally</h3>
+<pre><code class="plugin-command">ssmcp plugin search
+ssmcp plugin list</code></pre>
+<p>Run either command separately as needed. Removing configuration does not uninstall the upstream program.</p>
+<pre><code class="plugin-command">ssmcp plugin disable p2mcp</code></pre>
+<pre><code class="plugin-command">ssmcp plugin remove p2mcp</code></pre>
+<p>To update a registered plugin, review <code>ssmcp plugin inspect ID --registry</code> before <code>ssmcp plugin update ID --yes</code> (replace ID). For a downloaded manifest, run <code>ssmcp plugin validate ./plugin.json</code>, then <code>ssmcp plugin install ./plugin.json</code>. An active publisher may reload an enabled fragment.</p>
+<h3>Develop and submit a plugin</h3>
+<pre><code class="plugin-command">ssmcp plugin init my-plugin &gt; plugin.json</code></pre>
+<p>Edit and review the manifest, then validate and prepare the registry submission:</p>
+<pre><code class="plugin-command">ssmcp plugin validate plugin.json
+ssmcp plugin publish plugin.json &gt; registry-entry.json</code></pre>
+<p><code>publish</code> prints the validated manifest for registry review; it does not upload or execute the plugin. Submit a pull request containing the entry and source evidence to the official registry.</p>
+<p class="guide-links"><a href="$repo/blob/main/plugins/registry.json">Official registry</a><a href="$repo/blob/main/plugins/manifest.schema.json">JSON Schema</a><a href="$repo/blob/main/docs/plugins.md">Plugin guide and submission rules</a></p>
+</section>
