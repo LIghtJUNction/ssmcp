@@ -4,7 +4,7 @@
   "name": "SSMCP",
   "version": "0.30.1",
   "author": "LIghtJUNction",
-  "license": "LicenseRef-MITNC-1.0",
+  "license": "MIT",
   "description": "Manage the SSMCP publisher and mount local resources from a two-pane tree.",
   "kinds": [
     "bar-widget"
