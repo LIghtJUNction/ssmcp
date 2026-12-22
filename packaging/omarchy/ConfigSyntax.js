@@ -150,8 +150,8 @@ function complete(text, cursor) {
   } else if (mounts) {
     values = ['"/example" = "resource:/local/example"',
       ...cliExamples.map(([path, program]) => `"${path}" = "${program}"`),
-      '"/skills/$skill_a" = "~/.agents/skills/skill_a"',
-      '"/skills/$$skills_a/" = "~/.agents/skills"']
+      '"/project/skills/skill_a" = "~/.agents/skills/skill_a"',
+      '"/project/skills/" = "~/.agents/skills"']
   } else {
     values = keys[section] || []
   }
