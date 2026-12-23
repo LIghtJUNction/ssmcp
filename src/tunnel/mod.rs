@@ -130,6 +130,22 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     T: AsyncRead + AsyncWrite + Unpin,
 {
+    bridge_with_meter(socket, tcp, codec, wire, None).await
+}
+
+pub(crate) type PayloadMeter = std::sync::Arc<dyn Fn(bool, usize) + Send + Sync>;
+
+async fn bridge_with_meter<S, T>(
+    socket: WebSocketStream<S>,
+    tcp: T,
+    codec: Codec,
+    wire: Option<WireTap>,
+    meter: Option<PayloadMeter>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    T: AsyncRead + AsyncWrite + Unpin,
+{
     let (mut sink, mut stream) = socket.split();
     let (mut read, mut write) = tokio::io::split(tcp);
     let (sent_fin, mut finished_sending) = oneshot::channel();
@@ -149,6 +165,7 @@ where
                     let leg = wire.as_ref().and_then(|tap| tap.leg(true));
                     let payload = frame.len();
                     timeout(IO_TIMEOUT, sink.send(Message::binary(frame))).await??;
+                    if let Some(meter) = &meter { if payload > 0 { meter(true, payload); } }
                     if let Some(leg) = leg {
                         leg.record(payload, count);
                     }
@@ -180,6 +197,7 @@ where
                                 write.shutdown().await?;
                                 received_fin = true;
                             } else {
+                                if let Some(meter) = &meter { meter(false, bytes.len()); }
                                 let data = codec.decode(&bytes, &mut scratch)?;
                                 if let Some(leg) = wire.as_ref().and_then(|tap| tap.leg(false)) {
                                     leg.record(bytes.len(), data.len());
@@ -240,6 +258,49 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn publisher_meter_counts_compressed_payload_both_directions() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
+        for codec in [Codec::Raw, Codec::Lz4] {
+            let up = Arc::new(AtomicU64::new(0));
+            let down = Arc::new(AtomicU64::new(0));
+            let meter: PayloadMeter = {
+                let up = up.clone();
+                let down = down.clone();
+                Arc::new(move |outgoing, bytes| {
+                    (if outgoing { &up } else { &down }).fetch_add(bytes as u64, Ordering::Relaxed);
+                })
+            };
+            let (mut http, tcp) = duplex(8192);
+            let (relay, client) = duplex(8192);
+            let socket = WebSocketStream::from_raw_socket(relay, Role::Client, None).await;
+            let mut peer = WebSocketStream::from_raw_socket(client, Role::Server, None).await;
+            let task = tokio::spawn(bridge_with_meter(socket, tcp, codec, None, Some(meter)));
+            let data = vec![42; 4096];
+            let encoded = Encoder::default().encode(codec, &data).unwrap();
+            http.write_all(&data).await.unwrap();
+            assert_eq!(
+                peer.next().await.unwrap().unwrap(),
+                Message::binary(encoded.clone())
+            );
+            peer.send(Message::binary(encoded.clone())).await.unwrap();
+            let mut decoded = vec![0; data.len()];
+            http.read_exact(&mut decoded).await.unwrap();
+            assert_eq!(decoded, data);
+            http.shutdown().await.unwrap();
+            assert_eq!(
+                peer.next().await.unwrap().unwrap(),
+                Message::binary(Vec::new())
+            );
+            peer.send(Message::binary(Vec::new())).await.unwrap();
+            task.await.unwrap().unwrap();
+            assert_eq!(up.load(Ordering::Relaxed), encoded.len() as u64);
+            assert_eq!(down.load(Ordering::Relaxed), encoded.len() as u64);
+        }
+    }
     #[tokio::test]
     async fn stalled_local_reader_does_not_block_outbound_tunnel_bytes() {
         let (mut local, tcp) = duplex(64);

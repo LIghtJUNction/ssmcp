@@ -162,6 +162,13 @@ pub async fn run() -> Result<ExitCode> {
             .await?;
             return Ok(ExitCode::SUCCESS);
         }
+        if command == "--android-status" && rest.is_empty() {
+            println!(
+                "{}",
+                android::Status::new(PathBuf::from(module), PathBuf::from(state)).read()
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
         if command == "--android-state"
             && let [status] = rest
         {

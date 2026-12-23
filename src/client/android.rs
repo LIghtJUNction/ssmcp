@@ -13,6 +13,7 @@ mod app;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) mod runtime_plugin;
 pub(crate) mod shell;
+mod traffic;
 mod upgrade;
 
 #[cfg(target_os = "android")]
@@ -340,7 +341,13 @@ impl Status {
         Ok(())
     }
 
-    fn read(&self) -> Value {
+    pub(super) fn read(&self) -> Value {
+        let mut status = self.read_connection();
+        status["traffic"] = traffic::view(&self.state);
+        status
+    }
+
+    fn read_connection(&self) -> Value {
         let active = fs::read_to_string(self.state.join("supervisor.pid"))
             .ok()
             .and_then(|identity| {
@@ -494,6 +501,7 @@ mod runtime {
     struct PublisherState {
         status: Status,
         servers: std::collections::BTreeMap<String, usize>,
+        traffic: Option<traffic::Meter>,
     }
 
     #[cfg(any(target_os = "android", test))]
@@ -541,6 +549,7 @@ mod runtime {
             let shared = SHARED
                 .get_or_init(|| {
                     Arc::new(Mutex::new(PublisherState {
+                        traffic: traffic::Meter::open(state.clone()),
                         status: Status::new(module, state),
                         servers: std::collections::BTreeMap::new(),
                     }))
@@ -550,10 +559,21 @@ mod runtime {
                 let mut state = shared.lock().expect("Android connection status");
                 if !state.servers.contains_key(&server) {
                     state.servers.insert(server.clone(), 0);
+                    if let Some(meter) = &state.traffic {
+                        meter.record(&server, true, 0);
+                    }
                     state.update();
                 }
             }
             Some(Self { shared, server })
+        }
+
+        pub(crate) fn payload_meter(&self) -> Option<crate::tunnel::PayloadMeter> {
+            let meter = self.shared.lock().ok()?.traffic.clone()?;
+            let server = self.server.clone();
+            Some(Arc::new(move |outgoing, bytes| {
+                meter.record(&server, outgoing, bytes)
+            }))
         }
 
         pub(crate) fn connected(&self) -> Connection {

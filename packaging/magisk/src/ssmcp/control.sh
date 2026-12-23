@@ -91,8 +91,7 @@ case "$action" in
         if ! live_ssmcp_pid >/dev/null; then
             "$MODDIR/bin/ssmcp" --android-state "$MODDIR" "$SSMCP_STATE" stopped || exit 1
         fi
-        cat "$SSMCP_STATE/status.json"
-        printf '\n'
+        "$MODDIR/bin/ssmcp" --android-status "$MODDIR" "$SSMCP_STATE"
         ;;
     *) exit 2 ;;
 esac

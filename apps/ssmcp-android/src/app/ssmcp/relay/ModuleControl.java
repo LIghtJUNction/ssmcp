@@ -11,7 +11,9 @@ final class ModuleControl {
 
     static final class Result {
         final String state,version,pid;
-        private Result(String state,String version,String pid){this.state=state;this.version=version;this.pid=pid;}
+        final JSONObject traffic;
+        private Result(String state,String version,String pid,JSONObject traffic){this.state=state;this.version=version;this.pid=pid;this.traffic=traffic;}
+        private Result(String state,String version,String pid){this(state,version,pid,null);}
         private Result(String state,String version){this(state,version,"");}
         private Result(String state){this(state,"");}
 
@@ -103,8 +105,8 @@ final class ModuleControl {
                 if(!pid.isEmpty()&&!pid.matches("[1-9][0-9]{0,8}"))return new Result("invalid");
                 body=body.substring(line+1);
             }
-            String state=new JSONObject(body).getString("state");
-            Result result=new Result(state,version,pid);
+            JSONObject status=new JSONObject(body);
+            Result result=new Result(status.getString("state"),version,pid,TrafficView.valid(status.optJSONObject("traffic")));
             if(result.ready())return result;
         }catch(org.json.JSONException ignored){}
         return new Result("invalid");
