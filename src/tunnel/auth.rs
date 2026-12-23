@@ -309,6 +309,45 @@ mod tests {
         assert!(credentials.bearer(&hdr, Scope::Publish, RESOURCE).is_none());
     }
 
+    #[test]
+    fn email_access_tokens_are_issuer_audience_and_lifetime_bound() {
+        let credentials = credentials();
+        let issuer = Credentials::OAuth(hmac::Key::new(
+            hmac::HMAC_SHA256,
+            b"independent-test-issuer-signing-key",
+        ));
+        let id = format!("email-{}", "c".repeat(32));
+        let token = signed(&id, Scope::Mcp, RESOURCE, Some(NONCE));
+        assert!(
+            credentials
+                .bearer(&headers(&token), Scope::Mcp, RESOURCE)
+                .is_some()
+        );
+        assert!(
+            issuer
+                .bearer(&headers(&token), Scope::Mcp, RESOURCE)
+                .is_none()
+        );
+        assert!(
+            credentials
+                .bearer(&headers(&token), Scope::Mcp, "https://other.example/mcp")
+                .is_none()
+        );
+        let (payload, _) = token.rsplit_once('.').unwrap();
+        let (claims, _) = payload.rsplit_once('.').unwrap();
+        let expired = format!("{claims}.1");
+        let signature = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, SECRET),
+            expired.as_bytes(),
+        );
+        let expired = format!("{expired}.{}", BASE64URL_NOPAD.encode(signature.as_ref()));
+        assert!(
+            credentials
+                .bearer(&headers(&expired), Scope::Mcp, RESOURCE)
+                .is_none()
+        );
+    }
+
     fn workload_token(subject: &str, resource: &str, nonce: Option<&str>) -> String {
         let token = signed(subject, Scope::Mcp, resource, nonce);
         let (payload, _) = token.rsplit_once('.').unwrap();
