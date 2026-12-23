@@ -200,7 +200,7 @@ public final class Main extends Surface {
         if(gate.blocked())return;
         if(setup!=null){finish();return;}
         if(adding){
-            if(busy){connect(pendingUrl,byToken);return;}
+            if(busy){retryConnect(pendingUrl,byToken);return;}
             if(current==null){finish();return;}
             show();return;
         }
@@ -215,11 +215,16 @@ public final class Main extends Surface {
     }
     private String pendingUrl="";
     private boolean byToken;
+    private Relay loginExisting;
+    private boolean loginAnother;
+    private String loginLabel="";
     void reconnect(Relay owner){
-        if(current!=null&&current.id.equals(owner.id)&&!gate.blocked())connect(owner.endpoint,false);
+        if(current!=null&&current.id.equals(owner.id)&&!gate.blocked())connectAccount(owner.endpoint,false,owner,false,"");
     }
-    private void connect(String url,boolean token){
-        layout();adding=true;pendingUrl=url;byToken=token;
+    private void connect(String url,boolean token){connectAccount(url,token,null,false,"");}
+    private void retryConnect(String url,boolean token){connectAccount(url,token,loginExisting,loginAnother,loginLabel);}
+    private void connectAccount(String url,boolean token,Relay existing,boolean another,String label){
+        layout();loginExisting=existing;loginAnother=another;loginLabel=label;adding=true;pendingUrl=url;byToken=token;
         if(current!=null)put(bar,icon("back",ink,lang("返回","Back"),this::onBackPressed),dp(48),dp(48),0);
         else space(bar,12);
         if(token){
@@ -237,7 +242,7 @@ public final class Main extends Surface {
             put(page,new Mark(false),full,dp(102),0);
             space(page,52);
         }else space(page,32);
-        title(page,current==null?lang("连接中继","Connect to a relay"):lang("添加中继","Add a relay"));
+        title(page,existing!=null?lang("重新登录账户","Sign in again"):another?lang("添加另一个账户","Add another account"):current==null?lang("连接中继","Connect to a relay"):lang("添加中继","Add a relay"));
         space(page,10);
         text(page,token?lang("使用这个中继签发的 MCP 访问令牌。","Enter an MCP access token issued by this relay."):lang("输入中继地址，在浏览器中登录。","Enter the relay address to sign in with your browser."),15,sub,false);
         space(page,26);
@@ -245,6 +250,10 @@ public final class Main extends Surface {
         address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         address.setContentDescription(lang("中继地址","Relay address"));
         address.setText(url);address.setSelection(url.length());
+        if(existing!=null||another)address.setEnabled(false);
+        EditText alias=input(lang("本机账户名称","Local account name"));
+        if(another){space(page,12);alias.setText(label);alias.setFilters(new InputFilter[]{new InputFilter.LengthFilter(42)});add(page,alias);
+            text(page,lang("请在浏览器选择另一个账户；已有账户不会被替换。","Select a different account in your browser. Existing accounts will not be replaced."),14,sub,false);}
         EditText secret=input(lang("MCP 访问令牌","MCP access token"));
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setContentDescription(lang("MCP 访问令牌","MCP access token"));
@@ -258,7 +267,8 @@ public final class Main extends Surface {
             try {
                 String typed=address.getText().toString().trim();
                 if(typed.isEmpty()){address.requestFocus();throw new java.io.IOException(lang("请填写中继地址","Enter a relay address."));}
-                Relay draft=Relay.draft(this,typed,"");
+                loginLabel=another?alias.getText().toString().trim():"";
+                Relay draft=Relay.draft(this,typed,loginLabel,existing,another);
                 String value=secret.getText().toString().trim();
                 if(token&&!value.matches("[!-~]+")){secret.requestFocus();throw new java.io.IOException(lang("请填写有效的访问令牌","Enter a valid access token."));}
                 authenticate(draft,token?value:null,passkey[0]);
@@ -277,8 +287,8 @@ public final class Main extends Surface {
                 passkey[0]=true;try{start.run();}finally{passkey[0]=false;}
             }));
         }
-        TextView alternative=add(page,button(token?lang("返回浏览器登录","Sign in with a browser"):lang("使用访问令牌","Use an access token"),false,()->connect(address.getText().toString(),!token)));
-        hit(alternative,0,26,()->connect(address.getText().toString(),!token));
+        TextView alternative=add(page,button(token?lang("返回浏览器登录","Sign in with a browser"):lang("使用访问令牌","Use an access token"),false,()->{loginLabel=another?alias.getText().toString().trim():"";retryConnect(address.getText().toString(),!token);}));
+        hit(alternative,0,26,()->{loginLabel=another?alias.getText().toString().trim():"";retryConnect(address.getText().toString(),!token);});
         if(token)alternative.setTextSize(14);else {alternative.setTextColor(sub);alternative.setTextSize(14);}
         if(current==null){
             add(page,button(lang("本机服务","Local service"),false,()->new LocalModuleSheet(this)));
@@ -303,7 +313,7 @@ public final class Main extends Surface {
         catch(ActivityNotFoundException e){failedLoginTab();}
     }
     private void failedLoginTab(){
-        connect(pendingUrl,false);
+        retryConnect(pendingUrl,false);
         note(lang("未找到可用的浏览器","No browser available"));
     }
     private void receivedCallback(Login attempt){
@@ -328,7 +338,7 @@ public final class Main extends Surface {
             }));
             retrySignIn.setVisibility(View.GONE);
         }
-        add(page,button(lang("取消","Cancel"),false,()->connect(draft.endpoint,token!=null)));fill(page);
+        add(page,button(lang("取消","Cancel"),false,()->retryConnect(draft.endpoint,token!=null)));fill(page);
         run(()->{
             JSONObject g;
             if(token==null)g=auth.signIn(url->runOnUiThread(()->signInTab(auth,url)),
@@ -354,14 +364,15 @@ public final class Main extends Surface {
             return g;
         },g->{
             busy=false;
-            run(()->{draft.store(g);return draft;},this::choose,ex->failedLogin(draft,token!=null,ex));
+            final boolean another=loginAnother,existing=loginExisting!=null;
+            run(()->{draft.store(g,existing,another);return Relay.find(this,draft.id);},this::choose,ex->failedLogin(draft,token!=null,ex));
         },ex->failedLogin(draft,token!=null,ex));
     }
     private JSONObject tokenGrant(Relay r,String token) throws Exception {
         return new JSONObject().put("access_token",token);
     }
     private void failedLogin(Relay draft,boolean token,Exception ex){
-        connect(draft.endpoint,token);
+        retryConnect(draft.endpoint,token);
         String message=error(ex);
         if(english&&message.contains("通行密钥"))message="This relay does not offer passkeys. Use regular sign-in.";
         TextView reason=type(message,14,red,false);pad(reason,0,10);
@@ -571,7 +582,7 @@ public final class Main extends Surface {
         }
         add(body,button(lang("重试","Retry"),false,this::refresh));
         space(body,10);
-        add(body,button(lang("重新登录","Sign in again"),false,()->connect(current.endpoint,false)));
+        add(body,button(lang("重新登录","Sign in again"),false,()->reconnect(current)));
     }
     private String deviceIcon(String name){
         String n=name.toLowerCase(Locale.ROOT);
@@ -704,7 +715,7 @@ public final class Main extends Surface {
         busy=true;submitting=true;
         run(()->{
             JSONObject g=relay.grant();
-            try(Mcp client=new Mcp(relay.endpoint,g.getString("access_token"))){
+            try(Mcp client=new Mcp(relay.endpoint,g.getString("access_token"),g.optString(AccountIdentity.FIELD,""))){
                 JSONObject action=client.requestAccess(item,request);
                 if(Relay.managed(g)){
                     try {
@@ -907,7 +918,7 @@ public final class Main extends Surface {
         value.requestFocus();value.postDelayed(()->getSystemService(InputMethodManager.class).showSoftInput(value,0),190);
     }
     private void switcher(){
-        LinearLayout l=line(true);text(l,lang("切换中继","Switch relay"),23,ink,true);space(l,16);
+        LinearLayout l=line(true);text(l,lang("切换账户","Switch account"),23,ink,true);space(l,16);
         Dialog d=sheet(l);
         for(Relay r:Relay.all(this)){
             boolean selected=current.id.equals(r.id);
@@ -916,7 +927,8 @@ public final class Main extends Surface {
             });
         }
         space(l,18);
-        add(l,button(lang("添加中继","Add a relay"),true,()->{d.dismiss();connect("",false);}));
+        add(l,button(lang("添加另一个账户","Add another account"),true,()->{d.dismiss();connectAccount(current.endpoint,false,null,true,"");}));
+        add(l,button(lang("添加中继","Add a relay"),false,()->{d.dismiss();connect("",false);}));
     }
     private void preferences(){
         LinearLayout l=line(true);text(l,lang("偏好设置","Preferences"),23,ink,true);
@@ -964,8 +976,8 @@ public final class Main extends Surface {
                 else note(lang("中继未声明此能力，请更新中继后重新登录","Update the relay and sign in again to manage passkeys"));
             },e->note(error(e)));
         });
-        row(l,"relay",lang("中继列表","Relays"),null,blue,()->{d.dismiss();switcher();});
-        row(l,"doc",lang("修改名称","Rename relay"),null,sub,()->{
+        row(l,"relay",lang("账户列表","Accounts"),null,blue,()->{d.dismiss();switcher();});
+        row(l,"doc",lang("修改本机名称","Rename local account"),null,sub,()->{
             d.dismiss();LinearLayout edit=line(true);text(edit,lang("中继名称","Relay name"),22,ink,true);space(edit,18);
             EditText name=add(edit,input(lang("中继名称","Relay name")));
             name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(42)});
@@ -978,12 +990,12 @@ public final class Main extends Surface {
         if(managed||Watch.enabled(this))row(l,"bell",lang("审批通知","Approval alerts"),notificationState(),sub,()->{d.dismiss();notifySheet();});
         row(l,"web",lang("打开中继网页","Open relay website"),null,sub,()->{d.dismiss();browser(current.origin+"/");});
         row(l,"refresh",lang("应用更新","App updates"),null,sub,()->{d.dismiss();new UpdateSheet(this);});
-        row(l,"key",lang("重新登录","Sign in again"),null,sub,()->{d.dismiss();connect(current.endpoint,false);});
-        row(l,"lock",lang("移除此中继","Remove relay"),null,red,()->{d.dismiss();remove();});
+        row(l,"key",lang("重新登录","Sign in again"),null,sub,()->{d.dismiss();reconnect(current);});
+        row(l,"lock",lang("移除此账户","Remove account"),null,red,()->{d.dismiss();remove();});
     }
     private void remove(){
         new AlertDialog.Builder(this).setTitle(lang("从手机移除 ","Remove from this phone · ")+current.label+"？")
-            .setMessage(lang("清除此中继的本机登录并停止接收它的通知。其他设备保持登录。","Remove this local sign-in and its notifications. Other devices stay signed in."))
+            .setMessage(lang("只清除此账户的本机登录及通知，其他账户保持登录。","Remove only this account’s local sign-in and notifications. Other accounts remain signed in."))
             .setNegativeButton(lang("取消","Cancel"),null).setPositiveButton(lang("移除","Remove"),(d,n)->{
                 Relay old=current;reset();
                 run(()->{store.invalidate(old,old.cacheEpoch());old.remove();Watch.clear(this,old);return Relay.all(this);},all->{

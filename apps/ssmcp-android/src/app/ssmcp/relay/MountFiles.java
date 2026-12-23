@@ -56,8 +56,9 @@ final class MountFiles implements AutoCloseable {
         check();
         if (!absolute(path)) throw new IOException(host.lang("文件路径无效","Invalid file path"));
         if (client == null) {
-            bearer = relay.grant().getString("access_token");
-            client = new Mcp(relay.endpoint,bearer);
+            JSONObject grant=relay.grant();
+            bearer = grant.getString("access_token");
+            client = new Mcp(relay.endpoint,bearer,grant.optString(AccountIdentity.FIELD,""));
         }
         check();
         JSONObject response = client.shell(new JSONObject().put("command",verb+" "+params.put("path",path)));

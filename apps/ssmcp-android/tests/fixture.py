@@ -32,6 +32,8 @@ def catalog(hosts):
 
 roots = {"/mcp": catalog(["light", "Studio", "pixel-9", "relay-01"]),
          "/mcp/other": catalog(["archive", "lab"])}
+second_root = catalog(["second-account-only"])
+identities = {"demo": "a"*43, "demo2": "b"*43}
 resources = {"relay://guide": ("使用指南", "点击设备名称，打开挂载目录。"),
              "relay://workspace": ("工作区说明", "只读预览可用，设备上的文件保持不变。")}
 pending = {
@@ -152,11 +154,32 @@ class Fixture(BaseHTTPRequestHandler):
     def auth(self, value):
         return self.headers.get("Authorization") == "Bearer " + value
 
+    def consumer(self):
+        token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        if token not in identities or (token == "demo2" and self.path != "/mcp"):
+            return None
+        pinned = self.headers.get("SSMCP-Account-Identity")
+        if pinned is not None and pinned != identities[token]:
+            return None
+        return token
+
+    def do_HEAD(self):
+        token = self.consumer()
+        if self.path != "/mcp" or token is None:
+            self.send_response(403)
+        else:
+            self.send_response(204)
+            self.send_header("SSMCP-Account-Identity", identities[token])
+            self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
     def do_GET(self):
         if self.path == "/__fixture/counts":
             return self.send(200, counts) if self.auth("fixture-owner") else self.send(401)
         if self.path != "/oauth/mobile":
             return self.send(404)
+        if self.auth("fixture-owner2"):
+            return self.send(200, dict(account="second", requests=[]))
         if not self.auth("fixture-owner"):
             return self.send(401)
         counts["mobile.list"] += 1
@@ -185,9 +208,10 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         sid = self.headers.get("Mcp-Session-Id")
-        if not self.auth("demo"):
+        token = self.consumer()
+        if token is None:
             return self.send(401)
-        if sessions.get(sid) != self.path:
+        if sessions.get(sid) != (self.path, token):
             return self.send(404)
         del sessions[sid]
         self.send(204)
@@ -202,13 +226,14 @@ class Fixture(BaseHTTPRequestHandler):
                 return self.decide(body)
             if self.path not in roots:
                 return self.send(404)
-            if not self.auth("demo"):
+            token = self.consumer()
+            if token is None:
                 return self.send(401)
-            self.mcp(body)
+            self.mcp(body, token)
         except (KeyError, ValueError, TypeError, AttributeError):
             self.send(400)
 
-    def mcp(self, body):
+    def mcp(self, body, token):
         method, params = body["method"], body.get("params", {})
         if method in ("initialize", "tools/list", "tools/call", "resources/list", "resources/read"):
             counts[method] += 1
@@ -216,10 +241,10 @@ class Fixture(BaseHTTPRequestHandler):
         reply = {"jsonrpc": "2.0", "id": body.get("id")}
         if method == "initialize":
             sid = token_hex(16)
-            sessions[sid] = self.path
+            sessions[sid] = (self.path, token)
             result = dict(protocolVersion="2025-11-25", capabilities={"tools": {}, "resources": {}},
                           serverInfo={"name": "ssmcp-filesystem", "version": "0.20.2"})
-        elif sessions.get(sid) != self.path:
+        elif sessions.get(sid) != (self.path, token):
             return self.send(404)
         elif method == "notifications/initialized":
             return self.send(202)
@@ -227,7 +252,7 @@ class Fixture(BaseHTTPRequestHandler):
             result = {"tools": [{"name": "shell", "description": "浏览挂载资源",
                                  "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}}}}]}
         elif method == "tools/call" and params.get("name") == "shell":
-            result = browse(roots[self.path], params["arguments"]["command"])
+            result = browse(second_root if token == "demo2" else roots[self.path], params["arguments"]["command"])
         elif method == "resources/list":
             result = {"resources": [dict(uri=k, name=v[0], mimeType="text/plain") for k, v in resources.items()]}
         elif method == "resources/read":

@@ -149,10 +149,11 @@ final class MountShell {
 
     private synchronized JSONObject execute(String command,String mount) throws Exception {
         if (closed || !relay.current(epoch)) throw new Mcp.Unauthorized();
-        String next=relay.grant().getString("access_token");
+        JSONObject grant=relay.grant();
+        String next=grant.getString("access_token");
         if (client!=null && !next.equals(bearer)) release();
         if (client==null) {
-            client=new Mcp(relay.endpoint,next);
+            client=new Mcp(relay.endpoint,next,grant.optString(AccountIdentity.FIELD,""));
             bearer=next;
         }
         JSONObject args=new JSONObject().put("command",command);

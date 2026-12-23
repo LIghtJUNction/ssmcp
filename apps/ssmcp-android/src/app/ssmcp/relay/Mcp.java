@@ -67,7 +67,7 @@ final class Mcp implements AutoCloseable {
     private static final int MAX_REPLY = 2 * 1024 * 1024;
     private static final int MAX_ITEMS = 8192;
     private final URI endpoint;
-    private final String bearer;
+    private final String bearer,accountIdentity;
     private String session;
     private String version;
     private JSONObject info;
@@ -75,7 +75,8 @@ final class Mcp implements AutoCloseable {
     private int serial;
     private boolean closed;
 
-    Mcp(String endpoint, String bearer) {
+    Mcp(String endpoint, String bearer) { this(endpoint,bearer,""); }
+    Mcp(String endpoint, String bearer,String identity) {
         this.endpoint = URI.create(endpoint);
         String host = this.endpoint.getHost();
         String scheme = this.endpoint.getScheme();
@@ -90,6 +91,8 @@ final class Mcp implements AutoCloseable {
             throw new IllegalArgumentException("请输入有效的 MCP 访问令牌");
         }
         this.bearer = bearer;
+        if(!identity.isEmpty()&&!AccountIdentity.valid(identity))throw new IllegalArgumentException("Invalid account identity");
+        accountIdentity=identity;
     }
 
     synchronized JSONObject initialize() throws Exception {
@@ -353,6 +356,7 @@ final class Mcp implements AutoCloseable {
         c.setRequestMethod(delete ? "DELETE" : "POST");
         c.setRequestProperty("Accept", "application/json, text/event-stream");
         c.setRequestProperty("Authorization", "Bearer " + bearer);
+        if(!accountIdentity.isEmpty())c.setRequestProperty(AccountIdentity.HEADER,accountIdentity);
         if (session != null) c.setRequestProperty("Mcp-Session-Id", session);
         if (version != null) c.setRequestProperty("MCP-Protocol-Version", version);
         return c;

@@ -14,13 +14,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** One independently encrypted grant per endpoint. Nothing is published from the phone. */
+/** One independently encrypted grant per local account UUID. Nothing is published from the phone. */
 final class Relay {
     final String id, endpoint, origin, label;
     private final SharedPreferences prefs;
     private final Context app;
     private static final String KEY = "relay.v1";
     private static final int PAGE_LIMIT = 192 * 1024;
+    private static final Object accountLock=new Object();
     private static final Map<String,Object> locks = new ConcurrentHashMap<>();
 
     static String normalize(Context c, String input) throws IOException {
@@ -51,9 +52,16 @@ final class Relay {
         origin=u.getScheme()+"://"+u.getRawAuthority();
         this.label=alias.isEmpty()?u.getRawAuthority():alias;
     }
-    static Relay draft(Context c,String url,String alias) throws Exception {
+    static Relay draft(Context c,String url,String alias,Relay existing,boolean another) throws Exception {
         String ep=normalize(c,url);
-        for(Relay r:all(c)) if(r.endpoint.equals(ep)) return r;
+        if(existing!=null){
+            if(!existing.active() || !existing.endpoint.equals(ep))throw new IOException("This account address cannot change");
+            return existing;
+        }
+        if(!another)for(Relay r:all(c))if(r.endpoint.equals(ep))
+            throw new IOException("This relay is already added. Switch accounts or choose Add another account.");
+        if(another && (alias.trim().isEmpty() || alias.trim().length()>42))
+            throw new IOException("Enter a local account name (1–42 characters)");
         return new Relay(c,UUID.randomUUID().toString(),ep,alias.trim());
     }
     static List<Relay> all(Context c) {
@@ -75,8 +83,10 @@ final class Relay {
     private Object lock(){ return locks.computeIfAbsent(id,k -> new Object()); }
     void remove(){
         synchronized(lock()){
-            withoutPages(prefs.edit()).remove("epoch."+id).remove("url."+id)
-                    .remove("alias."+id).remove("grant."+id).apply();
+            SharedPreferences.Editor edit=withoutPages(prefs.edit()).remove("epoch."+id).remove("url."+id)
+                    .remove("alias."+id).remove("grant."+id);
+            if(id.equals(prefs.getString("current","")))edit.remove("current");
+            edit.apply();
         }
     }
     boolean active(){return endpoint.equals(prefs.getString("url."+id,null));}
@@ -146,11 +156,26 @@ final class Relay {
             if(current(epoch)) withoutPages(prefs.edit()).commit();
         }
     }
-    void store(JSONObject grant) throws Exception {
-        synchronized(lock()){
-            saveGrant(grant,true);
-            Watch.clear(app,this);
+    void store(JSONObject grant,boolean existing,boolean explicitAdd) throws Exception {
+        synchronized(accountLock){
+            synchronized(lock()){
+                String previous=active()?open().optString(AccountIdentity.FIELD,""): "";
+                List<String> siblings=new ArrayList<>();
+                for(Relay r:all(app))if(!id.equals(r.id)&&endpoint.equals(r.endpoint))siblings.add(r.identity());
+                AccountIdentity.checkTarget(existing,active(),explicitAdd,siblings);
+                String candidate=AccountIdentity.verify(endpoint,grant.getString("access_token"),
+                        explicitAdd || !previous.isEmpty() || !siblings.isEmpty());
+                AccountIdentity.check(previous,candidate,siblings,explicitAdd);
+                grant.remove(AccountIdentity.FIELD);
+                if(!candidate.isEmpty())grant.put(AccountIdentity.FIELD,candidate);
+                saveGrant(grant,true);
+                Watch.clear(app,this);
+            }
         }
+    }
+    private String identity(){
+        try{return open().optString(AccountIdentity.FIELD,"");}
+        catch(IOException invalid){return "";}
     }
     // Both callers hold the relay lock. Token rotation keeps the current user's pages.
     private void saveGrant(JSONObject grant,boolean login) throws Exception {
@@ -170,8 +195,19 @@ final class Relay {
             JSONObject g=open();
             if(g.optLong("expires_at",Long.MAX_VALUE)<=now()+90){
                 if(g.optString("refresh_token").isEmpty()) throw new IOException("授权已到期，请重新登录");
+                String expected=g.optString(AccountIdentity.FIELD,"");
                 g=Login.refresh(g);
+                if(!expected.isEmpty()){
+                    String actual=AccountIdentity.verify(endpoint,g.getString("access_token"),true);
+                    AccountIdentity.check(expected,actual,Collections.emptyList(),false);
+                }
                 saveGrant(g,false);
+            } else {
+                // A named account must also fail closed if a relay is downgraded or replaced.
+                String expected=g.optString(AccountIdentity.FIELD,"");
+                if(!expected.isEmpty())AccountIdentity.check(expected,
+                        AccountIdentity.verify(endpoint,g.getString("access_token"),true),
+                        Collections.emptyList(),false);
             }
             return g;
         }

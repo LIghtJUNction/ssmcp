@@ -76,7 +76,8 @@ final class DeviceControl {
         desk.io.execute(()->{
             try {
                 if (!relay.current(epoch)) throw new Mcp.Unauthorized();
-                try (Mcp m=new Mcp(relay.endpoint,relay.grant().getString("access_token"))) {
+                JSONObject grant=relay.grant();
+                try (Mcp m=new Mcp(relay.endpoint,grant.getString("access_token"),grant.optString(AccountIdentity.FIELD,""))) {
                     JSONArray nodes=m.list(device);
                     boolean found=false;
                     for (int i=0;i<nodes.length();i++) {

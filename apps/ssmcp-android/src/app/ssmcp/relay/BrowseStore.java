@@ -92,7 +92,7 @@ final class BrowseStore {
             if((force && p.slot==1) || !p.owner.equals(owner) || !bearer.equals(token) || now()-opened>90000)close();
             if(session==null){
                 owner=p.owner;token=bearer;opened=now();
-                session=new Mcp(p.relay.endpoint,bearer);
+                session=new Mcp(p.relay.endpoint,bearer,grant.optString(AccountIdentity.FIELD,""));
             }
             JSONObject server=session.initialize();
             s.info=new JSONObject().put("serverInfo",server.optJSONObject("serverInfo"))
