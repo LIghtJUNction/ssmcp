@@ -93,6 +93,8 @@
   "journalRepeated": "（重复 %1 次）",
   "mountMode": "权限位，如 0750",
   "mountSource": "文件或目录路径、resource:来源，留空新建目录",
+  "pluginSettings": "插件配置（禁用后编辑）",
+  "pluginApplySetting": "应用",
   "pluginManager": "插件管理",
   "pluginCustomUnit": "自定义服务配置：此处暂不允许修改插件，请使用 CLI 指定实际配置路径。",
   "pluginIntro": "管理内置预设及已安装的配置片段。外部程序需单独安装。",

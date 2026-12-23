@@ -16,6 +16,7 @@ FocusScope {
   property var registry: []
   property string selected: ""
   property var manifest: null
+  property var configuration: null
   property string operation: ""
   property string pending: ""
   property string message: ""
@@ -36,17 +37,18 @@ FocusScope {
     registry = []
     selected = ""
     manifest = null
+    configuration = null
     message = ""
     diagnostic = ""
     refresh()
   }
 
-  function request(action, registryOnly) {
+  function request(action, preview, reviewed) {
     if (operation) return
     operation = action
     diagnostic = ""
     try {
-      worker.command = Backend.plugin(scope, action, selected, registryOnly)
+      worker.command = Backend.plugin(scope, action, selected, preview, reviewed || manifest)
       worker.running = true
     } catch (error) {
       operation = ""
@@ -60,6 +62,7 @@ FocusScope {
     if (operation) return
     loaded = false
     manifest = null
+    configuration = null
     pending = ""
     request("list")
   }
@@ -67,6 +70,7 @@ FocusScope {
   function choose(id) {
     if (operation) return
     selected = id
+    configuration = null
     manifest = null
     message = ""
     pending = ""
@@ -77,10 +81,11 @@ FocusScope {
     if (operation || !loaded || customUnit || !chosen) return
     pending = action
     manifest = null
+    configuration = null
     message = ""
     // Always obtain a fresh installed manifest for activation/removal, or
     // the bundled manifest when installing/updating, before confirmation.
-    request("inspect", action === "update" || action === "install")
+    request("inspect", action === "update" ? "update" : action === "install")
   }
 
   Commons.Translations {
@@ -115,9 +120,15 @@ FocusScope {
           if (!root.chosen) root.selected = ""
           if (root.selected) Qt.callLater(() => root.request("inspect"))
         } else if (action === "inspect") {
-          if (result.id !== root.selected || typeof result.config !== "string")
-            throw new Error("Unexpected manifest")
-          root.manifest = result
+          if (result.manifest?.id !== root.selected || typeof result.manifest.config !== "string"
+              || !/^[a-f0-9]{64}$/.test(result.fingerprint))
+            throw new Error("Unexpected reviewed manifest")
+          root.manifest = Object.assign({}, result.manifest, {fingerprint: result.fingerprint})
+          if (!root.pending) Qt.callLater(() => root.request("config"))
+        } else if (action === "config") {
+          if (result.id !== root.selected || !Array.isArray(result.fields))
+            throw new Error("Unexpected settings schema")
+          root.configuration = result
         } else {
           root.pending = ""
           root.message = strings.t("pluginSaved")
@@ -238,6 +249,44 @@ FocusScope {
           color: Commons.Color.muted
           font.pixelSize: Commons.Style.font.bodySmall
           wrapMode: Text.Wrap
+        }
+        ColumnLayout {
+          Layout.fillWidth: true
+          visible: root.pending === "" && Boolean(root.configuration) && root.configuration.fields.length > 0
+          Text {
+            text: strings.t("pluginSettings")
+            color: Commons.Color.foreground
+            font.bold: true
+            font.pixelSize: Commons.Style.font.bodySmall
+          }
+          Repeater {
+            model: root.configuration ? root.configuration.fields : []
+            delegate: RowLayout {
+              required property var modelData
+              Layout.fillWidth: true
+              visible: modelData.type === "integer"
+              Text {
+                text: modelData.key
+                color: Commons.Color.foreground
+              }
+              Ui.TextField {
+                id: setting
+                Layout.fillWidth: true
+                text: String(modelData.value)
+                enabled: Boolean(root.configuration) && root.configuration.enabled === false && !root.operation && !root.customUnit
+              }
+              Ui.Button {
+                text: strings.t("pluginApplySetting")
+                focusable: true
+                enabled: setting.enabled && /^[0-9]+$/.test(setting.text) &&
+                  Number(setting.text) >= modelData.minimum && Number(setting.text) <= modelData.maximum &&
+                  Number(setting.text) !== modelData.value
+                onClicked: root.request("configure", false, {
+                  key: modelData.key, old: modelData.value, value: Number(setting.text)
+                })
+              }
+            }
+          }
         }
         ScrollView {
           Layout.fillWidth: true

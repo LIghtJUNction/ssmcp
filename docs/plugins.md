@@ -39,7 +39,17 @@ ssmcp plugin enable p2mcp --yes
 ssmcp shell 'ls /p2mcp'
 ```
 
-The preset uses the default loopback listener without a bearer token. If your p2mcp listens on a different port, export the manifest with `ssmcp plugin inspect p2mcp --json`, edit its `config` URL, and install the locally reviewed JSON file instead. If your server requires a token, configure the resource manually using the ordinary SSMCP [resource configuration reference](../README.ai.md#configuration-reference); plugin manifests do not contain credentials or token-file references. Do not expose the listener on a public address or disable a required token to fit this preset.
+The preset uses the default loopback listener without a bearer token. For a reviewed non-default port, use the typed setting (disable the plugin first):
+
+```sh
+ssmcp plugin disable p2mcp
+ssmcp plugin config p2mcp
+ssmcp plugin configure p2mcp port 7330 7399
+ssmcp plugin inspect p2mcp
+ssmcp plugin enable p2mcp --yes
+```
+
+Replace `7330` with the current port from `plugin config` and `7399` with the actual listener. The compare-and-set rejects stale edits and never enables a plugin. Registry updates preserve this reviewed port. If your server requires a token, configure the resource manually using the ordinary SSMCP [resource configuration reference](../README.ai.md#configuration-reference); plugin manifests do not contain credentials or token-file references. Do not expose the listener on a public address or disable a required token to fit this preset.
 
 If p2mcp was previously added with `p2mcp install ssmcp`, review its host-specific `/p2mcp` mount and `/local/p2mcp` resource. The manager rejects conflicts without overwriting the old port or token environment reference, and does not adopt or delete the old configuration. Back up and review the listener and authentication before migrating; an authenticated legacy configuration may keep using ordinary mounts.
 
@@ -69,14 +79,23 @@ Desktop Commander offers file and terminal tools that execute under the publishe
 | `ssmcp plugin list` | List managed installed plugins and their active/disabled state. |
 | `ssmcp plugin inspect ID\|FILE` | Display the installed manifest by ID, otherwise a registry manifest or a local file. |
 | `ssmcp plugin inspect ID --registry` | Preview bundled registry content, even when a different version is installed. |
+| `ssmcp plugin inspect ID --update --fingerprint` | Preview the exact registry update, retaining reviewed typed settings. |
+| `ssmcp plugin config ID [--registry]` | Typed safe settings, values, bounds and resource capabilities, without exposing raw commands or arguments. |
+| `ssmcp plugin configure ID KEY OLD NEW` | Compare-and-set a supported setting of a disabled, reviewed plugin. |
+| `ssmcp plugin install-reviewed ID FINGERPRINT` | Install disabled only if the reviewed SHA-256 fingerprint matches the current registry manifest. |
+| `ssmcp plugin update-reviewed ID FINGERPRINT [--yes]` | Apply an exact reviewed update preview; explicitly confirm an active plugin update. |
+| `ssmcp plugin runtimes` | Discover platform-specific runtime companions separately from MCP configuration. |
 | `ssmcp plugin init ID` | Print a starter manifest; save and customize it yourself. |
 | `ssmcp plugin publish FILE` | Print validated manifest JSON for a registry submission; no upload. |
 | `ssmcp plugin validate FILE` | Validate a local manifest without installing it. |
 | `ssmcp plugin install ID\|FILE [--enable]` | Install disabled by default, or explicitly enable on install. |
 | `ssmcp plugin enable ID --yes` | Enable a previously reviewed plugin. |
+| `ssmcp plugin enable-exact ID FINGERPRINT --yes` | Atomically enable only the exact installed user-reviewed manifest; unlike the registry-only reviewed action this also supports a locally imported manifest. |
 | `ssmcp plugin disable ID` | Disable without deleting its configuration. |
 | `ssmcp plugin update ID [FILE] [--yes]` | Replace with the bundled manifest (or a local manifest for the same ID); explicitly confirm changes to an enabled plugin with `--yes`. |
 | `ssmcp plugin remove ID` | Remove the managed fragment, not its external program or data. |
+
+The configuration schema deliberately exposes only settings whose values can be constrained and reviewed, initially the p2mcp port. Arbitrary stdio commands, arguments and credential references are not editable through this interface. Android’s independent `ssmcp-unix` companion is a Magisk/KernelSU runtime module, not a normal MCP manifest: `plugin runtimes` reports its verified local state and module-manager update route when root access is available; non-root and other platforms report unavailable/unsupported rather than a fictitious installation.
 
 Commands return JSON; `--json` is accepted explicitly. Use `ssmcp -F ./work.toml plugin ...` for a specific publisher or `ssmcp plugin ... --system` for the system publisher configuration (requires appropriate permissions). Check which publisher configuration is actually running before making changes.
 
@@ -161,3 +180,6 @@ observed and desired ports). This updates only the reviewed p2mcp managed
 fragment, keeps it disabled and rejects stale/custom configurations. Review
 the manifest and explicitly enable again. Android root Action offers this
 same limited setting; advanced manifests are managed with the local CLI.
+
+
+GUI review: `plugin inspect ID --fingerprint` returns the manifest and SHA-256 fingerprint together. Pass only the fingerprint to reviewed mutation commands; never place raw manifest contents or credentials in process arguments. Mutation diagnostics omit manifest content.
