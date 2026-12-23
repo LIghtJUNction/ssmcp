@@ -54,6 +54,61 @@ pub(super) fn credential_key(resource: &Url, issuer: &Url) -> String {
     BASE64URL_NOPAD.encode(key.finish().as_ref())
 }
 
+pub(super) fn consumer_key(resource: &Url, issuer: &Url, profile: &str) -> String {
+    let value = format!("ssmcp-consumer-profile-v1\0{issuer}\0{resource}\0mcp\0{profile}");
+    BASE64URL_NOPAD.encode(ring::digest::digest(&ring::digest::SHA256, value.as_bytes()).as_ref())
+}
+
+pub(super) fn valid_fingerprint(value: &str) -> bool {
+    valid_id(value)
+}
+
+pub(super) fn consumer_directory_from(legacy: &Path, create: bool) -> Result<PathBuf> {
+    let path = legacy
+        .parent()
+        .ok_or("missing state root")?
+        .join("consumer-v1");
+    if create {
+        prepare_private_directory(&path)?;
+    } else {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() && private(&metadata) => {}
+            Ok(_) => {
+                return Err("consumer profile directory must be private and owned by you".into());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(path)
+}
+
+pub(super) fn matches_session(session: &Session, saved: &Saved) -> bool {
+    saved.account.as_ref().is_some_and(|account| {
+        account.resource == session.resource && account.issuer == session.issuer
+    })
+}
+
+pub(super) fn reject_duplicate_consumer(session: &Session, saved: &Saved) -> Result<()> {
+    let directory = session
+        .path
+        .parent()
+        .ok_or("missing consumer profile directory")?;
+    for (_, path) in record_paths(directory)? {
+        if path == session.path {
+            continue;
+        }
+        if let Some(other) = read(&path)?
+            && other.active()
+            && matches_session(session, &other)
+            && other.consumer_identity == saved.consumer_identity
+        {
+            return Err("this authenticated account already has a different consumer profile; select another account in your browser".into());
+        }
+    }
+    Ok(())
+}
+
 fn valid_id(value: &str) -> bool {
     value.len() == 43
         && BASE64URL_NOPAD
@@ -221,7 +276,7 @@ fn targets(saved: &Saved) -> Vec<serde_json::Value> {
     saved.account.as_ref().map_or_else(Vec::new, |account| {
         account.requests.iter().map(|url| {
             serde_json::json!({
-                "target": format!("{}@{}", url.path().trim_start_matches("/tunnel/"), url.host_str().unwrap_or("")),
+                "target": if url.path() == "/mcp" { format!("mcp@{}",url.host_str().unwrap_or("")) } else { format!("{}@{}", url.path().trim_start_matches("/tunnel/"), url.host_str().unwrap_or("")) },
                 "server_port": url.port_or_known_default().unwrap_or(443),
             })
         }).collect()
@@ -232,6 +287,9 @@ fn row(id: &str, saved: &Saved, timestamp: u64) -> serde_json::Value {
     let account = saved.account.as_ref();
     serde_json::json!({
         "id": id,
+        "role": match account { Some(a) if a.resource.path() == "/mcp" => "consumer", Some(_) => "publisher", None => "unknown" },
+        "consumer_profile": saved.consumer_profile,
+        "consumer_identity": saved.consumer_identity,
         "targets": targets(saved),
         "status": if !saved.active() { "logged_out" } else if saved.expires <= timestamp + 30 { "refresh_required" } else { "saved" },
         "credential_present": saved.active(),
@@ -371,6 +429,100 @@ fn clear(saved: &mut Saved, timestamp: u64) -> bool {
     saved.expires = 0;
     saved.logged_out_at = Some(timestamp);
     true
+}
+
+pub(crate) fn list_consumers(json_output: bool) -> Result<ExitCode> {
+    let legacy = directory()?;
+    let named = consumer_directory_from(&legacy, false)?;
+    let mut rows = Vec::new();
+    for (kind, dir) in [("default", legacy), ("named", named)] {
+        for (id, path) in record_paths(&dir)? {
+            let Some(saved) = read(&path)? else {
+                continue;
+            };
+            if kind == "default"
+                && !saved
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| a.resource.path() == "/mcp")
+            {
+                continue;
+            }
+            let profile = saved.consumer_profile.as_deref().unwrap_or("default");
+            let mut item = row(&id, &saved, now()?);
+            item["consumer_profile"] = profile.into();
+            item["relay"] = saved
+                .account
+                .as_ref()
+                .map(|a| a.resource.origin().ascii_serialization())
+                .into();
+            rows.push(item);
+        }
+    }
+    if json_output {
+        println!("{}", serde_json::to_string(&rows)?);
+    } else {
+        println!("PROFILE\tRELAY\tSTATUS\tACCOUNT ID");
+        for item in rows {
+            println!(
+                "{}\t{}\t{}\t{}",
+                item["consumer_profile"].as_str().unwrap_or(""),
+                item["relay"].as_str().unwrap_or(""),
+                item["status"].as_str().unwrap_or(""),
+                item["consumer_identity"]
+                    .as_str()
+                    .unwrap_or("legacy (unverified)")
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) async fn logout_consumer(target: &str, host: &Host) -> Result<ExitCode> {
+    if host.lan_token_file.is_some() {
+        return Err("LAN token files are not OAuth consumer profiles".into());
+    }
+    let requested = requested(target, host)?.join("/mcp")?;
+    let legacy = directory()?;
+    let profile = host.consumer_profile.as_deref().unwrap_or("default");
+    let dir = if profile == "default" {
+        legacy
+    } else {
+        consumer_directory_from(&legacy, false)?
+    };
+    let direct = credential_key(&requested, &requested.join("/")?);
+    let mut choices = Vec::new();
+    for (id, path) in record_paths(&dir)? {
+        let Some(saved) = read(&path)? else {
+            continue;
+        };
+        if (profile == "default" && id == direct)
+            || (saved.consumer_profile.as_deref().unwrap_or("default") == profile
+                && saved.account.as_ref().is_some_and(|a| {
+                    a.resource.path() == "/mcp" && a.requests.contains(&requested)
+                }))
+        {
+            choices.push(path);
+        }
+    }
+    if choices.len() > 1 {
+        return Err(
+            "consumer profile refers to multiple issuers; refusing ambiguous logout".into(),
+        );
+    }
+    let Some(path) = choices.pop() else {
+        return Err("no matching consumer profile".into());
+    };
+    let _guard = lock(&path, Duration::from_secs(5)).await?;
+    let mut saved = read(&path)?.ok_or("consumer profile disappeared")?;
+    if clear(&mut saved, now()?) {
+        write(&path, &saved)?;
+    }
+    println!(
+        "Logged out consumer profile {profile} for {}",
+        requested.origin().ascii_serialization()
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn modify(action: &str, args: &[&str], explicit: Option<&Path>) -> Result<ExitCode> {
@@ -637,6 +789,8 @@ mod tests {
                 generation: "fixture-generation".into(),
             }),
             logged_out_at: None,
+            consumer_profile: None,
+            consumer_identity: None,
         }
     }
 
@@ -666,6 +820,40 @@ mod tests {
         );
         assert!(valid_id(&base));
         assert!(!valid_id("../credentials"));
+    }
+
+    #[test]
+    fn named_consumer_keys_include_scope_full_issuer_resource_and_profile() {
+        let resource = Url::parse("https://receiver.example/mcp").unwrap();
+        let issuer = Url::parse("https://receiver.example/oidc").unwrap();
+        let personal = consumer_key(&resource, &issuer, "personal");
+        assert!(valid_fingerprint(&personal));
+        assert_ne!(personal, credential_key(&resource, &issuer));
+        assert_ne!(personal, consumer_key(&resource, &issuer, "work"));
+        assert_ne!(
+            personal,
+            consumer_key(
+                &resource,
+                &Url::parse("https://receiver.example/other").unwrap(),
+                "personal"
+            )
+        );
+        assert_ne!(
+            personal,
+            consumer_key(
+                &Url::parse("https://receiver.example:444/mcp").unwrap(),
+                &issuer,
+                "personal"
+            )
+        );
+        assert_ne!(
+            personal,
+            consumer_key(
+                &Url::parse("https://receiver.example/tunnel/personal").unwrap(),
+                &issuer,
+                "personal"
+            )
+        );
     }
 
     #[test]
@@ -797,6 +985,8 @@ mod tests {
             lan_token_file: None,
             device_name: None,
             scope: "publish",
+            consumer_profile: None,
+            tunnel_connect: None,
             terminal_profile: None,
             generation: Mutex::new(None),
         }
@@ -849,6 +1039,8 @@ mod tests {
             lan_token_file: None,
             device_name: None,
             scope: "publish",
+            consumer_profile: None,
+            tunnel_connect: None,
             terminal_profile: None,
             generation: Mutex::new(None),
         };

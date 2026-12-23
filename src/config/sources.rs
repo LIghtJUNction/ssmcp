@@ -187,6 +187,7 @@ fn merge_host(current: &mut Host, mut incoming: Host, explicit_port: bool) {
         alias,
         token_env,
         lan_token_file,
+        consumer_profile,
         publisher_name,
         tunnel_connect,
         ca_file
@@ -364,6 +365,7 @@ target = "dev"
 [hosts."alice@example.test"]
 alias = "dev"
 server_port = 8443
+consumer_profile = "personal"
 "#;
         fixture.fragment(
             "20-resource.toml",
@@ -392,6 +394,7 @@ ca_file = "ca.pem"
             Some(fixture.0.join("ca.pem").as_path())
         );
         assert_eq!(host.publisher_name.as_deref(), Some("desktop"));
+        assert_eq!(host.consumer_profile.as_deref(), Some("personal"));
         let plan = config.mounts_for(destination, host).unwrap();
         assert!(plan.conflicts.is_empty());
         assert!(matches!(

@@ -40,6 +40,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONNECTIONS: usize = 128;
 const START: &str = "ssmcp-connect-v1";
 pub(crate) const MCP_ROOT: &str = "/mcp";
+pub(crate) const ACCOUNT_IDENTITY_HEADER: &str = "ssmcp-account-identity";
 pub(crate) const RELAY_HOST: &str = "ssmcp.internal";
 pub(crate) const RELAY_ORIGIN: &str = "http://ssmcp.internal";
 const SESSION_HEADER: &str = "x-ssmcp-session";

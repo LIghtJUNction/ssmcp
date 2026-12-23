@@ -73,6 +73,20 @@ impl Credentials {
         )))
     }
 
+    /// A relay-local opaque fingerprint of a verified human OAuth account.
+    /// Use the signing secret to prevent enumerating low-entropy user IDs.
+    pub(super) fn account_fingerprint(
+        &self,
+        account: &Account<'_>,
+        resource: &str,
+    ) -> Option<String> {
+        let (Self::OAuth(key), Account::OAuth(_)) = (self, account) else {
+            return None;
+        };
+        let value = format!("ssmcp-consumer-identity-v1\0{resource}\0{}", account.key());
+        Some(BASE64URL_NOPAD.encode(hmac::sign(key, value.as_bytes()).as_ref()))
+    }
+
     pub(super) fn bearer<'a>(
         &self,
         headers: &'a HeaderMap,
@@ -189,6 +203,34 @@ mod tests {
             format!("Bearer {token}").parse().unwrap(),
         );
         headers
+    }
+
+    #[test]
+    fn verified_account_fingerprint_is_stable_and_origin_specific() {
+        let credentials = credentials();
+        let alice = Account::OAuth("42");
+        let bob = Account::OAuth("43");
+        let identity = credentials.account_fingerprint(&alice, RESOURCE).unwrap();
+        assert_eq!(identity.len(), 43);
+        assert_eq!(
+            identity,
+            credentials.account_fingerprint(&alice, RESOURCE).unwrap()
+        );
+        assert_ne!(
+            identity,
+            credentials.account_fingerprint(&bob, RESOURCE).unwrap()
+        );
+        assert_ne!(
+            identity,
+            credentials
+                .account_fingerprint(&alice, "https://other.example/mcp")
+                .unwrap()
+        );
+        assert!(
+            credentials
+                .account_fingerprint(&Account::Workload("42"), RESOURCE)
+                .is_none()
+        );
     }
 
     #[test]

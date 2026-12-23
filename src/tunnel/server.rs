@@ -417,10 +417,15 @@ impl Relay {
         if identity.is_workload() && self.meter.is_none() {
             return self.challenge(&mcp_path, Scope::Mcp);
         }
-        if !matches!(
-            *request.method(),
-            Method::GET | Method::POST | Method::DELETE
-        ) {
+        let inspect_identity = request.method() == Method::HEAD
+            && request.uri().path() == MCP_ROOT
+            && request.uri().query().is_none();
+        if !inspect_identity
+            && !matches!(
+                *request.method(),
+                Method::GET | Method::POST | Method::DELETE
+            )
+        {
             return (
                 StatusCode::METHOD_NOT_ALLOWED,
                 [(header::ALLOW, "GET, POST, DELETE")],
@@ -432,6 +437,30 @@ impl Relay {
             .query()
             .map_or_else(|| mount.to_owned(), |query| format!("{mount}?{query}"));
         let workload = identity.is_workload();
+        // Only an authenticated human OAuth account may obtain or pin an identity.
+        // The fingerprint is scoped to this relay's root MCP resource and secret,
+        // not to a caller-provided account name. No identity is returned on failure.
+        let expected = request.headers().get_all(super::ACCOUNT_IDENTITY_HEADER);
+        let expected_count = expected.iter().count();
+        let fingerprint = if inspect_identity || expected_count != 0 {
+            if mcp_path != MCP_ROOT {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            let Some(value) = self.credentials.account_fingerprint(&identity, &resource) else {
+                return StatusCode::FORBIDDEN.into_response();
+            };
+            if expected_count > 1
+                || expected
+                    .iter()
+                    .next()
+                    .is_some_and(|pin| pin.as_bytes() != value.as_bytes())
+            {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            Some(value)
+        } else {
+            None
+        };
         let key = identity.key();
         request
             .extensions_mut()
@@ -455,6 +484,21 @@ impl Relay {
                 Err(status) => return status.into_response(),
             }
         }
+        if inspect_identity {
+            return (
+                StatusCode::NO_CONTENT,
+                [
+                    (
+                        super::ACCOUNT_IDENTITY_HEADER,
+                        fingerprint.expect("authenticated fingerprint"),
+                    ),
+                    (header::CACHE_CONTROL.as_str(), "no-store".to_owned()),
+                ],
+            )
+                .into_response();
+        }
+        // A pin is a relay-only assertion, never forward it to a publisher.
+        request.headers_mut().remove(super::ACCOUNT_IDENTITY_HEADER);
         let closing = (request.method() == Method::DELETE)
             .then(|| request.headers().get(MCP_SESSION_HEADER).cloned())
             .flatten();

@@ -25,6 +25,7 @@ test:
 	python3 tests/auth-cli.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/lan-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/route-select.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
+	python3 tests/consumer-profiles.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/https-tunnel.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/file-transfer.py --bin-dir "$(CARGO_TARGET_DIR)/debug"
 	python3 tests/network-fabric.py --bin-dir "$(CARGO_TARGET_DIR)/debug"

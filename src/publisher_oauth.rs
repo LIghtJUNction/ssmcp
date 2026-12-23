@@ -102,6 +102,10 @@ struct Saved {
     account: Option<accounts::Account>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     logged_out_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    consumer_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    consumer_identity: Option<String>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -157,6 +161,8 @@ pub(crate) struct Session {
     lan_token_file: Option<PathBuf>,
     device_name: Option<String>,
     scope: &'static str,
+    consumer_profile: Option<String>,
+    tunnel_connect: Option<crate::config::TunnelConnect>,
     terminal_profile: Option<terminal_profile::Approved>,
     generation: Mutex<Option<String>>,
 }
@@ -199,6 +205,8 @@ fn saved(client_id: String, token: Token) -> Result<Saved> {
         expires: now()? + token.expires_in,
         account: None,
         logged_out_at: None,
+        consumer_profile: None,
+        consumer_identity: None,
     })
 }
 
@@ -536,7 +544,23 @@ impl Session {
                     ).into()
                 })?
         };
-        let key = accounts::credential_key(&resource, &issuer);
+        let consumer_profile = root
+            .then_some(host.consumer_profile.as_deref())
+            .flatten()
+            .filter(|profile| *profile != "default")
+            .map(str::to_owned);
+        if consumer_profile.is_some() && host.lan_token_file.is_some() {
+            return Err("consumer profiles require OAuth".into());
+        }
+        let (directory, key) = if let Some(profile) = &consumer_profile {
+            let directory = accounts::consumer_directory_from(&directory, true)?;
+            (
+                directory,
+                accounts::consumer_key(&resource, &issuer, profile),
+            )
+        } else {
+            (directory, accounts::credential_key(&resource, &issuer))
+        };
         Ok(Self {
             prompt: None,
             tls,
@@ -553,6 +577,8 @@ impl Session {
                 host.publisher_name.clone()
             },
             scope: if root { "mcp" } else { "publish" },
+            consumer_profile,
+            tunnel_connect: host.tunnel_connect.clone(),
             terminal_profile: None,
             generation: Mutex::new(None),
         })
@@ -563,6 +589,12 @@ impl Session {
         path: &Path,
         destination: &str,
     ) -> Result<Self> {
+        if self.consumer_profile.is_some() {
+            return Err(
+                "named consumer_profile cannot be combined with a Meter owner-terminal enrollment"
+                    .into(),
+            );
+        }
         use terminal_profile::{Flow, PilotProfile, Role};
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -941,6 +973,82 @@ impl Session {
         Ok(())
     }
 
+    /// The relay, not an account name in the config or an unverified token
+    /// claim, binds an opaque grant to a stable local consumer profile.
+    async fn bind_consumer_identity(&self, saved: &mut Saved) -> Result<()> {
+        let Some(profile) = &self.consumer_profile else {
+            return Ok(());
+        };
+        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", saved.access_token))?;
+        authorization.set_sensitive(true);
+        let response = timeout(Duration::from_secs(12), async {
+            let stream =
+                tunnel::connect_tls(&self.tls, &self.resource, self.tunnel_connect.as_ref())
+                    .await?;
+            self.verify_tunnel_peer(stream.get_ref().1.peer_certificates(), None)?;
+            let request = Request::head(self.resource.path())
+                .header(header::HOST, self.relay_authority())
+                .header(header::AUTHORIZATION, authorization)
+                .header(header::CONNECTION, "close")
+                .body(Body::empty())?;
+            exchange_request(stream, request).await
+        })
+        .await??;
+        let mut identities = response
+            .headers()
+            .get_all(tunnel::ACCOUNT_IDENTITY_HEADER)
+            .iter();
+        let identity = identities.next().and_then(|value| value.to_str().ok());
+        let Some(identity) = identity
+            .filter(|value| accounts::valid_fingerprint(value))
+            .filter(|_| identities.next().is_none())
+            .filter(|_| response.status() == StatusCode::NO_CONTENT)
+        else {
+            return Err("relay cannot verify this consumer identity (named profiles require a compatible relay and valid MCP grant)".into());
+        };
+        if let Some(previous) = accounts::read(&self.path)? {
+            self.check_consumer_record(&previous)?;
+            if previous.consumer_identity.as_deref() != Some(identity) {
+                return Err("another authenticated account owns this consumer profile; choose a different profile".into());
+            }
+        }
+        saved.consumer_profile = Some(profile.clone());
+        saved.consumer_identity = Some(identity.to_owned());
+        Ok(())
+    }
+
+    fn check_consumer_record(&self, saved: &Saved) -> Result<()> {
+        if let Some(profile) = &self.consumer_profile
+            && (saved.consumer_profile.as_ref() != Some(profile)
+                || !saved
+                    .consumer_identity
+                    .as_deref()
+                    .is_some_and(accounts::valid_fingerprint)
+                || !accounts::matches_session(self, saved))
+        {
+            return Err("saved consumer profile identity or relay does not match; authorize a separate profile".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn consumer_origin(&self) -> String {
+        self.resource.origin().ascii_serialization()
+    }
+
+    pub(crate) fn consumer_pin(&self) -> Result<Option<HeaderValue>> {
+        if self.consumer_profile.is_none() {
+            return Ok(None);
+        }
+        let saved = self
+            .load(None)?
+            .ok_or("consumer profile is not authorized")?;
+        Ok(saved
+            .consumer_identity
+            .as_deref()
+            .map(HeaderValue::from_str)
+            .transpose()?)
+    }
+
     async fn credentials(&self, browser: Option<Browser>) -> Result<Saved> {
         if let Some(saved) = self.load(browser)?
             && saved.expires > now()? + 30
@@ -977,22 +1085,32 @@ impl Session {
                 .await;
             match refreshed {
                 Ok(mut saved) => {
-                    self.save(&mut saved, false)?;
+                    self.bind_consumer_identity(&mut saved).await?;
+                    self.save_consumer_checked(&mut saved, false).await?;
                     return Ok(saved);
                 }
                 Err(error) if error.is::<CredentialsRejected>() => (),
                 Err(error) => {
-                    return Err(
-                        format!("could not refresh publishing authorization: {error}").into(),
-                    );
+                    return Err(format!(
+                        "could not refresh {} authorization: {error}",
+                        if self.scope == "mcp" {
+                            "consumer"
+                        } else {
+                            "publishing"
+                        }
+                    )
+                    .into());
                 }
             }
         }
-        let browser = browser.ok_or(
-            "publishing authorization required; run ssmcp login with this address or alias",
-        )?;
+        let browser = browser.ok_or(if self.scope == "mcp" {
+            "consumer authorization required; run ssmcp route login with this address or alias"
+        } else {
+            "publishing authorization required; run ssmcp login with this address or alias"
+        })?;
         let mut saved = self.authorize(browser).await?;
-        self.save(&mut saved, true)?;
+        self.bind_consumer_identity(&mut saved).await?;
+        self.save_consumer_checked(&mut saved, true).await?;
         Ok(saved)
     }
 
@@ -1001,7 +1119,12 @@ impl Session {
             let username = self.requested.path().trim_start_matches("/tunnel/");
             tunnel::read_lan_token(path, username)?
         } else {
-            self.credentials(browser).await?.access_token
+            let mut saved = self.credentials(browser).await?;
+            // Revalidate the fingerprint on every named-profile operation: a
+            // downgraded relay must not silently ignore the authenticated pin.
+            self.bind_consumer_identity(&mut saved).await?;
+            self.check_active()?;
+            saved.access_token
         };
         let mut header = HeaderValue::from_str(&format!("Bearer {token}"))?;
         header.set_sensitive(true);
@@ -1016,6 +1139,9 @@ impl Session {
             return Err(
                 "cached OAuth grant does not match the enrolled Meter terminal client".into(),
             );
+        }
+        if let Some(saved) = &record {
+            self.check_consumer_record(saved)?;
         }
         self.check_generation(record.as_ref())?;
         if browser.is_none() && record.as_ref().is_some_and(|saved| !saved.active()) {
@@ -1070,6 +1196,27 @@ impl Session {
         // Readers never take the refresh lock. Atomic replacement ensures they
         // see a complete record while a network refresh or logout is in flight.
         self.check_generation(accounts::read(&self.path)?.as_ref())
+    }
+
+    async fn save_consumer_checked(&self, saved: &mut Saved, authorized: bool) -> Result<()> {
+        // The existing per-slot lock serializes refresh/logout. A second lock
+        // serializes creation across local slots so two concurrent logins cannot
+        // silently save the same authenticated account under different profiles.
+        if self.consumer_profile.is_some() {
+            let directory = self
+                .path
+                .parent()
+                .ok_or("missing consumer profile directory")?;
+            let identity_lock = directory.join(format!(
+                "registry-{}.identity",
+                accounts::consumer_key(&self.resource, &self.issuer, "registry")
+            ));
+            let _guard = accounts::lock(&identity_lock, Duration::from_secs(15)).await?;
+            accounts::reject_duplicate_consumer(self, saved)?;
+            self.save(saved, authorized)
+        } else {
+            self.save(saved, authorized)
+        }
     }
 
     fn save(&self, saved: &mut Saved, authorized: bool) -> Result<()> {

@@ -87,6 +87,7 @@ pub(crate) struct Host {
     alias: Option<String>,
     pub(crate) token_env: Option<String>,
     pub(crate) lan_token_file: Option<PathBuf>,
+    pub(crate) consumer_profile: Option<String>,
     #[serde(rename = "publisher")]
     _legacy_publisher: Option<serde::de::IgnoredAny>,
     pub(crate) publisher_name: Option<String>,
@@ -149,6 +150,7 @@ const DEFAULT_HOST: Host = Host {
     alias: None,
     token_env: None,
     lan_token_file: None,
+    consumer_profile: None,
     _legacy_publisher: None,
     publisher_name: None,
     tunnel_connect: None,
@@ -673,6 +675,11 @@ impl Config {
                     "{destination}: lan_token_file requires a .local host and ca_file"
                 )
                 .into());
+            }
+            if let Some(profile) = &host.consumer_profile
+                && (profile.len() > 64 || !valid_name(profile) || host.lan_token_file.is_some())
+            {
+                return Err(format!("{destination}: consumer_profile must be a 1-64 character local OAuth profile, unavailable for LAN tokens").into());
             }
             if host.server_port == 0 {
                 return Err(format!("{destination} needs a nonzero server_port").into());

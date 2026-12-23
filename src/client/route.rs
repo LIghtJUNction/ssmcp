@@ -58,6 +58,8 @@ fn parse_path(path: &str) -> Result<Endpoint> {
 struct Probe {
     target: String,
     relay: String,
+    origin: Option<String>,
+    identity: Option<axum::http::HeaderValue>,
     online: bool,
     lan: bool,
     latency: Duration,
@@ -69,6 +71,8 @@ impl Probe {
         Self {
             target: target.to_owned(),
             relay: target.to_owned(),
+            origin: None,
+            identity: None,
             online: false,
             lan: false,
             latency: Duration::ZERO,
@@ -128,7 +132,7 @@ async fn shell(
         },
     });
     let encoded = rpc.to_string();
-    let request = Request::post("/mcp")
+    let mut request = Request::post("/mcp")
         .header(header::HOST, session.relay_authority())
         .header(header::AUTHORIZATION, authorization)
         .header(header::ACCEPT, "application/json")
@@ -136,8 +140,11 @@ async fn shell(
         .header(mcp::PROTOCOL_HEADER, mcp::MODERN)
         .header(mcp::METHOD, "tools/call")
         .header(mcp::NAME, "shell")
-        .header(header::CONNECTION, "close")
-        .body(Body::from(encoded))?;
+        .header(header::CONNECTION, "close");
+    if let Some(pin) = session.consumer_pin()? {
+        request = request.header(tunnel::ACCOUNT_IDENTITY_HEADER, pin);
+    }
+    let request = request.body(Body::from(encoded))?;
     let response = timeout(QUERY_TIMEOUT, async {
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         let exchange = async {
@@ -177,9 +184,17 @@ async fn shell(
 }
 
 async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) -> Probe {
+    let mut observed_origin = None;
+    let mut named = false;
     let check = async {
         let (relay, host) = config.host(target)?;
+        named = host
+            .consumer_profile
+            .as_deref()
+            .is_some_and(|profile| profile != "default");
+        reject_ambiguous_default(config, relay, host)?;
         let session = Session::for_root(relay, host, None).await?;
+        observed_origin = Some(session.consumer_origin());
         let (data, address, elapsed) = shell(&session, host, "ls /_hosts").await?;
         let names: BTreeSet<_> = data["entries"]
             .as_array()
@@ -196,6 +211,8 @@ async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) ->
         Ok::<_, crate::Error>(Probe {
             target: target.to_owned(),
             relay: relay.to_owned(),
+            origin: Some(session.consumer_origin()),
+            identity: session.consumer_pin()?,
             online: names.contains(src.device.as_str()) && names.contains(dst.device.as_str()),
             lan,
             latency: elapsed,
@@ -206,11 +223,90 @@ async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) ->
             },
         })
     };
-    match timeout(Duration::from_secs(16), check).await {
-        Ok(Ok(probe)) => probe,
-        Ok(Err(_)) => Probe::failed(target, "offline, unauthorized, or incompatible"),
-        Err(_) => Probe::failed(target, "probe timed out"),
+    let failure = match timeout(Duration::from_secs(16), check).await {
+        Ok(Ok(probe)) => return probe,
+        Ok(Err(_)) if named => {
+            "named consumer profile unavailable, unauthorized or incompatible; run route login TARGET and verify receiver identity support"
+        }
+        Ok(Err(_)) => "offline, unauthorized, or incompatible",
+        Err(_) => "probe timed out",
+    };
+    let mut probe = Probe::failed(target, failure);
+    probe.origin = observed_origin;
+    probe
+}
+
+fn ambiguous_accounts(probes: &[Probe]) -> bool {
+    let mut origins = BTreeSet::new();
+    probes
+        .iter()
+        .filter_map(|probe| probe.origin.as_deref())
+        .any(|origin| !origins.insert(origin))
+}
+
+fn configured_origin(target: &str, host: &Host) -> Result<String> {
+    let (_, domain) = target.split_once('@').ok_or("expected user@relay")?;
+    Ok(
+        url::Url::parse(&format!("https://{domain}:{}", host.server_port))?
+            .origin()
+            .ascii_serialization(),
+    )
+}
+
+fn configured_account_ambiguity(config: &Config, targets: &[&str]) -> Result<bool> {
+    let mut origins = BTreeSet::new();
+    let mut profiles = BTreeSet::new();
+    for target in targets {
+        let (destination, host) = config.host(target)?;
+        if host.lan_token_file.is_some() {
+            continue;
+        }
+        let profile = host.consumer_profile.as_deref().unwrap_or("default");
+        profiles.insert(profile);
+        if !origins.insert(configured_origin(destination, host)?) {
+            return Ok(true);
+        }
     }
+    Ok(profiles.len() > 1)
+}
+
+fn select_target<'a>(config: &'a Config, via: &str) -> Result<&'a str> {
+    let (destination, _) = config.host(via)?;
+    config
+        .background_targets()
+        .into_iter()
+        .find(|target| {
+            config
+                .host(target)
+                .is_ok_and(|(resolved, _)| resolved == destination)
+        })
+        .ok_or("--via must identify one of [background].targets".into())
+}
+
+fn reject_ambiguous_default(config: &Config, target: &str, host: &Host) -> Result<()> {
+    if host.lan_token_file.is_some()
+        || host
+            .consumer_profile
+            .as_deref()
+            .is_some_and(|name| name != "default")
+    {
+        return Ok(());
+    }
+    let origin = configured_origin(target, host)?;
+    for candidate in config.background_targets() {
+        let (other, other_host) = config.host(candidate)?;
+        if other != target
+            && other_host.lan_token_file.is_none()
+            && other_host
+                .consumer_profile
+                .as_deref()
+                .is_none_or(|profile| profile == "default")
+            && configured_origin(other, other_host)? == origin
+        {
+            return Err("multiple accounts on this relay share the legacy default consumer grant; configure separate consumer_profile values first".into());
+        }
+    }
+    Ok(())
 }
 
 fn choose(probes: &[Probe], prefer_lan: bool) -> Option<&Probe> {
@@ -310,6 +406,13 @@ async fn owner_terminal(
     {
         return Err("Windows terminal requires an exact OAuth USER@RELAY".into());
     }
+    if host
+        .consumer_profile
+        .as_deref()
+        .is_some_and(|name| name != "default")
+    {
+        return Err("named consumer profiles currently support route and transfer, not the separate owner-terminal enrollment".into());
+    }
     let session = Session::for_root(relay, host, None)
         .await
         .map_err(|e| format!("Windows terminal [session]: {e}"))?;
@@ -398,7 +501,7 @@ pub(super) async fn run(
         .ok_or("transfer paths must be valid UTF-8")?;
     if argv == ["--help"] || argv == ["-h"] {
         println!(
-            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code | --mobile]\n       ssmcp [-F FILE] route terminal USER@RELAY DEVICE cmd|powershell COMMAND\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. Compatible publishers try an authenticated LAN transfer first and fall back to the selected relay."
+            "Usage: ssmcp [-F FILE] route SOURCE DESTINATION [--via USER@RELAY]\n       ssmcp [-F FILE] transfer SOURCE DESTINATION [--overwrite] [--via USER@RELAY]\n       ssmcp [-F FILE] route login USER@RELAY [--browser | --device-code | --mobile]\n       ssmcp [-F FILE] route logout USER@RELAY\n       ssmcp [-F FILE] route list [--json]\n       ssmcp [-F FILE] route terminal USER@RELAY DEVICE cmd|powershell COMMAND\n\nCandidates come from [background].targets. Each needs separate MCP access; publishing credentials are never reused. A preconfigured .local LAN relay is preferred when verified. Compatible publishers try an authenticated LAN transfer first and fall back to the selected relay."
         );
         return Ok(ExitCode::SUCCESS);
     }
@@ -407,6 +510,14 @@ pub(super) async fn run(
     }
     if !transfer && argv.first() == Some(&"terminal") {
         return Err("usage: ssmcp route terminal USER@RELAY DEVICE cmd|powershell COMMAND".into());
+    }
+    if !transfer && matches!(argv.as_slice(), ["list"] | ["list", "--json"]) {
+        return crate::publisher_oauth::accounts::list_consumers(argv.len() == 2);
+    }
+    if !transfer && let ["logout", target] = argv.as_slice() {
+        let (relay, host) = config.host(target)?;
+        reject_ambiguous_default(config, relay, host)?;
+        return crate::publisher_oauth::accounts::logout_consumer(relay, host).await;
     }
     if let ["login", target, options @ ..] = argv.as_slice() {
         let browser = match options {
@@ -422,6 +533,7 @@ pub(super) async fn run(
             }
         };
         let (relay, host) = config.host(target)?;
+        reject_ambiguous_default(config, relay, host)?;
         if meter_owner_profile.is_some() && (relay != *target || !matches!(browser, Browser::Local))
         {
             return Err(
@@ -434,23 +546,42 @@ pub(super) async fn run(
             None => session,
         };
         let _ = session.header(Some(browser)).await?;
-        println!("Authorized MCP routing for {relay}");
+        if let Some(pin) = session.consumer_pin()? {
+            println!(
+                "Authorized MCP consumer profile {} for {relay} (verified account {})",
+                host.consumer_profile.as_deref().unwrap_or("default"),
+                pin.to_str()?
+            );
+        } else {
+            println!("Authorized MCP routing for {relay} (legacy default grant)");
+        }
         return Ok(ExitCode::SUCCESS);
     }
-    let (source, destination, overwrite) = match argv.as_slice() {
-        [src, dst] => (*src, *dst, false),
-        [src, dst, "--overwrite"] if transfer => (*src, *dst, true),
-        _ => return Err(
-            "usage: ssmcp route SOURCE DESTINATION | ssmcp transfer SOURCE DESTINATION [--overwrite]"
-                .into()
-        ),
+    let [source, destination, options @ ..] = argv.as_slice() else {
+        return Err("expected SOURCE DESTINATION [--overwrite] [--via USER@RELAY]".into());
     };
+    let (source, destination) = (*source, *destination);
+    let (mut overwrite, mut via) = (false, None);
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match *option {
+            "--overwrite" if transfer && !overwrite => overwrite = true,
+            "--via" if via.is_none() => {
+                via = Some(*options.next().filter(|value| !value.starts_with('-')).ok_or("--via requires a target")?);
+            }
+            _ => return Err("invalid route/transfer option; use --via TARGET and optionally --overwrite for transfer".into()),
+        }
+    }
     let src = parse_path(source)?;
     let dst = parse_path(destination)?;
     if source == destination {
         return Err("source and destination must differ".into());
     }
-    let targets = config.background_targets();
+    let targets = if let Some(via) = via {
+        vec![select_target(config, via)?]
+    } else {
+        config.background_targets()
+    };
     if targets.is_empty() {
         return Err(
             "configure [background].targets with authorized relays before automatic routing".into(),
@@ -460,6 +591,7 @@ pub(super) async fn run(
         return Err("automatic routing supports at most 12 configured relays".into());
     }
 
+    let configured_ambiguity = via.is_none() && configured_account_ambiguity(config, &targets)?;
     let mut probes = join_all(
         targets
             .into_iter()
@@ -467,8 +599,14 @@ pub(super) async fn run(
     )
     .await;
     probes.sort_by(|a, b| a.target.cmp(&b.target));
-    let selected = choose(&probes, config.prefer_lan_route());
+    let ambiguous = configured_ambiguity || via.is_none() && ambiguous_accounts(&probes);
+    let selected = if ambiguous {
+        None
+    } else {
+        choose(&probes, config.prefer_lan_route())
+    };
     let view = json!({
+        "reason": ambiguous.then_some("multiple configured or discovered account routes are ambiguous; specify --via TARGET"),
         "selected": selected.map(|p| p.target.as_str()),
         "route": selected.map(|p| if p.lan {"lan-relay"} else {"relay"}),
         "candidates": probes.iter().map(Probe::json).collect::<Vec<_>>(),
@@ -483,10 +621,22 @@ pub(super) async fn run(
     }
     let Some(best) = selected else {
         println!("{}", serde_json::to_string_pretty(&view)?);
-        return Err("no authorized relay currently sees both devices; no transfer started".into());
+        return Err(if ambiguous {
+            "multiple account routes are ambiguous; specify --via TARGET; no transfer started"
+        } else {
+            "no authorized relay currently sees both devices; no transfer started"
+        }
+        .into());
     };
     let (relay, host) = config.host(&best.target)?;
     let session = Session::for_root(relay, host, None).await?;
+    let _ = session.header(None).await?;
+    if session.consumer_pin()? != best.identity || Some(session.consumer_origin()) != best.origin {
+        return Err(
+            "selected consumer identity or relay changed; retry routing before sending a transfer"
+                .into(),
+        );
+    }
     // Do not replay an uncertain transfer request against a second relay: it
     // may have started before the connection closed. Use transfer list/status.
     let command = format!(
@@ -621,6 +771,49 @@ mod tests {
         assert!(!is_private_ip("8.8.8.8".parse().unwrap()));
         assert!(!is_private_ip("2001:4860:4860::8888".parse().unwrap()));
     }
+    #[test]
+    fn same_origin_eligible_accounts_require_explicit_target() {
+        let mut a = Probe::failed("alice", "offline");
+        a.online = true;
+        a.origin = Some("https://one.example".into());
+        let mut b = a.clone();
+        b.target = "bob".into();
+        assert!(ambiguous_accounts(&[a.clone(), b.clone()]));
+        b.online = false;
+        assert!(ambiguous_accounts(&[a.clone(), b.clone()]));
+        b.online = true;
+        b.origin = Some("https://two.example".into());
+        assert!(!ambiguous_accounts(&[a, b]));
+    }
+
+    #[test]
+    fn configured_account_ambiguity_is_independent_of_online_status() {
+        for (text, expected) in [
+            (
+                "[background]\ntargets=['alice@one.example','bob@one.example']",
+                true,
+            ),
+            (
+                "[background]\ntargets=['alice@one.example','alice@two.example']",
+                false,
+            ),
+            (
+                "[background]\ntargets=['alice@one.example','bob@two.example']\n[hosts.'alice@one.example']\nconsumer_profile='personal'\n[hosts.'bob@two.example']\nconsumer_profile='work'",
+                true,
+            ),
+            (
+                "[background]\ntargets=['alice@one.example','alice@two.example']\n[hosts.'alice@one.example']\nconsumer_profile='personal'\n[hosts.'alice@two.example']\nconsumer_profile='personal'",
+                false,
+            ),
+        ] {
+            let config = Config::parse(std::path::Path::new("config.toml"), text).unwrap();
+            assert_eq!(
+                configured_account_ambiguity(&config, &config.background_targets()).unwrap(),
+                expected
+            );
+        }
+    }
+
     #[test]
     fn prioritize_authenticated_lan_then_latency() {
         let mut a = Probe::failed("public-1", "offline");

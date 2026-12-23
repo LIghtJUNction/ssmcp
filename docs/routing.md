@@ -32,6 +32,36 @@ ssmcp route login alice@public.example
 
 The normal command offers device-code login where available, otherwise browser authorization. You may explicitly specify `--device-code` or `--browser`. The receiver must grant access to the relevant device names and file mounts. LAN receivers use the existing separately provisioned account token.
 
+## Multiple accounts on one relay
+
+Publishing already supports distinct user@relay targets on the same relay. MCP consumer authorization is separate: give each account its own **local** profile name.
+
+```toml
+[background]
+targets = ["alice@relay.example", "bob@relay.example"]
+
+[hosts."alice@relay.example"]
+consumer_profile = "personal"
+
+[hosts."bob@relay.example"]
+consumer_profile = "work"
+```
+
+```sh
+ssmcp route login alice@relay.example
+ssmcp route login bob@relay.example
+ssmcp route list --json
+ssmcp route /_hosts/laptop/files/demo.mp4 /_hosts/phone/files/demo.mp4 --via bob@relay.example
+ssmcp transfer /_hosts/laptop/files/demo.mp4 /_hosts/phone/files/demo.mp4 --via bob@relay.example
+ssmcp route logout alice@relay.example
+```
+
+Select the correct account in the browser for each authorization. A profile is only a local label, not an asserted server username. The relay authenticates each grant and provides an opaque, relay-local account fingerprint. The CLI pins that identity on every named-profile request and refresh. A different account cannot silently replace a saved profile, including after logout. Duplicate accounts in separate named profiles are rejected. Use another local profile for a different account.
+
+Named profiles use independently locked, private credential records and do not copy the legacy default credential. Existing single-account configurations continue using the legacy default (explicitly `consumer_profile = "default"` if desired). Multiple same-origin targets must not share this implicit legacy credential. When multiple OAuth targets share a configured or discovered receiver, or different explicit local consumer profiles are configured, specify `--via TARGET` even if only one is online. This prevents failover into the wrong account when device names match. Unique-relay configurations using the same local profile retain normal automatic routing. No ambiguous transfer is started.
+
+Named profiles require a compatible receiver with authenticated `HEAD /mcp` identity support. Older receivers and Workers without this feature remain usable through the single-account legacy default; named-profile requests fail rather than silently downgrade. Token signing key rotation may invalidate the pinned identity; register a new local profile after confirming the relay identity. LAN tokens retain their existing account-specific configuration and do not use OAuth profiles. The separate owner-terminal enrollment is not a named route profile.
+
 ## Select or start a copy
 
 ```sh
