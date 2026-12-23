@@ -17,7 +17,7 @@ import org.json.JSONObject;
 public final class Publisher extends Service {
     private static final String MANAGER="app.ssmcp.relay",CHANNEL="publishing";
     private static final int CHECK_CLI=25;
-    private static final String CLI_VERSION="0.30.4";
+    private static final String CLI_VERSION="0.30.5";
     // Publishing blocks its executor until the relay disconnects.
     private final ExecutorService checks=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());

@@ -35,6 +35,15 @@ public final class UpdatePolicyTest {
         }
         check(!nextManager.matches("app.ssmcp.relay", "app.ssmcp.relay", 26, 27, "0.2.15", releaseKey, new byte[]{9}));
         check(!nextManager.matches("app.ssmcp.relay", "app.ssmcp.relay", 27, 27, "0.2.15", releaseKey, releaseKey));
+        UpdatePolicy manager28 = new UpdatePolicy("android-v0.2.16", "0.2.16", 28, 7000000, hash);
+        UpdatePolicy bundle28 = new UpdatePolicy("v0.30.5", "0.2.16", 28, 7000000, hash);
+        check(manager28.url.equals(UpdatePolicy.ROOT + "download/android-v0.2.16/ssmcp-android.apk"));
+        for (int installed : new int[]{25, 26, 27}) {
+            check(manager28.matches("app.ssmcp.relay", "app.ssmcp.relay", installed, 28, "0.2.16", releaseKey, releaseKey));
+            check(bundle28.matches("app.ssmcp.relay", "app.ssmcp.relay", installed, 28, "0.2.16", releaseKey, releaseKey));
+        }
+        check(!manager28.matches("app.ssmcp.relay", "app.ssmcp.relay", 27, 28, "0.2.16", releaseKey, new byte[]{9}));
+        check(!manager28.matches("app.ssmcp.relay", "app.ssmcp.relay", 28, 28, "0.2.16", releaseKey, releaseKey));
         reject("android-v0.1.9", 10, 56789, hash);
         check(UpdatePolicy.trusted(new URL(UpdatePolicy.RAW_FEED)));
         check(!UpdatePolicy.trusted(new URL(UpdatePolicy.RAW_FEED+"?other")));

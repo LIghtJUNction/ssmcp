@@ -2,8 +2,9 @@
 schemaVersion: 1
 id: ssmcp
 name: SSMCP
-summary: Publish configured MCP mounts from arm64 Android at boot. Set the startup command and mount configuration in plain text files.
+summary: 安全共享 Android 设备的受控 MCP 资源，支持多中继与插件管理。 Secure MCP sharing with multi-relay and plugins.
 description: packaging/magisk/README.md
+icon: website/ssmcp-icon.png
 license: MIT
 homepage: https://github.com/LIghtJUNction/ssmcp
 support: https://github.com/LIghtJUNction/ssmcp/issues
