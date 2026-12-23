@@ -57,6 +57,7 @@ final class LocalModuleSheet {
             actions.removeAllViews();status.setText(result.label(a));
             row("refresh",t("刷新状态","Refresh status"),()->control("status"));
             if(!result.ready())return;
+            showTraffic(result.traffic);
             if("stopped".equals(result.state)) row("power",t("启动 SSMCP","Start SSMCP"),()->control("start"));
             else{
                 row("refresh",t("重启 SSMCP","Restart SSMCP"),()->confirm(t("重启服务","Restart service"),
@@ -69,6 +70,31 @@ final class LocalModuleSheet {
             row("shield",t("校验配置","Validate configuration"),this::validate);
             row("phone",t("一键安装并配置 Android MCP","Install and configure Android MCP"),this::askSetup);
         });
+    }
+    private void showTraffic(JSONObject traffic){
+        a.space(actions,12);
+        a.text(actions,t("本机中继传输有效负载","This device · relay payload"),15,a.ink,true);
+        if(traffic==null){
+            a.text(actions,t("流量统计暂不可用。更新模块并启动服务后开始记录。","Traffic stats unavailable. Update the module and start the service to begin measuring."),13,a.sub,false);return;
+        }
+        JSONObject total=traffic.optJSONObject("total"), relays=traffic.optJSONObject("relays");
+        a.text(actions,traffic.optString("month")+" (UTC) · "+t("合计 ","Total ")+TrafficView.combined(total),17,a.ink,true);
+        a.text(actions,TrafficView.direction(total,t("上传","Up"),t("下载","Down")),14,a.ink,false);
+        java.util.Iterator<String> names=relays.keys();
+        while(names.hasNext()){
+            String name=names.next();JSONObject value=relays.optJSONObject(name);
+            a.space(actions,5);
+            a.text(actions,"(other)".equals(name)?t("其他连接","Other connections"):name,13,a.ink,true);
+            a.text(actions,TrafficView.direction(value,t("上传","Up"),t("下载","Down")),13,a.sub,false);
+        }
+        a.space(actions,6);
+        a.text(actions,t("记录始于 ","Measured since ")+TrafficView.date(traffic.optLong("first_seen"))+" UTC · "+t("最近记录 ","Last sample ")+TrafficView.date(traffic.optLong("updated_at"))+" UTC",12,a.sub,false);
+        if(traffic.optLong("checkpoint_at",0)>0)a.text(actions,t("最近保存 ","Last checkpoint ")+TrafficView.date(traffic.optLong("checkpoint_at"))+" UTC",12,a.sub,false);
+        if(traffic.optBoolean("stale"))a.text(actions,t("检查点较旧：可能处于空闲、服务停止或保存延迟。","Older checkpoint: idle, stopped or storage delayed."),12,a.sub,false);
+        if(traffic.optBoolean("limited"))a.text(actions,t("部分连接合并显示或记录范围受限。","Some connections are grouped or history is limited."),12,a.sub,false);
+        a.text(actions,t("UTC自然月；仅本机模块发布端中继二进制负载（压缩后）；包括请求/响应及重传。每5秒尝试保存，正常停止时补存。异常退出或存储失败时可能漏记。运营商流量、TLS/WS控制、握手、直连局域网和账号配额另计。",
+            "UTC calendar month; this module publisher's relay binary payload after compression, including requests, responses and retries. Attempts checkpoints every 5 seconds and flushes on normal stop. Abrupt exits or storage failures may lose recent samples. Carrier data, TLS/WS control, handshake, direct LAN and account quota are separate."),12,a.sub,false);
+        a.space(actions,12);
     }
     private void validate(){
         work(t("正在校验…","Validating…"),()->ModuleControl.config("validate",EMPTY),r->
