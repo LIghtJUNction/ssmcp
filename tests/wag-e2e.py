@@ -12,6 +12,7 @@ import http.client
 import importlib.util
 import json
 import os
+import runpy
 from pathlib import Path
 import sys
 import tempfile
@@ -61,7 +62,7 @@ class Provider:
         self.config = site.root / "wag.toml"
         self.policy()
 
-    def policy(self, denied=(), disabled=False, operations=None, overlap=False, tools=False):
+    def policy(self, denied=(), disabled=False, operations=None, overlap=False, tools=False, upload=False):
         operations = operations or ["read", "list", "inspect", "traverse"]
         sections = []
         for registration, tenant in [("acme", "acme"), ("beta", "acme" if overlap else "beta")]:
@@ -81,6 +82,12 @@ access_token_lifetime_seconds = 300
 device = "light"
 path = "/docs/shared/report.txt"
 operations = {json.dumps(operations)}
+''')
+            if upload:
+                sections.append('''[[providers.permissions]]
+device = "light"
+path = "/docs/shared"
+operations = ["create", "traverse"]
 ''')
             if tools:
                 sections.append('''[[providers.permissions]]
@@ -270,6 +277,34 @@ def main():
             provider.policy()
             fx.require(caller.rpc("tools/list")[0] in (401,403), "execution session survived a changed policy")
             checks.append("exact executable x grants need no read/write; sibling/raw bypass, cross-workload reuse and revoked policy are denied")
+
+            # A real scoped workload grant is required for the data-plane PUT.
+            # The SDK sends the issuing token only on this same-origin ticket;
+            # a sibling directory outside the temporary grant stays denied.
+            provider.policy(upload=True)
+            upload_token, _ = provider.token("agent/upload-helper")
+            sdk = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/ssmcp_upload.py"))
+            uploader = sdk["Uploader"](site.origin + "/mcp", upload_token, context=site.tls)
+            source = site.root / "generated-workload.bin"
+            payload = b"workload upload fixture bytes"
+            source.write_bytes(payload)
+            allowed = "/_hosts/light/docs/shared/helper-workload.bin"
+            receipt = uploader.upload_file(source, allowed)
+            fx.require(receipt["status"] == "complete"
+                       and receipt["sha256"] == hashlib.sha256(payload).hexdigest()
+                       and (site.root / "docs/shared/helper-workload.bin").read_bytes() == payload,
+                       "helper WAG upload did not publish exact bytes")
+            fx.require(upload_token not in json.dumps(receipt), "helper receipt leaked workload token")
+            try:
+                uploader.upload_file(source, "/_hosts/light/docs/outside-helper.bin")
+            except sdk["UploadError"]:
+                pass
+            else:
+                raise AssertionError("helper upload escaped WAG path scope")
+            fx.require(not (site.root / "docs/outside-helper.bin").exists(), "ungranted upload was published")
+            provider.policy()
+            checks.append("cloud helper uploads exact bytes with real issuing workload token; outside-scope create denied")
+
             first, _ = provider.token("agent/first")
             second, _ = provider.token("agent/second")
             a, b = fx.Mcp(site, fx.OWNER, token=first), fx.Mcp(site, fx.OWNER, token=second)
