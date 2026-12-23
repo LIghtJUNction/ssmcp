@@ -177,12 +177,32 @@ function retryButton(row, target, label, pending) {
   retry.onclick = () => retryRelay(target);
 }
 
-function showPrompt(row, target, prompt, uri) {
+function loginChoices(row, target, item, pending) {
+  const options = element(row, "div", "choices login-options");
+  const modes = item.login_modes || {};
+  for (const [mode, capability, label] of [
+    ["device-code", "device_code", "login_device_code"],
+    ["mobile", "mobile", "login_mobile"],
+    ["oauth", "oauth", "login_oauth"]
+  ]) {
+    const button = element(options, "button", "flat", text(label));
+    const available = modes[capability] === true;
+    button.disabled = pending || busy || !available;
+    button.setAttribute("aria-pressed", String(item.login_mode === mode));
+    button.title = available ? text(label) : text(mode === "mobile" ? "login_mobile_unavailable" : "login_mode_unavailable");
+    button.onclick = () => { if (!button.disabled) return retryRelay(target, mode); };
+  }
+  if (!modes.mobile) element(row, "p", "detail", text("login_mobile_unavailable"));
+}
+
+function showPrompt(row, target, prompt, uri, mode) {
   const until = new Date(prompt.expires_at * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
-  const key = prompt.code ? "device_code" : "browser_login";
+  const key = mode === "mobile" ? "mobile_login" : prompt.code ? "device_code" : "browser_login";
   const hint = element(row, "div", "line hint");
   element(hint, "span", "", text(key).replace("{time}", until));
   retryButton(hint, target, prompt.code ? "new_code" : "new_login", false);
+  if (mode === "mobile") element(row, "p", "detail", text("login_mobile_pending"));
+  if (!prompt.code) element(row, "p", "detail", text("login_oauth_local"));
   if (prompt.code) {
     const line = element(row, "div", "line");
     element(line, "code", "device-code", prompt.code);
@@ -232,10 +252,11 @@ function renderRelays() {
     for (const label of target.match(/[^.@]+[.@]?|[.@]/g) || []) element(name, "bdi", "", label);
     element(line, "span", "relay-state", text("relay_" + state)).dataset.state = state;
     if (state === "failed" && item.detail) element(row, "p", "detail", item.detail);
+    if (state === "authorizing" || state === "failed") loginChoices(row, target, item, pending);
     if (prompt && !pending) {
       const uri = loginUrl(prompt.url);
       if (!expiredPrompt && uri) {
-        showPrompt(row, target, prompt, uri);
+        showPrompt(row, target, prompt, uri, item.login_mode);
         continue;
       }
       element(row, "p", "detail", text(expiredPrompt ? "login_expired" : "invalid_login"));
@@ -625,7 +646,7 @@ async function startPublisher() {
   }
 }
 
-async function retryRelay(target) {
+async function retryRelay(target, mode) {
   if (busy || disconnected || retrying.has(target)) return;
   if (!config.hidden && editor.value !== savedConfig) {
     messageKey = "start_save_required";
@@ -640,7 +661,7 @@ async function retryRelay(target) {
   try {
     const response = await fetch("/retry", {
       method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ target }),
+      body: JSON.stringify(mode ? { target, mode } : { target }),
     });
     if (!response.ok) {
       const feedback = await response.json().catch(() => ({ key: "start_failure" }));

@@ -49,6 +49,14 @@ public final class PublisherConfig {
                 String.join("\n",rows.values())+"\n",rows.size());
     }
 
+    /** Only fixed supported flags may cross the companion command boundary. */
+    public static String loginFlag(String mode) {
+        if(mode==null || "device-code".equals(mode))return "--device-code";
+        if("mobile".equals(mode))return "--mobile";
+        if("oauth".equals(mode))return "--browser";
+        throw new IllegalArgumentException("Invalid publisher sign-in mode");
+    }
+
     public static String target(String account,String host) {
         if(account==null || host==null || !account.matches("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") ||
                 !host.matches("[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}|\\[[A-Fa-f0-9:]+\\]"))

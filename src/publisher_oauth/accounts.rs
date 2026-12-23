@@ -966,6 +966,8 @@ mod tests {
         let before = fs::read(&ordinary_record).unwrap();
         let session = Session {
             prompt: None,
+            #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+            android_capabilities: None,
             tls: Arc::new(
                 tunnel::client_tls(
                     &crate::config::Config::parse(Path::new("config.toml"), "")
@@ -1020,6 +1022,8 @@ mod tests {
         let saved = credentials();
         let session = Session {
             prompt: None,
+            #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+            android_capabilities: None,
             tls: Arc::new(
                 tunnel::client_tls(
                     &crate::config::Config::parse(Path::new("config.toml"), "")

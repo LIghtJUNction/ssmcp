@@ -27,6 +27,12 @@ public final class PublisherConfigTest {
         catch(IllegalArgumentException expected){}
         try{multi.runtime("alice","example.com",0);throw new AssertionError();}
         catch(IllegalArgumentException expected){}
-        System.out.println("PASS shared publisher template, mount validation, per-launch targets");
+        expect("--device-code".equals(PublisherConfig.loginFlag(null)));
+        expect("--device-code".equals(PublisherConfig.loginFlag("device-code")));
+        expect("--mobile".equals(PublisherConfig.loginFlag("mobile")));
+        expect("--browser".equals(PublisherConfig.loginFlag("oauth")));
+        try{PublisherConfig.loginFlag("--exec arbitrary");throw new AssertionError();}
+        catch(IllegalArgumentException expected){}
+        System.out.println("PASS shared publisher template, mount validation, per-launch targets and fixed sign-in modes");
     }
 }

@@ -10,6 +10,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from urllib.parse import parse_qs
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("server-trust.py")))
 TEST = "client::android::runtime::tests::android_menu_tls_preflight"
@@ -32,11 +33,17 @@ def check_three_relays(args, root, ca, cert, key):
             def reply(path, server=server, target=target):
                 origin = server.origin
                 if path.startswith("/.well-known/oauth-protected-resource/"):
+                    if target == "first":
+                        return 200, {}, {"resource": origin + "/tunnel/first",
+                                         "authorization_servers": [origin + "/"],
+                                         "ssmcp_connection_name": {"status": "registered"}}
                     return 404, {}, None
                 if path == "/.well-known/oauth-authorization-server":
                     return 200, {}, {"issuer": origin + "/", "authorization_endpoint": origin + "/authorize",
                                      "registration_endpoint": origin + "/register", "token_endpoint": origin + "/token",
-                                     "device_authorization_endpoint": origin + "/device-code"}
+                                     "device_authorization_endpoint": origin + "/device-code",
+                                     "ssmcp_mobile_device_approval": True,
+                                     "grant_types_supported": ["authorization_code", "urn:ietf:params:oauth:grant-type:device_code"]}
                 if path == "/register":
                     return 200, {}, {"client_id": "fixture-client"}
                 if path == "/device-code":
@@ -60,8 +67,14 @@ def check_three_relays(args, root, ca, cert, key):
         subprocess.run([args.cargo, "test", "--locked", "--lib", "--target-dir", str(args.target_dir),
                         "client::android::runtime::tests::android_menu_three_relays", "--", "--exact", "--ignored"],
                        env=env, check=True, timeout=300)
-        assert [sum(r[1] == "/device-code" for r in server.received) for server in servers] == [2, 1, 0]
-        print("PASS Android concurrent pending code, independent TLS approval, saved login and per-relay retry")
+        assert [sum(r[1] == "/device-code" for r in server.received) for server in servers] == [3, 1, 0]
+        requests = [parse_qs(body.decode() if isinstance(body,bytes) else body)
+                    for method,path,headers,body in first.received if path == "/device-code"]
+        assert [entry.get("approval_mode") for entry in requests] == [None,None,["mobile"]]
+        assert all(entry["scope"]==["publish"] for entry in requests)
+        assert all("authorization" not in headers for server in servers
+                   for method,path,headers,body in server.received if path in ("/register","/device-code"))
+        print("PASS Android concurrent pending code, independent TLS approval, saved login and per-relay device/mobile/OAuth choice")
 
 
 def main():

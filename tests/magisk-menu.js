@@ -17,7 +17,7 @@ const peer = { challenge: "observed-nonce", authority: "relay.example:443", fing
 function node(tagName) {
   return {
     tagName, textContent: "", value: "", hidden: false, disabled: false, children: [],
-    dataset: {}, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() { this.focused = true; },
+    dataset: {}, setAttribute(key,value) { this[key]=value; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() { this.focused = true; },
     set innerHTML(_) { throw new Error("menu must render untrusted strings as text"); },
     append(child) { this.children.push(child); child.remove = () => this.children.splice(this.children.indexOf(child), 1); },
     replaceChildren() { this.children = []; },
@@ -319,10 +319,10 @@ async function main() {
     const expires_at = Math.floor(Date.now() / 1000) + 180;
     const first = { target: "a@failed.example", state: "failed", detail: "<img src=invalid>" };
     const second = { target: "b@online.example", state: "authorized" };
-    const third = { target: "c@one.example", state: "authorizing", prompt: {
+    const third = { target: "c@one.example", state: "authorizing", login_mode:"auto", login_modes:{device_code:true,mobile:true,oauth:false}, prompt: {
       code: "AAAA-BBBB", url: "https://one.example/device?user_code=AAAA-BBBB", expires_at,
     } };
-    const fourth = { target: "d@two.example", state: "authorizing", prompt: {
+    const fourth = { target: "d@two.example", state: "authorizing", login_mode:"oauth", login_modes:{device_code:false,mobile:false,oauth:true}, prompt: {
       code: "CCCC-DDDD", url: "https://two.example/device", expires_at,
     } };
     const status = { state: "partial", connections: [{ target: second.target, connected: true }],
@@ -345,9 +345,21 @@ async function main() {
     assert.equal(copy.textContent, locales.en.copied);
     await app.update(status);
     assert.ok(find(list.children[3], "button").includes(copy));
-    await find(list.children[0], "button")[0].onclick();
-    assert.deepEqual(app.calls.map(([path]) => path), ["/retry"]);
-    assert.deepEqual(JSON.parse(app.calls[0][1].body), { target: first.target });
+    const choice = (row,label) => find(row,"button").find(item=>item.textContent===locales.en[label]);
+    assert.equal(choice(list.children[0],"login_device_code").disabled,true);
+    assert.equal(choice(list.children[2],"login_device_code").disabled,false);
+    assert.equal(choice(list.children[2],"login_mobile").disabled,false);
+    assert.equal(choice(list.children[2],"login_oauth").disabled,true);
+    assert.equal(choice(list.children[3],"login_mobile").disabled,true);
+    assert.equal(choice(list.children[3],"login_oauth").disabled,false);
+    assert.equal(choice(list.children[3],"login_oauth")["aria-pressed"],"true");
+    await choice(list.children[2],"login_oauth").onclick();
+    assert.equal(app.calls.length,0);
+    await choice(list.children[2],"login_mobile").onclick();
+    assert.deepEqual(JSON.parse(app.calls[0][1].body), { target: third.target, mode:"mobile" });
+    await choice(list.children[0],"retry").onclick();
+    assert.deepEqual(app.calls.map(([path]) => path), ["/retry","/retry"]);
+    assert.deepEqual(JSON.parse(app.calls[1][1].body), { target: first.target });
     await app.disconnect();
     assert.equal(list.children.length, 0);
     await app.reconnect();
@@ -357,8 +369,8 @@ async function main() {
     await app.update(status);
     assert.equal(find(list, "code").length, 0);
     assert.equal(find(list, "a").length, 0);
-    assert.equal(find(list.children[2], "p")[0].textContent, locales.en.login_expired);
-    assert.equal(find(list.children[3], "p")[0].textContent, locales.en.invalid_login);
+    assert.ok(find(list.children[2], "p").some(item=>item.textContent===locales.en.login_expired));
+    assert.ok(find(list.children[3], "p").some(item=>item.textContent===locales.en.invalid_login));
     fourth.prompt = { code: "", url: "https://two.example/authorize", expires_at };
     await app.update(status);
     assert.equal(find(list, "code").length, 0);

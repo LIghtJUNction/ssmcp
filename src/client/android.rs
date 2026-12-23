@@ -435,7 +435,9 @@ mod runtime {
     };
 
     use super::*;
-    use crate::publisher_oauth::{Browser, DevicePrompt, Session};
+    use crate::publisher_oauth::{
+        AndroidLoginCapabilities, AndroidLoginMode, Browser, DevicePrompt, Session,
+    };
     use crate::server_trust::{Store, UntrustedServer};
     use axum::{
         Router,
@@ -662,25 +664,46 @@ mod runtime {
         target: String,
         config: Arc<Snapshot>,
         prompt: watch::Receiver<Option<DevicePrompt>>,
+        mode: AndroidLoginMode,
+        capabilities: Arc<Mutex<Option<AndroidLoginCapabilities>>>,
         phase: Arc<Mutex<Phase>>,
         task: AbortOnDropHandle<()>,
     }
 
     impl Relay {
         fn launch(state: &Path, target: String, config: Arc<Snapshot>) -> Self {
+            Self::launch_mode(state, target, config, AndroidLoginMode::Auto)
+        }
+
+        fn launch_mode(
+            state: &Path,
+            target: String,
+            config: Arc<Snapshot>,
+            mode: AndroidLoginMode,
+        ) -> Self {
             let directory = state.to_owned();
             let destination = target.clone();
             let snapshot = config.clone();
-            Self::attempt(target, config, move |prompt| async move {
+            let capabilities = Arc::new(Mutex::new(None));
+            let advertised = capabilities.clone();
+            let browser = match mode {
+                AndroidLoginMode::Auto => Browser::AndroidMenu,
+                _ => Browser::AndroidMenuChoice(mode),
+            };
+            let mut relay = Self::attempt(target, config, move |prompt| async move {
                 let path = directory.join("config.toml");
                 let (_, host) = crate::config::Config::parse_snapshot(&path, &snapshot)?
                     .resolve_publisher(&path, &destination)?;
-                Session::for_android(&destination, &host, &directory, Browser::AndroidMenu)
+                Session::for_android(&destination, &host, &directory, browser)
                     .await?
                     .with_device_prompt(prompt)
-                    .ensure_authorized(Browser::AndroidMenu)
+                    .with_android_login_capabilities(advertised)
+                    .ensure_authorized(browser)
                     .await
-            })
+            });
+            relay.mode = mode;
+            relay.capabilities = capabilities;
+            relay
         }
 
         fn attempt<F>(
@@ -715,17 +738,25 @@ mod runtime {
                 target,
                 config,
                 prompt,
+                mode: AndroidLoginMode::Auto,
+                capabilities: Arc::new(Mutex::new(None)),
                 phase,
                 task,
             }
         }
 
-        fn retry(&mut self, state: &Path) {
-            *self = Self::launch(state, self.target.clone(), self.config.clone());
+        fn retry(&mut self, state: &Path, mode: Option<AndroidLoginMode>) {
+            *self = Self::launch_mode(
+                state,
+                self.target.clone(),
+                self.config.clone(),
+                mode.unwrap_or(self.mode),
+            );
         }
 
         fn view(&self, trust: &mut Value) -> Value {
-            let mut row = json!({"target":self.target});
+            let mut row = json!({"target":self.target,"login_mode":self.mode,
+                "login_modes": *self.capabilities.lock().expect("Android login capabilities")});
             let phase = self.phase.lock().expect("Android login");
             let state = match &*phase {
                 Phase::Connecting => match &*self.prompt.borrow() {
@@ -764,6 +795,8 @@ mod runtime {
     #[serde(deny_unknown_fields)]
     struct Retry {
         target: String,
+        #[serde(default)]
+        mode: Option<AndroidLoginMode>,
     }
 
     #[derive(serde::Deserialize)]
@@ -1174,7 +1207,7 @@ mod runtime {
             let Ok(request) = serde_json::from_str::<Retry>(contents) else {
                 return StatusCode::BAD_REQUEST.into_response();
             };
-            self.resume_relay(|relay| relay.target == request.target, None)
+            self.resume_relay(|relay| relay.target == request.target, None, request.mode)
         }
 
         fn trust_decision(&self, headers: &HeaderMap, contents: &str, approve: bool) -> Response {
@@ -1190,6 +1223,7 @@ mod runtime {
                     Phase::Trust(peer) if peer.matches(&decision))
                 },
                 Some(approve),
+                None,
             )
         }
 
@@ -1197,6 +1231,7 @@ mod runtime {
             &self,
             matches: impl Fn(&Relay) -> bool,
             approve: Option<bool>,
+            mode: Option<AndroidLoginMode>,
         ) -> Response {
             let Ok(_operation) = self.operation.try_lock() else {
                 return json_response(StatusCode::CONFLICT, json!({"key": "config_busy"}));
@@ -1237,7 +1272,20 @@ mod runtime {
                     );
                 }
             }
-            relay.retry(&self.status.state);
+            if let Some(mode) = mode
+                && mode != AndroidLoginMode::Auto
+                && !relay
+                    .capabilities
+                    .lock()
+                    .expect("Android login capabilities")
+                    .is_some_and(|value| value.supports(mode))
+            {
+                return json_response(
+                    StatusCode::CONFLICT,
+                    json!({"key": "login_mode_unavailable"}),
+                );
+            }
+            relay.retry(&self.status.state, mode);
             *self.start.lock().expect("Android start status") = json!({"key":"start_success"});
             if approve.is_some() {
                 StatusCode::NO_CONTENT

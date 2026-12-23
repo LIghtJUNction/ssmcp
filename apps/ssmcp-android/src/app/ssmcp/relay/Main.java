@@ -274,7 +274,7 @@ public final class Main extends Surface {
                 authenticate(draft,token?value:null,passkey[0]);
             }catch(Exception ex){err.setVisibility(View.VISIBLE);err.setText(error(ex));}
         };
-        TextView signIn=add(page,button(token?lang("连接","Connect"):lang("登录","Sign in"),true,start));
+        TextView signIn=add(page,button(token?lang("连接","Connect"):lang("浏览器 OAuth 登录","Browser OAuth sign-in"),true,start));
         signIn.setTextColor(bg);
         hit(signIn,ink,28,start);
         (token?secret:address).setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -286,6 +286,11 @@ public final class Main extends Surface {
             add(page,button(lang("使用通行密钥","Sign in with a passkey"),false,()->{
                 passkey[0]=true;try{start.run();}finally{passkey[0]=false;}
             }));
+            space(page,10);
+            section(page,lang("已登录账户的设备审批","Device approval with an existing account"));
+            add(page,button(lang("设备码审批","Approve device code"),false,()->approvalEntry(address,false)));
+            add(page,button(lang("手机 App 审批","Mobile app approval"),false,()->approvalEntry(address,true)));
+            text(page,lang("这两项用于授权其他设备，需要已有账号；首次登录请选择浏览器 OAuth。","These approve another device using an existing account. Use browser OAuth for your own first sign-in."),13,sub,false);
         }
         TextView alternative=add(page,button(token?lang("返回浏览器登录","Sign in with a browser"):lang("使用访问令牌","Use an access token"),false,()->{loginLabel=another?alias.getText().toString().trim():"";retryConnect(address.getText().toString(),!token);}));
         hit(alternative,0,26,()->{loginLabel=another?alias.getText().toString().trim():"";retryConnect(address.getText().toString(),!token);});
@@ -296,6 +301,35 @@ public final class Main extends Surface {
         }
         fill(page);space(page,22);
         enter(page);
+    }
+    private void approvalEntry(EditText address,boolean mobile){
+        // Approval is not a new consumer login. Never inject the current token into a browser
+        // or silently switch to another account on the same relay.
+        boolean matching=false;
+        try{matching=current!=null && current.active() &&
+                current.endpoint.equals(Relay.normalize(this,address.getText().toString()));}
+        catch(Exception ignored){}
+        if(matching && !gate.blocked()){
+            Relay owner=current;
+            new AlertDialog.Builder(this)
+                    .setTitle(lang("使用已登录账户审批","Approve with existing account"))
+                    .setMessage(lang("使用此本机账户审批另一台设备：","Approve another device with this local account: ") + owner.label)
+                    .setNegativeButton(lang("取消","Cancel"),null)
+                    .setPositiveButton(lang("继续","Continue"),(d,which)->{
+                        if(current!=null && current.id.equals(owner.id) && owner.active()&&!gate.blocked()){
+                            home(2);
+                            if(!mobile)code();
+                        }
+                    }).show();
+            return;
+        }
+        String title=mobile?lang("手机 App 审批","Mobile app approval"):lang("设备码审批","Approve device code");
+        String detail=mobile?lang("手机审批用于已绑定的发布设备。请先使用浏览器 OAuth 登录对应账号，再打开授权页查看待审批请求。通知取决于系统权限和轮询。",
+                "Mobile approval is for linked publishing devices. Sign in to the account with browser OAuth, then view pending requests in Approvals. Notifications depend on Android permission and polling."):
+                lang("请先登录签发设备码的中继账号，再从授权页核对并批准另一台设备。设备码不是本应用的新登录凭证。",
+                "Sign in to the relay account first, then check and approve another device in Approvals. A device code is not a new sign-in for this app.");
+        new AlertDialog.Builder(this).setTitle(title).setMessage(detail)
+                .setPositiveButton(lang("返回 OAuth 登录","Back to OAuth sign-in"),null).show();
     }
     private void browser(String url){
         try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}

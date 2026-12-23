@@ -425,6 +425,14 @@ async fn pending_device_code_does_not_block_other_codes_or_trust() {
     assert_eq!(fixture.decision("reject", &status["trust"]).await.0, 204);
     let request = json!({"target":"first@localhost"}).to_string();
     assert_eq!(fixture.request("POST", "/retry", &request, &[("Authorization", None)]).await.0, 401);
+    let unknown = json!({"target":"first@localhost","mode":"invalid"}).to_string();
+    assert_eq!(fixture.request("POST", "/retry", &unknown, &[]).await.0, 400);
+    let mobile = json!({"target":"first@localhost","mode":"mobile"}).to_string();
+    assert_eq!(fixture.request("POST", "/retry", &mobile, &[]).await.0, 409);
+    let status = fixture.wait_for_state(0, "authorizing").await;
+    assert_eq!(status["relays"][0]["prompt"]["code"], "ABCD-1234");
+    assert_eq!(status["relays"][2]["prompt"]["code"], "EFGH-5678");
+
     assert_eq!(fixture.request("POST", "/retry", &json!({"target":"other@localhost"}).to_string(), &[]).await.0, 409);
     assert_eq!(fixture.request("POST", "/retry", &request, &[]).await.0, 202);
     let status = fixture.wait_for_state(2, "authorizing").await;
@@ -462,6 +470,26 @@ async fn android_menu_three_relays() {
     assert_eq!(status["relays"][1]["prompt"], *second);
     assert_eq!(status["relays"][2]["state"], "authorized");
     assert!(!status.to_string().contains("fixture-poll-secret"));
+    assert_eq!(status["relays"][0]["login_modes"]["mobile"], true);
+    assert_eq!(status["relays"][1]["login_modes"]["mobile"], false);
+    let denied = json!({"target":"second@localhost","mode":"mobile"}).to_string();
+    assert_eq!(fixture.request("POST","/retry",&denied,&[]).await.0,409);
+    let mobile = json!({"target":"first@localhost","mode":"mobile"}).to_string();
+    assert_eq!(fixture.request("POST","/retry",&mobile,&[]).await.0,202);
+    let status = fixture.wait_for_state(0,"authorizing").await;
+    assert_eq!(status["relays"][0]["login_mode"],"mobile");
+    assert_eq!(status["relays"][0]["prompt"]["code"],"FIRST-3");
+    assert_eq!(status["relays"][1]["prompt"],*second);
+    let oauth = json!({"target":"first@localhost","mode":"oauth"}).to_string();
+    assert_eq!(fixture.request("POST","/retry",&oauth,&[]).await.0,202);
+    let status = fixture.wait_for_state(0,"authorizing").await;
+    assert_eq!(status["relays"][0]["login_mode"],"oauth");
+    assert_eq!(status["relays"][0]["prompt"]["code"],"");
+    let url = status["relays"][0]["prompt"]["url"].as_str().unwrap();
+    assert!(url.contains("/authorize?") && url.contains("code_challenge_method=S256"));
+    assert!(!url.contains("code_verifier") && !status.to_string().contains("fixture-poll-secret"));
+    assert_eq!(status["relays"][1]["prompt"],*second);
+    assert_eq!(status["relays"][2]["state"],"authorized");
     fixture.menu.cancel_relays().await;
 }
 

@@ -26,7 +26,32 @@ public final class AccountStorageFixture extends Activity {
             runOnUiThread(this::finish);
         }).start();
     }
+    private void loginOptions() throws Exception{
+        java.net.URI origin=java.net.URI.create("https://relay.example");
+        JSONObject doc=new JSONObject().put("resource",origin+"/tunnel/alice")
+                .put("authorization_servers",new org.json.JSONArray().put(origin.toString()))
+                .put("scopes_supported",new org.json.JSONArray().put("publish"))
+                .put("ssmcp_connection_name",new JSONObject().put("status","registered"));
+        JSONObject meta=new JSONObject().put("issuer",origin.toString())
+                .put("authorization_endpoint",origin+"/oauth/authorize")
+                .put("token_endpoint",origin+"/oauth/token").put("registration_endpoint",origin+"/oauth/register")
+                .put("device_authorization_endpoint",origin+"/oauth/device/code").put("ssmcp_mobile_device_approval",true)
+                .put("grant_types_supported",new org.json.JSONArray().put("authorization_code").put("urn:ietf:params:oauth:grant-type:device_code"));
+        PublisherLoginOptions all=PublisherLoginOptions.fromDocuments(origin,"alice",doc,meta);
+        require(all.deviceCode&&all.mobile&&all.oauth);
+        doc.getJSONObject("ssmcp_connection_name").put("status","available");
+        require(!PublisherLoginOptions.fromDocuments(origin,"alice",doc,meta).mobile);
+        meta.remove("device_authorization_endpoint");
+        PublisherLoginOptions oauth=PublisherLoginOptions.fromDocuments(origin,"alice",doc,meta);
+        require(!oauth.deviceCode&&!oauth.mobile&&oauth.oauth);
+        doc.put("scopes_supported",new org.json.JSONArray().put("mcp"));
+        denied(()->PublisherLoginOptions.fromDocuments(origin,"alice",doc,meta));
+        doc.put("scopes_supported",new org.json.JSONArray().put("publish"));
+        meta.put("token_endpoint","https://other.example/token");
+        denied(()->PublisherLoginOptions.fromDocuments(origin,"alice",doc,meta));
+    }
     private void test() throws Exception{
+        loginOptions();
         require(Relay.all(this).isEmpty());
         Relay a=Relay.draft(this,ENDPOINT,"",null,false);
         // Exactly the pre-identity encrypted format; fixture-only reflection, never a production path.

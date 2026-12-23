@@ -44,6 +44,9 @@ struct Metadata {
     device_authorization_endpoint: Option<Url>,
     #[serde(default)]
     ssmcp_mobile_device_approval: Option<bool>,
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    #[serde(default)]
+    grant_types_supported: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +154,8 @@ impl Drop for PendingPrompt<'_> {
 
 pub(crate) struct Session {
     prompt: Option<PromptSender>,
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    android_capabilities: Option<Arc<Mutex<Option<AndroidLoginCapabilities>>>>,
     tls: Arc<ClientConfig>,
     trust: Store,
     issuer: Url,
@@ -175,6 +180,59 @@ pub(crate) enum Browser {
     Local,
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     AndroidMenu,
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    AndroidMenuChoice(AndroidLoginMode),
+}
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum AndroidLoginMode {
+    #[default]
+    Auto,
+    DeviceCode,
+    Mobile,
+    Oauth,
+}
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub(crate) struct AndroidLoginCapabilities {
+    pub(crate) device_code: bool,
+    pub(crate) mobile: bool,
+    pub(crate) oauth: bool,
+}
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+impl AndroidLoginCapabilities {
+    fn from_discovery(metadata: &Metadata, scope: &str, registered: bool) -> Self {
+        let grant = |name: &str| {
+            metadata
+                .grant_types_supported
+                .as_ref()
+                .is_none_or(|types| types.iter().any(|value| value == name))
+        };
+        let registration = metadata.registration_endpoint.is_some();
+        let device_code = registration
+            && metadata.device_authorization_endpoint.is_some()
+            && grant("urn:ietf:params:oauth:grant-type:device_code");
+        Self {
+            device_code,
+            mobile: device_code
+                && scope == "publish"
+                && registered
+                && metadata.ssmcp_mobile_device_approval == Some(true),
+            oauth: registration && grant("authorization_code"),
+        }
+    }
+    pub(crate) fn supports(self, mode: AndroidLoginMode) -> bool {
+        match mode {
+            AndroidLoginMode::Auto => true,
+            AndroidLoginMode::DeviceCode => self.device_code,
+            AndroidLoginMode::Mobile => self.mobile,
+            AndroidLoginMode::Oauth => self.oauth,
+        }
+    }
 }
 
 impl Browser {
@@ -186,7 +244,32 @@ impl Browser {
     }
 
     fn is_mobile(self) -> bool {
-        matches!(self, Self::Mobile)
+        match self {
+            Self::Mobile => true,
+            #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+            Self::AndroidMenuChoice(AndroidLoginMode::Mobile) => true,
+            _ => false,
+        }
+    }
+
+    fn is_browser(self) -> bool {
+        match self {
+            Self::Local => true,
+            #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+            Self::AndroidMenuChoice(AndroidLoginMode::Oauth) => true,
+            _ => false,
+        }
+    }
+
+    fn requires_device(self) -> bool {
+        match self {
+            Self::DeviceCode | Self::Mobile => true,
+            #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+            Self::AndroidMenuChoice(AndroidLoginMode::DeviceCode | AndroidLoginMode::Mobile) => {
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -563,6 +646,8 @@ impl Session {
         };
         Ok(Self {
             prompt: None,
+            #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+            android_capabilities: None,
             tls,
             trust,
             issuer,
@@ -736,6 +821,26 @@ impl Session {
         Ok(document)
     }
 
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    fn android_capabilities(&self, metadata: &Metadata) -> AndroidLoginCapabilities {
+        AndroidLoginCapabilities::from_discovery(
+            metadata,
+            self.scope,
+            self.name
+                .as_ref()
+                .is_some_and(|name| name.status == "registered"),
+        )
+    }
+
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    pub(crate) fn with_android_login_capabilities(
+        mut self,
+        capabilities: Arc<Mutex<Option<AndroidLoginCapabilities>>>,
+    ) -> Self {
+        self.android_capabilities = Some(capabilities);
+        self
+    }
+
     async fn authorize(&self, browser: Browser) -> Result<Saved> {
         let name = self.requested.path().trim_start_matches("/tunnel/");
         if let Some(status) = &self.name
@@ -778,15 +883,28 @@ impl Session {
             return Err("Meter owner-terminal publishing requires explicit device code; access requires explicit browser consent".into());
         }
         let metadata = self.metadata().await?;
-        if matches!(browser, Browser::Mobile) && metadata.ssmcp_mobile_device_approval != Some(true)
+        #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
         {
+            let capabilities = self.android_capabilities(&metadata);
+            if let Some(sender) = &self.android_capabilities {
+                *sender.lock().expect("Android login capabilities") = Some(capabilities);
+            }
+            if let Browser::AndroidMenuChoice(mode) = browser
+                && !capabilities.supports(mode)
+            {
+                return Err(
+                    "selected sign-in method is not available for this relay account".into(),
+                );
+            }
+        }
+        if browser.is_mobile() && metadata.ssmcp_mobile_device_approval != Some(true) {
             return Err("this server does not support mobile confirmation yet; update Meter or use --device-code".into());
         }
-        if !matches!(browser, Browser::Local) {
+        if !browser.is_browser() {
             if let Some(endpoint) = metadata.device_authorization_endpoint.clone() {
                 return device::authorize(self, metadata, endpoint, browser).await;
             }
-            if matches!(browser, Browser::DeviceCode) {
+            if browser.requires_device() {
                 return Err("this server does not support device-code login yet; update Meter or use --browser".into());
             }
         }
@@ -1487,4 +1605,32 @@ mod tests {
             "expected a body error: {error:?}"
         );
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn android_login_method_discovery_is_role_and_binding_scoped() {
+    let metadata: Metadata = serde_json::from_value(serde_json::json!({
+        "issuer":"https://relay.example",
+        "authorization_endpoint":"https://relay.example/oauth/authorize",
+        "token_endpoint":"https://relay.example/oauth/token",
+        "registration_endpoint":"https://relay.example/oauth/register",
+        "device_authorization_endpoint":"https://relay.example/oauth/device/code",
+        "ssmcp_mobile_device_approval":true,
+        "grant_types_supported":["authorization_code","urn:ietf:params:oauth:grant-type:device_code"]
+    })).unwrap();
+    let publisher = AndroidLoginCapabilities::from_discovery(&metadata, "publish", true);
+    assert!(publisher.device_code && publisher.mobile && publisher.oauth);
+    assert!(!AndroidLoginCapabilities::from_discovery(&metadata, "mcp", true).mobile);
+    assert!(!AndroidLoginCapabilities::from_discovery(&metadata, "publish", false).mobile);
+    let mut legacy = metadata;
+    legacy.device_authorization_endpoint = None;
+    assert!(!AndroidLoginCapabilities::from_discovery(&legacy, "publish", true).device_code);
+    assert!(!AndroidLoginCapabilities::from_discovery(&legacy, "publish", true).mobile);
+    assert!(AndroidLoginCapabilities::from_discovery(&legacy, "publish", true).oauth);
+    legacy.grant_types_supported = Some(vec![]);
+    assert!(!AndroidLoginCapabilities::from_discovery(&legacy, "publish", true).oauth);
+    assert!(!Browser::AndroidMenuChoice(AndroidLoginMode::Mobile).is_terminal());
+    assert!(Browser::AndroidMenuChoice(AndroidLoginMode::Mobile).is_mobile());
+    assert!(Browser::AndroidMenuChoice(AndroidLoginMode::Oauth).is_browser());
 }

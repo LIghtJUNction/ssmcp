@@ -29,7 +29,7 @@ final class ServiceSheet implements ServiceConnection {
     private Messenger service;
     private Bundle last;
     private boolean bound,updateAvailable;
-    private String previous="",account="";
+    private String previous="",account="",verifiedAccount="";
     private final Runnable poll=this::check;
     private String t(String zh,String en){return a.lang(zh,en);}
     private String config(){return prefs.getString("config",PublisherConfig.template("my-phone"));}
@@ -124,7 +124,9 @@ final class ServiceSheet implements ServiceConnection {
         }
         String label="online".equals(phase)?t("已连接","Connected"):
                 "trust".equals(phase)?t("核对服务器身份","Verify server identity"):
-                "code".equals(phase)?t("等待设备授权","Waiting for approval"):t("连接中","Connecting");
+                "code".equals(phase)?t("等待设备授权","Waiting for approval"):
+                "mobile".equals(phase)?t("等待手机审批","Waiting for mobile approval"):
+                "oauth".equals(phase)?t("等待浏览器授权","Waiting for browser authorization"):t("连接中","Connecting");
         status.setText(label+" · "+target);
         a.space(buttons,10);
         if(!scope.equals(b.getString("scope"))){
@@ -138,11 +140,13 @@ final class ServiceSheet implements ServiceConnection {
                     t("已核对并信任","Verified, trust"),()->{
                         if(last!=null && b.getString("nonce").equals(last.getString("nonce")))send("TRUST",i->i.putExtra("nonce",b.getString("nonce")));
                     }));
-        }else if("code".equals(phase)){
-            a.text(buttons,b.getString("code"),24,a.ink,true).setTextIsSelectable(true);
+        }else if("code".equals(phase)||"mobile".equals(phase)||"oauth".equals(phase)){
+            if(!"oauth".equals(phase))a.text(buttons,b.getString("code"),24,a.ink,true).setTextIsSelectable(true);
+            if("mobile".equals(phase))hint(buttons,t("请在此前已授权的 App 中打开审批；通知取决于系统权限和轮询。","Open approvals in an already authorized app. Notifications depend on permission and polling."));
+            if("oauth".equals(phase))hint(buttons,t("请在此设备浏览器中完成 OAuth 并返回。","Complete OAuth in a browser on this device and return."));
             Uri link=Uri.parse(b.getString("url"));
             hint(buttons,link.getHost());
-            action(buttons,t("打开设备授权","Open device approval"),true,()->{
+            action(buttons,"oauth".equals(phase)?t("打开浏览器 OAuth","Open browser OAuth"):t("打开设备授权页","Open device approval"),true,()->{
                 if(!relay.current(epoch))return;
                 try{a.startActivity(new Intent(Intent.ACTION_VIEW,link));}
                 catch(Exception e){a.note(t("找不到浏览器","No browser available"));}
@@ -161,6 +165,11 @@ final class ServiceSheet implements ServiceConnection {
         }catch(RuntimeException e){offline();}
     }
     private void pair(){
+        if(last==null||!last.getBoolean("loginModes")){
+            a.note(t("请先更新 CLI 扩展以使用新的登录方式。","Update the CLI extension before using the new sign-in methods."));
+            return;
+        }
+        verifiedAccount="";
         LinearLayout page=a.line(true);
         a.title(page,t("连接本机","Pair device"));
         a.space(page,10);
@@ -172,23 +181,74 @@ final class ServiceSheet implements ServiceConnection {
         a.section(page,cfg.device+" · "+cfg.count+t(" 个挂载"," mounts"));
         hint(page,t("仅共享扩展内所选目录，服务运行时会显示共享通知。","Only selected extension folders are shared. A notification is posted during sharing."));
         Dialog d=a.sheet(page);
-        if(account.isEmpty())new Thread(()->{
+        a.section(page,t("登录方式","Sign-in method"));
+        TextView discovery=a.text(page,"",13,a.sub,false);
+        String[] modes={"device-code","mobile","oauth"};
+        String[] labels={t("设备码","Device code"),t("手机 App 审批","Mobile app approval"),t("浏览器 OAuth","Browser OAuth")};
+        TextView[] choices=new TextView[3];
+        int[] ticket={0};
+        PublisherLoginOptions[] latest={null};
+        String[] checked={""};
+        for(int j=0;j<modes.length;j++){
+            final int idx=j;
+            choices[j]=a.add(page,a.button(labels[j],j==0,()->{
+                String user=name.getText().toString().trim();
+                PublisherLoginOptions found=latest[0];
+                if(!d.isShowing()||!relay.current(epoch)||!user.equals(checked[0])||found==null||
+                        (idx==0&&!found.deviceCode)||(idx==1&&(!found.mobile||!user.equals(verifiedAccount)))||
+                        (idx==2&&!found.oauth))return;
+                account=user;d.dismiss();
+                send("START",i->i.putExtra("user",user).putExtra("host",origin.getHost()).putExtra("port",origin.getPort()<0?443:origin.getPort())
+                        .putExtra("scope",scope).putExtra("config",cfg.document).putExtra("english",t("中","en").equals("en"))
+                        .putExtra("login_mode",modes[idx]));
+            }));
+            choices[j].setEnabled(false);
+        }
+        Runnable check=()->{
+            if(!d.isShowing())return;
+            int requested=++ticket[0];latest[0]=null;
+            for(TextView v:choices)v.setEnabled(false);
+            String user=name.getText().toString().trim();
+            try{PublisherConfig.target(user,origin.getHost());}
+            catch(IllegalArgumentException invalid){discovery.setText(t("请填写有效的连接名","Enter a valid connection name"));return;}
+            discovery.setText(t("正在核对中继支持的登录方式…","Checking advertised sign-in methods…"));
+            new Thread(()->{
+                PublisherLoginOptions result=null;
+                try{result=PublisherLoginOptions.discover(origin,user);}catch(Exception ignored){}
+                PublisherLoginOptions found=result;
+                a.runOnUiThread(()->{
+                    if(!d.isShowing()||!relay.current(epoch)||requested!=ticket[0])return;
+                    latest[0]=found;checked[0]=user;
+                    if(found==null){discovery.setText(t("未能验证中继的登录能力，请核对 HTTPS 地址后重试。","Could not verify sign-in methods. Check the relay HTTPS address and retry."));return;}
+                    choices[0].setEnabled(found.deviceCode);
+                    choices[1].setEnabled(found.mobile&&user.equals(verifiedAccount));
+                    choices[2].setEnabled(found.oauth);
+                    discovery.setText(t("手机审批需要该已授权账号绑定的发布连接名。","Mobile approval requires the linked publishing name of this authorized account."));
+                });
+            },"Publisher-discovery").start();
+        };
+        name.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int before,int c){
+                latest[0]=null;++ticket[0];for(TextView v:choices)v.setEnabled(false);
+                main.removeCallbacks(check);main.postDelayed(check,350);
+            }
+            public void afterTextChanged(Editable e){}
+        });
+        a.add(page,a.button(t("重新核对登录方式","Check sign-in methods again"),false,check));
+        check.run();
+        new Thread(()->{
             try{
                 String user=relay.inbox().optString("account","");
                 PublisherConfig.target(user,origin.getHost());
                 a.runOnUiThread(()->{
-                    if(d.isShowing() && relay.current(epoch) && name.length()==0){account=user;name.setText(user);}
+                    if(d.isShowing() && relay.current(epoch)){
+                        verifiedAccount=user;
+                        if(name.length()==0){account=user;name.setText(user);}else check.run();
+                    }
                 });
             }catch(Exception ignored){}
         },"Publisher-account").start();
-        action(page,t("开始连接","Start connection"),true,()->{
-            String user=name.getText().toString().trim();
-            try{PublisherConfig.target(user,origin.getHost());}
-            catch(IllegalArgumentException e){name.setError(t("请填写有效的连接名","Enter a valid connection name"));return;}
-            account=user;d.dismiss();
-            send("START",i->i.putExtra("user",user).putExtra("host",origin.getHost()).putExtra("port",origin.getPort()<0?443:origin.getPort())
-                    .putExtra("scope",scope).putExtra("config",cfg.document).putExtra("english",t("中","en").equals("en")));
-        });
     }
     private void confirm(String title,String text,String label,Runnable run){
         LinearLayout page=a.line(true);a.title(page,title);a.space(page,15);hint(page,text);

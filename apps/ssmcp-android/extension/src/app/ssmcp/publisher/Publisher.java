@@ -28,7 +28,7 @@ public final class Publisher extends Service {
     private Process core;
     private int generation;
     private boolean active,english;
-    private String target,document,scope,peer,fingerprint;
+    private String target,document,scope,peer,fingerprint,loginFlag;
     private long expires;
 
     @Override public IBinder onBind(Intent i){return binder.getBinder();}
@@ -55,6 +55,7 @@ public final class Publisher extends Service {
             Message reply=Message.obtain();
             Bundle data=new Bundle(state);
             data.putString("session",session);
+            data.putBoolean("loginModes",true);
             data.putBoolean("active",active);
             data.putString("target",target);
             data.putString("scope",scope);
@@ -96,6 +97,7 @@ public final class Publisher extends Service {
             try {
                 String user=i.getStringExtra("user"),host=i.getStringExtra("host");
                 target=PublisherConfig.target(user,host);
+                loginFlag=PublisherConfig.loginFlag(i.getStringExtra("login_mode"));
                 scope=UUID.fromString(i.getStringExtra("scope")).toString();
                 document=PublisherConfig.parse(i.getStringExtra("config")).runtime(user,host,i.getIntExtra("port",443));
                 active=true;
@@ -164,7 +166,7 @@ public final class Publisher extends Service {
     }
     private void launch(String authority,String pin) {
         final int ticket=++generation;
-        String config=document,destination=target;
+        String config=document,destination=target,flag=loginFlag;
         File home=new File(getNoBackupFilesDir(),scope);
         executor.execute(()->{
             try {
@@ -178,7 +180,7 @@ public final class Publisher extends Service {
                     if(!trust.waitFor(10,TimeUnit.SECONDS) || trust.exitValue()!=0)throw new IOException();
                     trust.getInputStream().close();
                 }
-                Process p=start(ticket,home,"-F","-","--device-code",destination);
+                Process p=start(ticket,home,"-F","-",flag,destination);
                 try(OutputStream out=p.getOutputStream()){out.write(config.getBytes(StandardCharsets.UTF_8));}
                 try(BufferedReader in=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){
                     String line;
@@ -213,16 +215,22 @@ public final class Publisher extends Service {
                 main.postDelayed(()->{if(generation==ticket)finish("expired");},300000);
                 break;
             case "device_code":
-                String code=e.optString("code");
+            case "mobile_confirmation":
+            case "browser_authorization":
+                String kind=e.optString("type"),code=e.optString("code");
+                boolean browser="browser_authorization".equals(kind),mobile="mobile_confirmation".equals(kind);
+                if((browser && !"--browser".equals(loginFlag))||
+                        (mobile && !"--mobile".equals(loginFlag))||
+                        (!browser&&!mobile&&!"--device-code".equals(loginFlag))){finish("error");return;}
                 try {
                     URI link=URI.create(e.optString("url"));
                     if(!"https".equals(link.getScheme()) || link.getRawUserInfo()!=null ||
                             link.getHost()==null || link.getRawFragment()!=null ||
-                            !code.matches("[A-Za-z0-9-]{1,64}"))throw new IllegalArgumentException();
+                            (!browser&&!code.matches("[A-Za-z0-9-]{1,64}")))throw new IllegalArgumentException();
                     state.clear();
-                    state.putString("phase","code");
+                    state.putString("phase",browser?"oauth":mobile?"mobile":"code");
                     state.putString("url",link.toASCIIString());
-                    state.putString("code",code);
+                    if(!browser)state.putString("code",code);
                 }catch(Exception bad){finish("error");}
                 break;
             case "publisher":
