@@ -292,6 +292,13 @@ def verify(client, daemon, root):
                 'read {"path":"/valid","target":"/other"}',
                 'stat {"path":"/valid","offset":1}',
                 "read /_hosts/destination/_skills/ssmcp/SKILL.md",
+                'write {"path":"/valid","base64":"not valid *"}',
+                'read {"path":"/valid","limit":0}',
+                'read {"path":"/valid","limit":262145}',
+                'edit {"path":"/valid","old_text":"","new_text":"new"}',
+                "read /valid:bad",
+                "read /docs/.ssmcp-edit-boundary",
+
             ):
                 rejected = batch(alice, "write " + json.dumps({"path":new_file,"text":"must not run"}), invalid)
                 assert rejected.get("isError") is True, rejected

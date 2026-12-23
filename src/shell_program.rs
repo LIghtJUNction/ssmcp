@@ -188,8 +188,26 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
         {
             return Err("batch writes require exactly one of text or base64");
         }
-        if verb == "edit" && !(string("old_text") && string("new_text")) {
-            return Err("batch edits require old_text and new_text");
+        if let Some(encoded) = args.get("base64").and_then(Value::as_str)
+            && data_encoding::BASE64.decode(encoded.as_bytes()).is_err()
+        {
+            return Err("invalid batch base64 content");
+        }
+        if verb == "edit"
+            && (!args
+                .get("old_text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.is_empty())
+                || !string("new_text"))
+        {
+            return Err("batch edits require nonempty old_text and new_text");
+        }
+        if args.get("limit").is_some_and(|value| {
+            value.as_u64().is_none_or(|limit| {
+                !(1..=crate::config::native::FILE_LIMIT as u64).contains(&limit)
+            })
+        }) {
+            return Err("batch read limit must be between 1 and 262144 bytes");
         }
         if args
             .get("encoding")
@@ -224,17 +242,18 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
         || path.len() > 4096
         || path.chars().any(|c| c.is_control() || c == '\\')
         || path.split('/').any(|part| {
-            matches!(
-                part,
-                ".." | "."
-                    | "_users"
-                    | "_shared"
-                    | "_teams"
-                    | "_skills"
-                    | "_"
-                    | "AGENTS.md"
-                    | "SKILLS.md"
-            )
+            (!part.is_empty() && !crate::config::native::valid_segment(part))
+                || matches!(
+                    part,
+                    ".." | "."
+                        | "_users"
+                        | "_shared"
+                        | "_teams"
+                        | "_skills"
+                        | "_"
+                        | "AGENTS.md"
+                        | "SKILLS.md"
+                )
         })
     {
         return Err("batch requires valid absolute paths within your own mounted resources");
@@ -746,6 +765,15 @@ mod tests {
             r#"stat {"path":"/ok","source":"/other"}"#.to_owned(),
             r#"write {"path":"/ok","text":"one","base64":"YQ=="}"#.to_owned(),
             "read /_hosts/device/_skills/ssmcp/SKILL.md".to_owned(),
+            r#"write {"path":"/ok","base64":"not valid *"}"#.to_owned(),
+            r#"read {"path":"/ok","limit":0}"#.to_owned(),
+            format!(
+                r#"read {{"path":"/ok","limit":{}}}"#,
+                crate::config::native::FILE_LIMIT + 1
+            ),
+            r#"edit {"path":"/ok","old_text":"","new_text":"new"}"#.to_owned(),
+            "read /ok:bad".to_owned(),
+            "read /docs/.ssmcp-edit-temporary".to_owned(),
         ] {
             let input = format!(
                 "batch {}",
@@ -753,6 +781,16 @@ mod tests {
             );
             assert!(Program::parse(&input).is_err(), "{invalid}");
         }
+        let valid = format!(
+            "batch {}",
+            json!({"commands":[
+                r#"write {"path":"/ok","base64":"YQ=="}"#,
+                r#"read {"path":"/ok","limit":1}"#,
+                r#"read {"path":"/ok","limit":262144}"#,
+                r#"edit {"path":"/ok","old_text":"old","new_text":""}"#
+            ]})
+        );
+        assert!(Program::parse(&valid).is_ok());
         assert!(is_batch_command("resume old batch {}"));
         assert!(!is_batch_command("resume old read /"));
     }
