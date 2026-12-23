@@ -423,9 +423,17 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
     register(&relay, "alice", "faulty", &publisher);
     let mut receiver = publisher.park().unwrap();
     let serving = publisher.clone();
+    let (shutdown, mut shutdown_requested) = tokio::sync::oneshot::channel::<()>();
     let driver = tokio::spawn(async move {
         let mut connections = JoinSet::new();
-        while let Ok(assignment) = receiver.await {
+        loop {
+            let assignment = tokio::select! {
+                _ = &mut shutdown_requested => break,
+                assignment = &mut receiver => match assignment {
+                    Ok(assignment) => assignment,
+                    Err(_) => break,
+                },
+            };
             while connections.try_join_next().is_some() {}
             let proxy = proxy.clone();
             connections.spawn(async move {
@@ -462,6 +470,9 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
             });
             receiver = serving.park().unwrap();
         }
+        // Abort AND join every connection before returning; on Windows a
+        // still-live NativeMount directory handle prevents Scratch cleanup.
+        connections.shutdown().await;
     });
     let session = initialize(&relay, "alice", "/").await;
     let commands = json!({"commands":[
@@ -497,7 +508,10 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
         r#"write {"path":"/_hosts/faulty/files/later","text":"must not run"}"#
     ]});
     let (status, rpc) = shell(&relay, "alice", &session, &format!("batch {commands}")).await;
-    driver.abort();
+    // Wait until the fixture driver and all connection tasks release their
+    // native mount handles before the scratch directory is removed.
+    shutdown.send(()).unwrap();
+    driver.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{rpc}");
     assert_eq!(rpc["result"]["isError"], true, "{rpc}");
     let data = &rpc["result"]["structuredContent"];
