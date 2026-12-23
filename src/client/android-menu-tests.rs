@@ -504,7 +504,12 @@ esac
     fs::write(&executable, script).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(fixture.request("GET", "/plugins", "", &[("Authorization", None)]).await.0, 401);
-    assert_eq!(fixture.request("GET", "/plugins", "", &[]).await.0, 200);
+    let (code, body) = fixture.request("GET", "/plugins", "", &[]).await;
+    assert_eq!(code, 200);
+    let catalog: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(catalog["runtime"]["id"], "ssmcp-unix");
+    assert_eq!(catalog["runtime"]["kind"], "android-runtime");
+    assert_eq!(catalog["runtime"]["update_method"], "module_manager");
     let req = |id: &str, action: &str, reviewed: Option<Value>| {
         json!({"id":id,"action":action,"reviewed":reviewed}).to_string()
     };
@@ -512,6 +517,7 @@ esac
     assert_eq!(fixture.request("POST", "/plugins", &stale, &[]).await.0, 409);
     assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "install", None), &[]).await.0, 409);
     assert_eq!(fixture.request("POST", "/plugins", &req("../anything", "enable", None), &[]).await.0, 400);
+    assert_eq!(fixture.request("POST", "/plugins", &req("ssmcp-unix", "install", None), &[]).await.0, 400);
     assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "exec", None), &[]).await.0, 400);
     assert!(!state.join("plugin-changes").exists());
     let valid = req("p2mcp", "install", Some(manifest.clone()));
@@ -523,4 +529,42 @@ esac
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), manifest);
     assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "enable", Some(manifest)), &[]).await.0, 200);
     assert_eq!(fs::read_to_string(state.join("plugin-changes")).unwrap(), "install\nenable\n");
+    fs::remove_file(&executable).unwrap();
+    let (code, body) = fixture.request("GET", "/plugins", "", &[]).await;
+    assert_eq!(code, 200);
+    let catalog: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(catalog["preset_error"], true);
+    assert_eq!(catalog["runtime"]["id"], "ssmcp-unix");
+}
+
+
+#[tokio::test]
+async fn android_presentation_preferences_are_private_auth_only_and_persist() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let fixture = Fixture::new(None).await;
+    let state = &fixture.menu.status.state;
+    let path = state.join(UI_PREFS_FILE);
+    let config_path = state.join("config.toml");
+    let config = fs::read(&config_path).unwrap();
+    let (_, body) = fixture.request("GET", "/status", "", &[]).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["ui_preferences"],
+        json!({"language":"auto","theme":"system"}));
+    let prefs = r#"{"language":"zh-CN","theme":"dark"}"#;
+    assert_eq!(fixture.request("PUT", "/ui-preferences", prefs, &[("Authorization", None)]).await.0, 401);
+    assert_eq!(fixture.request("PUT", "/ui-preferences", prefs, &[("Origin", Some("http://other.test"))]).await.0, 401);
+    assert_eq!(fixture.request("PUT", "/ui-preferences", r#"{"language":"zh-CN","theme":"root"}"#, &[]).await.0, 400);
+    assert_eq!(fixture.request("PUT", "/ui-preferences", r#"{"language":"en","theme":"system","auth":"none"}"#, &[]).await.0, 400);
+    assert_eq!(fixture.request("PUT", "/ui-preferences", &"x".repeat(513), &[]).await.0, 413);
+    assert!(!path.exists());
+    symlink(&config_path, &path).unwrap();
+    assert_eq!(fixture.request("PUT", "/ui-preferences", prefs, &[]).await.0, 400);
+    assert_eq!(fs::read(&config_path).unwrap(),config);
+    fs::remove_file(&path).unwrap();
+    assert_eq!(fixture.request("PUT", "/ui-preferences", prefs, &[]).await.0, 204);
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let next = Fixture::new(Some(state.clone())).await;
+    let (_, body) = next.request("GET", "/status?log=0", "", &[]).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["ui_preferences"],
+        serde_json::from_str::<Value>(prefs).unwrap());
+    assert_eq!(fs::read(&config_path).unwrap(),config);
 }

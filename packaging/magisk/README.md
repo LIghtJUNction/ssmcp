@@ -244,3 +244,21 @@ ABI 版本兼容、属主与文件权限检查通过的插件。禁用或卸载�
 主模块即恢复使用自身内置工具。环境插件不包含 sudo 包装器、发布端服务、
 凭据和授权配置；原有主目录、登录、挂载与 sudo 策略保持不动。这套环境插件
 与 schema-1 MCP 插件清单是两种独立机制。
+
+The **Plugins** panel shows the independent Unix command-line environment
+separately from MCP presets. Refresh to compare the four installed tool files
+against the bundled and compatible companion payloads. An installed
+companion version does not by itself indicate activation, and equal payloads
+cannot prove which package was selected. Custom or incomplete environments
+are shown explicitly. The release link opens the independent package's page;
+review the ZIP and its checksum, then use Magisk/KernelSU's module manager.
+There is no privileged download/installation action in the local web menu.
+The card also checks the core-owned sudo and doctor helpers against the
+main module, not the companion; it never changes authentication or mount policy.
+
+「插件」面板单列 Unix 命令行环境与 MCP 预设，刷新时比较实际部署的四个
+工具文件、内置备用环境及兼容独立插件。安装版本不代表已启用，两份软件包
+文件完全相同时也不会猜测活动来源。自定义、缺失或不安全的环境单独显示。
+独立插件发布页用于人工审核 ZIP 和校验值，通过 Magisk/KernelSU 模块管理器
+安装或更新；网页不下载、不自动安装。卡片独立核对核心 sudo 及 doctor
+文件，不更改授权、挂载或权限策略。

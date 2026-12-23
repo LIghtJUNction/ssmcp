@@ -4,6 +4,8 @@ const locales = SSMCP_LOCALES;
 const token = location.hash.slice(1);
 history.replaceState(null, "", "/");
 const language = document.querySelector("#language");
+const theme = document.querySelector("#theme");
+const preferencesMessage = document.querySelector("#preferences-message");
 const status = document.querySelector("#status");
 const logs = document.querySelector("#logs");
 const log = document.querySelector("#log");
@@ -40,9 +42,94 @@ let pluginCatalog;
 let pluginBusy = false;
 let pluginFeedback = "";
 const headers = { Authorization: "Bearer " + token };
-const preferred = (navigator.languages || [navigator.language])
-  .find(tag => /^(zh|en)([-_]|$)/i.test(tag));
-language.value = /^zh/i.test(preferred || "") ? "zh-CN" : "en";
+const preferenceKey = "ssmcp-menu-ui-v1";
+const languageOptions = ["auto", "zh-CN", "en"];
+const themeOptions = ["system", "light", "dark"];
+const validPrefs = value => value && languageOptions.includes(value.language) && themeOptions.includes(value.theme);
+let prefs = {language: "auto", theme: "system"};
+try {
+  const local = JSON.parse(window.localStorage.getItem(preferenceKey));
+  if (validPrefs(local)) prefs = local;
+} catch { /* Disabled storage and ephemeral menu origins are normal. */ }
+language.value = prefs.language;
+theme.value = prefs.theme;
+let prefsLoaded = false;
+let prefsTouched = false;
+let prefsPending = false;
+let prefsSaving = false;
+let prefsRevision = 0;
+let prefsRetryAt = 0;
+let prefsError = false;
+let scheme;
+try { scheme = window.matchMedia?.("(prefers-color-scheme: dark)"); }
+catch { /* CSS can still follow the system without matchMedia. */ }
+
+function locale() {
+  if (language.value === "zh-CN" || language.value === "en") return language.value;
+  const candidates = Array.isArray(navigator.languages) ? [...navigator.languages, navigator.language] : [navigator.language];
+  const preferred = candidates.find(tag => typeof tag === "string" && /^(zh|en)([-_]|$)/i.test(tag));
+  return /^zh([-_]|$)/i.test(preferred || "") ? "zh-CN" : "en";
+}
+
+function applyTheme() {
+  const choice = themeOptions.includes(theme.value) ? theme.value : "system";
+  document.documentElement.dataset.theme = choice === "system"
+    ? scheme ? (scheme.matches ? "dark" : "light") : "system"
+    : choice;
+}
+
+function rememberBrowserPrefs(value) {
+  try { window.localStorage.setItem(preferenceKey, JSON.stringify(value)); }
+  catch { /* The authenticated device preference remains the durable copy. */ }
+}
+
+function readDevicePrefs(value) {
+  if (prefsLoaded) return;
+  prefsLoaded = true;
+  if (!prefsTouched && validPrefs(value)) {
+    language.value = value.language;
+    theme.value = value.theme;
+    rememberBrowserPrefs(value);
+    applyTheme();
+    translate();
+  }
+}
+
+async function persistPrefs() {
+  if (!prefsPending || prefsSaving || !view || disconnected || expired || Date.now() < prefsRetryAt) return;
+  prefsSaving = true;
+  const revision = prefsRevision;
+  const value = {language: language.value, theme: theme.value};
+  try {
+    const response = await fetch("/ui-preferences", {
+      method: "PUT", headers: {...headers, "Content-Type": "application/json"},
+      body: JSON.stringify(value),
+    });
+    if (!response.ok) throw new Error();
+    prefsError = false;
+    if (revision === prefsRevision) prefsPending = false;
+  } catch {
+    prefsRetryAt = Date.now() + 5000;
+    prefsError = true;
+  } finally {
+    prefsSaving = false;
+    sync(preferencesMessage, "textContent", prefsError ? text("preferences_not_saved") : "");
+    if (prefsPending && !prefsError) void persistPrefs();
+  }
+}
+
+function changePreferences() {
+  if (!languageOptions.includes(language.value)) language.value = "auto";
+  if (!themeOptions.includes(theme.value)) theme.value = "system";
+  prefsTouched = true;
+  prefsPending = true;
+  prefsRevision++;
+  rememberBrowserPrefs({language: language.value, theme: theme.value});
+  applyTheme();
+  translate();
+  // only explicit user changes are written; auto-detection is presentation-only.
+  return persistPrefs();
+}
 
 let view;
 let messageKey;
@@ -61,7 +148,7 @@ let retryDelay = 1500;
 let busy = false;
 
 function text(key) {
-  return locales[language.value][key];
+  return locales[locale()][key];
 }
 
 // Avoid replacing live regions or reapplying reflected attributes on every poll.
@@ -91,7 +178,7 @@ function retryButton(row, target, label, pending) {
 }
 
 function showPrompt(row, target, prompt, uri) {
-  const until = new Date(prompt.expires_at * 1000).toLocaleTimeString(language.value, { hour: "2-digit", minute: "2-digit" });
+  const until = new Date(prompt.expires_at * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
   const key = prompt.code ? "device_code" : "browser_login";
   const hint = element(row, "div", "line hint");
   element(hint, "span", "", text(key).replace("{time}", until));
@@ -134,7 +221,7 @@ function renderRelays() {
     const pending = retrying.has(target);
     const expiredPrompt = prompt && !(prompt.expires_at > Date.now() / 1000);
     // Preserve selection and keyboard focus across the regular status poll.
-    const key = JSON.stringify([language.value, item, state, expiredPrompt, pending, busy]);
+    const key = JSON.stringify([locale(), item, state, expiredPrompt, pending, busy]);
     let row = relayList.children[index++];
     if (row && row.renderKey === key) continue;
     if (!row) row = element(relayList, "div", "relay");
@@ -164,10 +251,11 @@ function updateSave() {
 }
 
 function translate() {
-  document.documentElement.lang = language.value;
+  document.documentElement.lang = locale();
   for (const item of document.querySelectorAll("[data-i18n]")) {
     item.textContent = text(item.dataset.i18n);
   }
+  sync(preferencesMessage, "textContent", prefsError ? text("preferences_not_saved") : "");
   render();
 }
 
@@ -237,24 +325,69 @@ function render() {
   sync(reject, "disabled", disabled || !peer);
 }
 
+function renderRuntime(runtime) {
+  if (!runtime || runtime.kind !== "android-runtime" || runtime.id !== "ssmcp-unix") return;
+  const row = element(pluginsRows, "div", "relay runtime-row");
+  const heading = element(row, "h2", "", text("runtime_title"));
+  element(heading, "span", "plugin-id", "ssmcp-unix");
+  const active = ["bundled", "companion", "both", "unverified", "missing", "incomplete"].includes(runtime.active)
+    ? runtime.active : "unverified";
+  element(row, "p", "detail lead", text("runtime_active_" + active));
+  const addon = ["not_installed", "ready", "disabled", "incompatible", "invalid"].includes(runtime.companion_status)
+    ? runtime.companion_status : "invalid";
+  element(row, "p", "detail", text("runtime_addon_" + addon));
+  if (runtime.core_version) {
+    element(row, "p", "detail", text("runtime_core_version").replace("{version}", () => runtime.core_version));
+  }
+  if (runtime.companion_version) {
+    element(row, "p", "detail", text("runtime_addon_version").replace("{version}", () => runtime.companion_version));
+  }
+  // Keep the security-relevant warning visible; detailed inventory and
+  // independent update instructions are available without a wall of text.
+  if (runtime.core_helpers_match !== true) {
+    element(row, "p", "detail", text("runtime_helpers_unverified"));
+  }
+  const details = element(row, "details", "inset-note");
+  element(details, "summary", "", text("runtime_details"));
+  element(details, "p", "detail", text("runtime_tools"));
+  if (runtime.core_helpers_match === true) {
+    element(details, "p", "detail", text("runtime_helpers_verified"));
+  }
+  element(details, "p", "detail", text("runtime_update_hint"));
+  // The only link is the compiled-in official release page, never a URL
+  // supplied by a local manifest. No browser POST can install root binaries.
+  const release = element(row, "a", "external-link", text("runtime_releases"));
+  release.href = "https://github.com/LIghtJUNction/ssmcp-android-unix/releases/latest";
+  release.target = "_blank";
+  release.rel = "noopener noreferrer";
+}
+
 function renderPlugins() {
   const unavailable = !view || disconnected || busy || pluginBusy || view?.start?.key === "start_pending";
   sync(pluginsRefresh, "disabled", unavailable);
   sync(pluginsMessage, "textContent", pluginFeedback ? text(pluginFeedback) : "");
   // Avoid rebuilding the selected buttons on every status poll.
-  const key = JSON.stringify([language.value, unavailable, pluginCatalog, pluginBusy]);
+  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy]);
   if (pluginsRows.renderKey === key) return;
   pluginsRows.renderKey = key;
   pluginsRows.replaceChildren();
   if (!pluginCatalog) return;
+  renderRuntime(pluginCatalog.runtime);
   const installed = new Map((pluginCatalog.installed || []).map(item => [item.id, item]));
   const registry = new Map((pluginCatalog.registry || []).map(item => [item.id, item]));
   for (const id of new Set([...registry.keys(), ...installed.keys()])) {
     const item = installed.get(id), preset = registry.get(id);
     const row = element(pluginsRows, "div", "relay");
-    element(row, "h2", "", (item || preset).name + " · " + id);
-    element(row, "p", "detail", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available"));
-    if (preset?.description) element(row, "p", "detail", preset.description);
+    const heading = element(row, "h2", "", (item || preset).name);
+    element(heading, "span", "plugin-id", id);
+    element(row, "p", "detail plugin-state", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available"));
+    if (id === "desktop-commander" || id === "p2mcp") {
+      element(row, "p", "detail", text(id === "p2mcp" ? "preset_p2mcp" : "preset_desktop"));
+    } else if (preset?.description) {
+      const details = element(row, "details", "inset-note");
+      element(details, "summary", "", text("plugins_read_more"));
+      element(details, "p", "detail", preset.description);
+    }
     if (!presetIds.has(id) || !preset) {
       element(row, "p", "detail", text("plugin_cli_only"));
       continue;
@@ -273,6 +406,7 @@ async function readPluginCatalog() {
   const response = await fetch("/plugins", { headers, cache: "no-store" });
   if (!response.ok) throw new Error("plugin_failure");
   pluginCatalog = await response.json();
+  if (pluginCatalog.preset_error) pluginFeedback = "plugin_failure";
 }
 
 async function loadPlugins() {
@@ -353,6 +487,8 @@ function refresh() {
       view = await response.json();
       disconnected = false;
       retryDelay = 1500;
+      readDevicePrefs(view.ui_preferences);
+      if (prefsPending) void persistPrefs();
     } catch {
       disconnected = true;
       retryDelay = Math.min(retryDelay * 2, 15000);
@@ -567,7 +703,14 @@ logs.ontoggle = async () => {
 };
 plugins.ontoggle = () => plugins.open && loadPlugins();
 pluginsRefresh.onclick = loadPlugins;
-language.onchange = translate;
+language.onchange = changePreferences;
+theme.onchange = changePreferences;
+window.addEventListener?.("languagechange", () => {
+  if (language.value === "auto") translate();
+});
+const schemeChanged = () => { if (theme.value === "system") applyTheme(); };
+if (scheme?.addEventListener) scheme.addEventListener("change", schemeChanged);
+else if (scheme?.addListener) scheme.addListener(schemeChanged);
 editor.oninput = updateSave;
 cancel.onclick = () => {
   if (editor.value !== savedConfig && !window.confirm(text("discard_confirm"))) return;
@@ -590,5 +733,6 @@ reject.onclick = () => decideTrust(false);
 reset.onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };
+applyTheme();
 translate();
 if (!document.hidden) refresh();

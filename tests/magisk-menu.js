@@ -29,7 +29,7 @@ function find(element, tagName) {
   return element.children.flatMap(child => child.tagName === tagName ? [child] : find(child, tagName));
 }
 
-async function fixture(initiallyConnected = true) {
+async function fixture(initiallyConnected = true, options = {}) {
   const elements = new Map();
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
     const item = node();
@@ -43,6 +43,15 @@ async function fixture(initiallyConnected = true) {
     return { dataset: { i18n: key }, textContent: "" };
   });
   let view = { state: "stopped", start: { key: "trust_required" }, trust: structuredClone(peer) };
+  if (options.devicePrefs) view.ui_preferences = options.devicePrefs;
+  const preferenceWrites = [];
+  const storage = new Map();
+  const windowEvents = new Map();
+  const schemeEvents = [];
+  const device = { languages: options.languages ?? ["en-US"], language: options.language };
+  const scheme = { matches: options.dark ?? false,
+    addEventListener(event, cb) { assert.equal(event, "change"); schemeEvents.push(cb); } };
+  const documentElement = { dataset: {} };
   const calls = [];
   const requests = [];
   let config = 'publisher_name = "phone"';
@@ -58,18 +67,31 @@ async function fixture(initiallyConnected = true) {
   let statusCode = 200;
   const pluginManifest = {id:"p2mcp",name:"p2mcp", version:"1.0.0", config:"[mounts]\\n/p2mcp"};
   let pluginInstalled = null;
+  let runtime = {id:"ssmcp-unix",kind:"android-runtime",active:"bundled",companion_status:"not_installed",
+    core_version:"v0.30.4",companion_version:null,core_helpers_match:true,
+    release_url:"https://attacker.invalid/should-not-be-used",update_method:"module_manager"};
+  let presetError = false;
+
 
   let timerId = 0;
   const timers = new Map();
   const context = vm.createContext({
     URL,
-    document: { createElement: node, documentElement: {}, querySelector: selector => {
+    document: { createElement: node, documentElement, querySelector: selector => {
       assert.ok(elements.has(selector), selector); return elements.get(selector);
     }, querySelectorAll: selector => selector === "button" ? buttons : translated },
     location: { hash: "#private-menu-token" },
     history: { replaceState(_state, _title, path) { assert.equal(path, "/"); } },
-    navigator: { languages: ["en-US"], clipboard: { writeText: async code => copies.push(code) } },
-    window: { confirm(question) { confirms.push(question); return consent; } },
+    navigator: Object.assign(device, { clipboard: { writeText: async code => copies.push(code) } }),
+    window: {
+      confirm(question) { confirms.push(question); return consent; },
+      addEventListener(event, callback) { windowEvents.set(event, callback); },
+      matchMedia: options.noMatchMedia ? undefined : query => {assert.equal(query,"(prefers-color-scheme: dark)"); return scheme;},
+      get localStorage() {
+        if (options.noStorage) throw new Error("storage disabled");
+        return { getItem(key) { return storage.get(key) ?? null; }, setItem(key,value) { storage.set(key,value); } };
+      },
+    },
     AbortController,
     setTimeout(handler, delay) { timers.set(++timerId, { handler, delay }); return timerId; },
     clearTimeout(id) { timers.delete(id); },
@@ -83,11 +105,18 @@ async function fixture(initiallyConnected = true) {
         if (path !== "/status") delete snapshot.log;
         return { ok: statusCode === 200, status: statusCode, json: async () => snapshot };
       }
+      if (path === "/ui-preferences") {
+        assert.equal(options.method, "PUT");
+        const value = JSON.parse(options.body);
+        preferenceWrites.push(value);
+        if (statusCode === 200) view.ui_preferences = value;
+        return { ok: statusCode === 200 };
+      }
       if (path === "/plugins") {
         calls.push([path, options]);
         if (options.method !== "POST") return { ok:true, json: async () => ({
           installed:pluginInstalled ? [pluginInstalled] : [],
-          registry:[pluginManifest] }) };
+          registry: presetError ? [] : [pluginManifest], runtime, preset_error:presetError }) };
         const request = JSON.parse(options.body);
         assert.equal(request.id, "p2mcp");
         if (request.action.startsWith("inspect")) return {ok:true,json:async()=>pluginManifest};
@@ -126,6 +155,9 @@ async function fixture(initiallyConnected = true) {
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
   return { elements, calls, confirms, timers, copies, requests,
+    preferenceWrites, documentElement, storage,
+    browserLanguage(languages, language) { device.languages = languages; device.language = language; windowEvents.get("languagechange")(); },
+    systemDark(dark) { scheme.matches=dark; for (const callback of schemeEvents) callback({matches:dark}); },
     visibility(hidden) { context.document.hidden = hidden; return context.document.onvisibilitychange(); },
     verifier(state) { verifier = state; },
     replyToApp(reply) { appReply = reply; },
@@ -135,6 +167,7 @@ async function fixture(initiallyConnected = true) {
       return () => { hold = null; release(); };
     },
     async update(status) { view = structuredClone(status); await vm.runInContext("refresh()", context); },
+    runtime(value) { runtime = value; }, presetError(value) { presetError = value; },
     consent(value) { consent = value; }, failure() { failure = true; },
     async disconnect() { connected = false; await vm.runInContext("refresh()", context); },
     async reconnect() { connected = true; await vm.runInContext("refresh()", context); },
@@ -491,12 +524,72 @@ async function main() {
     assert.equal(ui.calls.filter(([p,o]) => p==="/plugins" && o.body && JSON.parse(o.body).action==="install").length, 0);
     ui.consent(true);
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_install).onclick();
-    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.plugin_disabled));
+    assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_disabled));
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_enable).onclick();
-    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.plugin_enabled));
+    assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_enabled));
     assert.ok(ui.confirms.at(-1).includes(locales.en.plugins_warning));
   }
-  console.log("PASS Android menu Bash and sudo settings, app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs and background polling");
+  {
+    const ui = await fixture();
+    const rows = ui.elements.get("#plugins-rows");
+    await ui.elements.get("#plugins-refresh").onclick();
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_active_bundled));
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_addon_not_installed));
+    assert.equal(find(rows.children[0],"button").length, 0);
+    assert.equal(find(rows.children[0],"a")[0].href,"https://github.com/LIghtJUNction/ssmcp-android-unix/releases/latest");
+    ui.runtime({id:"ssmcp-unix",kind:"android-runtime",active:"unverified",companion_status:"ready",
+      core_version:"v0.30.4",companion_version:"v1.1.0",core_helpers_match:false});
+    ui.presetError(true);
+    await ui.elements.get("#plugins-refresh").onclick();
+    assert.equal(rows.children.length,1);
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_active_unverified));
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_addon_ready));
+    assert.ok(rows.children[0].children.some(n=>n.textContent.includes("v1.1.0")));
+    assert.equal(ui.elements.get("#plugins-message").textContent,locales.en.plugin_failure);
+    const language = ui.elements.get("#language"); language.value="zh-CN"; language.onchange();
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales["zh-CN"].runtime_active_unverified));
+    assert.equal(ui.calls.filter(([p,o])=>p==="/plugins" && o.method==="POST").length,0);
+  }
+  {
+    const ui = await fixture(true, {languages:["fr-FR","zh-Hant-TW"], dark:true});
+    const language = ui.elements.get("#language");
+    const theme = ui.elements.get("#theme");
+    assert.equal(language.value,"auto");
+    assert.equal(theme.value,"system");
+    assert.equal(ui.documentElement.lang,"zh-CN");
+    assert.equal(ui.documentElement.dataset.theme,"dark");
+    assert.deepEqual(ui.preferenceWrites,[]);
+    ui.browserLanguage(["fr-FR","en-GB"], "zh-CN");
+    ui.systemDark(false);
+    assert.equal(ui.documentElement.lang,"en");
+    assert.equal(ui.documentElement.dataset.theme,"light");
+    assert.deepEqual(ui.preferenceWrites,[]);
+    language.value="zh-CN"; await language.onchange();
+    theme.value="dark"; await theme.onchange();
+    assert.deepEqual(ui.preferenceWrites.at(-1),{language:"zh-CN",theme:"dark"});
+    ui.browserLanguage(["en-US"], "en-US"); ui.systemDark(false);
+    assert.equal(ui.documentElement.lang,"zh-CN");
+    assert.equal(ui.documentElement.dataset.theme,"dark");
+    assert.deepEqual(JSON.parse(ui.storage.get("ssmcp-menu-ui-v1")),{language:"zh-CN",theme:"dark"});
+  }
+  {
+    // The server copy works across a newly opened menu on another origin.
+    // Detection continues if the browser denies storage or matchMedia.
+    const ui = await fixture(true,{devicePrefs:{language:"en",theme:"light"},
+      languages:["zh-CN"],noStorage:true,noMatchMedia:true});
+    assert.equal(ui.documentElement.lang,"en");
+    assert.equal(ui.documentElement.dataset.theme,"light");
+    assert.deepEqual(ui.preferenceWrites,[]);
+    const language=ui.elements.get("#language"), theme=ui.elements.get("#theme");
+    language.value="auto"; await language.onchange();
+    theme.value="system"; await theme.onchange();
+    assert.equal(ui.documentElement.lang,"zh-CN");
+    assert.equal(ui.documentElement.dataset.theme,"system");
+    assert.deepEqual(ui.preferenceWrites.at(-1),{language:"auto",theme:"system"});
+    ui.browserLanguage([], "en-US");
+    assert.equal(ui.documentElement.lang,"en");
+  }
+  console.log("PASS Android menu Bash and sudo settings, app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs, plugin runtime, localized system language/theme and background polling");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

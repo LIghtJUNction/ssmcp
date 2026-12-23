@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use crate::{Result, config::sources::Snapshot};
 
 mod app;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod runtime_plugin;
 pub(crate) mod shell;
 mod upgrade;
 
@@ -773,6 +775,83 @@ mod runtime {
         reviewed: Option<Value>,
     }
 
+    // Presentation preferences live separately from publisher/sudo config.
+    // No saved preference ever grants permissions or changes a backend locale.
+    #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum UiLanguage {
+        Auto,
+        En,
+        #[serde(rename = "zh-CN")]
+        ZhCn,
+    }
+
+    #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum UiTheme {
+        System,
+        Light,
+        Dark,
+    }
+
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct UiPreferences {
+        language: UiLanguage,
+        theme: UiTheme,
+    }
+
+    impl Default for UiPreferences {
+        fn default() -> Self {
+            Self {
+                language: UiLanguage::Auto,
+                theme: UiTheme::System,
+            }
+        }
+    }
+
+    const UI_PREFS_FILE: &str = "menu-ui.json";
+
+    fn private_ui_file(state: &Path, metadata: &fs::Metadata) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        if !metadata.is_file()
+            || metadata.uid() != fs::metadata(state)?.uid()
+            || metadata.mode() & 0o7777 != 0o600
+            || metadata.nlink() != 1
+        {
+            return Err("invalid Android presentation preferences file".into());
+        }
+        Ok(())
+    }
+
+    fn read_ui_preferences(state: &Path) -> Result<UiPreferences> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(state.join(UI_PREFS_FILE))?;
+        private_ui_file(state, &file.metadata()?)?;
+        let mut bytes = Vec::new();
+        file.take(513).read_to_end(&mut bytes)?;
+        if bytes.len() > 512 {
+            return Err("Android presentation preferences exceed size limit".into());
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    fn save_ui_preferences(state: &Path, contents: &str) -> Result<()> {
+        if contents.len() > 512 {
+            return Err("Android presentation preferences exceed size limit".into());
+        }
+        let prefs: UiPreferences = serde_json::from_str(contents)?;
+        let path = state.join(UI_PREFS_FILE);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => private_ui_file(state, &meta)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        atomic_write(&path, &serde_json::to_vec(&prefs)?, 0o600)
+    }
+
     // Privileged Action only exposes the two reviewed presets. No arbitrary
     // file paths, shell strings, arguments, package install, or remote URLs.
     fn menu_plugin(id: &str) -> bool {
@@ -890,17 +969,30 @@ mod runtime {
             if !self.authorized(headers) {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
+            // The Unix companion is a module-manager runtime, not an MCP
+            // manifest. Its status is inspected independently of config.d.
+            let module = self.status.module.clone();
+            let runtime = tokio::task::spawn_blocking(move || runtime_plugin::view(&module))
+                .await
+                .unwrap_or(Value::Null);
             let result: Result<Value> = async {
                 let installed = self.plugin_cli(&["list"]).await?;
                 let registry = self.plugin_cli(&["search"]).await?;
                 Ok(json!({
-                    "installed": installed["plugins"], "registry": registry["plugins"]
+                    "installed": installed["plugins"], "registry": registry["plugins"],
+                    "runtime": runtime
                 }))
             }
             .await;
             match result {
                 Ok(value) => json_response(StatusCode::OK, value),
-                Err(_) => json_response(StatusCode::BAD_REQUEST, json!({"key":"plugin_failure"})),
+                Err(_) => json_response(
+                    StatusCode::OK,
+                    json!({
+                        "installed": [], "registry": [], "runtime": runtime,
+                        "preset_error": true
+                    }),
+                ),
             }
         }
 
@@ -977,6 +1069,8 @@ mod runtime {
                 .iter()
                 .map(|relay| relay.view(&mut trust))
                 .collect();
+            status["ui_preferences"] =
+                json!(read_ui_preferences(&self.status.state).unwrap_or_default());
             status["trust"] = trust;
             status["relays"] = Value::Array(relays);
             if self.busy() {
@@ -1347,6 +1441,15 @@ mod runtime {
                 ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
                     status.to_string()).into_response()
             }))
+            .route("/ui-preferences", axum::routing::put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
+                if !menu.authorized(&headers) {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                match save_ui_preferences(&menu.status.state, &contents) {
+                    Ok(()) => StatusCode::NO_CONTENT.into_response(),
+                    Err(_) => StatusCode::BAD_REQUEST.into_response(),
+                }
+            }).layer(DefaultBodyLimit::max(512)))
             .route("/config", get(|State(menu): State<Arc<Menu>>, headers: HeaderMap| async move {
                 menu.config(&headers, MenuFile::Publisher)
             }).put(|State(menu): State<Arc<Menu>>, headers: HeaderMap, contents: String| async move {
