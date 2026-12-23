@@ -18,7 +18,7 @@ use std::{
 use std::sync::OnceLock;
 
 const FILE: &str = "relay-traffic-v1.json";
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ROUTES: usize = 64;
 const KEEP_DAYS: u64 = 62;
 const CHECKPOINT: u64 = 5;
@@ -72,6 +72,10 @@ struct Ledger {
     checkpoint_at: u64,
     limited: bool,
     days: BTreeMap<u64, BTreeMap<String, Bytes>>,
+    #[serde(default)]
+    quarantine: BTreeMap<u64, BTreeMap<String, Bytes>>,
+    #[serde(default)]
+    frontier: Option<u64>,
 }
 impl Ledger {
     fn new(at: u64) -> Self {
@@ -82,67 +86,89 @@ impl Ledger {
             checkpoint_at: 0,
             limited: false,
             days: BTreeMap::new(),
+            quarantine: BTreeMap::new(),
+            frontier: None,
         }
     }
     fn valid(&self) -> bool {
         self.version == 1
             && self.first_seen > 0
             && self.updated_at >= self.first_seen
-            && self.days.len() <= KEEP_DAYS as usize + 1
+            && self.days.len() <= KEEP_DAYS as usize
+            && self.quarantine.len() <= KEEP_DAYS as usize
+            && self.frontier.is_none_or(|day| self.days.contains_key(&day))
             && self
                 .days
                 .values()
+                .chain(self.quarantine.values())
                 .flat_map(|r| r.keys())
                 .filter(|r| r.as_str() != "(other)")
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
                 <= MAX_ROUTES
-            && self.days.iter().all(|(day, routes)| {
-                month(*day).is_some()
-                    && *day >= self.first_seen / 86400
-                    && *day <= self.updated_at / 86400
-                    && routes.len() <= MAX_ROUTES + 1
-                    && routes.keys().all(|k| k == "(other)" || safe_route(k))
-            })
+            && self
+                .days
+                .iter()
+                .chain(self.quarantine.iter())
+                .all(|(day, routes)| {
+                    month(*day).is_some()
+                        && *day >= self.first_seen / 86400
+                        && routes.len() <= MAX_ROUTES + 1
+                        && routes.keys().all(|k| k == "(other)" || safe_route(k))
+                })
     }
     fn record(&mut self, at: u64, route: &str, up: bool, amount: usize) {
         let day = at / 86400;
-        if day > 2_932_896 || at < self.first_seen {
+        if day > 2_932_896 || at == 0 {
             self.limited = true;
             return;
         }
-        // Normally retain 62 distinct days. Reserve one discontinuous day so a
-        // long offline interval can be measured without evicting genuine history.
-        // A subsequent consecutive day can retire only old buckets.
-        if !self.days.contains_key(&day) && self.days.len() >= KEEP_DAYS as usize {
-            let previous = self.days.range(..day).next_back().map(|(d, _)| *d);
-            let oldest = *self.days.keys().next().expect("full ledger");
-            if previous.is_some_and(|p| day - p <= 1) && oldest < day.saturating_sub(KEEP_DAYS - 1)
-            {
-                while self.days.len() >= KEEP_DAYS as usize {
-                    let first = *self.days.keys().next().expect("full ledger");
-                    if first >= day.saturating_sub(KEEP_DAYS - 1) {
-                        break;
-                    }
-                    self.days.remove(&first);
-                }
-            } else {
-                self.limited = true;
-                if self.days.len() > KEEP_DAYS as usize {
-                    return;
-                }
-            }
-        }
-        let known = self.days.get(&day).is_some_and(|r| r.contains_key(route)) || {
+        // On a corrected clock, the first observed time can move earlier. Never
+        // permanently reject the corrected date due to an earlier bad timestamp.
+        self.first_seen = self.first_seen.min(at);
+        let frontier = self
+            .frontier
+            .or_else(|| self.days.keys().next_back().copied());
+        // A discontinuity is measured separately. Consecutive days within this
+        // untrusted range NEVER advance the normal pruning frontier, even after
+        // process restarts. The clock alone cannot authenticate a remote gap.
+        let quarantined = frontier.is_some_and(|f| day > f.saturating_add(1));
+        let ledger = if quarantined {
+            &self.quarantine
+        } else {
+            &self.days
+        };
+        let known = ledger.get(&day).is_some_and(|r| r.contains_key(route)) || {
             let unique: std::collections::BTreeSet<_> = self
                 .days
                 .values()
+                .chain(self.quarantine.values())
                 .flat_map(|r| r.keys())
                 .filter(|r| r.as_str() != "(other)")
                 .collect();
             unique.contains(&route.to_owned()) || unique.len() < MAX_ROUTES
         };
-        let routes = self.days.entry(day).or_default();
+        let ledger = if quarantined {
+            self.limited = true;
+            &mut self.quarantine
+        } else {
+            &mut self.days
+        };
+        if !ledger.contains_key(&day) && ledger.len() >= KEEP_DAYS as usize {
+            let oldest = *ledger.keys().next().expect("full ledger");
+            // Only one bucket per new date can be retired; distant observations
+            // never touch normal history. Do not drop a newer day on rollback.
+            if oldest < day.saturating_sub(KEEP_DAYS - 1) {
+                ledger.remove(&oldest);
+            } else {
+                self.limited = true;
+                return;
+            }
+        }
+        let routes = ledger.entry(day).or_default();
+        if !quarantined {
+            self.frontier = Some(day);
+        }
         let route = if safe_route(route) && known {
             route
         } else {
@@ -158,7 +184,7 @@ impl Ledger {
         } else {
             b.download = b.download.saturating_add(amount as u64);
         }
-        self.updated_at = self.updated_at.max(at);
+        self.updated_at = at;
     }
     fn view(&self, at: u64) -> Value {
         if at < self.first_seen {
@@ -169,7 +195,7 @@ impl Ledger {
         };
         let mut total = Bytes::default();
         let mut routes = BTreeMap::<String, Bytes>::new();
-        for (day, values) in &self.days {
+        for (day, values) in self.days.iter().chain(self.quarantine.iter()) {
             if month(*day).as_deref() != Some(&period) {
                 continue;
             }
@@ -283,8 +309,12 @@ impl Clock {
     fn accepts(&self, wall: u64, elapsed: u64) -> bool {
         wall.abs_diff(self.wall.saturating_add(elapsed)) <= 300
     }
-    fn current(&self, wall: u64) -> bool {
-        self.accepts(wall, self.monotonic.elapsed().as_secs())
+    fn current(&mut self, wall: u64) -> bool {
+        let accepted = self.accepts(wall, self.monotonic.elapsed().as_secs());
+        if !accepted {
+            *self = Self::new(wall);
+        }
+        accepted
     }
 }
 #[cfg(target_os = "android")]
@@ -484,21 +514,44 @@ mod tests {
         let clock = Clock::new(current);
         assert!(!clock.accepts(current + 100 * 86400, 1));
         assert!(clock.accepts(current + 2, 2));
-        // Even if a restarted process initially sees a bogus future date, a full
-        // ledger does not evict real history to accommodate the discontinuity.
+        // A persisted future gap cannot advance the trusted frontier on the
+        // next future day. Both observations survive only in the isolated map.
         l.record(current + 100 * 86400, "a@relay", true, 99);
+        let mut l: Ledger = serde_json::from_slice(&serde_json::to_vec(&l).unwrap()).unwrap();
+        l.record(current + 101 * 86400, "a@relay", true, 100);
         assert!(l.limited);
-        assert_eq!(l.days.len(), before.len() + 1);
+        assert_eq!(l.days.len(), before.len());
         assert!(before.keys().all(|d| l.days.contains_key(d)));
-        assert_eq!(
-            l.days[&((current + 100 * 86400) / 86400)]["a@relay"].upload,
-            99
-        );
+        assert_eq!(l.quarantine.len(), 2);
+        assert_eq!(l.frontier, Some(current / 86400));
         l.record(current, "a@relay", true, 1);
         assert_eq!(l.days[&(current / 86400)]["a@relay"].upload, 2);
         l.record(current + 86400, "a@relay", false, 2);
-        assert!(l.days.len() <= 63);
+        assert_eq!(l.days.len(), 62);
         assert_eq!(l.days[&((current + 86400) / 86400)]["a@relay"].download, 2);
+        assert!(l.valid());
+    }
+    #[test]
+    fn initially_wrong_future_clock_recovers_after_correction() {
+        let correct = 1798761599;
+        let future = correct + 100 * 86400;
+        let mut ledger = Ledger::new(future);
+        ledger.record(future, "a@relay", true, 100);
+        let mut guard = Clock::new(future);
+        assert!(!guard.current(correct));
+        assert!(guard.current(correct));
+        ledger.record(correct, "a@relay", true, 7);
+        ledger.record(correct + 1, "a@relay", false, 9);
+        assert_eq!(ledger.first_seen, correct);
+        assert_eq!(ledger.updated_at, correct + 1);
+        assert_eq!(ledger.view(correct)["total"]["upload"], 7);
+        assert_eq!(ledger.view(correct + 1)["total"]["download"], 9);
+        assert_eq!(ledger.frontier, Some((correct + 1) / 86400));
+        assert!(ledger.valid());
+        let previous = ledger.days.clone();
+        ledger.record(future + 86400, "a@relay", true, 1);
+        assert_eq!(ledger.days.len(), previous.len());
+        assert_eq!(ledger.quarantine.len(), 1);
     }
     #[tokio::test]
     async fn shutdown_request_flushes_dirty_checkpoint_before_periodic_tick() {
