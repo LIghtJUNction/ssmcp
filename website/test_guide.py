@@ -38,6 +38,15 @@ class PublicPages(unittest.TestCase):
             self.assertIn('class="standalone guide-page"', site.guide(language))
             self.assertNotIn('src="/guide/ssmcp-logo.svg"', site.guide(language))
 
+    def test_official_sponsor_is_linked_on_homepage_only(self):
+        filters = site.homepage_filters(*site.install_commands())
+        self.assertEqual(filters.count('id="sponsor-title"'), 1)
+        self.assertEqual(filters.count('href="https://www.cloudns.net/" rel="sponsored"'), 1)
+        self.assertIn('为 SSMCP 官方赞助商。', filters)
+        self.assertIn('is an official sponsor of SSMCP.', filters)
+        for language in ("en", "zh-CN"):
+            self.assertNotIn('id="sponsor-title"', site.guide(language))
+
     def test_unix_install_is_one_cli_script_everywhere(self):
         unix, windows = site.install_commands()
         self.assertEqual(unix.count(' | '), 1)

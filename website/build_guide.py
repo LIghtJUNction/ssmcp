@@ -204,7 +204,11 @@ def homepage_filters(unix: str, windows: str) -> str:
         + command(windows) + '</code></pre>'
         '<p class="copy-zh" lang="zh-CN"><a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
         '<p class="copy-en" lang="en"><a href="/guide/en">Read-only mount guide</a> · <a href="/guide/en#transfer">File transfers</a> · <a href="/guide/en#plugins">Plugin catalog</a> · <a href="/guide/zh">简体中文</a></p>'
-        '</section></main>'
+        '</section>'
+        '<section aria-labelledby="sponsor-title"><h2 id="sponsor-title"><span class="copy-zh" lang="zh-CN">项目赞助</span><span class="copy-en" lang="en">Sponsorship</span></h2>'
+        '<p><a href="https://www.cloudns.net/" rel="sponsored">ClouDNS</a>'
+        '<span class="copy-zh" lang="zh-CN"> 为 SSMCP 官方赞助商。</span>'
+        '<span class="copy-en" lang="en"> is an official sponsor of SSMCP.</span></p></section></main>'
     )
     filters = [
         ('<meta name="description" content="通过一个 MCP 地址访问发布端挂载的本地服务、命令、技能和文件。">', ''),
