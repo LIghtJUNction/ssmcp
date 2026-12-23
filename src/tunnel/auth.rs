@@ -5,6 +5,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Result;
 
+fn email_subject(subject: &str) -> bool {
+    subject.strip_prefix("email-").is_some_and(|hash| {
+        hash.len() == 32
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 pub(super) enum Account<'a> {
     OAuth(&'a str),
     Workload(&'a str),
@@ -23,7 +32,10 @@ impl Account<'_> {
         match self {
             Self::Workload(_) => false,
             Self::OAuth(subject) => {
-                !subject.starts_with("oidc-") && username.strip_prefix("github-") == Some(subject)
+                subject
+                    .parse::<u64>()
+                    .is_ok_and(|id| id > 0 && id.to_string() == *subject)
+                    && username.strip_prefix("github-") == Some(subject)
             }
             Self::Lan {
                 username: account, ..
@@ -33,7 +45,9 @@ impl Account<'_> {
 
     pub(super) fn key(&self) -> String {
         match self {
-            Self::OAuth(subject) | Self::Workload(subject) if subject.starts_with("oidc-") => {
+            Self::OAuth(subject) | Self::Workload(subject)
+                if subject.starts_with("oidc-") || email_subject(subject) =>
+            {
                 (*subject).to_owned()
             }
             Self::OAuth(subject) | Self::Workload(subject) => format!("github:github-{subject}"),
@@ -147,6 +161,7 @@ impl Credentials {
             || !(subject
                 .parse::<u64>()
                 .is_ok_and(|id| id > 0 && id.to_string() == subject)
+                || email_subject(subject)
                 || subject.strip_prefix("oidc-").is_some_and(|hash| {
                     hash.len() == 64
                         && hash
@@ -237,7 +252,8 @@ mod tests {
     fn accepts_legacy_and_nonce_access_tokens() {
         let credentials = credentials();
         let oidc_subject = format!("oidc-{}", "a".repeat(64));
-        for subject in ["42", oidc_subject.as_str()] {
+        let email_subject = format!("email-{}", "b".repeat(32));
+        for subject in ["42", oidc_subject.as_str(), email_subject.as_str()] {
             for scope in [Scope::Mcp, Scope::Publish] {
                 for nonce in [None, Some(NONCE)] {
                     let token = signed(subject, scope, RESOURCE, nonce);
@@ -247,7 +263,7 @@ mod tests {
                         .expect("valid token");
                     assert_eq!(
                         account.key(),
-                        if subject.starts_with("oidc-") {
+                        if subject.starts_with("oidc-") || subject.starts_with("email-") {
                             subject.to_owned()
                         } else {
                             format!("github:github-{subject}")
@@ -256,6 +272,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn email_identities_have_disjoint_owner_keys_and_cannot_claim_github_names() {
+        let credentials = credentials();
+        let id = format!("email-{}", "b".repeat(32));
+        let token = signed(&id, Scope::Publish, RESOURCE, Some(NONCE));
+        let hdr = headers(&token);
+        let subject = credentials.bearer(&hdr, Scope::Publish, RESOURCE).unwrap();
+        assert_eq!(subject.key(), id);
+        assert!(!subject.matches_name("github-42"));
+        assert!(!subject.matches_name(&format!("github-{id}")));
+        assert_ne!(subject.key(), Account::OAuth("42").key());
+        for invalid in [
+            "email-42".to_owned(),
+            format!("email-{}", "A".repeat(32)),
+            format!("email-{}", "a".repeat(33)),
+        ] {
+            let token = signed(&invalid, Scope::Publish, RESOURCE, Some(NONCE));
+            assert!(
+                credentials
+                    .bearer(&headers(&token), Scope::Publish, RESOURCE)
+                    .is_none()
+            );
+        }
+        let workload = workload_token(&id, RESOURCE, Some(NONCE));
+        let hdr = headers(&workload);
+        assert_eq!(
+            credentials
+                .bearer(&hdr, Scope::Mcp, RESOURCE)
+                .unwrap()
+                .key(),
+            id
+        );
+        assert!(credentials.bearer(&hdr, Scope::Publish, RESOURCE).is_none());
     }
 
     fn workload_token(subject: &str, resource: &str, nonce: Option<&str>) -> String {

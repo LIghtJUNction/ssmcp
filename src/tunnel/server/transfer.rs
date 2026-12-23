@@ -771,6 +771,10 @@ mod tests {
     }
 
     fn signed_bearer(resource: &str, scope: &str, seconds: u64) -> HeaderValue {
+        signed_bearer_for("42", resource, scope, seconds)
+    }
+
+    fn signed_bearer_for(subject: &str, resource: &str, scope: &str, seconds: u64) -> HeaderValue {
         let audience = data_encoding::BASE64URL_NOPAD
             .encode(digest::digest(&digest::SHA256, resource.as_bytes()).as_ref());
         let expires = std::time::SystemTime::now()
@@ -778,7 +782,7 @@ mod tests {
             .unwrap()
             .as_secs()
             + seconds;
-        let payload = format!("gh-oauth1.42~{scope}~{audience}.{expires}");
+        let payload = format!("gh-oauth1.{subject}~{scope}~{audience}.{expires}");
         let signature = ring::hmac::sign(
             &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"transfer-test-signing-key"),
             payload.as_bytes(),
@@ -921,6 +925,39 @@ mod tests {
             let relay = test_relay();
             let mut entry = ticket(owner);
             entry.bearer = signed_bearer(audience, scope, seconds);
+            let token = relay.transfers.insert(entry).unwrap();
+            relay.transfers.ready(
+                &token,
+                "a".repeat(32),
+                HeaderValue::from_static("publisher"),
+                false,
+            );
+            let response = relay
+                .serve_transfer(
+                    Request::builder()
+                        .method(Method::HEAD)
+                        .uri(format!("{PUBLIC_PREFIX}{token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(relay.transfers.get(&token).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn email_and_github_transfer_tickets_are_never_interchangeable() {
+        let email_a = format!("email-{}", "a".repeat(32));
+        let email_b = format!("email-{}", "b".repeat(32));
+        for (owner, actor) in [
+            (email_a.as_str(), email_b.as_str()),
+            (email_a.as_str(), "42"),
+            ("github:github-42", email_a.as_str()),
+        ] {
+            let relay = test_relay();
+            let mut entry = ticket(owner);
+            entry.bearer = signed_bearer_for(actor, "https://receiver.example/mcp", "mcp", 600);
             let token = relay.transfers.insert(entry).unwrap();
             relay.transfers.ready(
                 &token,
