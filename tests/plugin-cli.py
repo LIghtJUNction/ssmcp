@@ -71,6 +71,8 @@ for line in sys.stdin:
         p.write_text(json.dumps(value), encoding="utf-8")
         return p
 
+    runtime = json.loads(run("plugin", "runtimes").stdout)
+    assert runtime["supported"] is False and runtime["runtimes"] == []
     listing = run("plugin", "search").stdout
     assert "p2mcp" in listing and "desktop-commander" in listing, listing
     assert "desktop-commander" in run("plugin", "search", "desktop").stdout
@@ -84,6 +86,13 @@ for line in sys.stdin:
     assert json.loads(run("plugin", "publish", file).stdout) == manifest()
     run("plugin", "inspect", file)
     run("plugin", "install", file)
+    local_view = json.loads(run("plugin", "config", "fixture").stdout)
+    assert local_view["kind"] == "mcp-resource" and local_view["fields"] == []
+    assert local_view["source"] == "installed" and local_view["enabled"] is False
+    assert local_view["capabilities"]["stdio_runs_as_publisher"] is True
+    assert not local_view["capabilities"]["installs_program"]
+    assert str(marker) not in json.dumps(local_view) and str(server) not in json.dumps(local_view)
+    run("plugin", "configure", "fixture", "command", "123", "456", ok=False)
     assert not marker.exists(), "inspection or disabled installation started a process"
     enabled = fragment_dir / "plugin-fixture.toml"
     disabled = fragment_dir / "plugin-fixture.toml.disabled"
@@ -92,7 +101,9 @@ for line in sys.stdin:
     run("plugin", "install", file, ok=False)
     run("plugin", "enable", "fixture", ok=False)
     assert not marker.exists()
-    run("plugin", "enable", "fixture", "--yes")
+    run("plugin", "enable-exact", "fixture", json.dumps(dict(manifest(), description="stale")), "--yes", ok=False)
+    assert disabled.is_file() and not marker.exists()
+    run("plugin", "enable-exact", "fixture", json.dumps(manifest()), "--yes")
     assert enabled.is_file() and not disabled.exists()
     run("config", "validate")
     assert not marker.exists(), "config validation executed a program"
@@ -174,9 +185,33 @@ for line in sys.stdin:
     assert not (fragment_dir / "plugin-p2mcp.toml").exists()
     assert not (fragment_dir / "plugin-p2mcp.toml.disabled").exists()
     legacy.unlink()
-    run("plugin", "install", "p2mcp")
+    registry_p2mcp = json.loads(run("plugin", "inspect", "p2mcp", "--registry").stdout)
+    forged = dict(registry_p2mcp, description="not the reviewed preset")
+    run("plugin", "install-reviewed", "p2mcp", json.dumps(forged), ok=False)
+    run("plugin", "install-reviewed", "p2mcp", json.dumps(registry_p2mcp))
+    official_view = json.loads(run("plugin", "config", "p2mcp", "--registry").stdout)
+    assert official_view["source"] == "registry" and official_view["enabled"] is None
+    assert official_view["fields"][0]["key"] == "port"
+    assert official_view["fields"][0]["value"] == official_view["fields"][0]["default"] == 7330
+    assert official_view["capabilities"]["transport"] == ["streamable-http"]
+    assert official_view["capabilities"]["runtime_status"] == "not_checked"
+    assert official_view["capabilities"]["executes_install_scripts"] is False
+    desktop_view = json.loads(run("plugin", "config", "desktop-commander").stdout)
+    assert desktop_view["fields"] == [] and desktop_view["capabilities"]["stdio_runs_as_publisher"]
     before = json.loads(run("plugin", "inspect", "p2mcp").stdout)
-    run("plugin", "configure-port", "p2mcp", "7330", "7399")
+    run("plugin", "configure", "p2mcp", "port", "7330", "7399")
+    changed_view = json.loads(run("plugin", "config", "p2mcp").stdout)
+    assert changed_view["fields"][0]["value"] == 7399
+    assert changed_view["fields"][0]["minimum"] == 1 and changed_view["fields"][0]["maximum"] == 65535
+    assert changed_view["enabled"] is False and changed_view["reviewed_registry_variant"]
+    run("plugin", "configure", "p2mcp", "command", "7399", "7412", ok=False)
+    run("plugin", "configure", "p2mcp", "port", "7330", "7412", ok=False)
+    run("plugin", "update-reviewed", "p2mcp", json.dumps(registry_p2mcp), ok=False)
+    planned = json.loads(run("plugin", "inspect", "p2mcp", "--update").stdout)
+    assert ":7399/mcp" in planned["config"]
+    run("plugin", "update-reviewed", "p2mcp", json.dumps(planned))
+    run("plugin", "update", "p2mcp")
+    assert json.loads(run("plugin", "config", "p2mcp").stdout)["fields"][0]["value"] == 7399
     after = json.loads(run("plugin", "inspect", "p2mcp").stdout)
     assert after == {**before, "config": before["config"].replace(":7330/mcp", ":7399/mcp")}
     assert (fragment_dir / "plugin-p2mcp.toml.disabled").is_file()
@@ -185,6 +220,9 @@ for line in sys.stdin:
     run("plugin", "enable-reviewed", "p2mcp", json.dumps(before), "--yes", ok=False)
     run("plugin", "enable-reviewed", "p2mcp", json.dumps(after), "--yes")
     run("plugin", "configure-port", "p2mcp", "7399", "7412", ok=False)
+    run("plugin", "configure", "p2mcp", "port", "7399", "7412", ok=False)
+    run("plugin", "update-reviewed", "p2mcp", json.dumps(registry_p2mcp), "--yes", ok=False)
+    assert json.loads(run("plugin", "config", "p2mcp").stdout)["fields"][0]["value"] == 7399
     run("config", "validate")
     run("plugin", "disable", "p2mcp")
     run("plugin", "remove", "p2mcp")

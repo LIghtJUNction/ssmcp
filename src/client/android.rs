@@ -11,7 +11,7 @@ use crate::{Result, config::sources::Snapshot};
 
 mod app;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-mod runtime_plugin;
+pub(crate) mod runtime_plugin;
 pub(crate) mod shell;
 mod upgrade;
 
