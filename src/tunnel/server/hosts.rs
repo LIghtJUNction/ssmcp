@@ -895,7 +895,7 @@ pub(super) fn device_program(
     }
     let command = args["command"].as_str()?;
     let program = crate::shell_program::Program::parse(command).ok()??;
-    program.needs_relay().then_some(program)
+    (program.is_batch() || program.needs_relay()).then_some(program)
 }
 
 pub(super) async fn stage_result(response: Response, id: &Value) -> Result<Value, ()> {

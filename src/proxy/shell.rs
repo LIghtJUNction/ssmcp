@@ -424,10 +424,13 @@ impl Shell {
             let mut scoped = Self::new(self.root.clone());
             scoped.cwd.clone_from(&self.cwd);
             while let Some(cmd) = program.next_command()? {
-                let result = scoped
-                    .run_one(proxy, &cmd, catalog)
-                    .await
-                    .unwrap_or_else(|error| super::local::tool_error(error.to_string()));
+                let operation = Box::pin(scoped.run_one(proxy, &cmd, catalog));
+                let result = match program.await_stage(operation).await {
+                    Ok(result) => {
+                        result.unwrap_or_else(|error| super::local::tool_error(error.to_string()))
+                    }
+                    Err(_) => crate::shell_program::Program::stage_timeout(),
+                };
                 program.record(&cmd, result)?;
             }
             return Ok(program.finish());
@@ -1025,6 +1028,59 @@ mod filesystem_tests {
         );
         assert!(shell.run(&proxy, "read ../AGENTS.md", None).await.is_err());
         assert!(shell.run(&proxy, "read ../SKILLS.md", None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn actual_shell_batch_keeps_native_permissions_and_atomic_operations() {
+        let scratch = crate::config::native::tests::Scratch::new();
+        std::fs::write(scratch.0.join("note"), "original").unwrap();
+        let proxy = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            (
+                "/docs".into(),
+                Mount::Native(Arc::new(
+                    NativeMount::open(&scratch.0, true, false).unwrap(),
+                )),
+            ),
+        ]));
+        let mut shell = Shell::new("/".into());
+        let result = shell.run(&proxy, r#"batch {"commands":["stat /docs/note","read /docs/note","create {\"path\":\"/docs/new\",\"text\":\"created\"}","read /docs/new"]}"#, None).await.unwrap();
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["structuredContent"]["attempted"], 4);
+        assert_eq!(result["structuredContent"]["remaining"], 0);
+        assert_eq!(
+            result["structuredContent"]["results"][1]["result"]["structuredContent"]["text"],
+            "original"
+        );
+        assert_eq!(
+            std::fs::read_to_string(scratch.0.join("new")).unwrap(),
+            "created"
+        );
+        let ro = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            (
+                "/docs".into(),
+                Mount::Native(Arc::new(NativeMount::open(&scratch.0, true, true).unwrap())),
+            ),
+        ]));
+        let unavailable = shell.run(&ro, r#"batch {"commands":["read /docs/note","write {\"path\":\"/docs/note\",\"text\":\"forbidden\"}","read /docs/new"]}"#, None).await.unwrap();
+        assert_eq!(unavailable["isError"], true, "{unavailable}");
+        assert_eq!(unavailable["structuredContent"]["remaining"], 1);
+        assert_eq!(
+            std::fs::read_to_string(scratch.0.join("note")).unwrap(),
+            "original"
+        );
+        let stopped = shell.run(&proxy, r#"batch {"commands":["read /docs/note","create {\"path\":\"/docs/new\",\"text\":\"replacement\"}","write {\"path\":\"/docs/note\",\"text\":\"must not run\"}"]}"#, None).await.unwrap();
+        assert_eq!(stopped["isError"], true, "{stopped}");
+        assert_eq!(stopped["structuredContent"]["attempted"], 2);
+        assert_eq!(
+            std::fs::read_to_string(scratch.0.join("new")).unwrap(),
+            "created"
+        );
+        assert_eq!(
+            std::fs::read_to_string(scratch.0.join("note")).unwrap(),
+            "original"
+        );
     }
 
     #[tokio::test]

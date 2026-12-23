@@ -22,6 +22,7 @@ read /_hosts/DEVICE/docs/plan.txt | exec /_hosts/DEVICE/bash -- grep -i todo | h
 ```
 
 For mounted operations use `&&`, `||`, semicolons or newlines. Pipe successful text with `| exec` to native stdin or a tool accepting a string `stdin` field. A failed stage skips the rest of its pipe. Use JSON for paths containing operators. Each list checks permissions per step and returns stdout, stderr and the final exitCode. Use up to 32 operations with 256 KiB per stream. A list's cd is temporary. Use absolute paths across devices. Keep chroot, net, transfer and human actions separate. Older endpoints support `exec PATH {"args":["-c","SCRIPT"]}`.
+Use `batch {"commands":["stat /_hosts/DEVICE/file","read /_hosts/DEVICE/file"]}` to get indexed per-operation receipts in one call. Supports 1–16 absolute-path file operations (ls/stat/read/write/create/edit/append), 256 KiB input and logical receipt budget, 30-second deadline; first error, approval, timeout or output-limit stops further operations. Prior writes stay committed; inspect state before retrying when a receipt is missing. Keep executable calls, shell context changes and cross-account shares separate.
 
 ## Coordinate agents
 

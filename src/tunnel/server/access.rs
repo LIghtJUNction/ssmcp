@@ -1115,10 +1115,12 @@ impl Relay {
         };
         let mut scoped = shell.clone();
         while let Some(cmd) = program.next_command().map_err(tool_error)? {
-            let result = self
-                .access_command(key, bearer, client, &mut scoped, &cmd, check)
-                .await
-                .unwrap_or_else(|err| err);
+            let operation =
+                Box::pin(self.access_command(key, bearer, client, &mut scoped, &cmd, check));
+            let result = match program.await_stage(operation).await {
+                Ok(result) => result.unwrap_or_else(|err| err),
+                Err(_) => crate::shell_program::Program::stage_timeout(),
+            };
             program.record(&cmd, result).map_err(tool_error)?;
         }
         Ok(program.finish())
