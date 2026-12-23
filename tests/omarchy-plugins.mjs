@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -9,18 +9,18 @@ const source = readFileSync('packaging/omarchy/Backend.js', 'utf8').replace(/^\.
 const { plugin, pluginRows, config } = runInNewContext(source + '\n({ plugin, pluginRows, config })')
 const arr = a => Array.from(a)
 assert.deepEqual(arr(config('system', 'tree')), ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'config', 'tree', '--system'])
-assert.deepEqual(arr(plugin('system', 'inspect', 'p2mcp', true)), ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'inspect', 'p2mcp', '--registry', '--json', '--system'])
-const manifest = {schema_version:1,id:'p2mcp',config:'config'}
+assert.deepEqual(arr(plugin('system', 'inspect', 'p2mcp', true)), ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'inspect', 'p2mcp', '--registry', '--fingerprint', '--json', '--system'])
+const manifest = {schema_version:1,id:'p2mcp',config:'config',fingerprint:'a'.repeat(64)}
 assert.deepEqual(arr(plugin('system', 'install', 'p2mcp', false, manifest)),
-  ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'install-reviewed', 'p2mcp', JSON.stringify(manifest), '--json', '--system'])
+  ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'install-reviewed', 'p2mcp', manifest.fingerprint, '--json', '--system'])
 assert.throws(() => plugin('user','install','p2mcp'))
-assert.deepEqual(arr(plugin('user','inspect','p2mcp','update')).slice(-5), ['plugin','inspect','p2mcp','--update','--json'])
+assert.deepEqual(arr(plugin('user','inspect','p2mcp','update')).slice(-6), ['plugin','inspect','p2mcp','--update','--fingerprint','--json'])
 for (const bad of ['../p2mcp', 'p2mcp; id', '--yes', 'a-', '', 'a\n']) {
   assert.throws(() => plugin('user', 'enable', bad))
 }
 assert.throws(() => plugin('user', 'unknown'))
 assert.deepEqual(arr(plugin('user', 'enable', 'p2mcp', false, manifest)).slice(-6),
-  ['plugin', 'enable-exact', 'p2mcp', JSON.stringify(manifest), '--yes', '--json'])
+  ['plugin', 'enable-exact', 'p2mcp', manifest.fingerprint, '--yes', '--json'])
 assert.throws(() => plugin('user','configure','p2mcp',false,{key:'port;id',old:7330,value:7399}))
 assert.deepEqual(arr(plugin('user','configure','p2mcp',false,{key:'port',old:7330,value:7399})).slice(-7),
  ['plugin','configure','p2mcp','port','7330','7399','--json'])
@@ -32,14 +32,20 @@ assert.equal(pluginRows([{id:'p2mcp', enabled:true,version:'1.0'}],[{id:'p2mcp',
 // with -F injected solely to isolate every mutation from actual publishers.
 const dir = mkdtempSync(join(tmpdir(), 'ssmcp-omarchy-plugin-fixture-'))
 const file = join(dir, 'config.toml')
+const env = {...process.env, HOME:dir}
+if (process.argv[2]) {
+  mkdirSync(join(dir, '.local/bin'), {recursive:true})
+  symlinkSync(process.argv[2], join(dir, '.local/bin/ssmcp'))
+}
 writeFileSync(file, '', { mode:0o600 })
 try {
   function run(action, id, preview, reviewed) {
     const args = arr(plugin('user', action, id, preview, reviewed))
     args.splice(4, 0, '-F', file)
-    const proc = spawnSync(args[0], args.slice(1), {encoding:'utf8'})
+    const proc = spawnSync(args[0], args.slice(1), {encoding:'utf8',env})
     assert.equal(proc.status, 0, proc.stderr)
-    return JSON.parse(proc.stdout)
+    const result = JSON.parse(proc.stdout)
+    return action === "inspect" ? {...result.manifest, fingerprint: result.fingerprint} : result
   }
   assert.deepEqual(run('list').plugins, [])
   const registry = run('search').plugins

@@ -1067,8 +1067,10 @@ mod runtime {
                             }
                         }
                         if action == "enable" {
-                            let manifest = serde_json::to_string(&request.reviewed)?;
-                            self.plugin_cli(&["enable-reviewed", id, &manifest, "--yes"])
+                            let fingerprint = crate::config::plugin::manifest_fingerprint(
+                                request.reviewed.as_ref().ok_or("plugin_review_stale")?,
+                            )?;
+                            self.plugin_cli(&["enable-reviewed", id, &fingerprint, "--yes"])
                                 .await
                         } else if action == "update" {
                             self.plugin_cli(&[action, id, "--yes"]).await

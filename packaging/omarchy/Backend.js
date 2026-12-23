@@ -31,13 +31,13 @@ function plugin(scope, action, id, preview, reviewed) {
   }
   if (preview === "update" && action === "inspect") args.push("--update")
   else if (preview === true && ["inspect","config"].includes(action)) args.push("--registry")
+  if (action === "inspect") args.push("--fingerprint")
   if (["install","enable","update"].includes(action)) {
-    if (!reviewed || reviewed.id !== id || typeof reviewed.config !== "string" || reviewed.schema_version !== 1)
-      throw new Error("A reviewed manifest is required")
-    const manifest = JSON.stringify(reviewed)
-    if (manifest.length > 131072) throw new Error("Manifest too large")
+    if (!reviewed || reviewed.id !== id || typeof reviewed.config !== "string" || reviewed.schema_version !== 1
+        || !/^[a-f0-9]{64}$/.test(reviewed.fingerprint))
+      throw new Error("A reviewed manifest fingerprint is required")
     args[1] = action === "enable" ? "enable-exact" : action + "-reviewed"
-    args.push(manifest)
+    args.push(reviewed.fingerprint)
     if (action !== "install") args.push("--yes")
   }
   if (action === "configure") {

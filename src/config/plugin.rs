@@ -27,22 +27,23 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
   inspect ID|MANIFEST             Print the full manifest, including commands
   inspect ID --registry           Preview the bundled manifest
   inspect ID --update             Preview update including retained reviewed settings
+  inspect ID --fingerprint        Return manifest and canonical SHA-256 fingerprint together
   config ID [--registry]          Discover typed, safe local settings and resource capabilities
   runtimes                        Discover platform-specific runtime companions (no mutation)
   init ID                         Print a developer manifest template
   validate MANIFEST               Validate a manifest (no changes)
   publish MANIFEST                Print reviewed registry-ready JSON; no upload
   install ID|MANIFEST [--enable]   Install disabled unless explicitly enabled
-  install-reviewed ID MANIFEST     Install disabled only if exact bundled manifest is still current
+  install-reviewed ID FINGERPRINT     Install disabled only if exact bundled manifest is still current
   enable ID --yes                 Activate after reviewing the manifest
   disable ID                      Disable without deleting its configuration
   configure ID KEY OLD NEW        Compare-and-set a typed setting of a disabled reviewed plugin
   configure-port p2mcp OLD NEW    Compatible alias for configure p2mcp port OLD NEW
-  enable-reviewed ID MANIFEST --yes  Enable only if exact reviewed preset still matches
-  enable-exact ID MANIFEST --yes   Enable an installed local manifest only if the exact user-reviewed content still matches
+  enable-reviewed ID FINGERPRINT --yes  Enable only if exact reviewed preset still matches
+  enable-exact ID FINGERPRINT --yes   Enable an installed local manifest only if the exact user-reviewed content still matches
   update ID [MANIFEST] [--yes]      Update from bundled registry or a local file
                                   (enabled plugin updates require --yes)
-  update-reviewed ID MANIFEST [--yes]  Update only if exact planned registry manifest is still current
+  update-reviewed ID FINGERPRINT [--yes]  Update only if exact planned registry manifest is still current
   remove ID                       Remove the managed fragment
   --system                        Select /etc/ssmcp/config.toml, not -F FILE
   --json                          Explicitly request normal JSON output
@@ -461,13 +462,26 @@ fn registry_update_manifest(
     Ok(manifest)
 }
 
+fn fingerprint(manifest: &Manifest) -> Result<String> {
+    let canonical = serde_json::to_vec(manifest)?;
+    Ok(data_encoding::HEXLOWER
+        .encode(ring::digest::digest(&ring::digest::SHA256, &canonical).as_ref()))
+}
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) fn manifest_fingerprint(value: &Value) -> Result<String> {
+    fingerprint(&serde_json::from_value::<Manifest>(value.clone())?)
+}
+
 fn exact_review(operand: &str, expected: &Manifest) -> Result<()> {
-    if operand.len() as u64 > LIMIT {
-        return Err("reviewed manifest exceeds the size limit".into());
+    if operand.len() != 64
+        || !operand
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err("invalid review fingerprint; inspect with --fingerprint again (never pass manifest JSON as an argument)".into());
     }
-    let received: Manifest =
-        serde_json::from_str(operand).map_err(|_| "invalid reviewed manifest; inspect again")?;
-    if received != *expected {
+    if operand != fingerprint(expected)? {
         return Err("reviewed plugin changed; inspect again".into());
     }
     Ok(())
@@ -783,14 +797,14 @@ fn sync_directory(directory: &Path) -> Result<()> {
 
 fn review(manifest: &Manifest, enabled: bool) -> Result<()> {
     eprintln!(
-        "Plugin {} configuration ({}): {}",
+        "Plugin {} configuration ({}) fingerprint: {}",
         manifest.id,
         if enabled {
             "explicit activation"
         } else {
             "disabled staging"
         },
-        serde_json::to_string(&manifest.config)?
+        fingerprint(manifest)?
     );
     Ok(())
 }
@@ -807,6 +821,7 @@ struct Options {
     enable: bool,
     registry: bool,
     update_preview: bool,
+    fingerprint: bool,
     operands: Vec<String>,
 }
 
@@ -820,6 +835,9 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
             "--" => positional = true,
             "--system" if !options.system => options.system = true,
             "--json" => {}
+            "--fingerprint" if action == "inspect" && !options.fingerprint => {
+                options.fingerprint = true
+            }
             "--yes"
                 if matches!(
                     action,
@@ -962,7 +980,11 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
             } else {
                 from_operand(operand, &registry)?
             };
-            serde_json::to_value(manifest)?
+            if options.fingerprint {
+                json!({"fingerprint": fingerprint(&manifest)?, "manifest": manifest})
+            } else {
+                serde_json::to_value(manifest)?
+            }
         }
         "validate" => {
             let manifest = manifest_file(Path::new(&options.operands[0]))?;

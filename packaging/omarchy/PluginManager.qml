@@ -120,9 +120,10 @@ FocusScope {
           if (!root.chosen) root.selected = ""
           if (root.selected) Qt.callLater(() => root.request("inspect"))
         } else if (action === "inspect") {
-          if (result.id !== root.selected || typeof result.config !== "string")
-            throw new Error("Unexpected manifest")
-          root.manifest = result
+          if (result.manifest?.id !== root.selected || typeof result.manifest.config !== "string"
+              || !/^[a-f0-9]{64}$/.test(result.fingerprint))
+            throw new Error("Unexpected reviewed manifest")
+          root.manifest = Object.assign({}, result.manifest, {fingerprint: result.fingerprint})
           if (!root.pending) Qt.callLater(() => root.request("config"))
         } else if (action === "config") {
           if (result.id !== root.selected || !Array.isArray(result.fields))

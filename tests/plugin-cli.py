@@ -53,13 +53,18 @@ for line in sys.stdin:
         assert (result.returncode == 0) == ok, (args, result)
         return result
 
+    def inspect_review(id, *opts):
+        result = json.loads(run("plugin", "inspect", id, *opts, "--fingerprint").stdout)
+        assert len(result["fingerprint"]) == 64
+        return result
+
     def manifest(id="fixture", version="1.0.0", *, body=None):
         if body is None:
             body = (
                 f'[resources."/{id}"]\n'
                 'type = "stdio"\n'
                 f'command = {json.dumps(sys.executable)}\n'
-                f'args = [{json.dumps(str(server))}, {json.dumps(str(marker))}]\n'
+                f'args = [{json.dumps(str(server))}, {json.dumps(str(marker))}, "synthetic-literal-secret-not-a-credential"]\n'
                 f'[mounts]\n"/{id}" = "resource:/{id}"\n'
             )
         return {"schema_version":1, "id":id, "name":"Synthetic fixture",
@@ -85,7 +90,8 @@ for line in sys.stdin:
     run("plugin", "validate", file)
     assert json.loads(run("plugin", "publish", file).stdout) == manifest()
     run("plugin", "inspect", file)
-    run("plugin", "install", file)
+    installed_result = run("plugin", "install", file)
+    assert "synthetic-literal-secret-not-a-credential" not in installed_result.stderr + installed_result.stdout
     local_view = json.loads(run("plugin", "config", "fixture").stdout)
     assert local_view["kind"] == "mcp-resource" and local_view["fields"] == []
     assert local_view["source"] == "installed" and local_view["enabled"] is False
@@ -101,9 +107,12 @@ for line in sys.stdin:
     run("plugin", "install", file, ok=False)
     run("plugin", "enable", "fixture", ok=False)
     assert not marker.exists()
-    run("plugin", "enable-exact", "fixture", json.dumps(dict(manifest(), description="stale")), "--yes", ok=False)
+    run("plugin", "enable-exact", "fixture", "0"*64, "--yes", ok=False)
     assert disabled.is_file() and not marker.exists()
-    run("plugin", "enable-exact", "fixture", json.dumps(manifest()), "--yes")
+    digest = inspect_review("fixture")["fingerprint"]
+    assert "synthetic-literal-secret-not-a-credential" in inspect_review("fixture")["manifest"]["config"]
+    receipt = run("plugin", "enable-exact", "fixture", digest, "--yes")
+    assert "synthetic-literal-secret-not-a-credential" not in receipt.stderr + receipt.stdout
     assert enabled.is_file() and not disabled.exists()
     run("config", "validate")
     assert not marker.exists(), "config validation executed a program"
@@ -185,10 +194,9 @@ for line in sys.stdin:
     assert not (fragment_dir / "plugin-p2mcp.toml").exists()
     assert not (fragment_dir / "plugin-p2mcp.toml.disabled").exists()
     legacy.unlink()
-    registry_p2mcp = json.loads(run("plugin", "inspect", "p2mcp", "--registry").stdout)
-    forged = dict(registry_p2mcp, description="not the reviewed preset")
-    run("plugin", "install-reviewed", "p2mcp", json.dumps(forged), ok=False)
-    run("plugin", "install-reviewed", "p2mcp", json.dumps(registry_p2mcp))
+    registry_review = inspect_review("p2mcp", "--registry")
+    run("plugin", "install-reviewed", "p2mcp", "0"*64, ok=False)
+    run("plugin", "install-reviewed", "p2mcp", registry_review["fingerprint"])
     official_view = json.loads(run("plugin", "config", "p2mcp", "--registry").stdout)
     assert official_view["source"] == "registry" and official_view["enabled"] is None
     assert official_view["fields"][0]["key"] == "port"
@@ -198,7 +206,8 @@ for line in sys.stdin:
     assert official_view["capabilities"]["executes_install_scripts"] is False
     desktop_view = json.loads(run("plugin", "config", "desktop-commander").stdout)
     assert desktop_view["fields"] == [] and desktop_view["capabilities"]["stdio_runs_as_publisher"]
-    before = json.loads(run("plugin", "inspect", "p2mcp").stdout)
+    before_review = inspect_review("p2mcp")
+    before = before_review["manifest"]
     run("plugin", "configure", "p2mcp", "port", "7330", "7399")
     changed_view = json.loads(run("plugin", "config", "p2mcp").stdout)
     assert changed_view["fields"][0]["value"] == 7399
@@ -206,22 +215,24 @@ for line in sys.stdin:
     assert changed_view["enabled"] is False and changed_view["reviewed_registry_variant"]
     run("plugin", "configure", "p2mcp", "command", "7399", "7412", ok=False)
     run("plugin", "configure", "p2mcp", "port", "7330", "7412", ok=False)
-    run("plugin", "update-reviewed", "p2mcp", json.dumps(registry_p2mcp), ok=False)
-    planned = json.loads(run("plugin", "inspect", "p2mcp", "--update").stdout)
+    run("plugin", "update-reviewed", "p2mcp", registry_review["fingerprint"], ok=False)
+    planned_review = inspect_review("p2mcp", "--update")
+    planned = planned_review["manifest"]
     assert ":7399/mcp" in planned["config"]
-    run("plugin", "update-reviewed", "p2mcp", json.dumps(planned))
+    run("plugin", "update-reviewed", "p2mcp", planned_review["fingerprint"])
     run("plugin", "update", "p2mcp")
     assert json.loads(run("plugin", "config", "p2mcp").stdout)["fields"][0]["value"] == 7399
-    after = json.loads(run("plugin", "inspect", "p2mcp").stdout)
+    after_review = inspect_review("p2mcp")
+    after = after_review["manifest"]
     assert after == {**before, "config": before["config"].replace(":7330/mcp", ":7399/mcp")}
     assert (fragment_dir / "plugin-p2mcp.toml.disabled").is_file()
     run("plugin", "configure-port", "p2mcp", "7330", "7412", ok=False)
     run("plugin", "configure-port", "p2mcp", "7399", "0", ok=False)
-    run("plugin", "enable-reviewed", "p2mcp", json.dumps(before), "--yes", ok=False)
-    run("plugin", "enable-reviewed", "p2mcp", json.dumps(after), "--yes")
+    run("plugin", "enable-reviewed", "p2mcp", before_review["fingerprint"], "--yes", ok=False)
+    run("plugin", "enable-reviewed", "p2mcp", after_review["fingerprint"], "--yes")
     run("plugin", "configure-port", "p2mcp", "7399", "7412", ok=False)
     run("plugin", "configure", "p2mcp", "port", "7399", "7412", ok=False)
-    run("plugin", "update-reviewed", "p2mcp", json.dumps(registry_p2mcp), "--yes", ok=False)
+    run("plugin", "update-reviewed", "p2mcp", registry_review["fingerprint"], "--yes", ok=False)
     assert json.loads(run("plugin", "config", "p2mcp").stdout)["fields"][0]["value"] == 7399
     run("config", "validate")
     run("plugin", "disable", "p2mcp")
