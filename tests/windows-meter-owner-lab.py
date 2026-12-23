@@ -180,7 +180,8 @@ def native_diagnostic(proc):
     status = re.search(rb'Windows terminal request returned HTTP ([1-5][0-9][0-9])', proc.stderr)
     detail = f'HTTP {status[1].decode("ascii")}' if status else 'unclassified failure' if proc.returncode else 'no HTTP error'
     categories = (
-        (b'publishing authorization required', 'no enrolled cache'),
+        (b'consumer authorization required', 'no enrolled consumer cache'),
+        (b'publishing authorization required', 'no enrolled publisher cache'),
         (b'could not refresh publishing authorization', 'credential refresh failed'),
         (b'refusing Meter owner-terminal profile', 'enrollment profile rejected'),
         (b'cached OAuth grant does not match', 'credential client mismatch'),
@@ -297,6 +298,16 @@ def validate_probe(proc, code, out, err):
             'Fixed benign terminal streams or exit code did not match')
 
 
+def validate_missing_consumer_grant(proc):
+    # A regular mcp grant must not satisfy explicit owner-terminal enrollment.
+    # This failure must occur locally, before any terminal request is sent.
+    require(proc.returncode == 1 and not proc.stdout
+            and proc.stderr.strip() == (
+                b'ssmcp: Windows terminal [authorization]: consumer authorization required; '
+                b'run ssmcp route login with this address or alias'),
+            'Explicit owner profile did not fail closed on missing enrolled state')
+
+
 def native_lab(cli, ready):
     require(sys.platform == 'win32' and cli.name.lower() == 'ssmcp.exe', 'Expected native Windows CLI')
     p, origin, ca = receipt(ready)
@@ -377,8 +388,7 @@ def native_lab(cli, ready):
                         require(status in rejected.stderr,
                                 'Expected authorization denial was not observed')
                     else:
-                        require(b'publishing authorization required' in rejected.stderr,
-                                'Explicit owner profile did not fail closed on missing enrolled state')
+                        validate_missing_consumer_grant(rejected)
                 print('PASS fixed benign Windows probe and denied wrong-account and ordinary-cache attempts: ' + shell,
                       flush=True)
                 # Keep the same authorized publisher and controller grant, without a
@@ -464,10 +474,28 @@ class InputValidation(unittest.TestCase):
         self.assertEqual(report(b'ssmcp: Windows terminal request returned HTTP 403 Forbidden'),
                          'HTTP 403')
         self.assertEqual(report(b'ssmcp: Windows terminal [authorization]: publishing authorization required'),
-                         'no enrolled cache')
+                         'no enrolled publisher cache')
+        self.assertEqual(report(b'ssmcp: Windows terminal [authorization]: consumer authorization required'),
+                         'no enrolled consumer cache')
         self.assertEqual(report(b'', b'{"isError":true,"structuredContent":{"exitCode":9,"stderr":"secret"}}'),
                          'terminal command exit 9')
         self.assertEqual(report(b'', b'private fixture data', 0), 'no HTTP error')
+
+    def test_missing_owner_enrollment_requires_exact_local_consumer_denial(self):
+        expected = (b'ssmcp: Windows terminal [authorization]: consumer authorization required; '
+                    b'run ssmcp route login with this address or alias')
+        validate_missing_consumer_grant(subprocess.CompletedProcess([], 1, b'', expected + b'\r\n'))
+        for status, out, err in (
+            (0, b'', expected),
+            (2, b'', expected),
+            (1, b'probe output', expected),
+            (1, b'', expected.replace(b'consumer', b'publishing')),
+            (1, b'', expected.replace(b'[authorization]', b'[http-request]')),
+            (1, b'', b'Windows terminal request returned HTTP 403 Forbidden'),
+            (1, b'', b'unrelated authorization error'),
+        ):
+            with self.assertRaises(LabError):
+                validate_missing_consumer_grant(subprocess.CompletedProcess([], status, out, err))
 
     def test_native_process_deadlines_are_bounded_and_fail_closed(self):
         captured = StringIO()
