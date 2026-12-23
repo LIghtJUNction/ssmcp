@@ -278,6 +278,12 @@ impl Sessions {
     ) -> Result<Value> {
         let command = command.trim_start();
         let (verb, rest) = split(command);
+        if verb == "resume" && crate::shell_program::is_batch_command(command) {
+            return Err(
+                "batch requires the authenticated root shell; resumed sessions are unsupported"
+                    .into(),
+            );
+        }
         let (selected, command) = if verb == "resume" {
             let (context, command) = split(rest);
             if context.is_empty() || command.is_empty() {
@@ -420,6 +426,9 @@ impl Shell {
     ) -> Result<Value> {
         let command = crate::shell_program::expand(command);
         if let Some(mut program) = crate::shell_program::Program::parse(&command)? {
+            if program.is_batch() && self.root != "/" {
+                return Err("batch requires the authenticated root shell".into());
+            }
             // Navigation inside a list is local to this call, including on cancellation.
             let mut scoped = Self::new(self.root.clone());
             scoped.cwd.clone_from(&self.cwd);

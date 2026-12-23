@@ -282,10 +282,31 @@ def verify(client, daemon, root):
             assert result.get("isError") is True and result["structuredContent"]["remaining"] >= 1, result
             (root/"destination-0"/"batch-proof.txt").chmod(0o600)
             # Reject cross-account and human actions before any stage runs.
-            for invalid in ("read /_users/other/~source/files/file.bin", "human {}"):
+            for invalid in (
+                "read /_users/other/~source/files/file.bin", "human {}",
+                "read " + json.dumps({"path":"/bad\x00path"}),
+                "read " + json.dumps({"path":"/bad\npath"}),
+                "read " + json.dumps({"path":"/bad\\path"}),
+                "read /" + "a" * 4096,
+                'read {"path":"/valid","path":"/other"}',
+                'read {"path":"/valid","target":"/other"}',
+                'stat {"path":"/valid","offset":1}',
+                "read /_hosts/destination/_skills/ssmcp/SKILL.md",
+            ):
                 rejected = batch(alice, "write " + json.dumps({"path":new_file,"text":"must not run"}), invalid)
                 assert rejected.get("isError") is True, rejected
                 assert (root/"destination-0"/"batch-proof.txt").read_text() == "alice only"
+            # A valid saved context and narrowed root cannot rebase batch paths.
+            saved = alice.structured("cd /_hosts/source/files")["context"]
+            bad = alice.shell("resume " + saved + " batch " + json.dumps({"commands":["stat /"]}))
+            assert bad.get("isError") is True, bad
+            bob_bad = bob.shell("resume " + saved + " batch " + json.dumps({"commands":["stat /"]}))
+            assert bob_bad.get("isError") is True, bob_bad
+            narrowed = alice.structured("chroot /files")
+            assert narrowed["root"] != "/", narrowed
+            rejected = batch(alice, "stat /")
+            assert rejected.get("isError") is True, rejected
+            assert batch(bob, "read " + src)["structuredContent"]["results"][0]["result"]["structuredContent"]["text"] == "account-1"
         print("PASS real MCP batches: 3 separate calls -> 1 identical-results call per account; stop on denial and no-overwrite; reject human and cross-account actions")
         route = json.loads(cli("route", src, dst, ok=False).stdout)
         assert route["selected"] is None and all(row["eligible"] for row in route["candidates"])

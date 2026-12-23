@@ -321,6 +321,16 @@ impl Relay {
             *request.body_mut() = Body::from(rpc.to_string());
         }
         let command = command.as_str();
+        if crate::shell_program::is_batch_command(command)
+            && (restricted || split(command.trim_start()).0 == "resume")
+        {
+            let result = tool_error(
+                "batch requires the authenticated root shell; resumed sessions are unsupported",
+            );
+            return ShellDispatch::Respond(
+                public_response(mcp::success(&rpc, result), billing.clone()).await,
+            );
+        }
         // Once chroot narrows the original session, all paths and commands
         // must be resolved by that same shell. In particular, do not intercept
         // /_hosts, qualified resume, network, or transfer into a fresh root.
@@ -717,22 +727,39 @@ async fn negotiated_call(
     headers.insert(PROTOCOL_HEADER, HeaderValue::from_static(mcp::MODERN));
     headers.insert(mcp::METHOD, HeaderValue::from_static("tools/call"));
     headers.insert(mcp::NAME, HeaderValue::from_static("shell"));
-    let response = send_to_publisher(publisher, request)
-        .await
-        .map_err(|_| "Device shell unavailable")?;
+    let response = match send_to_publisher(publisher, request).await {
+        Ok(response) => response,
+        Err(_) => {
+            return Ok(crate::shell_program::Program::unknown_outcome(
+                "Device shell transport failed after dispatch; inspect before retrying",
+            ));
+        }
+    };
     if !response.status().is_success() {
-        return Err("Device rejected stateless shell request");
+        return Ok(crate::shell_program::Program::unknown_outcome(
+            "Device shell returned an HTTP error after dispatch; inspect before retrying",
+        ));
     }
-    let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
-        .await
-        .map_err(|_| "Device shell response exceeded its limit")?;
-    let mut message: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid device shell response")?;
+    let bytes = match to_bytes(response.into_body(), RESULT_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return Ok(crate::shell_program::Program::unknown_outcome(
+                "Device shell response was lost or exceeded its limit; inspect before retrying",
+            ));
+        }
+    };
+    let Ok(mut message) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(crate::shell_program::Program::unknown_outcome(
+            "Invalid device shell response after dispatch; inspect before retrying",
+        ));
+    };
     if message["jsonrpc"] != "2.0"
         || message["id"] != rpc["id"]
         || message["result"]["resultType"] != "complete"
     {
-        return Err("Invalid device shell response");
+        return Ok(crate::shell_program::Program::unknown_outcome(
+            "Invalid device shell response after dispatch; inspect before retrying",
+        ));
     }
     let result = &mut message["result"];
     mcp::unwrap_result(result);
@@ -827,19 +854,22 @@ async fn send_shell_at(
                 return Err("Device rejected the working directory; file was not executed");
             }
         }
-        let response = send_to_publisher(
-            publisher,
-            bound(Method::POST,Some(rpc)),
-        )
-        .await
-        .map_err(|_| "Device shell unavailable")?;
-        let bytes = to_bytes(response.into_body(), RESULT_LIMIT)
-            .await
-            .map_err(|_| "Device shell response exceeded its limit")?;
-        let mut message: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "Invalid device shell response")?;
-        if message["id"] != rpc["id"] || !message["result"].is_object() {
-            return Err("Invalid device shell response");
+        let response = match send_to_publisher(publisher, bound(Method::POST,Some(rpc))).await {
+            Ok(response) => response,
+            Err(_) => return Ok(crate::shell_program::Program::unknown_outcome("Device shell transport failed after dispatch; inspect before retrying")),
+        };
+        if !response.status().is_success() {
+            return Ok(crate::shell_program::Program::unknown_outcome("Device shell returned an HTTP error after dispatch; inspect before retrying"));
+        }
+        let bytes = match to_bytes(response.into_body(), RESULT_LIMIT).await {
+            Ok(bytes) => bytes,
+            Err(_) => return Ok(crate::shell_program::Program::unknown_outcome("Device shell response was lost or exceeded its limit; inspect before retrying")),
+        };
+        let Ok(mut message) = serde_json::from_slice::<Value>(&bytes) else {
+            return Ok(crate::shell_program::Program::unknown_outcome("Invalid device shell response after dispatch; inspect before retrying"));
+        };
+        if message["jsonrpc"] != "2.0" || message["id"] != rpc["id"] || !message["result"].is_object() {
+            return Ok(crate::shell_program::Program::unknown_outcome("Invalid device shell response after dispatch; inspect before retrying"));
         }
         Ok(message["result"].take())
     }

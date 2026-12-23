@@ -117,7 +117,7 @@ read /docs/plan.txt | exec /bin/bash -- grep -i todo | sort -u
 batch {"commands":["stat /_hosts/pc/docs/plan.txt","read /_hosts/pc/docs/plan.txt","ls /_hosts/phone/downloads"]}
 ```
 
-支持 1–16 个绝对路径文件操作（`ls`、`stat`、`read`、`write`、`create`、`edit`、`append`），路径含操作符时使用 JSON 参数。沿用每项既有授权检查与账号、会话路由。输入及逻辑回执预算 256 KiB，整批截止时间 30 秒。返回 `total`、`attempted`、`remaining`、`stop_reason` 和带序号的 `results`；已成功的写入继续保留，错误、需要审批、超时或输出预算用尽即停止后续操作。超时或回执丢失、超量时，相关操作结果需先核实实际状态再重试，尤其是 append。批处理与多文件事务、回滚和跨账号授权独立。可执行文件仍使用原有命令或命令链；`create` 保证不覆盖，`write`/`edit` 沿用单文件原子替换。上例三项只需要一次工具调用，底层文件操作次数及返回数据量仍可能相同。
+支持 1–16 个绝对路径文件操作（`ls`、`stat`、`read`、`write`、`create`、`edit`、`append`），路径含操作符时使用 JSON 参数。从已认证根 shell 调用（chroot 或 resume 上下文独立使用普通命令）；预先拒绝共享、虚拟账号路径、歧义或不合法文件参数。沿用每项既有授权检查与账号、会话路由。输入及逻辑回执预算 256 KiB，整批截止时间 30 秒。返回 `total`、`attempted`、`remaining`、`stop_reason` 和带序号的 `results`；已成功的写入继续保留，错误、需要审批、超时或输出预算用尽即停止后续操作。超时或回执丢失、超量时，相关操作结果需先核实实际状态再重试，尤其是 append。批处理与多文件事务、回滚和跨账号授权独立。可执行文件仍使用原有命令或命令链；`create` 保证不覆盖，`write`/`edit` 沿用单文件原子替换。上例三项只需要一次工具调用，底层文件操作次数及返回数据量仍可能相同。
 
 ## 5. 按权限判断能做什么
 

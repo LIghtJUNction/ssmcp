@@ -127,8 +127,36 @@ struct BatchInput {
     commands: Vec<String>,
 }
 
+/// Unlike Value, this rejects duplicate JSON keys before routing the path.
+struct StageFields(serde_json::Map<String, Value>);
+
+impl<'de> serde::Deserialize<'de> for StageFields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = StageFields;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a unique-key operation argument object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut input: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some((key, value)) = input.next_entry::<String, Value>()? {
+                    if fields.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom("duplicate batch operation field"));
+                    }
+                }
+                Ok(StageFields(fields))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
 fn batch_stage(command: &str) -> Result<(), &'static str> {
-    let (verb, arg) = split(command.trim());
+    let (verb, arg) = split(command.trim_start());
     if !matches!(
         verb,
         "ls" | "stat" | "read" | "write" | "create" | "edit" | "append"
@@ -139,25 +167,85 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
         );
     }
     let path = if arg.starts_with('{') {
-        let args: Value = serde_json::from_str(arg).map_err(|_| "invalid batch operation JSON")?;
-        args["path"]
-            .as_str()
+        let StageFields(args) = serde_json::from_str(arg)
+            .map_err(|_| "invalid or duplicate batch operation JSON fields")?;
+        let allowed: &[&str] = match verb {
+            "ls" | "stat" => &["path"],
+            "read" => &["path", "encoding", "offset", "limit"],
+            "create" => &["path", "text", "base64", "mode"],
+            "write" | "append" => &["path", "text", "base64"],
+            "edit" => &["path", "old_text", "new_text"],
+            _ => unreachable!(),
+        };
+        if args.keys().any(|key| !allowed.contains(&key.as_str())) {
+            return Err("unsupported batch operation field");
+        }
+        let string = |key: &str| args.get(key).is_some_and(Value::is_string);
+        if matches!(verb, "create" | "write" | "append")
+            && (string("text") == string("base64")
+                || args.get("text").is_some_and(|v| !v.is_string())
+                || args.get("base64").is_some_and(|v| !v.is_string()))
+        {
+            return Err("batch writes require exactly one of text or base64");
+        }
+        if verb == "edit" && !(string("old_text") && string("new_text")) {
+            return Err("batch edits require old_text and new_text");
+        }
+        if args
+            .get("encoding")
+            .is_some_and(|v| !matches!(v.as_str(), Some("text" | "base64")))
+            || ["offset", "limit"]
+                .iter()
+                .any(|key| args.get(*key).is_some_and(|v| v.as_u64().is_none()))
+            || args.get("mode").is_some_and(|v| {
+                v.as_str().is_none_or(|mode| {
+                    !(3..=4).contains(&mode.len())
+                        || !mode.bytes().all(|b| (b'0'..=b'7').contains(&b))
+                        || u16::from_str_radix(mode, 8).is_ok_and(|value| value > 0o777)
+                })
+            })
+        {
+            return Err("invalid batch operation argument");
+        }
+        args.get("path")
+            .and_then(Value::as_str)
             .ok_or("batch operation requires a path")?
             .to_owned()
     } else {
-        if operator(arg).is_some() || matches!(verb, "write" | "create" | "edit" | "append") {
+        if operator(arg).is_some()
+            || arg != arg.trim_end()
+            || matches!(verb, "write" | "create" | "edit" | "append")
+        {
             return Err("batch requires one operation; writes require JSON arguments");
         }
         arg.to_owned()
     };
     if !path.starts_with('/')
-        || path
-            .split('/')
-            .any(|part| matches!(part, ".." | "." | "_users" | "_shared" | "_teams"))
+        || path.len() > 4096
+        || path.chars().any(|c| c.is_control() || c == '\\')
+        || path.split('/').any(|part| {
+            matches!(
+                part,
+                ".." | "."
+                    | "_users"
+                    | "_shared"
+                    | "_teams"
+                    | "_skills"
+                    | "_"
+                    | "AGENTS.md"
+                    | "SKILLS.md"
+            )
+        })
     {
-        return Err("batch requires absolute paths within your own mounted resources");
+        return Err("batch requires valid absolute paths within your own mounted resources");
     }
     Ok(())
+}
+
+/// Detect both direct and resumed commands before any shell context can rebase paths.
+pub(crate) fn is_batch_command(command: &str) -> bool {
+    let (verb, rest) = split(command.trim_start());
+    verb == "batch" || (verb == "resume" && split(split(rest).1).0 == "batch")
 }
 
 fn approval_required(result: &Value) -> bool {
@@ -500,6 +588,10 @@ impl Program {
         }
     }
 
+    pub(crate) fn unknown_outcome(message: &str) -> Value {
+        json!({"isError":true,"structuredContent":{"status":"invalid_upstream_receipt","operation_outcome":"unknown_inspect_before_retry"},"content":[{"type":"text","text":message}]})
+    }
+
     pub(crate) fn stage_timeout() -> Value {
         json!({"isError":true,"structuredContent":{"status":"batch_stage_timeout","operation_outcome":"unknown_inspect_before_retry"},"content":[{"type":"text","text":"Batch deadline expired during operation; inspect the outcome before retrying."}]})
     }
@@ -640,6 +732,29 @@ mod tests {
             .is_err()
         );
         assert!(Program::parse("batch {\"commands\":[\"ls /a\"],\"extra\":true}").is_err());
+    }
+
+    #[test]
+    fn batch_preflights_every_path_and_unique_argument_set() {
+        for invalid in [
+            "read /bad\0path".to_owned(),
+            "read /bad\\path".to_owned(),
+            "read /bad\n".to_owned(),
+            format!("stat /{}", "a".repeat(4096)),
+            r#"read {"path":"/bad\u0000path"}"#.to_owned(),
+            r#"read {"path":"/ok","path":"/other"}"#.to_owned(),
+            r#"stat {"path":"/ok","source":"/other"}"#.to_owned(),
+            r#"write {"path":"/ok","text":"one","base64":"YQ=="}"#.to_owned(),
+            "read /_hosts/device/_skills/ssmcp/SKILL.md".to_owned(),
+        ] {
+            let input = format!(
+                "batch {}",
+                json!({"commands":[r#"write {"path":"/first","text":"must not run"}"#, &invalid]})
+            );
+            assert!(Program::parse(&input).is_err(), "{invalid}");
+        }
+        assert!(is_batch_command("resume old batch {}"));
+        assert!(!is_batch_command("resume old read /"));
     }
 
     #[test]
