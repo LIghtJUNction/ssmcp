@@ -124,6 +124,8 @@ class Uploader:
             raise UploadError("missing or invalid MCP consumer token")
         self.token = token
         self.context = context or ssl.create_default_context()
+        if self.context.verify_mode != ssl.CERT_REQUIRED or not self.context.check_hostname:
+            raise UploadError("HTTPS certificate and hostname verification are required")
         self.timeout = timeout
         self.sequence = 0
 

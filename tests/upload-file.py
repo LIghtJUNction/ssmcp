@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import ssl
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -48,6 +49,15 @@ class Contract(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.source = Path(self.temp.name) / "file.bin"
         self.source.write_bytes(PAYLOAD)
+
+    def test_unverified_tls_context_is_refused_before_transport(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        with self.assertRaisesRegex(UploadError, "verification"):
+            Uploader(ENDPOINT, "safe-fixture", context=context)
+        context.verify_mode = ssl.CERT_NONE
+        with self.assertRaisesRegex(UploadError, "verification"):
+            Uploader(ENDPOINT, "safe-fixture", context=context)
 
     def test_ticket_origin_method_metadata_and_redirect_policy(self):
         for changes in ({"url": TICKET.replace("receiver.example", "evil.example")},
