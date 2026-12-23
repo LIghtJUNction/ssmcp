@@ -361,6 +361,13 @@ pub(crate) fn valid_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
+/// A literal placeholder in publisher configuration, resolved only on the publishing device.
+pub(crate) const HOSTNAME_PUBLISHER: &str = "${HOSTNAME}";
+
+pub(crate) fn valid_publisher_setting(name: &str) -> bool {
+    name == HOSTNAME_PUBLISHER || valid_publisher(name)
+}
+
 pub(crate) fn valid_publisher(name: &str) -> bool {
     name.len() <= 64 && name != "default" && valid_name(name)
 }
@@ -637,9 +644,9 @@ impl Config {
         if self
             .publisher_name
             .as_deref()
-            .is_some_and(|name| !valid_publisher(name))
+            .is_some_and(|name| !valid_publisher_setting(name))
         {
-            return Err("publisher_name must be 1-64 ASCII letters, digits, dots, underscores or hyphens, start with a letter, digit or underscore, and must not be default".into());
+            return Err("publisher_name must be ${HOSTNAME} or 1-64 ASCII letters, digits, dots, underscores or hyphens, start with a letter, digit or underscore, and must not be default".into());
         }
         validate_mounts("[mounts]", &self.mounts)?;
         for (resource, declaration) in &self.resources {
@@ -687,10 +694,10 @@ impl Config {
             if host
                 .publisher_name
                 .as_deref()
-                .is_some_and(|name| !valid_publisher(name))
+                .is_some_and(|name| !valid_publisher_setting(name))
             {
                 return Err(format!(
-                    "{destination}: invalid publisher_name; choose a name other than default"
+                    "{destination}: invalid publisher_name; use ${{HOSTNAME}} or choose a name other than default"
                 )
                 .into());
             }
@@ -1440,6 +1447,34 @@ publisher_name = "custom-phone"
     }
 
     #[test]
+    fn hostname_placeholder_inherits_without_collapsing_multiple_accounts() {
+        let config = Config::parse(
+            std::path::Path::new("config.toml"),
+            r#"
+publisher_name = "${HOSTNAME}"
+[background]
+targets = ["alice@one.example", "bob@one.example", "alice@two.example"]
+[hosts."alice@one.example"]
+alias = "home"
+[hosts."bob@one.example"]
+alias = "work"
+[hosts."alice@two.example"]
+publisher_name = "studio"
+"#,
+        )
+        .unwrap();
+        for (target, expected, name) in [
+            ("home", "alice@one.example", super::HOSTNAME_PUBLISHER),
+            ("work", "bob@one.example", super::HOSTNAME_PUBLISHER),
+            ("alice@two.example", "alice@two.example", "studio"),
+        ] {
+            let (destination, host) = config.host(target).unwrap();
+            assert_eq!(destination, expected);
+            assert_eq!(host.publisher_name.as_deref(), Some(name));
+        }
+    }
+
+    #[test]
     fn publisher_name_validation_applies_globally_and_per_host() {
         let path = std::path::Path::new("config.toml");
         for name in [
@@ -1449,6 +1484,8 @@ publisher_name = "custom-phone"
             ".phone".into(),
             "my phone".into(),
             "my/phone".into(),
+            "${OTHER}".into(),
+            "prefix-${HOSTNAME}".into(),
             "手机".into(),
             "a".repeat(65),
         ] {
@@ -1458,6 +1495,7 @@ publisher_name = "custom-phone"
             }
         }
         for name in [
+            "${HOSTNAME}".to_owned(),
             "Pixel_9-Pro.test".to_owned(),
             "_phone".into(),
             "a".repeat(64),

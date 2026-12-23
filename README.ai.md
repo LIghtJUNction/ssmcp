@@ -74,7 +74,7 @@ For selected conversation files, follow the connector's advertised file input an
 Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative mount sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
 
 ```toml
-publisher_name = "laptop"
+publisher_name = "${HOSTNAME}"
 
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }
@@ -133,7 +133,7 @@ Set a single target or a nonempty list of distinct targets. For example, append 
 target = "work"
 ```
 
-For multiple relays use `targets = ["work", "home"]` in place of `target`. Define each alias in `[hosts."user@host"]`, then sign in to each destination. `ssmcp --background` maintains independent connections and retry loops. A host-specific `publisher_name` overrides the top-level name.
+For multiple relays use `targets = ["work", "home"]` in place of `target`. Define each alias in `[hosts."user@host"]`, then sign in to each destination. `ssmcp --background` maintains independent connections and retry loops. A host-specific `publisher_name` overrides the top-level name. The exact `${HOSTNAME}` placeholder resolves to the publishing machine’s OS hostname, or a private persistent random alias if it is generic/invalid. It is not general shell interpolation; explicit names and legacy unnamed configurations are preserved. Generic-hostname aliases are stored at the SSMCP state root in `device-identity/publisher-name` (not in the portable config). Before rolling back to a version without this placeholder, retain any existing explicit name or replace the placeholder with the current resolved name from `ls /_hosts`; keep the state file.
 
 Stop the matching foreground publisher before enabling a service. Arch packages include the systemd units. From source, install the units with `sudo make install-systemd`. The standalone client installer omits them.
 

@@ -1,3 +1,6 @@
+# Resolve the publishing machine hostname at runtime.
+publisher_name = "${HOSTNAME}"
+
 # Local sources are automatically files or directories. No source means an empty directory.
 [mounts]
 "/demo/hello.txt" = { source = "demo-hello.txt", mode = "0444" }

@@ -32,7 +32,7 @@ final class ServiceSheet implements ServiceConnection {
     private String previous="",account="",verifiedAccount="";
     private final Runnable poll=this::check;
     private String t(String zh,String en){return a.lang(zh,en);}
-    private String config(){return prefs.getString("config",PublisherConfig.template("my-phone"));}
+    private String config(){return prefs.getString("config",PublisherConfig.template(PublisherConfig.HOSTNAME));}
     private Intent intent(){return new Intent().setClassName(ServiceApk.PACKAGE,ServiceApk.PACKAGE+".Publisher");}
     ServiceSheet(Main host,Relay current) {
         a=host;relay=current;origin=URI.create(relay.origin);epoch=relay.cacheEpoch();
@@ -291,7 +291,7 @@ final class ServiceSheet implements ServiceConnection {
             int end=value.indexOf('\n',pos);int to=end<0?value.length():end;
             String prefix=value.substring(from,pos);
             if(!value.contains("publisher_name") || prefix.trim().startsWith("p"))
-                chip(chips,"publisher_name",()->replace(editor,from,to,"publisher_name = \"my-phone\""));
+                chip(chips,"publisher_name",()->replace(editor,from,to,"publisher_name = \"${HOSTNAME}\""));
             if(!value.contains("[mounts]"))
                 chip(chips,"[mounts]",()->replace(editor,from,to,"[mounts]\n"));
             if(prefix.contains("source") || prefix.contains("mode")){
@@ -330,7 +330,7 @@ final class ServiceSheet implements ServiceConnection {
             }catch(IllegalArgumentException e){editor.setError(feedback.getText());}
         });
         action(p,t("载入模板","Load template"),false,()->confirm(t("替换编辑内容","Replace editor text"),
-                t("保存后全局生效。","Applies to all relays when saved."),t("载入","Load"),()->editor.setText(PublisherConfig.template("my-phone"))));
+                t("保存后全局生效。","Applies to all relays when saved."),t("载入","Load"),()->editor.setText(PublisherConfig.template(PublisherConfig.HOSTNAME))));
     }
     private void chip(LinearLayout row,String label,Runnable run){
         TextView v=a.put(row,a.type(label,14,a.blue,true),a.wrap,a.dp(46),0);

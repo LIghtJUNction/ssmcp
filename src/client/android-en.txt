@@ -66,7 +66,7 @@ shell_saved=Saved shell.toml. New Bash sessions use the updated PATH. The next s
 save_config=Save configuration
 cancel_edit=Cancel
 discard_confirm=Discard unsaved configuration changes?
-config_help=Set publisher_name to name this device. For multiple relays, set targets under [background] to a list of name@host entries. Save and restart.
+config_help=Use publisher_name = "${HOSTNAME}" for the current hostname or set an explicit device name. For multiple relays, set targets under [background] to a list of name@host entries. Save and restart.
 config_open_failure=Could not open config.toml.
 config_save_failure=Could not save the configuration.
 config_saved=Configuration saved. Restart the service after changing relays.

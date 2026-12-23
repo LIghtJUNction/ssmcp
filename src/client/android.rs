@@ -131,46 +131,12 @@ fn configured_publisher(
     Ok(configured_publishers(path, contents)?.into_iter().next())
 }
 
-fn model_name(model: &str) -> Option<String> {
-    let mut name = String::new();
-    for character in model.chars() {
-        if character.is_ascii_alphanumeric() {
-            name.push(character.to_ascii_lowercase());
-        } else if !name.is_empty() && !name.ends_with('-') {
-            name.push('-');
-        }
-        if name.len() >= 64 {
-            break;
-        }
-    }
-    let name = name.trim_end_matches('-').to_owned();
-    crate::config::valid_publisher(&name).then_some(name)
-}
-
-fn detected_device_name() -> String {
-    for property in [
-        "ro.product.model",
-        "ro.product.vendor.model",
-        "ro.product.device",
-    ] {
-        if let Ok(output) = std::process::Command::new("/system/bin/getprop")
-            .arg(property)
-            .output()
-            && output.status.success()
-            && let Some(name) = model_name(&String::from_utf8_lossy(&output.stdout))
-        {
-            return name;
-        }
-    }
-    "android".to_owned()
-}
-
-fn ensure_named_config(path: &Path, detected: impl FnOnce() -> String) -> Result<()> {
+fn ensure_named_config(path: &Path) -> Result<()> {
     let contents = fs::read_to_string(path)?;
     let mut document = contents.parse::<toml_edit::DocumentMut>()?;
     if let Some(value) = document.get("publisher_name") {
         if let Some(name) = value.as_str() {
-            if crate::config::valid_publisher(name) {
+            if crate::config::valid_publisher_setting(name) {
                 crate::config::Config::parse_with_dropins(path, &contents)?;
                 return Ok(());
             }
@@ -187,7 +153,7 @@ fn ensure_named_config(path: &Path, detected: impl FnOnce() -> String) -> Result
         .publisher_name()
         .is_none()
     {
-        document["publisher_name"] = toml_edit::value(detected());
+        document["publisher_name"] = toml_edit::value(crate::config::HOSTNAME_PUBLISHER);
     }
     let updated = document.to_string();
     if updated != contents {
@@ -199,7 +165,7 @@ fn ensure_named_config(path: &Path, detected: impl FnOnce() -> String) -> Result
 }
 
 pub(super) fn ensure_device_name(path: &Path) -> Result<()> {
-    ensure_named_config(path, detected_device_name)
+    ensure_named_config(path)
 }
 
 const CONFIG_NOTE: &str = "# Starting the service opens browser authorization when needed.";
@@ -1967,34 +1933,18 @@ ca_file = "receiver.pem"
     }
 
     #[test]
-    fn android_model_names_are_stable_valid_and_bounded() {
-        for (model, expected) in [
-            ("  Pixel 9 Pro XL\n", "pixel-9-pro-xl"),
-            ("SM-S9380", "sm-s9380"),
-            ("Nothing_Phone (3a)", "nothing-phone-3a"),
-        ] {
-            assert_eq!(model_name(model).as_deref(), Some(expected));
-        }
-        for model in ["", "--", "手机", "DEFAULT"] {
-            assert_eq!(model_name(model), None, "{model}");
-        }
-        assert_eq!(model_name(&"A".repeat(80)), Some("a".repeat(64)));
-        assert_eq!(
-            model_name(&format!("{} B", "A".repeat(63))),
-            Some("a".repeat(63))
-        );
-    }
-
-    #[test]
-    fn android_device_name_is_persisted_once_without_rewriting_mounts() {
+    fn android_hostname_placeholder_is_persisted_once_without_rewriting_mounts() {
         let directory = std::env::temp_dir().join(format!("ssmcp-name-{}", nonce().unwrap()));
         fs::create_dir(&directory).unwrap();
         let path = directory.join("config.toml");
         fs::write(&path, "# keep my setup\n[background]\ntargets = ['alice@one.example', 'bob@two.example']\n[mounts]\n'/custom' = '' # keep this mount\n").unwrap();
-        ensure_named_config(&path, || model_name("Pixel 9 Pro").unwrap()).unwrap();
+        ensure_named_config(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         let document = saved.parse::<toml_edit::DocumentMut>().unwrap();
-        assert_eq!(document["publisher_name"].as_str(), Some("pixel-9-pro"));
+        assert_eq!(
+            document["publisher_name"].as_str(),
+            Some(crate::config::HOSTNAME_PUBLISHER)
+        );
         assert_eq!(document["mounts"]["/custom"].as_str(), Some(""));
         assert!(saved.contains("# keep my setup") && saved.contains("# keep this mount"));
         let publishers = configured_publishers(&path, &saved).unwrap();
@@ -2002,9 +1952,10 @@ ca_file = "receiver.pem"
         assert!(
             publishers
                 .iter()
-                .all(|(_, host)| host.publisher_name.as_deref() == Some("pixel-9-pro"))
+                .all(|(_, host)| host.publisher_name.as_deref()
+                    == Some(crate::config::HOSTNAME_PUBLISHER))
         );
-        ensure_named_config(&path, || panic!("saved model name must be reused")).unwrap();
+        ensure_named_config(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), saved);
         fs::remove_dir_all(directory).unwrap();
     }
@@ -2017,14 +1968,11 @@ ca_file = "receiver.pem"
         let path = directory.join("config.toml");
         let custom = "publisher_name = 'My_Phone-9' # custom\n[hosts.\"alice@one.example\"]\npublisher_name = 'work-phone'\n";
         fs::write(&path, custom).unwrap();
-        ensure_named_config(&path, || {
-            panic!("custom name must not trigger device detection")
-        })
-        .unwrap();
+        ensure_named_config(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), custom);
         for old in ["", "default"] {
             fs::write(&path, format!("publisher_name = {old:?}\n[hosts.\"alice@one.example\"]\npublisher_name = 'work-phone'\n")).unwrap();
-            ensure_named_config(&path, || "pixel-9".into()).unwrap();
+            ensure_named_config(&path).unwrap();
             let saved = fs::read_to_string(&path).unwrap();
             let config = crate::config::Config::parse(&path, &saved).unwrap();
             assert_eq!(
@@ -2034,7 +1982,7 @@ ca_file = "receiver.pem"
                     .1
                     .publisher_name
                     .as_deref(),
-                Some("pixel-9")
+                Some(crate::config::HOSTNAME_PUBLISHER)
             );
             assert_eq!(
                 config
@@ -2057,10 +2005,7 @@ ca_file = "receiver.pem"
         let path = directory.join("config.toml");
         for contents in ["publisher_name = 'my phone'\n", "publisher_name = 7\n"] {
             fs::write(&path, contents).unwrap();
-            assert!(
-                ensure_named_config(&path, || panic!("invalid custom name must be reported"))
-                    .is_err()
-            );
+            assert!(ensure_named_config(&path).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         }
         fs::remove_dir_all(directory).unwrap();
@@ -2085,7 +2030,7 @@ ca_file = "receiver.pem"
             "[hosts.'alice@one.example']\nalias = 'phone'\nserver_port = 8443\nca_file = 'receiver.pem'\n",
         )
         .unwrap();
-        ensure_named_config(&path, || panic!("the fragment already names the device")).unwrap();
+        ensure_named_config(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
         let snapshot = Snapshot::with_main(&path, original).unwrap();
@@ -2107,10 +2052,7 @@ ca_file = "receiver.pem"
         assert_eq!(current[0].0, "bob@two.example");
 
         fs::write(&path, "publisher_name = 'default'\n[mounts]\n").unwrap();
-        ensure_named_config(&path, || {
-            panic!("a fragment name replaces the legacy placeholder")
-        })
-        .unwrap();
+        ensure_named_config(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         assert!(
             !saved
@@ -2140,9 +2082,7 @@ ca_file = "receiver.pem"
         let fragments = directory.join("config.d");
         fs::create_dir(&fragments).unwrap();
         fs::write(fragments.join("10-device.toml"), "publisher_name = 7\n").unwrap();
-        assert!(
-            ensure_named_config(&path, || panic!("invalid fragments need repair first")).is_err()
-        );
+        assert!(ensure_named_config(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         fs::remove_dir_all(directory).unwrap();
     }

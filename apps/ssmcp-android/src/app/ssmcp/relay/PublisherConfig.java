@@ -8,8 +8,9 @@ import java.util.regex.*;
  * cross the service boundary as text. Relative directories live in the app.
  */
 public final class PublisherConfig {
+    public static final String HOSTNAME = "${HOSTNAME}";
     private static final String NAME="[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}";
-    private static final Pattern DEVICE=Pattern.compile("publisher_name\\s*=\\s*\"("+NAME+")\"");
+    private static final Pattern DEVICE=Pattern.compile("publisher_name\\s*=\\s*\"("+NAME+"|"+Pattern.quote(HOSTNAME)+")\"");
     private static final Pattern MOUNT=Pattern.compile("\"/("+NAME+")\"\\s*=\\s*\\{\\s*source\\s*=\\s*\"(shared|inbox|notes)\"\\s*,\\s*mode\\s*=\\s*\"(0555|0755|0700|0500)\"\\s*\\}");
     public final String device, document;
     public final int count;

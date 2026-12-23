@@ -28,7 +28,7 @@ Every relative path resolves from the main file's directory, including paths dec
 Main file, `config.toml`:
 
 ```toml
-publisher_name = "my-device"
+publisher_name = "${HOSTNAME}"
 
 [background]
 target = "alice@receiver.example"
@@ -55,7 +55,7 @@ Each explicit setting has one source. Defining it again in another file produces
 
 | Declaration | Across files |
 | --- | --- |
-| Top-level setting such as `publisher_name` | Define once. |
+| Top-level setting such as `publisher_name` | Define once. The exact `${HOSTNAME}` placeholder resolves at publish time; explicit per-host names override it. |
 | A mount path in `[mounts]` | Define once in that mount table. |
 | A named resource in `[resources]` | Define the complete resource in one file. |
 | A host in `[hosts."name@host"]` | Different fields may be split across files; repeating a field is an error. |

@@ -57,7 +57,7 @@ impl std::fmt::Display for PublisherConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::AccountLimit => f.write_str("the relay is running a version that limits this account to one publisher (HTTP 409)"),
-            Self::NameInUse => f.write_str("another publisher already uses this name (HTTP 409)"),
+            Self::NameInUse => f.write_str("another publisher already uses this name (HTTP 409); choose a unique publisher_name or stop your own previous publisher; do not replace another device"),
             Self::Legacy => f.write_str("another publisher is already connected (HTTP 409 Conflict)"),
         }
     }
@@ -171,21 +171,16 @@ impl Client {
         {
             return Err("tunnel_connect.interface is only supported on Linux".into());
         }
-        let publisher_name = config
-            .publisher_name
-            .as_deref()
-            .map(|name| {
-                if !crate::config::valid_publisher(name) {
-                    return Err("invalid publisher_name; use a name other than default".into());
-                }
-                Ok::<_, crate::Error>(HeaderValue::from_str(name)?)
-            })
-            .transpose()?;
         // Setup has already verified the relay, which may differ from the login host.
         let authorization = match authorized {
             Some(session) => session,
             None => Session::new(destination, config, browser).await?,
         };
+        // The authorization label and tunnel identity share the same resolved value.
+        let publisher_name = authorization
+            .publisher_name()
+            .map(HeaderValue::from_str)
+            .transpose()?;
         let authorization = Arc::new(match meter_owner_profile {
             Some(profile) => authorization.with_meter_owner_profile(profile, destination)?,
             None => authorization,

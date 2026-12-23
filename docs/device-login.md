@@ -25,10 +25,12 @@ Android 模块的 Action 菜单按中继列出登录状态。先核对域名、�
 在配置中列出三个独立接收端，每台设备使用不同的发布名。以下为示例地址。
 
 ```toml
-publisher_name = "my-phone"
+publisher_name = "${HOSTNAME}"
 [background]
 targets = ["alice@one.example", "alice@two.example", "owner@three.example"]
 ```
+
+`${HOSTNAME}` 在发布时读取本机 hostname；无效或通用主机名（如 localhost）使用本地持久随机别名。每个账号可通过自己的 host 配置指定设备名，旧版显式名称在升级时保留。
 
 先在各站点核验身份并分别授权。配置变更后重启后台服务。各中继各自连接和退避，第一站不可用时，另两站仍可发布已授权的资源。通过其中一个可用入口发起新请求，先核实上次操作结果再决定是否重试。若三个入口共用同一主机、网络或身份服务，这些依赖仍可能同时中断。
 

@@ -174,24 +174,23 @@ fn select_relay(draft: &Draft) -> Result<(String, Option<u16>)> {
 }
 
 fn device_name() -> Result<String> {
-    let local = hostname::get()
-        .ok()
-        .and_then(|h| h.into_string().ok())
-        .filter(|n| config::valid_publisher(n))
-        .unwrap_or_else(|| "my-device".into());
+    let local = config::HOSTNAME_PUBLISHER;
     loop {
         let name = ask(
-            tr("Device name shown to agents", "向智能体显示的设备名"),
-            &local,
+            tr(
+                "Device name shown to agents (${HOSTNAME} resolves on this device)",
+                "向智能体显示的设备名（${HOSTNAME} 在本机解析）",
+            ),
+            local,
         )?;
-        if config::valid_publisher(&name) {
+        if config::valid_publisher_setting(&name) {
             return Ok(name);
         }
         eprintln!(
             "{}",
             tr(
-                "Use 1–64 ASCII letters, digits, dots, underscores or hyphens. Start with a letter, digit or underscore. 'default' is reserved.",
-                "请输入 1–64 位英文字母、数字、点、下划线或连字符，以字母、数字或下划线开头。default 为保留名。"
+                "Use ${HOSTNAME} or 1–64 ASCII letters, digits, dots, underscores or hyphens. Start with a letter, digit or underscore. 'default' is reserved.",
+                "请输入 ${HOSTNAME} 或 1–64 位英文字母、数字、点、下划线或连字符，以字母、数字或下划线开头。default 为保留名。"
             )
         );
     }
@@ -455,7 +454,18 @@ async fn guide(file: Option<&Path>) -> Result<ExitCode> {
         "\n{}",
         tr("3/3  Review before signing in", "3/3  登录前确认")
     );
-    eprintln!("  {dest}:{}   →   /_hosts/{device}", host.server_port);
+    if device == config::HOSTNAME_PUBLISHER {
+        eprintln!(
+            "  {dest}:{}   →   {}",
+            host.server_port,
+            tr(
+                "Device name resolved from hostname when publishing",
+                "发布时按本机主机名解析设备名"
+            )
+        );
+    } else {
+        eprintln!("  {dest}:{}   →   /_hosts/{device}", host.server_port);
+    }
     if first {
         eprintln!("  background.target = {dest}");
     }
@@ -548,7 +558,11 @@ async fn guide(file: Option<&Path>) -> Result<ExitCode> {
             )
         }
     );
-    instructions(session.relay_authority(), &device, &selection);
+    instructions(
+        session.relay_authority(),
+        session.publisher_name().unwrap_or(&device),
+        &selection,
+    );
     println!(
         "\n{}\n  {command}",
         tr("To publish later", "稍后发布请运行")

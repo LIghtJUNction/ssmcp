@@ -220,13 +220,13 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 先在电脑上建一个空文件夹，在里面新建 `note.txt`，写入 `Hello, SSMCP!`。再把下面的内容保存到同一目录下的 `config.toml`。
 
 ```toml
-publisher_name = "laptop"
+publisher_name = "${HOSTNAME}"
 
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`laptop` 是设备名。左边的 `/hello.txt` 是这台设备上的挂载路径，`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
+`${HOSTNAME}` 在发布时解析当前机器的主机名。通用或无效主机名（如 `localhost`）使用本地持久保存的随机别名；也可显式填写设备名。左边的 `/hello.txt` 是这台设备上的挂载路径，`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
 
 在终端里进入这个文件夹，先离线试读。
 

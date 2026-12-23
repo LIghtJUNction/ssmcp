@@ -1,6 +1,7 @@
 //! OAuth authorization for the publisher. Account sign-in is provided by Meter.
 pub(crate) mod accounts;
 mod device;
+mod device_identity;
 mod terminal_profile;
 use std::{
     env,
@@ -583,6 +584,10 @@ impl Session {
         Ok(session)
     }
 
+    pub(crate) fn publisher_name(&self) -> Option<&str> {
+        self.device_name.as_deref()
+    }
+
     async fn at(
         destination: &str,
         host: &Host,
@@ -590,6 +595,11 @@ impl Session {
         browser: Option<Browser>,
         root: bool,
     ) -> Result<Self> {
+        let device_name = if root {
+            Some("SSMCP Route".into())
+        } else {
+            device_identity::resolve(host.publisher_name.as_deref(), &directory)?
+        };
         let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
         let requested = Url::parse(&format!(
             "https://{hostname}:{}/tunnel/{username}",
@@ -656,11 +666,7 @@ impl Session {
             name,
             path: directory.join(format!("{key}.json")),
             lan_token_file: host.lan_token_file.clone(),
-            device_name: if root {
-                Some("SSMCP Route".into())
-            } else {
-                host.publisher_name.clone()
-            },
+            device_name,
             scope: if root { "mcp" } else { "publish" },
             consumer_profile,
             tunnel_connect: host.tunnel_connect.clone(),
@@ -1424,6 +1430,15 @@ fn state_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
         .filter(|path| path.is_absolute())
         .ok_or("cannot determine the SSMCP state directory")?;
     Ok(dir.join("ssmcp"))
+}
+
+/// Resolve the name used by a locally publishing device for route references.
+#[cfg(unix)]
+pub(crate) fn resolve_publisher_name(configured: Option<&str>) -> Result<Option<String>> {
+    if configured != Some(crate::config::HOSTNAME_PUBLISHER) {
+        return Ok(configured.map(str::to_owned));
+    }
+    device_identity::resolve(configured, &state_root(None)?.join("oauth"))
 }
 
 fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {

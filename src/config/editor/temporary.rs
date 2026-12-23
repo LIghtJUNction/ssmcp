@@ -161,12 +161,16 @@ pub(super) fn share(path: &Path, files: Vec<Request>) -> Result<serde_json::Valu
             }
         }
         let mut devices = std::collections::BTreeSet::new();
-        if let Some(device) = config.publisher_name.as_deref() {
+        if let Some(device) =
+            crate::publisher_oauth::resolve_publisher_name(config.publisher_name.as_deref())?
+        {
             devices.insert(device);
         }
         for target in config.background_targets() {
             let (_, host) = config.host(target)?;
-            if let Some(device) = host.publisher_name.as_deref() {
+            if let Some(device) =
+                crate::publisher_oauth::resolve_publisher_name(host.publisher_name.as_deref())?
+            {
                 devices.insert(device);
             }
         }

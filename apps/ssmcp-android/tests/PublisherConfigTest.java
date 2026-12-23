@@ -7,6 +7,12 @@ public final class PublisherConfigTest {
         catch(IllegalArgumentException expected){}
     }
     public static void main(String[] args){
+        String portable=PublisherConfig.template(PublisherConfig.HOSTNAME);
+        PublisherConfig automatic=PublisherConfig.parse(portable);
+        expect(automatic.device.equals(PublisherConfig.HOSTNAME) && automatic.document.equals(portable));
+        expect(automatic.runtime("alice","relay.example",443).contains(PublisherConfig.HOSTNAME));
+        reject(portable.replace(PublisherConfig.HOSTNAME,"${OTHER}"));
+        reject(portable.replace(PublisherConfig.HOSTNAME,"prefix-"+PublisherConfig.HOSTNAME));
         String shared=PublisherConfig.template("phone-1");
         PublisherConfig base=PublisherConfig.parse(shared);
         expect(base.document.equals(shared));

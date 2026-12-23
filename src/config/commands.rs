@@ -734,6 +734,7 @@ fn generate(config_path: &Path, options: &Options) -> Result<()> {
         imports.push(entry);
     }
     let mut document = DocumentMut::new();
+    document["publisher_name"] = value(super::HOSTNAME_PUBLISHER);
     if let Some(target) = &options.target {
         if !super::valid_destination(target) {
             return Err("--target requires user@server".into());
@@ -1091,6 +1092,7 @@ mod tests {
         generate(&fixture.config(), &options).unwrap();
         let contents = fs::read_to_string(&output).unwrap();
         assert!(contents.contains("mount = false"));
+        assert!(contents.contains(super::super::HOSTNAME_PUBLISHER));
         assert!(!contents.contains("secret-marker"));
         assert!(!contents.contains("never-run"));
         assert!(generate(&fixture.config(), &options).is_err());

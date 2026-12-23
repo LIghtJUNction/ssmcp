@@ -220,13 +220,13 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 Create an empty folder on your computer. Inside it, save `Hello, SSMCP!` in `note.txt` and put the following in `config.toml`.
 
 ```toml
-publisher_name = "laptop"
+publisher_name = "${HOSTNAME}"
 
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`laptop` is the device name. `/hello.txt` is the path on that device. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
+`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` is the path on that device. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
 
 In your terminal, switch to that folder and test it offline.
 

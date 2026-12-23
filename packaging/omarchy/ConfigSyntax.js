@@ -103,7 +103,7 @@ const keys = {
     'headers = {}', 'http_headers = {}', 'env_http_headers = {}',
     'bearer_token_env_var = ""', 'bearer_token_file = ""'],
   mounts: ['source = ""', 'mode = "0750"'],
-  hosts: ['alias = ""', 'publisher_name = ""', 'server_port = 443', 'ca_file = ""']
+  hosts: ['alias = ""', 'publisher_name = "${HOSTNAME}"', 'server_port = 443', 'ca_file = ""']
 }
 
 function matches(text, pattern) {
@@ -142,7 +142,7 @@ function complete(text, cursor) {
     }
     if (search && !search.startsWith('"')) search = '"' + search
   } else if (search.startsWith("[") || !section) {
-    values = sections.concat(['publisher_name = ""'])
+    values = sections.concat(['publisher_name = "${HOSTNAME}"'])
   } else if (mounts) {
     values = ['"/example" = "resource:/local/example"',
       '"/empty" = { mode = "0755" }',

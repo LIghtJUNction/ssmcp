@@ -14,6 +14,7 @@ import platform
 import re
 import runpy
 import ssl
+import socket
 import subprocess
 import sys
 import tempfile
@@ -526,6 +527,31 @@ ca_file = "cert.pem"
                         launched.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         launched.kill()
+        # The portable placeholder never becomes a literal route or takes the
+        # value from an untrusted process environment. Explicit names above
+        # remain independent; the same config publishes consistently on restart.
+        portable = 'publisher_name = "${HOSTNAME}"\n' + direct.replace('ca_file = "cert.pem"', 'ca_file = ' + json.dumps(str(cert))).replace('"launch/a.txt"', json.dumps(str(scratch / 'launch/a.txt')))
+        portable_env = dict(env, HOSTNAME="untrusted-environment-marker")
+        reported = None
+        for _ in range(2):
+            with FIXTURE["running"]([client, "--config-toml", portable, "native"], portable_env) as (local, diagnostics):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    assert local.poll() is None
+                    with contextlib.closing(Meta(connect, token)) as catalog:
+                        names = {entry["name"] for entry in catalog.structured("ls /_hosts")["entries"]}
+                        candidates = {n for n in names if n.lower() == socket.gethostname().lower() or re.fullmatch(r"device-[0-9a-f]{32}", n)}
+                        if len(candidates) == 1:
+                            name = candidates.pop()
+                            assert name != "untrusted-environment-marker"
+                            if reported is not None:
+                                assert name == reported
+                            reported = name
+                            assert catalog.structured(f"read /_hosts/{name}/sample")["text"] == "first"
+                            break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError("hostname publisher did not connect")
         assert config.read_bytes() == (contents + "\n# Native reload check.\n").encode()
 
     print(json.dumps({

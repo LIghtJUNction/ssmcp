@@ -80,10 +80,10 @@ For a manual update spanning a publisher restart, run `/data/adb/modules/ssmcp/c
 
 ### Device name and multiple receivers
 
-The module derives the initial device name from Android's model properties, converts it to a path-safe name, and saves it as a top-level `publisher_name`. It never publishes the phone under the placeholder `default`. Set `publisher_name = "my-phone"` before `[background]` to choose your own name; upgrades and reconnects keep that value. Give two phones of the same model different names when publishing to the same account.
+New configurations use `publisher_name = "${HOSTNAME}"`. SSMCP resolves the actual hostname at publish time, not during installation. Generic or invalid hostnames (common on Android, including `localhost`) use a random, stable name stored privately in SSMCP's state directory. No hardware serial or model is used. Explicit names such as `my-phone` remain unchanged on upgrade. If another publisher already uses the name on the same account, choose a distinct explicit name. The fallback is stored in `/data/adb/ssmcp/.local/state/ssmcp/device-identity/publisher-name`; preserve it during upgrades. Before rolling back to a binary without placeholder support, replace only the placeholder with the real device name reported on the relay.
 
 ```toml
-publisher_name = "my-phone"
+publisher_name = "${HOSTNAME}"
 
 [background]
 targets = ["alice@first.example", "alice@second.example", "alice@third.example"]
