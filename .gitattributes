@@ -1,0 +1,4 @@
+# These Markdown files are embedded verbatim into the publisher and relay.
+# Keep exact bytes, sizes and UTF-8 range offsets identical on every platform.
+/SKILLS.md text eol=lf
+/skills/ssmcp/*.md text eol=lf
