@@ -407,7 +407,7 @@ def check_android(repo, sha, tag, path):
             "core module contains an Android app")
     properties = dict(line.split("=", 1) for line in files["module.prop"].decode().splitlines() if "=" in line and not line.startswith("#"))
     kam = source_file(repo, sha, "packaging/magisk/kam.toml").decode()
-    for name, value in {"id": "ssmcp", "version": tag, "versionCode": assignment(kam, "versionCode"), "updateJson": f"{RELEASES}/latest/download/{FEED}"}.items():
+    for name, value in {"id": "ssmcp", "version": tag, "versionCode": assignment(kam, "versionCode"), "description": assignment(kam, "description"), "updateJson": f"{RELEASES}/latest/download/{FEED}"}.items():
         require(properties.get(name) == value, f"generated module.prop has the wrong {name}")
     check_executable(files["bin/ssmcp"], "aarch64-linux-android")
     check_executable(files.get("bin/rg", b""), "aarch64-linux-android")

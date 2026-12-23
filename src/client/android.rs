@@ -277,6 +277,31 @@ impl Locale {
     }
 }
 
+// Module managers may display only a short, plain-text description. Keep the
+// localized, per-receiver details in status.json rather than publishing them here.
+fn module_description(state: &str, servers: &std::collections::BTreeMap<String, usize>) -> String {
+    let (zh, en) = match state {
+        "connected" => ("已连接", "connected"),
+        "partial" => ("部分连接", "partly connected"),
+        "connecting" => ("连接中", "connecting"),
+        "stopped" => ("已停止", "stopped"),
+        "failed" => ("连接失败", "failed"),
+        _ => unreachable!("validated Android status"),
+    };
+    let count = if servers.is_empty() || matches!(state, "stopped" | "failed") {
+        String::new()
+    } else {
+        format!(
+            " {}/{}",
+            servers.values().filter(|count| **count > 0).count(),
+            servers.len()
+        )
+    };
+    format!(
+        "安全资源共享 · {zh}{count} | MCP gateway · {en}{count} | https://github.com/LIghtJUNction/ssmcp"
+    )
+}
+
 pub(super) struct Status {
     module: PathBuf,
     state: PathBuf,
@@ -337,7 +362,10 @@ impl Status {
                 updated.push('\n');
             }
         }
-        updated.push_str(&format!("description={description}\n"));
+        updated.push_str(&format!(
+            "description={}\n",
+            module_description(state, servers)
+        ));
         if updated != current {
             atomic_write(&metadata, updated.as_bytes(), 0o644)?;
         }
@@ -1663,7 +1691,7 @@ ca_file = "receiver.pem"
         assert_eq!(status.read()["server"], "example.org:8443");
         assert_eq!(
             fs::read_to_string(&property).unwrap(),
-            "id=ssmcp\nname=SSMCP\ndescription=✅ 已连接到 example.org:8443\n"
+            "id=ssmcp\nname=SSMCP\ndescription=安全资源共享 · 已连接 | MCP gateway · connected | https://github.com/LIghtJUNction/ssmcp\n"
         );
         let partial = "✓ example.org:8443 · … other.example:9443";
         status.update("partial", Some(partial)).unwrap();
@@ -1671,7 +1699,11 @@ ca_file = "receiver.pem"
         assert_eq!(status.read()["server"], partial);
         let description = fs::read_to_string(&property).unwrap();
         assert!(description.starts_with("id=ssmcp\nname=SSMCP\ndescription="));
-        assert!(description.contains(partial));
+        assert!(!description.contains("example.org"));
+        assert_eq!(
+            status.read()["description"],
+            format!("部分服务器已连接：{partial}")
+        );
         let stale_start = start.parse::<u64>().unwrap() + 1;
         fs::write(
             directory.join("supervisor.pid"),
@@ -1684,7 +1716,69 @@ ca_file = "receiver.pem"
         assert!(
             fs::read_to_string(property)
                 .unwrap()
-                .ends_with("description=❌ Stopped\n")
+                .ends_with("description=安全资源共享 · 已停止 | MCP gateway · stopped | https://github.com/LIghtJUNction/ssmcp\n")
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn module_description_is_bilingual_bounded_and_keeps_receiver_details_private() {
+        let directory = std::env::temp_dir().join(format!("ssmcp-status-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let property = directory.join("module.prop");
+        let metadata = "id=ssmcp\nname=SSMCP\nversionCode=3004\n";
+        fs::write(&property, format!("{metadata}description=old\n")).unwrap();
+        let long = format!("{}@private.example", "x".repeat(4096));
+        let mut servers = std::collections::BTreeMap::from([
+            (long.clone(), 0),
+            ("second@private.example".to_owned(), 0),
+            ("third@private.example".to_owned(), 0),
+        ]);
+        let mut status = Status::new(directory.clone(), directory.clone());
+        for (state, n, expected) in [
+            ("connecting", 0, "连接中 0/3 | MCP gateway · connecting 0/3"),
+            (
+                "partial",
+                2,
+                "部分连接 2/3 | MCP gateway · partly connected 2/3",
+            ),
+            ("connected", 3, "已连接 3/3 | MCP gateway · connected 3/3"),
+            ("failed", 0, "连接失败 | MCP gateway · failed"),
+            ("stopped", 0, "已停止 | MCP gateway · stopped"),
+        ] {
+            for (index, count) in servers.values_mut().enumerate() {
+                *count = if index < n { 2 } else { 0 };
+            }
+            for language in ["zh-CN", "en-US"] {
+                status.locale = Locale::for_tag(language);
+                let detail = matches!(state, "partial" | "connected").then_some(long.as_str());
+                status.update_connections(state, detail, &servers).unwrap();
+                assert_eq!(
+                    fs::read_to_string(&property).unwrap(),
+                    format!(
+                        "{metadata}description=安全资源共享 · {expected} | https://github.com/LIghtJUNction/ssmcp\n"
+                    )
+                );
+                let data: Value =
+                    serde_json::from_slice(&fs::read(directory.join(STATUS_FILE)).unwrap())
+                        .unwrap();
+                assert_eq!(data["state"], state);
+                assert_eq!(data["connections"].as_array().unwrap().len(), 3);
+                assert!(
+                    data["connections"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|item| item["target"] == long)
+                );
+            }
+        }
+        let kam: toml_edit::DocumentMut = include_str!("../../packaging/magisk/kam.toml")
+            .parse()
+            .unwrap();
+        assert_eq!(
+            kam["prop"]["description"].as_str().unwrap(),
+            module_description("stopped", &Default::default())
         );
         fs::remove_dir_all(directory).unwrap();
     }

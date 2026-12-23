@@ -69,6 +69,7 @@ include = [
     "/docs/filesystem.zh-CN.md",
     "/docs/mcpfs.md",
     "/docs/mcpfs.zh-CN.md",
+    "/packaging/magisk/kam.toml",
     "/packaging/systemd/**",
     "/packaging/omarchy/**",
     "/rust-toolchain.toml",

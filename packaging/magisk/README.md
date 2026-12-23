@@ -136,7 +136,7 @@ Replace both placeholders with the existing record you verified. The same enviro
 
 The menu recovers automatically after a temporary connection failure and preserves unsaved configuration text. **Refresh** stays available during startup and recovery. If its private authorization has expired, reopen Action. Starting an unconfigured module shows the configuration step before launching a service.
 
-Action opens a local browser menu with the GitHub guide, service controls, and **重新初始化** (Reinitialize). Run `action.sh` in an interactive root terminal for the same choices without a browser. The module description shows the connected receiver when its tunnel is online, the connecting state while it retries, and a red ❌ when stopped.
+Action opens a local browser menu with the GitHub guide, service controls, and **重新初始化** (Reinitialize). Run `action.sh` in an interactive root terminal for the same choices without a browser. The module description shows a short Chinese-first bilingual connection status and a project URL. Connection counts appear when known; receiver details remain in the local manager. The URL can be copied in module managers that do not make links clickable.
 
 The action menu supports English and Simplified Chinese. The browser follows its preferred language and has a language selector. The terminal menu and setup guide follow Android's language. Set `SSMCP_LANG=en` or `SSMCP_LANG=zh-CN` to override the language when running `action.sh` from a terminal.
 

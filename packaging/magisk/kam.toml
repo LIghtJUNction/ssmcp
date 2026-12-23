@@ -4,7 +4,7 @@ name = "SSMCP"
 version = "v0.30.4"
 versionCode = 3004
 author = "LIghtJUNction"
-description = "❌ Stopped"
+description = "安全资源共享 · 已停止 | MCP gateway · stopped | https://github.com/LIghtJUNction/ssmcp"
 updateJson = "https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-update.json"
 
 [kam]
