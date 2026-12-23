@@ -1,6 +1,6 @@
 {
-  "version": "v0.30.10",
-  "versionCode": 3010,
-  "zipUrl": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.10/ssmcp-magisk-arm64.zip",
-  "changelog": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.10/ssmcp-magisk-changelog.md"
+  "version": "v0.30.11",
+  "versionCode": 3011,
+  "zipUrl": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.11/ssmcp-magisk-arm64.zip",
+  "changelog": "https://github.com/LIghtJUNction/ssmcp/releases/download/v0.30.11/ssmcp-magisk-changelog.md"
 }
