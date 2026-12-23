@@ -12,6 +12,7 @@ FocusScope {
 
   signal backRequested()
   signal textRequested()
+  signal pluginsRequested()
   property string scope: "user"
   property bool customUnit: false
   property var snapshot: ({hosts: [], shared: [], resources: [], unavailable: 0})
@@ -290,6 +291,7 @@ FocusScope {
         font.pixelSize: Commons.Style.font.body
       }
       Ui.Button { text: strings.t("reload"); focusable: true; enabled: !root.operation; onClicked: root.request("tree") }
+      Ui.Button { text: strings.t("pluginManager"); focusable: true; enabled: !root.operation; onClicked: root.pluginsRequested() }
       Ui.Button { text: strings.t("mountTextEditor"); focusable: true; enabled: !root.operation; onClicked: root.textRequested() }
     }
 

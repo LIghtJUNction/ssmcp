@@ -5,7 +5,7 @@
   "version": "0.30.6",
   "author": "LIghtJUNction",
   "license": "MIT",
-  "description": "Manage the SSMCP publisher and mount local resources from a two-pane tree.",
+  "description": "Manage the SSMCP publisher, local resources, mounts and reviewed plugin configuration.",
   "kinds": [
     "bar-widget"
   ],

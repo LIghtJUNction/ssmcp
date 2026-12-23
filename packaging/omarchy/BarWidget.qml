@@ -8,6 +8,7 @@ Ui.BarWidget {
   moduleName: "io.github.lightjunction.ssmcp"
   property bool editing: false
   property bool showingToml: false
+  property bool showingPlugins: false
   property bool logging: false
   property string logScope: "user"
   property string logUnit: ""
@@ -33,6 +34,7 @@ Ui.BarWidget {
   function showMounts(unit) {
     root.editing = true
     root.showingToml = false
+    root.showingPlugins = false
     root.logging = false
     mountTree.openFor(unit.scope, unit.customUnit)
   }
@@ -93,7 +95,7 @@ Ui.BarWidget {
     owner: root
     bar: root.bar
     centerOnBar: root.editing || root.logging
-    focusTarget: root.editing ? (root.showingToml ? editor.focusItem : mountTree.focusItem) : root.logging ? serviceLog : body
+    focusTarget: root.editing ? (root.showingToml ? editor.focusItem : root.showingPlugins ? plugins.focusItem : mountTree.focusItem) : root.logging ? serviceLog : body
     contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 760 : 480))
     contentHeight: fittedContentHeight(root.editing || root.logging
       ? Commons.Style.space(570) : body.implicitHeight)
@@ -129,12 +131,27 @@ Ui.BarWidget {
     MountTree {
       id: mountTree
       anchors.fill: parent
-      visible: root.editing && !root.showingToml
+      visible: root.editing && !root.showingToml && !root.showingPlugins
       Keys.onEscapePressed: root.editing = false
       onBackRequested: root.editing = false
+      onPluginsRequested: {
+        root.showingPlugins = true
+        plugins.openFor(mountTree.scope, mountTree.customUnit)
+      }
       onTextRequested: {
         root.showingToml = true
         editor.openFor(mountTree.scope, mountTree.customUnit)
+      }
+    }
+
+    PluginManager {
+      id: plugins
+      anchors.fill: parent
+      visible: root.editing && root.showingPlugins
+      Keys.onEscapePressed: if (!plugins.operation) plugins.backRequested()
+      onBackRequested: {
+        root.showingPlugins = false
+        mountTree.openFor(plugins.scope, plugins.customUnit)
       }
     }
 
