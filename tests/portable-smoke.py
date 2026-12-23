@@ -352,6 +352,11 @@ for line in sys.stdin:
         write(config.with_name("demo-hello.txt"), "Hello from SSMCP\n")
         write(config.parent / "demo-shared/note.txt", "A shared note\n")
         contents = (ROOT / "examples/quickstart.toml").read_text(encoding="utf-8")
+        assert 'publisher_name = "${HOSTNAME}"' in contents
+        # The original fixture deliberately exercises the legacy unnamed
+        # route and automatic additional publishers; the hostname is exercised
+        # separately below with a real named tunnel.
+        contents = contents.replace('publisher_name = "${HOSTNAME}"\n', '', 1)
         if sys.platform.startswith("linux"):
             contents += f'\n"/sh" = {{ source = {json.dumps(str(Path("/bin/sh").resolve()))}, mode = "0500" }}\n'
         contents += f"""
