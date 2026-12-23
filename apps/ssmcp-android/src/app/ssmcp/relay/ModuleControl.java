@@ -147,6 +147,18 @@ final class ModuleControl {
         return raw(CHECK+PluginCommand.build(action,id,manifest.length),
                 manifest,PluginCommand.OUTPUT_LIMIT);
     }
+    // Reuse the module's authenticated local browser Action and validator.
+    // Do not duplicate privileged shell-policy editing in the Manager.
+    static Raw openRuntimePolicy(){
+        return raw(CHECK+"[ -f \"$m/action.sh\" ] && [ ! -L \"$m/action.sh\" ] || exit 45\n"+
+                "exec /system/bin/sh \"$m/action.sh\"\n",new byte[0],32768);
+    }
+    static Raw pluginReviewed(String action,String id,String fingerprint){
+        return raw(CHECK+PluginCommand.reviewed(action,id,fingerprint),new byte[0],PluginCommand.OUTPUT_LIMIT);
+    }
+    static Raw pluginPort(String id,int expected,int port){
+        return raw(CHECK+PluginCommand.configurePort(id,expected,port),new byte[0],PluginCommand.OUTPUT_LIMIT);
+    }
     static Raw androidResource(){return config("get /resources/~1local~1android",new byte[0]);}
     static Raw raw(String cmd, byte[] input,int limit){
         return root(cmd,input,limit,(code,body)->new Raw(code,body),error->new Raw(-1,error));

@@ -119,16 +119,22 @@ async function fixture(initiallyConnected = true, options = {}) {
           registry: presetError ? [] : [pluginManifest], runtime, preset_error:presetError }) };
         const request = JSON.parse(options.body);
         assert.equal(request.id, "p2mcp");
-        if (request.action.startsWith("inspect")) return {ok:true,json:async()=>request.action==="inspect" && pluginInstalled ? {...pluginManifest,config:pluginInstalled.config} : pluginManifest};
+        const review=manifest=>({manifest,fingerprint:require("node:crypto").createHash("sha256").update(JSON.stringify(manifest)).digest("hex")});
+        const existing=pluginInstalled?{...pluginManifest,config:pluginInstalled.config}:pluginManifest;
+        if (request.action.startsWith("inspect")) return {ok:true,json:async()=>review(["inspect","inspect_update"].includes(request.action)?existing:pluginManifest)};
+        if (request.action === "config") return {ok:true,json:async()=>({schema_version:1,id:"p2mcp",source:"installed",enabled:pluginInstalled.enabled,
+          fields:[{key:"port",type:"integer",minimum:1,maximum:65535,value:Number(pluginInstalled.config.match(/127\.0\.0\.1:(\d+)/)[1]),mutable_when_disabled:true}]})};
         if (request.action==="configure_port") {
           assert.equal(pluginInstalled.enabled,false);
-          assert.equal(request.reviewed.config,pluginInstalled.config);
+          assert.equal(request.fingerprint,review(existing).fingerprint);
+          assert.equal(request.reviewed,undefined);
           pluginInstalled.config=pluginInstalled.config.replace(/127\.0\.0\.1:\d+\/mcp/, "127.0.0.1:"+request.port+"/mcp");
           return {ok:true,json:async()=>({changed:true})};
         }
-        if (["install","update"].includes(request.action)) assert.deepEqual(request.reviewed,pluginManifest);
-        if (request.action==="enable") assert.equal(request.reviewed.config,pluginInstalled.config);
-        pluginInstalled = {...(pluginInstalled || pluginManifest), enabled: request.action === "enable"};
+        if (request.action==="install") assert.equal(request.fingerprint,review(pluginManifest).fingerprint);
+        if (["update","enable"].includes(request.action)) assert.equal(request.fingerprint,review(existing).fingerprint);
+        assert.equal(request.reviewed,undefined);
+        pluginInstalled = {...(pluginInstalled || pluginManifest), enabled: request.action === "update" ? pluginInstalled.enabled : request.action === "enable"};
         return {ok:true,json:async()=>({changed:true})};
       }
       if (path === "/shell") {
@@ -550,6 +556,10 @@ async function main() {
     port.value="7399";
     port.oninput();
     await find(rows.children[1],"button").find(b=>b.textContent===locales.en.save_config).onclick();
+    assert.equal(find(rows.children[1],"input")[0].value,"7399");
+    await find(rows,"button").find(b=>b.textContent===locales.en.plugin_update).onclick();
+    assert.ok(ui.confirms.at(-1).includes("7399"));
+    await find(rows.children[1],"button").find(b=>b.textContent===locales.en.plugin_configuration).onclick();
     assert.equal(find(rows.children[1],"input")[0].value,"7399");
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_enable).onclick();
     assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_enabled));
