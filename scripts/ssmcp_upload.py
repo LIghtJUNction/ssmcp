@@ -124,12 +124,16 @@ class Uploader:
             raise UploadError("missing or invalid MCP consumer token")
         self.token = token
         self.context = context or ssl.create_default_context()
-        if self.context.verify_mode != ssl.CERT_REQUIRED or not self.context.check_hostname:
-            raise UploadError("HTTPS certificate and hostname verification are required")
+        self._require_verified_context()
         self.timeout = timeout
         self.sequence = 0
 
+    def _require_verified_context(self):
+        if self.context.verify_mode != ssl.CERT_REQUIRED or not self.context.check_hostname:
+            raise UploadError("HTTPS certificate and hostname verification are required")
+
     def _request(self, method, url, body=None, headers=None):
+        self._require_verified_context()
         if origin(url) != origin(self.endpoint):
             raise UploadError("transfer URL must have the same HTTPS origin as MCP")
         # http.client does not follow redirects, does not use HTTP_PROXY, and
@@ -217,15 +221,23 @@ class Uploader:
         return offset, done == "true"
 
     def _local(self, source, path, overwrite, expected_size, expected_sha):
-        # Nonblocking open avoids accidentally waiting on a FIFO in a sandbox.
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        # Reject a symlink/other special file and a final-component
+        # replacement between inspection and open; hash and send one handle.
+        # Nonblocking open also avoids waiting if a race replaces it with FIFO.
+        flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                 | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
         try:
+            before = os.lstat(source)
+            if not stat.S_ISREG(before.st_mode):
+                raise UploadError("source must be a regular file, not a symlink")
             fd = os.open(source, flags)
         except OSError:
             raise UploadError("could not open local file") from None
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise UploadError("source must be a regular file")
+            after = os.fstat(fd)
+            if (not stat.S_ISREG(after.st_mode)
+                    or (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino)):
+                raise UploadError("source was replaced before opening")
             file = os.fdopen(fd, "rb")
         except BaseException:
             os.close(fd)

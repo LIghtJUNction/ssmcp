@@ -218,7 +218,8 @@ python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_hosts/DEVICE/files/report
   --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
 ```
 
-The script hashes the open regular file, submits the metadata to the
+The script opens the regular file once (rejecting final symlinks and a
+replacement race), hashes that handle, submits the metadata to the
 authenticated account-root MCP endpoint, and sends the file bytes over HTTPS.
 The destination must be on an approved native device mount; publishing
 credentials are insufficient. It verifies the returned ticket and completion

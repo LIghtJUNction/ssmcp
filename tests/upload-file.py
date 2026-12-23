@@ -2,6 +2,7 @@
 """Focused cloud helper contract tests (no production access)."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import ssl
@@ -58,6 +59,13 @@ class Contract(unittest.TestCase):
         context.verify_mode = ssl.CERT_NONE
         with self.assertRaisesRegex(UploadError, "verification"):
             Uploader(ENDPOINT, "safe-fixture", context=context)
+        context = ssl.create_default_context()
+        client = Uploader(ENDPOINT, "safe-fixture", context=context)
+        context.check_hostname = False
+        with patch("http.client.HTTPSConnection") as connection:
+            with self.assertRaisesRegex(UploadError, "verification"):
+                client._request("POST", client.endpoint)
+            connection.assert_not_called()
 
     def test_ticket_origin_method_metadata_and_redirect_policy(self):
         for changes in ({"url": TICKET.replace("receiver.example", "evil.example")},
@@ -114,6 +122,30 @@ class Contract(unittest.TestCase):
                     {"download_url": "https://files.example:8443/source", "file_id": "a"}):
             with self.assertRaises(UploadError):
                 client.upload_file(bad, DEST)
+        self.assertFalse(client.calls)
+
+    def test_symlink_source_rejected_before_ticket(self):
+        link = self.source.with_name("symlink.bin")
+        try:
+            link.symlink_to(self.source)
+        except (OSError, NotImplementedError):
+            self.skipTest("environment cannot create symlinks")
+        client = TestUploader()
+        with self.assertRaisesRegex(UploadError, "symlink"):
+            client.upload_file(link, DEST)
+        self.assertFalse(client.calls)
+
+    def test_lstat_open_file_replacement_rejected_before_ticket(self):
+        source = self.source
+        original_open = os.open
+        def swapped(path, flags):
+            source.rename(source.with_name("preserved.bin"))
+            source.write_bytes(b"unintended replacement")
+            return original_open(path, flags)
+        client = TestUploader()
+        with patch("os.open", side_effect=swapped):
+            with self.assertRaisesRegex(UploadError, "replaced"):
+                client.upload_file(source, DEST)
         self.assertFalse(client.calls)
 
     def test_bad_local_input_never_requests_ticket(self):
