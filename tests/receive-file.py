@@ -177,6 +177,30 @@ def verify(client, daemon, root):
         assert SOURCE_URL not in json.dumps(reply)
         complete(meta, reply, files / "direct.bin", source_verified=True)
         checks.append("dedicated receive_file transfers and verifies a file without exposing its URL")
+
+        # The same client helper chooses the platform-reference path by type.
+        # The fixture is a genuinely accessible known public file, not a fake
+        # ChatGPT-upload URL or a caller filesystem path.
+        helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/ssmcp_upload.py"))
+        uploader = helper["Uploader"](origin + "/mcp",
+            BASE["oauth"](secret, "1", origin + "/mcp", int(time.time()) + 600), context=tls)
+        receipt = uploader.upload_file({"download_url": SOURCE_URL, "file_id": "file_helper"},
+            destination + "helper-reference.bin", expected_size=SOURCE_SIZE,
+            expected_sha256=SOURCE_SHA)
+        assert receipt["route"] == "receive_file" and SOURCE_URL not in json.dumps(receipt)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            status = uploader.transfer_status(receipt["job_id"])
+            if status["status"] in TERMINAL or status["status"] == "paused":
+                assert status["status"] == "complete", status
+                assert status["sha256"] == SOURCE_SHA and status["offset"] == SOURCE_SIZE, status
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("helper receive_file job did not settle")
+        assert hashlib.sha256((files / "helper-reference.bin").read_bytes()).hexdigest() == SOURCE_SHA
+        checks.append("unified helper selects real platform reference and polls the original job")
+
         with contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")) as scoped:
             # An unqualified path narrows this session. A device-qualified path
             # creates a separate, resumable context and leaves the caller at root.
