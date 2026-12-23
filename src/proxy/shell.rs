@@ -797,12 +797,13 @@ pub(crate) fn is_guide_file(path: &str) -> bool {
 
 /// Reserve both spellings and their descendants, but only at the virtual root.
 pub(crate) fn is_guide_path(path: &str) -> bool {
-    [GUIDE_PATH, LEGACY_GUIDE_PATH].into_iter().any(|guide| {
-        path == guide
-            || path
-                .strip_prefix(guide)
-                .is_some_and(|tail| tail.starts_with('/'))
-    })
+    super::skills::under_catalog(path)
+        || [GUIDE_PATH, LEGACY_GUIDE_PATH].into_iter().any(|guide| {
+            path == guide
+                || path
+                    .strip_prefix(guide)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        })
 }
 
 fn split(value: &str) -> (&str, &str) {
@@ -840,9 +841,17 @@ mod filesystem_tests {
         let mut shell = Shell::new("/".into());
         let listing = shell.run(&proxy, "ls /", None).await.unwrap();
         let entries = listing["structuredContent"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0]["path"], "/AGENTS.md");
-        assert_eq!(entries[0]["mode"], "0444");
+        assert_eq!(entries.len(), 2);
+        let guide = entries
+            .iter()
+            .find(|entry| entry["path"] == "/AGENTS.md")
+            .unwrap();
+        assert_eq!(guide["mode"], "0444");
+        let catalog = entries
+            .iter()
+            .find(|entry| entry["path"] == "/_skills")
+            .unwrap();
+        assert_eq!(catalog["mode"], "0555");
         assert!(HELP.contains("read /AGENTS.md"));
         assert!(!HELP.contains("/SKILLS.md"));
         for path in ["/AGENTS.md", "/SKILLS.md"] {
@@ -877,6 +886,145 @@ mod filesystem_tests {
                 "native file"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn split_skill_catalog_is_read_only_and_confined() {
+        use crate::proxy::skills;
+        let scratch = crate::config::native::tests::Scratch::new();
+        let physical = scratch.0.join("_skills/ssmcp");
+        std::fs::create_dir_all(&physical).unwrap();
+        std::fs::write(physical.join("SKILL.md"), "physical index").unwrap();
+        std::fs::write(physical.join("private.md"), "not a skill").unwrap();
+        std::fs::write(scratch.0.join("_skills-other"), "normal sibling").unwrap();
+        let proxy = Proxy::new(Mounts::from([(
+            "/".into(),
+            Mount::Native(Arc::new(
+                NativeMount::open(&scratch.0, true, false).unwrap(),
+            )),
+        )]));
+        let mut shell = Shell::new("/".into());
+        let catalog = shell.run(&proxy, "ls /_skills", None).await.unwrap();
+        assert_eq!(
+            catalog["structuredContent"]["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let listing = shell.run(&proxy, "ls /_skills/ssmcp", None).await.unwrap();
+        let entries = listing["structuredContent"]["entries"].as_array().unwrap();
+        assert_eq!(
+            entries.len(),
+            skills::children(skills::BUNDLE).unwrap().len()
+        );
+        for entry in entries {
+            let path = entry["path"].as_str().unwrap();
+            let expected = skills::document(path).unwrap();
+            assert_eq!(entry["mode"], "0444");
+            assert_eq!(entry["size"], expected.len());
+            let stat = shell
+                .run(&proxy, &format!("stat {path}"), None)
+                .await
+                .unwrap();
+            assert_eq!(stat["structuredContent"]["size"], expected.len());
+            let plain = shell
+                .run(&proxy, &format!("read {path}"), None)
+                .await
+                .unwrap();
+            assert_eq!(plain["structuredContent"]["text"], expected);
+            let page = shell
+                .run(
+                    &proxy,
+                    &format!(
+                        "read {}",
+                        json!({"path":path,"encoding":"base64","offset":1,"limit":16})
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                data_encoding::BASE64
+                    .decode(
+                        page["structuredContent"]["base64"]
+                            .as_str()
+                            .unwrap()
+                            .as_bytes()
+                    )
+                    .unwrap(),
+                &expected.as_bytes()[1..17]
+            );
+            assert_eq!(page["structuredContent"]["next_offset"], 17);
+            assert_eq!(page["structuredContent"]["eof"], false);
+            for verb in ["write", "create", "append"] {
+                assert!(
+                    shell
+                        .run(
+                            &proxy,
+                            &format!("{verb} {}", json!({"path":path,"text":"bad"})),
+                            None
+                        )
+                        .await
+                        .is_err()
+                );
+            }
+            assert!(
+                shell
+                    .run(&proxy, &format!("exec {path} {{}}"), None)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                shell
+                    .run(&proxy, &format!("stat {path}/child"), None)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(
+            shell
+                .run(&proxy, "read /_skills/ssmcp/private.md", None)
+                .await
+                .is_err()
+        );
+        assert!(
+            shell
+                .run(&proxy, "read /_skills/other/SKILL.md", None)
+                .await
+                .is_err()
+        );
+        assert!(
+            shell
+                .run(
+                    &proxy,
+                    "create {\"path\":\"/_skills/ssmcp/injected.md\",\"text\":\"bad\"}",
+                    None
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(physical.join("SKILL.md")).unwrap(),
+            "physical index"
+        );
+        assert_eq!(
+            shell
+                .run(&proxy, "read /_skills-other", None)
+                .await
+                .unwrap()["structuredContent"]["text"],
+            "normal sibling"
+        );
+        shell
+            .run(&proxy, "chroot /_skills/ssmcp", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            shell.run(&proxy, "read /SKILL.md", None).await.unwrap()["structuredContent"]["text"],
+            skills::document("/_skills/ssmcp/SKILL.md").unwrap()
+        );
+        assert!(shell.run(&proxy, "read ../AGENTS.md", None).await.is_err());
+        assert!(shell.run(&proxy, "read ../SKILLS.md", None).await.is_err());
     }
 
     #[tokio::test]

@@ -2,7 +2,9 @@
 #[path = "filesystem/downstream.rs"]
 mod downstream;
 
-use super::{GUIDE_PATH, LEGACY_GUIDE_PATH, Proxy, is_guide_file, is_guide_path, shell::SKILLS};
+use super::{
+    GUIDE_PATH, LEGACY_GUIDE_PATH, Proxy, is_guide_file, is_guide_path, shell::SKILLS, skills,
+};
 use crate::{
     Result,
     config::{
@@ -218,6 +220,15 @@ impl Filesystem {
             value["size"] = json!(SKILLS.len());
             return Ok(value);
         }
+        if skills::under_catalog(path) {
+            if skills::directory(path) {
+                return Ok(node(path, "directory", 0o555));
+            }
+            let text = skills::document(path).ok_or("file not found")?;
+            let mut value = node(path, "file", 0o444);
+            value["size"] = json!(text.len());
+            return Ok(value);
+        }
         if let Some((native, relative)) = native_target(proxy, path) {
             let native = native.clone();
             let relative = relative.to_owned();
@@ -391,6 +402,16 @@ impl Filesystem {
                 GUIDE_PATH.trim_start_matches('/').into(),
                 self.unchecked(proxy, mounts, GUIDE_PATH).await?,
             );
+            entries.insert(
+                skills::ROOT.trim_start_matches('/').into(),
+                self.unchecked(proxy, mounts, skills::ROOT).await?,
+            );
+        }
+        if let Some(children) = skills::children(path) {
+            for name in children {
+                let child = join(path, name);
+                entries.insert(name.into(), self.unchecked(proxy, mounts, &child).await?);
+            }
         }
         value["entries"] = json!(entries.into_values().collect::<Vec<_>>());
         Ok(value)
@@ -422,6 +443,8 @@ impl Filesystem {
         }
         let bytes = if is_guide_file(path) {
             SKILLS.as_bytes().to_vec()
+        } else if let Some(text) = skills::document(path) {
+            text.as_bytes().to_vec()
         } else {
             let (base, mount, tail) = source_target(mounts, path).ok_or("file not found")?;
             match mount.resolve()? {

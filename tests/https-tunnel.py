@@ -697,9 +697,31 @@ def verify_usage_guide(shell, path="/SKILLS.md"):
         assert result["isError"] and any(word in result["content"][0]["text"] for word in ("permission denied", "read-only", "not writable")), result
 
 
+def verify_embedded_skill_bundle(shell, base="/_skills/ssmcp"):
+    directory = Path(__file__).resolve().parent.parent / "skills" / "ssmcp"
+    entries = shell.structured("ls " + base)["entries"]
+    by_name = {entry["name"]: entry for entry in entries}
+    assert set(by_name) == {file.name for file in directory.glob("*.md")}
+    for file in directory.glob("*.md"):
+        path = base + "/" + file.name
+        expected = file.read_bytes()
+        entry = by_name[file.name]
+        assert entry["path"] == path and entry["mode"] == "0444" and entry["size"] == len(expected)
+        assert shell.structured("stat " + path)["size"] == len(expected)
+        assert shell.structured("read " + path)["text"] == expected.decode()
+        page = shell.structured("read " + json.dumps({"path": path, "encoding": "base64", "offset": 1, "limit": 16}))
+        assert base64.b64decode(page["base64"]) == expected[1:17]
+        assert page["next_offset"] == 17 and not page["eof"]
+        assert shell.shell("write " + json.dumps({"path": path, "text": "bad"}))["isError"]
+        assert shell.shell("exec " + path)["isError"]
+    assert shell.shell("read " + base + "/missing.md")["isError"]
+    assert shell.shell("read " + base + "/SKILL.md/child")["isError"]
+
+
 def verify_device_files(connect, token, device):
     with contextlib.closing(Meta(connect, token)) as shell:
         verify_usage_guide(shell, f"{device}/SKILLS.md")
+        verify_embedded_skill_bundle(shell, f"{device}/_skills/ssmcp")
         assert shell.structured('ls {"path":"/"}') == shell.structured("ls /")
         assert shell.structured('ls {"path":""}') == shell.structured("ls /")
         assert shell.structured("ls " + json.dumps({"path": device})) == shell.structured(f"ls {device}")
@@ -1098,7 +1120,21 @@ public_url = "https://localhost:{tls_port}"
             verify_usage_guide(offline)
             verify_usage_guide(offline, "/AGENTS.md")
             assert offline.structured("read /_users/me/AGENTS.md")["text"] == ""
-            assert offline.structured("read /_skills/ssmcp/SKILL.md")["text"] == default_guide.read_text()
+            verify_embedded_skill_bundle(offline)
+            # Explicit server override is authoritative; no fallback topic is
+            # mixed into it. All files here belong to the disposable test Meter.
+            override = scratch / "meter-data" / "contexts" / "server" / "skills" / "ssmcp" / "SKILL.md"
+            override.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            override.write_text("# Custom server skill\n")
+            try:
+                assert offline.structured("read /_skills/ssmcp/SKILL.md")["text"] == "# Custom server skill\n"
+                assert [entry["name"] for entry in offline.structured("ls /_skills/ssmcp")["entries"]] == ["SKILL.md"]
+                assert offline.shell("read /_skills/ssmcp/shell-basics.md")["isError"]
+            finally:
+                override.unlink()
+                override.parent.rmdir()
+            assert offline.structured("read /_skills/ssmcp/SKILL.md")["text"] == (Path(__file__).resolve().parent.parent / "skills/ssmcp/SKILL.md").read_text()
+            assert offline.shell("read /_users/me/_skills/ssmcp/shell-basics.md")["isError"]
             assert offline.shell('write {"path":"/_users/me/AGENTS.md","text":"no"}')["isError"]
             assert submit(editor_path, edit)[0] == 303
             assert request(local(), "GET", "/SKILLS.md") == (200, guide.encode())
@@ -2217,7 +2253,8 @@ ca_file = {ca_file}
             wait_for_listener(process, tls_port)
             offline = Meta(connect, alice)
             verify_usage_guide(offline)
-            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md"]
+            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md", "_skills"]
+            verify_embedded_skill_bundle(offline)
             with contextlib.closing(connect()) as connection:
                 stolen = {**offline.headers, "Authorization": f"Bearer {bob}"}
                 connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', stolen)
@@ -2477,7 +2514,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "github-1@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
-                assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md"]
+                assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md", "_skills"]
                 offline.close()
                 verify_meta(connect, alice, started)
                 verify_direct_call(connect, alice, started)
@@ -2530,6 +2567,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         assert isolated.structured("ls /_hosts")["entries"] == []
                         assert isolated.shell(f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http")["isError"]
                         assert isolated.shell(f"read {endpoint.removeprefix('/mcp')}/SKILLS.md")["isError"]
+                        assert isolated.shell(f"read {endpoint.removeprefix('/mcp')}/_skills/ssmcp/SKILL.md")["isError"]
                         assert isolated.shell(
                             f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http/echo {{}}"
                         )["isError"]

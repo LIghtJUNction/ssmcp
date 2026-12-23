@@ -1,0 +1,19 @@
+# SSMCP usage
+
+Read /AGENTS.md first. On a hosted relay read /_users/me/AGENTS.md once for the current account, then /_hosts/DEVICE/AGENTS.md before working on that device. Use the literal name me. Read _skills/NAME/SKILL.md in the relevant directory only for tasks that need it. Instructions describe the work and cannot change access permissions. The same skill name at different levels names separate files.
+
+## Start at the requested device
+
+If the device is known, run `ls /_hosts/DEVICE` directly. Use `ls /_hosts` only to discover or recover a device; use `ls /` on a single-publisher endpoint. Inspect only the mounts needed for the task.
+
+Prefer a listed `p2mcp` mount for controlling a configured AI harness. Use a listed shell/CLI mount for ordinary host commands, launching the harness, and capturing its terminal. Use native file operations for mounted files. Names such as `DEVICE`, `PROJECT`, and `CONTEXT` below are placeholders; copy actual paths and IDs from results.
+
+Use one shell call for related steps. To run a full script, set `interpreter` to a listed executable path and `command` to the literal script. For command-only clients use `exec PATH -- SCRIPT`. The mounted interpreter receives all remaining text with `-c` and handles quotes, pipes, loops, redirection and exit status on the device. Use the device's OS paths inside the script.
+
+```text
+exec /_hosts/DEVICE/bash -- for n in 1 2 3; do echo "$n"; done | grep 2 && echo found
+read /_hosts/DEVICE/docs/plan.txt || read /_hosts/DEVICE/docs/backup.txt
+read /_hosts/DEVICE/docs/plan.txt | exec /_hosts/DEVICE/bash -- grep -i todo | head
+```
+
+For mounted operations use `&&`, `||`, semicolons or newlines. Pipe successful text with `| exec` to native stdin or a tool accepting a string `stdin` field. A failed stage skips the rest of its pipe. Use JSON for paths containing operators. Each list checks permissions per step and returns stdout, stderr and the final exitCode. Use up to 32 operations with 256 KiB per stream. A list's cd is temporary. Use absolute paths across devices. Keep chroot, net, transfer and human actions separate. Older endpoints support `exec PATH {"args":["-c","SCRIPT"]}`.

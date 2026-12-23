@@ -1,7 +1,7 @@
 //! Read-only virtual files. The authenticated Meter identity selects the account.
 //! Do not route user projections or arbitrary mount subpaths to private notes.
 use super::*;
-use crate::proxy::{GUIDE_PATH, LEGACY_GUIDE_PATH};
+use crate::proxy::{GUIDE_PATH, LEGACY_GUIDE_PATH, skills};
 
 pub(super) const INSTRUCTIONS: &str = "Read /AGENTS.md and /_users/me/AGENTS.md before work. Before using a device read /_hosts/DEVICE/AGENTS.md. Read _skills/NAME/SKILL.md in each scope only when needed. Notes do not grant permissions.";
 
@@ -51,6 +51,36 @@ impl Relay {
         client: &str,
         path: &str,
     ) -> Result<Value, Value> {
+        // The authoritative context store may only accept SKILL.md per
+        // directory. Verify the parent first: a missing *site* bundle permits
+        // embedded topics; an explicit override or an authorization failure
+        // never becomes a channel for the bundled files.
+        if let Some(name) = path.strip_prefix("/_skills/ssmcp/") {
+            match self
+                .access_query(
+                    bearer,
+                    json!({"op":"context","path":skills::BUNDLE}),
+                    client,
+                )
+                .await
+            {
+                Err(StatusCode::NOT_FOUND) => {
+                    return skills::fallback(path)
+                        .ok_or_else(|| tool_error("Context file not found"));
+                }
+                Ok(directory) => {
+                    if !directory["entries"].as_array().is_some_and(|entries| {
+                        entries
+                            .iter()
+                            .any(|entry| entry["name"] == name && entry["kind"] == "file")
+                    }) {
+                        return Err(tool_error("Context file not found"));
+                    }
+                }
+                Err(StatusCode::FORBIDDEN) => return Err(tool_error("Permission denied")),
+                Err(_) => return Err(tool_error("Cloud context unavailable")),
+            }
+        }
         let response = self
             .access_query(bearer, json!({"op":"context","path":path}), client)
             .await;
@@ -64,11 +94,8 @@ impl Relay {
                     .map(|text| json!({"kind":"file","text":text}))
                     .map_err(|_| tool_error("AGENTS.md unavailable"))
             }
-            Err(StatusCode::NOT_FOUND) if path == "/_skills/ssmcp" => Ok(
-                json!({"kind":"directory","entries":[{"name":"SKILL.md","kind":"file","size":crate::proxy::DEFAULT_SKILLS.len()}]}),
-            ),
-            Err(StatusCode::NOT_FOUND) if path == "/_skills/ssmcp/SKILL.md" => {
-                Ok(json!({"kind":"file","text":crate::proxy::DEFAULT_SKILLS}))
+            Err(StatusCode::NOT_FOUND) if path == skills::BUNDLE => {
+                skills::fallback(path).ok_or_else(|| tool_error("Context file not found"))
             }
             Err(StatusCode::NOT_FOUND) => Err(tool_error("Context file not found")),
             Err(StatusCode::FORBIDDEN) => Err(tool_error("Permission denied")),

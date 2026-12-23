@@ -5,6 +5,7 @@ mod local;
 pub(crate) mod mcp;
 pub(crate) mod network;
 mod shell;
+pub(crate) mod skills;
 pub(crate) use shell::SKILLS as DEFAULT_SKILLS;
 mod stdio;
 mod transfer;
