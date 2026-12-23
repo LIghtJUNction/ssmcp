@@ -93,6 +93,8 @@
   "journalRepeated": "(×%1)",
   "mountMode": "Mode, e.g. 0750",
   "mountSource": "File/directory path or resource:source; empty creates a directory",
+  "pluginSettings": "Settings (disable before editing)",
+  "pluginApplySetting": "Apply",
   "pluginManager": "Plugin manager",
   "pluginCustomUnit": "Custom service configuration: plugin changes are disabled here. Use the CLI with the actual configuration path.",
   "pluginIntro": "Manage bundled presets and installed fragments. External programs are installed separately.",

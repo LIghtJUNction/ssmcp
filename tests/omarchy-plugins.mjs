@@ -10,12 +10,20 @@ const { plugin, pluginRows, config } = runInNewContext(source + '\n({ plugin, pl
 const arr = a => Array.from(a)
 assert.deepEqual(arr(config('system', 'tree')), ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'config', 'tree', '--system'])
 assert.deepEqual(arr(plugin('system', 'inspect', 'p2mcp', true)), ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'inspect', 'p2mcp', '--registry', '--json', '--system'])
-assert.deepEqual(arr(plugin('system', 'install', 'p2mcp')), ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'install', 'p2mcp', '--json', '--system'])
+const manifest = {schema_version:1,id:'p2mcp',config:'config'}
+assert.deepEqual(arr(plugin('system', 'install', 'p2mcp', false, manifest)),
+  ['/usr/bin/pkexec', '/usr/bin/ssmcp', 'plugin', 'install-reviewed', 'p2mcp', JSON.stringify(manifest), '--json', '--system'])
+assert.throws(() => plugin('user','install','p2mcp'))
+assert.deepEqual(arr(plugin('user','inspect','p2mcp','update')).slice(-5), ['plugin','inspect','p2mcp','--update','--json'])
 for (const bad of ['../p2mcp', 'p2mcp; id', '--yes', 'a-', '', 'a\n']) {
   assert.throws(() => plugin('user', 'enable', bad))
 }
 assert.throws(() => plugin('user', 'unknown'))
-assert.deepEqual(arr(plugin('user', 'enable', 'p2mcp')).slice(-5), ['plugin', 'enable', 'p2mcp', '--yes', '--json'])
+assert.deepEqual(arr(plugin('user', 'enable', 'p2mcp', false, manifest)).slice(-6),
+  ['plugin', 'enable-exact', 'p2mcp', JSON.stringify(manifest), '--yes', '--json'])
+assert.throws(() => plugin('user','configure','p2mcp',false,{key:'port;id',old:7330,value:7399}))
+assert.deepEqual(arr(plugin('user','configure','p2mcp',false,{key:'port',old:7330,value:7399})).slice(-7),
+ ['plugin','configure','p2mcp','port','7330','7399','--json'])
 assert.deepEqual(arr(plugin('user', 'disable', 'p2mcp')).slice(-4), ['plugin','disable','p2mcp','--json'])
 assert.equal(pluginRows([{id:'local', enabled:false, version:'1.0'}], [])[0].available, false)
 assert.equal(pluginRows([{id:'p2mcp', enabled:true,version:'1.0'}],[{id:'p2mcp',version:'2.0'}])[0].registryVersion,'2.0')
@@ -26,8 +34,8 @@ const dir = mkdtempSync(join(tmpdir(), 'ssmcp-omarchy-plugin-fixture-'))
 const file = join(dir, 'config.toml')
 writeFileSync(file, '', { mode:0o600 })
 try {
-  function run(action, id, registryOnly) {
-    const args = arr(plugin('user', action, id, registryOnly))
+  function run(action, id, preview, reviewed) {
+    const args = arr(plugin('user', action, id, preview, reviewed))
     args.splice(4, 0, '-F', file)
     const proc = spawnSync(args[0], args.slice(1), {encoding:'utf8'})
     assert.equal(proc.status, 0, proc.stderr)
@@ -37,12 +45,20 @@ try {
   const registry = run('search').plugins
   assert(registry.some(item => item.id === 'p2mcp'))
   assert.match(run('inspect', 'p2mcp', true).config, /127\.0\.0\.1:7330/)
-  run('install', 'p2mcp')
+  const initial = run('inspect','p2mcp',true)
+  run('install', 'p2mcp', false, initial)
   assert.equal(run('list').plugins[0].enabled, false)
   assert.equal(run('inspect', 'p2mcp').id, 'p2mcp')
-  run('enable', 'p2mcp')
+  const settings = run('config','p2mcp')
+  assert.equal(settings.fields[0].value,7330)
+  run('configure','p2mcp',false,{key:'port',old:7330,value:7399})
+  const custom = run('inspect','p2mcp')
+  assert.match(custom.config,/127\.0\.0\.1:7399/)
+  run('enable', 'p2mcp',false,custom)
   assert.equal(run('list').plugins[0].enabled, true)
-  run('update', 'p2mcp')
+  const planned = run('inspect','p2mcp','update')
+  run('update', 'p2mcp',false,planned)
+  assert.equal(run('config','p2mcp').fields[0].value,7399)
   assert.equal(run('list').plugins[0].enabled, true)
   run('disable', 'p2mcp')
   assert.equal(run('list').plugins[0].enabled, false)
