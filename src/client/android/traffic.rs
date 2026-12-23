@@ -125,6 +125,9 @@ impl Ledger {
         }
         // On a corrected clock, the first observed time can move earlier. Never
         // permanently reject the corrected date due to an earlier bad timestamp.
+        if at < self.updated_at {
+            self.limited = true;
+        }
         self.first_seen = self.first_seen.min(at);
         let frontier = self
             .frontier
@@ -530,6 +533,20 @@ mod tests {
         assert_eq!(l.days.len(), 62);
         assert_eq!(l.days[&((current + 86400) / 86400)]["a@relay"].download, 2);
         assert!(l.valid());
+    }
+    #[test]
+    fn restart_with_backward_clock_marks_measurement_limited() {
+        let start = 1798761599;
+        let mut l = Ledger::new(start);
+        l.record(start, "a@relay", true, 1);
+        l.record(start + 86400, "a@relay", false, 2);
+        assert!(!l.limited);
+        let mut restored: Ledger =
+            serde_json::from_slice(&serde_json::to_vec(&l).unwrap()).unwrap();
+        restored.record(start, "a@relay", true, 3);
+        assert!(restored.limited);
+        assert_eq!(restored.view(start)["total"]["upload"], 4);
+        assert_eq!(restored.view(start + 86400)["total"]["download"], 2);
     }
     #[test]
     fn initially_wrong_future_clock_recovers_after_correction() {
