@@ -30,6 +30,12 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.30.8
+
+[Source](https://github.com/LIghtJUNction/ssmcp/commit/9a8dd933583ecc20e540ce95877dea1f0da80451) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.8) · [Native builds](https://github.com/LIghtJUNction/ssmcp/actions/runs/51275119030) · [Installer checks](https://github.com/LIghtJUNction/ssmcp/actions/runs/51277837960)
+
+All six native build jobs, all six exact-version installer jobs and all six main branch verification workflows for the frozen commit passed. All 23 immutable published assets matched their local SHA-256 and sizes; `SHA256SUMS` SHA-256 is `e424addf0ee3b6279b866d6cd64812ea3540b0f6456989ac5e8a7046a19c55c1`. On the identical source tree 353 Rust tests passed (4 ignored), strict Clippy passed, and actual plugin and consumer profile lifecycle tests passed. The ARM64 Magisk module SHA-256 is `b27872be81989307820e47439d59c40166c21aeb136f3f660bdf220d36742731`. Android manager 0.2.19 (31), non-root publisher 0.30.8.1 (13), and the previous stable APK share the same signing lineage. The manager APK hash is `58c9a1786d9a7a057f4b724ac83af395ad301445766cfd343bf152aa80a21d54`. Every latest update feed was checked byte-for-byte; the public APK was downloaded and verified. This build did not perform a rooted-device installation or modify production services.
+
 ## Release verification for v0.30.7
 
 [Source](https://github.com/LIghtJUNction/ssmcp/commit/8d391c51f0e44f9b435b9f0e8ed5a5dad5376fa2) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.7) · [Native builds](https://github.com/LIghtJUNction/ssmcp/actions/runs/51265085686) · [Installer checks](https://github.com/LIghtJUNction/ssmcp/actions/runs/51267172663)
