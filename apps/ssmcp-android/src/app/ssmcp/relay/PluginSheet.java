@@ -37,7 +37,6 @@ final class PluginSheet {
         boolean root=Setup.rootMode(a);
         if(root){
             a.row(page,"refresh",t("检查本机插件","Check local plugins"),t("需要新版模块 CLI 和 Root 授权","Requires a newer module CLI and root authorization"),a.sub,this::reload);
-            a.row(page,"doc",t("导入清单 JSON","Import manifest JSON"),t("本地粘贴已审核的清单；安装默认禁用","Paste a reviewed local manifest; install disabled"),a.sub,this::importManifest);
         }else{
             a.text(page,t("普通模式仅共享扩展内的允许目录，不支持执行插件。若需管理 Root 发布端插件，请先切换运行方式并授权模块。",
                     "Standard mode only shares allowed extension directories and cannot run plugins. Switch to Root mode and authorize the module to manage Root publisher plugins."),15,a.ink,false);
@@ -134,7 +133,11 @@ final class PluginSheet {
             pluginRow(rows,"doc",v.optString("name",id)+" · "+v.optString("version"),id+" · "+t("未安装","Not installed"),a.blue,
                     ()->detail(id,false,false));
         }
-        status.setText(t("已读取本机配置 · 未探测上游运行状态","Local configurations loaded · Runtime readiness not checked"));
+        if(PluginCommand.supportsMutation(typed,"install-local")){
+            a.row(rows,"doc",t("导入新清单 JSON","Import a new manifest"),t("本地审核；仅安装禁用的全新配置","Review locally; install only a new disabled configuration"),a.sub,this::importManifest);
+            status.setText(t("已读取本机配置 · 未探测上游运行状态","Local configurations loaded · Runtime readiness not checked"));
+        }else status.setText(t("旧模块仅支持查看、禁用和移除。升级后才能安装、导入、启用或更新。",
+                "Older module: view, disable and remove only. Upgrade to install, import, enable or update."));
     }
     private void pluginRow(LinearLayout parent,String glyph,String name,String detail,int color,Runnable action){
         LinearLayout row=a.add(parent,a.line(false));row.setMinimumHeight(a.dp(66));a.pad(row,0,9);
@@ -254,8 +257,9 @@ final class PluginSheet {
         d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }
-    private void mutate(String op,String id,byte[] raw){
-        work(t("正在修改配置…","Changing configuration…"),()->call(op,id,raw),r->{
+    private void mutate(String op,String id){
+        if(!PluginCommand.supportsMutation(false,op))return;
+        work(t("正在修改配置…","Changing configuration…"),()->call(op,id,EMPTY),r->{
             if(!r.ok()){
                 status.setText(r.code==47?t("清单在审核后已变化，请重新查看。","Manifest changed after review. Inspect it again."):
                         t("修改失败；检查冲突、Root 权限、模块及 config.d。","Change failed; check conflicts, root access, module and config.d."));
@@ -266,10 +270,20 @@ final class PluginSheet {
         });
     }
     private void mutateReviewed(String op,Manifest manifest){
-        if(!PluginCommand.fingerprint(manifest.fingerprint))return;
+        if(!PluginCommand.supportsMutation(typed,op)||!PluginCommand.fingerprint(manifest.fingerprint))return;
         work(t("正在应用已审核配置…","Applying reviewed configuration…"),()->ModuleControl.pluginReviewed(op,manifest.id,manifest.fingerprint),r->{
             if(!r.ok()){
                 status.setText(t("结果未确认；请刷新并重新审核清单。","Result not confirmed; refresh and review the manifest again."));return;
+            }
+            reload();
+        });
+    }
+    private void installLocal(Manifest manifest){
+        if(!PluginCommand.supportsMutation(typed,"install-local")||!PluginCommand.fingerprint(manifest.fingerprint))return;
+        work(t("正在安装禁用配置…","Installing disabled configuration…"),()->ModuleControl.pluginInstallLocal(
+                manifest.fingerprint,manifest.raw),r->{
+            if(!r.ok()){
+                status.setText(t("未确认安装；清单可能已安装或已变化，请刷新。","Install not confirmed. The ID may already exist or the review changed; refresh."));return;
             }
             reload();
         });
@@ -278,38 +292,41 @@ final class PluginSheet {
         if(!active())return;
         LinearLayout p=a.line(true);a.title(p,m.name);explain(p,m);
         Dialog d=a.sheet(p);d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if(!installed)button(p,t("安装配置（禁用）","Install configuration (disabled)"),true,()->{
+        if(!installed){
+            if(typed&&PluginCommand.fingerprint(m.fingerprint))button(p,t("安装配置（禁用）","Install configuration (disabled)"),true,()->{
             if(!d.isShowing()||!active())return;
             confirm(t("安装禁用配置","Install disabled configuration"),t("只写入受管配置，不安装上游程序，也不启用。","Only a managed configuration is written; no upstream installation or activation."),()->{
-                d.dismiss();boolean reviewed=typed&&official&&registry.contains(m.id);
-                if(reviewed)mutateReviewed("install-reviewed",m);else mutate("install","",m.raw);});
-        });
-        else {
-            if(enabled||PluginCommand.fingerprint(m.fingerprint))button(p,enabled?t("禁用配置","Disable configuration"):t("启用已审核配置","Enable reviewed configuration"),true,()->{
+                d.dismiss();
+                if(official&&registry.contains(m.id))mutateReviewed("install-reviewed",m);else installLocal(m);});
+            });
+            else a.text(p,t("请更新模块后再安装配置。","Update the module before installing a configuration."),14,a.sub,false);
+        }else {
+            if(enabled||(typed&&PluginCommand.fingerprint(m.fingerprint)))button(p,enabled?t("禁用配置","Disable configuration"):t("启用已审核配置","Enable reviewed configuration"),true,()->{
                 if(!d.isShowing()||!active())return;
                 confirm(enabled?t("禁用插件","Disable plugin"):t("启用插件","Enable plugin"),
                         enabled?t("禁用该受管片段，不卸载程序。","Disable this managed fragment; does not uninstall the program."):
                                 t("确认以上完整命令、资源和挂载。程序可继承 Root 发布进程权限及环境。","Confirm the full commands, resources and mounts above. Programs may inherit root publisher permissions and environment."),
-                        ()->{d.dismiss();if(enabled)mutate("disable",m.id,EMPTY);else mutateReviewed("enable-exact",m);});
+                        ()->{d.dismiss();if(enabled)mutate("disable",m.id);else mutateReviewed("enable-exact",m);});
             });
             else a.text(p,t("要安全启用，请更新 SSMCP 模块以使用原子清单审核。","Update the SSMCP module for atomic manifest review before enabling."),14,a.sub,false);
             if(schema!=null)portEditor(p,d,m,enabled,schema);
             if(typed&&registry.contains(m.id))button(p,t("预览官方更新","Preview official update"),false,()->{
                 if(!d.isShowing()||!active())return;
                 work(t("读取候选清单…","Reading candidate manifest…"),()->read("update-preview-reviewed",m.id,EMPTY),next->{
-                    d.dismiss();showUpdate(m,next,typed);
+                    d.dismiss();showUpdate(m,next);
                 });
             });
             button(p,t("移除受管配置","Remove managed configuration"),false,()->{
                 if(!d.isShowing()||!active())return;
                 confirm(t("移除插件配置","Remove plugin configuration"),
                         t("只能删除该插件的受管配置，不卸载程序或删除用户文件。","Only remove this plugin's managed config; do not uninstall programs or delete user files."),
-                        ()->{d.dismiss();mutate("remove",m.id,EMPTY);});
+                        ()->{d.dismiss();mutate("remove",m.id);});
             });
         }
         button(p,t("关闭","Close"),false,d::dismiss);
     }
     private void portEditor(LinearLayout p,Dialog d,Manifest m,boolean enabled,JSONObject schema){
+        if(!PluginCommand.supportsMutation(typed,"configure-port"))return;
         if(!m.id.equals(schema.optString("id"))||!"installed".equals(schema.optString("source"))||schema.optInt("schema_version")!=1)return;
         JSONArray fields=schema.optJSONArray("fields");if(fields==null)return;
         for(int n=0;n<fields.length();n++){
@@ -326,7 +343,7 @@ final class PluginSheet {
             input.setInputType(InputType.TYPE_CLASS_NUMBER);input.setText(Integer.toString(previous));
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(5)});
             button(p,t("保存端口","Save port"),false,()->{
-                if(!d.isShowing()||!active()||busy)return;
+                if(!d.isShowing()||!active()||busy||!PluginCommand.supportsMutation(typed,"configure-port"))return;
                 int value;try{value=Integer.parseInt(input.getText().toString());}catch(NumberFormatException e){value=0;}
                 if(value<1||value>65535){input.setError(t("端口必须为 1–65535","Port must be 1–65535"));return;}
                 final int next=value;if(next==previous)return;
@@ -338,8 +355,9 @@ final class PluginSheet {
             });return;
         }
     }
-    private void showUpdate(Manifest old,Manifest next,boolean official){
-        if(!active()||!old.id.equals(next.id))return;
+    private void showUpdate(Manifest old,Manifest next){
+        if(!active()||!PluginCommand.supportsMutation(typed,"update-reviewed")||!old.id.equals(next.id)
+                ||!registry.contains(next.id)||!PluginCommand.fingerprint(next.fingerprint))return;
         LinearLayout p=a.line(true);a.title(p,t("审核更新","Review update"));
         a.text(p,old.id+" · "+old.version+" → "+next.version,15,a.sub,true);
         a.text(p,t("候选清单如下。更新已启用的配置可能触发重载。","Candidate manifest below. Updating an enabled config may trigger reload."),14,a.sub,false);
@@ -347,28 +365,30 @@ final class PluginSheet {
         Dialog d=a.sheet(p);d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         button(p,t("确认更新","Confirm update"),true,()->{
             if(!d.isShowing()||!active())return;
-            confirm(t("应用已审核清单","Apply reviewed manifest"),t("仅更新该插件的受管片段，保留启用状态。","Update only this plugin's managed fragment, preserving enabled state."),()->{d.dismiss();if(official)mutateReviewed("update-reviewed",next);else mutate("update",next.id,next.raw);});
+            confirm(t("应用已审核清单","Apply reviewed manifest"),t("仅更新该插件的受管片段，保留启用状态。","Update only this plugin's managed fragment, preserving enabled state."),()->{d.dismiss();mutateReviewed("update-reviewed",next);});
         });
         button(p,t("取消","Cancel"),false,d::dismiss);
     }
     private static final class ImportReview {
-        final Manifest candidate,existing;
-        ImportReview(Manifest candidate,Manifest existing){this.candidate=candidate;this.existing=existing;}
+        final Manifest candidate;
+        final boolean existing;
+        ImportReview(Manifest candidate,boolean existing){this.candidate=candidate;this.existing=existing;}
     }
     private ImportReview inspectImport(byte[] bytes) throws Exception{
-        Manifest candidate=read("inspect-file","",bytes);
+        if(!PluginCommand.supportsMutation(typed,"install-local"))throw new java.io.IOException();
+        Manifest candidate=read("inspect-file-reviewed","",bytes);
         JSONArray local=object(call("list","",EMPTY)).getJSONArray("plugins");
         for(int n=0;n<local.length();n++){
             JSONObject entry=local.optJSONObject(n);
             if(entry!=null&&candidate.id.equals(entry.optString("id")))
-                return new ImportReview(candidate,read("inspect",candidate.id,EMPTY));
+                return new ImportReview(candidate,true);
         }
-        return new ImportReview(candidate,null);
+        return new ImportReview(candidate,false);
     }
     private void importManifest(){
-        if(!active()||busy)return;
+        if(!active()||busy||!PluginCommand.supportsMutation(typed,"install-local"))return;
         LinearLayout p=a.line(true);a.title(p,t("导入本地 manifest","Import local manifest"));
-        a.text(p,t("粘贴已审核的 JSON，CLI 检查规范并显示完整声明；安装默认禁用。","Paste reviewed JSON. The CLI validates the schema and displays its declarations; install is disabled."),14,a.sub,false);
+        a.text(p,t("粘贴新清单 JSON。CLI 校验完整声明与指纹；只安装禁用的新配置，不覆盖已安装插件。","Paste a new manifest. The CLI validates declarations and fingerprint; install disabled only, never overwrite an installed plugin."),14,a.sub,false);
         EditText input=a.add(p,new EditText(a));
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setTextColor(a.ink);input.setTypeface(Typeface.MONOSPACE);input.setMinLines(6);input.setMaxLines(12);
@@ -377,13 +397,16 @@ final class PluginSheet {
         input.setBackground(a.box(a.soft,12));a.pad(input,12,12);
         Dialog d=a.sheet(p);d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         button(p,t("验证并预览","Validate and preview"),true,()->{
-            if(!d.isShowing()||busy||!active())return;
+            if(!d.isShowing()||busy||!active()||!PluginCommand.supportsMutation(typed,"install-local"))return;
             byte[] bytes=input.getText().toString().getBytes(StandardCharsets.UTF_8);
             if(bytes.length==0||bytes.length>PluginCommand.LIMIT){input.setError(t("清单为空或超过 128 KiB","Empty manifest or exceeds 128 KiB"));return;}
             work(t("验证清单…","Validating manifest…"),()->inspectImport(bytes),review->{
-                d.dismiss();
-                if(review.existing==null)showDetails(review.candidate,false,false,false,null);
-                else showUpdate(review.existing,review.candidate,false);
+                if(review.existing){
+                    input.setError(t("此 ID 已安装。原子本地清单更新尚未提供；请从官方预设更新，或使用本机 CLI 管理自定义清单。",
+                        "This ID already exists. Atomic local-manifest update is not offered yet; use official preset update or the local CLI for custom manifests."));
+                    return;
+                }
+                d.dismiss();showDetails(review.candidate,false,false,false,null);
             });
         });
         button(p,t("取消","Cancel"),false,d::dismiss);

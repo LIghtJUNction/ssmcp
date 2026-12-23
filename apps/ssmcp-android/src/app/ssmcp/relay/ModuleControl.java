@@ -153,6 +153,9 @@ final class ModuleControl {
         return raw(CHECK+"[ -f \"$m/action.sh\" ] && [ ! -L \"$m/action.sh\" ] || exit 45\n"+
                 "exec /system/bin/sh \"$m/action.sh\"\n",new byte[0],32768);
     }
+    static Raw pluginInstallLocal(String fingerprint,byte[] manifest){
+        return raw(CHECK+PluginCommand.installLocal(fingerprint,manifest.length),manifest,PluginCommand.OUTPUT_LIMIT);
+    }
     static Raw pluginReviewed(String action,String id,String fingerprint){
         return raw(CHECK+PluginCommand.reviewed(action,id,fingerprint),new byte[0],PluginCommand.OUTPUT_LIMIT);
     }
