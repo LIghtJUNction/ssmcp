@@ -24,6 +24,20 @@ class PublicPages(unittest.TestCase):
             data = json.loads(re.search(r'<script[^>]*>(.*?)</script>', head)[1])
             self.assertEqual(data["url"], site.SITE + path)
 
+    def test_homepage_filters_localize_without_duplication(self):
+        filters = site.homepage_filters(*site.install_commands())
+        self.assertIn('class="copy-zh"', filters)
+        self.assertIn('class="copy-en"', filters)
+        self.assertIn('Install the client', filters)
+        self.assertIn('安装客户端', filters)
+        self.assertIn('/guide/en#plugins', filters)
+        self.assertIn('/guide/zh#plugins', filters)
+        self.assertIn('Self-hosted MCP gateway and device transfers', filters)
+        self.assertEqual(filters.count('id="install-unix"'), 1)
+        for language in ("en", "zh-CN"):
+            self.assertIn('class="standalone guide-page"', site.guide(language))
+            self.assertNotIn('src="/guide/ssmcp-logo.svg"', site.guide(language))
+
     def test_unix_install_is_one_cli_script_everywhere(self):
         unix, windows = site.install_commands()
         self.assertEqual(unix.count(' | '), 1)
