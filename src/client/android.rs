@@ -771,7 +771,7 @@ mod runtime {
         id: String,
         action: String,
         #[serde(default)]
-        reviewed: Option<Value>,
+        fingerprint: Option<String>,
         #[serde(default)]
         port: Option<u16>,
     }
@@ -1018,23 +1018,35 @@ mod runtime {
             if self.busy() {
                 return json_response(StatusCode::CONFLICT, json!({"key":"config_busy"}));
             }
-            // Root Action never enables a locally substituted manifest:
-            // installed configuration must equal the bundled reviewed preset or
-            // its explicitly reviewed, loopback-only p2mcp port variant.
+            // Root Action never enables a locally substituted manifest.
+            // Only the fingerprint of the exact preview enters a child argv;
+            // reviewed manifests can contain sensitive local arguments.
             let result = async {
+                let fingerprint = || {
+                    request
+                        .fingerprint
+                        .as_deref()
+                        .filter(|value| {
+                            value.len() == 64
+                                && value
+                                    .bytes()
+                                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                        })
+                        .ok_or("plugin_review_stale")
+                };
                 match action {
                     "inspect" => {
-                        let installed = self.plugin_cli(&["inspect", id]).await?;
-                        if !crate::config::plugin::reviewed_preset(&installed) {
+                        let installed = self.plugin_cli(&["inspect", id, "--fingerprint"]).await?;
+                        if !crate::config::plugin::reviewed_preset(&installed["manifest"]) {
                             return Err("plugin_review_stale".into());
                         }
                         Ok(installed)
                     }
                     "configure_port" if id == "p2mcp" => {
-                        let installed = self.plugin_cli(&["inspect", id]).await?;
-                        let old_port = crate::config::plugin::reviewed_port(&installed)
+                        let installed = self.plugin_cli(&["inspect", id, "--fingerprint"]).await?;
+                        let old_port = crate::config::plugin::reviewed_port(&installed["manifest"])
                             .ok_or("plugin_review_stale")?;
-                        if request.reviewed.as_ref() != Some(&installed) {
+                        if installed["fingerprint"].as_str() != Some(fingerprint()?) {
                             return Err("plugin_review_stale".into());
                         }
                         let port = request
@@ -1042,42 +1054,59 @@ mod runtime {
                             .filter(|port| *port > 0)
                             .ok_or("invalid port")?;
                         self.plugin_cli(&[
-                            "configure-port",
+                            "configure",
                             id,
+                            "port",
                             &old_port.to_string(),
                             &port.to_string(),
                         ])
                         .await
                     }
-                    "inspect_registry" => self.plugin_cli(&["inspect", id, "--registry"]).await,
-                    "install" | "enable" | "update" | "disable" | "remove" => {
-                        if matches!(action, "install" | "enable" | "update") {
-                            let registry = self.plugin_cli(&["inspect", id, "--registry"]).await?;
-                            let observed = if action == "enable" {
-                                let installed = self.plugin_cli(&["inspect", id]).await?;
-                                if !crate::config::plugin::reviewed_preset(&installed) {
+                    "inspect_registry" => {
+                        self.plugin_cli(&["inspect", id, "--registry", "--fingerprint"])
+                            .await
+                    }
+                    "inspect_update" => {
+                        self.plugin_cli(&["inspect", id, "--update", "--fingerprint"])
+                            .await
+                    }
+                    "config" => self.plugin_cli(&["config", id]).await,
+                    "install" | "enable" | "update" => {
+                        let expected = fingerprint()?;
+                        let observed = match action {
+                            "enable" => {
+                                let installed =
+                                    self.plugin_cli(&["inspect", id, "--fingerprint"]).await?;
+                                if !crate::config::plugin::reviewed_preset(&installed["manifest"]) {
                                     return Err("plugin_review_stale".into());
                                 }
                                 installed
-                            } else {
-                                registry
-                            };
-                            if request.reviewed.as_ref() != Some(&observed) {
-                                return Err("plugin_review_stale".into());
                             }
+                            "update" => {
+                                self.plugin_cli(&["inspect", id, "--update", "--fingerprint"])
+                                    .await?
+                            }
+                            _ => {
+                                self.plugin_cli(&["inspect", id, "--registry", "--fingerprint"])
+                                    .await?
+                            }
+                        };
+                        if observed["fingerprint"].as_str() != Some(expected) {
+                            return Err("plugin_review_stale".into());
                         }
-                        if action == "enable" {
-                            let fingerprint = crate::config::plugin::manifest_fingerprint(
-                                request.reviewed.as_ref().ok_or("plugin_review_stale")?,
-                            )?;
-                            self.plugin_cli(&["enable-reviewed", id, &fingerprint, "--yes"])
-                                .await
-                        } else if action == "update" {
-                            self.plugin_cli(&[action, id, "--yes"]).await
-                        } else {
-                            self.plugin_cli(&[action, id]).await
+                        match action {
+                            "enable" => {
+                                self.plugin_cli(&["enable-reviewed", id, expected, "--yes"])
+                                    .await
+                            }
+                            "update" => {
+                                self.plugin_cli(&["update-reviewed", id, expected, "--yes"])
+                                    .await
+                            }
+                            _ => self.plugin_cli(&["install-reviewed", id, expected]).await,
                         }
                     }
+                    "disable" | "remove" => self.plugin_cli(&[action, id]).await,
                     _ => Err("invalid plugin action".into()),
                 }
             }

@@ -468,11 +468,6 @@ fn fingerprint(manifest: &Manifest) -> Result<String> {
         .encode(ring::digest::digest(&ring::digest::SHA256, &canonical).as_ref()))
 }
 
-#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-pub(crate) fn manifest_fingerprint(value: &Value) -> Result<String> {
-    fingerprint(&serde_json::from_value::<Manifest>(value.clone())?)
-}
-
 fn exact_review(operand: &str, expected: &Manifest) -> Result<()> {
     if operand.len() != 64
         || !operand

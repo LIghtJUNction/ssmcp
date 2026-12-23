@@ -36,29 +36,42 @@
   [hidden], #message:empty, #plugins-message:empty { display: none; }
   ::selection { background: var(--accent-soft); }
   body {
-    max-width: 44rem; margin: 0 auto; padding: 1.6rem clamp(1.1rem, 5vw, 2.7rem) 3rem;
+    max-width: 43rem; margin: 0 auto; padding: 1.15rem clamp(1.1rem, 5vw, 2.7rem) 3.2rem;
     background: var(--bg); color: var(--ink); overflow-wrap: anywhere;
   }
   h1, h2, h3, p, pre { margin: 0; }
   header, nav, footer, .line, .choices { display: flex; align-items: center; gap: .5rem; }
   header, footer, .line { justify-content: space-between; }
-  header { align-items: flex-start; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 1.1rem; }
+  header { align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: .85rem; }
   .identity { min-width: 0; }
   .kicker {
     color: var(--accent); font: italic .92rem/1.35 var(--hand);
     letter-spacing: .015em; margin-bottom: .2rem;
   }
-  h1 { font: 600 clamp(2.2rem, 8vw, 3rem)/1.05 var(--serif); letter-spacing: -.055em; }
+  h1 { font: 600 clamp(2rem, 7vw, 2.7rem)/1.08 var(--serif); letter-spacing: -.055em; }
   h1::before { content: ">_"; color: var(--accent); display: inline-block; margin-inline-end: .6em;
     font: 600 .5em/1 var(--mono); letter-spacing: -.08em; vertical-align: .35em; }
   h2, .section-title { font: 600 1.3rem/1.3 var(--serif); letter-spacing: -.025em; }
   h3 { font-weight: 650; font-size: 1rem; line-height: 1.4; }
   .preferences { display: grid; gap: .15rem; justify-items: stretch; }
-  #preferences summary { color: var(--muted); text-align: end; padding: .55rem 0; font-size: .9rem; }
+  #preferences summary { color: var(--muted); text-align: end; padding: .75rem 0; font-size: .8rem; }
+  #preferences[open] { flex-basis: 100%; margin-top: .55rem; }
+  #preferences[open] .preferences { gap: .3rem; padding-inline-start: 1rem; border-inline-start: 2px solid var(--line); }
   #preferences label { justify-content: space-between; }
   #preferences select { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
   #plugins-rows .secondary, nav .secondary { border: 0; color: var(--accent); padding-inline: .18rem; }
-  #plugins-rows .choices { gap: .2rem 1.05rem; }
+  #plugins-rows .choices { gap: .15rem .85rem; margin-top: .35rem; }
+  #plugins-rows .choices button { justify-content: flex-start; min-width: 44px; padding-inline: 0; }
+  #plugins-rows .choices button:last-child:not(:first-child) { font-weight: 500; }
+  #plugins-rows .plugin-state { margin: .35rem 0 .18rem; font-size: .78rem; font-weight: 550; color: var(--muted); }
+  #plugins-rows .plugin-heading { align-items: flex-start; }
+  #plugins-rows .plugin-heading button { flex-shrink: 0; padding: 0 .2rem; }
+  #plugins-rows .relay { padding: 1.05rem 0 .75rem; }
+  #plugins-rows .plugin-config { padding-inline-start: .9rem; border-inline-start: 2px solid var(--line); }
+  .plugin-state[data-enabled="true"] { color: var(--online) !important; }
+  .plugin-state[data-enabled="true"]::before { content: "● "; font-size: .7em; }
+  #plugins > .detail { max-width: 33rem; }
+  #plugin-review { margin-top: .75rem; }
   #plugins-rows h2 { margin-right: auto; }
   .plugin-config { margin-block: .6rem; }
   .plugin-config input { color: var(--ink); background: transparent; font: inherit; border: 0; border-bottom: 1px solid var(--line); width: 7rem; padding: .3rem; }
@@ -92,17 +105,17 @@
   #status[data-state="failed"] { font: 600 1.15rem/1.4 system-ui, sans-serif; color: var(--error); }
   .section-label { font: 600 .75rem/1.4 var(--mono); letter-spacing: .055em;
     color: var(--muted); margin-bottom: .3rem; }
-  .overview { margin: 1.7rem 0 .9rem; align-items: end; }
+  .overview { margin: 1.4rem 0 .85rem; align-items: end; }
   #refresh { gap: .25rem; flex-shrink: 0; }
   #refresh svg { width: 16px; height: 16px; }
   nav, .choices { flex-wrap: wrap; }
   nav button { flex: 0 1 auto; }
   #app { color: var(--accent); justify-content: flex-start; padding-inline: 0; flex: 0 0 auto; }
-  .app { margin-top: .9rem; flex-wrap: wrap; column-gap: .9rem; row-gap: 0; justify-content: flex-start; }
+  .app { margin-top: .4rem; flex-wrap: wrap; column-gap: .9rem; row-gap: 0; justify-content: flex-start; }
   #app-message { flex: 1 1 10rem; font-size: .83rem; color: var(--muted); }
   #save { flex: 0 1 auto; }
   #message { margin: .65rem 0; white-space: pre-line; }
-  #trust, #config, #relays, main > details { margin-top: 1.9rem; }
+  #trust, #config, #relays, main > details { margin-top: 1.6rem; }
   #relays, main > details { border-top: 1px solid var(--line); }
   #relays { padding-top: 1.15rem; }
   #relays h2 { margin-bottom: .45rem; }
@@ -148,8 +161,9 @@
   .inset-note .detail { padding-inline-start: .85rem; border-left: 1px solid var(--line); }
   .external-link { color: var(--accent); padding-inline: 0; justify-content: flex-start;
     text-decoration: underline; text-underline-offset: .22em; }
-  .plugin-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem .9rem; margin-block: .45rem .3rem; }
-  .plugin-toolbar #plugins-refresh { padding-inline: 0; }
+  .plugin-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-block: .2rem .15rem; }
+  .plugin-toolbar .detail { flex: 1; margin: 0; }
+  .plugin-toolbar #plugins-refresh { padding-inline: 0; color: var(--accent); white-space: nowrap; }
   #plugins-rows h2 { font-size: 1.07rem; line-height: 1.4; font-family: system-ui, sans-serif; }
   .plugin-id { display: block; font: 400 .78rem/1.45 var(--mono); color: var(--muted); letter-spacing: 0; margin-top: .12rem; }
   .plugin-state { color: var(--body); }
@@ -176,7 +190,7 @@
 </style>
 <header>
   <div class="identity">
-    <p class="kicker" lang="en">Field notes</p>
+    <p class="kicker" data-i18n="menu_kicker"></p>
     <h1>SSMCP</h1>
   </div>
   <details id="preferences">
@@ -259,16 +273,16 @@
   </section>
   <details id="plugins">
     <summary data-i18n="plugins_title"></summary>
-    <p class="detail" data-i18n="plugins_intro"></p>
+    <div class="plugin-toolbar">
+      <p class="detail" data-i18n="plugins_intro"></p>
+      <button class="flat" id="plugins-refresh" data-i18n="refresh_now" disabled></button>
+    </div>
     <details class="inset-note">
       <summary data-i18n="plugins_read_more"></summary>
       <p class="detail" data-i18n="plugins_warning"></p>
       <a class="external-link" href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/plugins.md" target="_blank" rel="noopener noreferrer" data-i18n="plugin_guide"></a>
     </details>
     <p class="detail" id="plugins-message" role="status"></p>
-    <div class="plugin-toolbar">
-      <button class="flat" id="plugins-refresh" data-i18n="refresh_now" disabled></button>
-    </div>
     <div id="plugins-rows"></div>
     <div id="runtime-controls" hidden>
       <button class="flat" id="edit-shell" data-i18n="plugin_configuration" aria-controls="config" disabled></button>

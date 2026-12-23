@@ -370,11 +370,9 @@ function renderRuntime(runtime) {
   element(row, "p", "detail", text("runtime_addon_" + addon));
   row.append(runtimeControls);
   runtimeControls.hidden = false;
-  if (runtime.core_version) {
-    element(row, "p", "detail", text("runtime_core_version").replace("{version}", () => runtime.core_version));
-  }
-  if (runtime.companion_version) {
-    element(row, "p", "detail", text("runtime_addon_version").replace("{version}", () => runtime.companion_version));
+  if (runtime.companion_version || runtime.core_version) {
+    const versionKey = runtime.companion_version ? "runtime_addon_version" : "runtime_core_version";
+    element(row, "p", "detail", text(versionKey).replace("{version}", () => runtime.companion_version || runtime.core_version));
   }
   // Keep the security-relevant warning visible; detailed inventory and
   // independent update instructions are available without a wall of text.
@@ -383,6 +381,9 @@ function renderRuntime(runtime) {
   }
   const details = element(row, "details", "inset-note");
   element(details, "summary", "", text("runtime_details"));
+  if (runtime.companion_version && runtime.core_version) {
+    element(details, "p", "detail", text("runtime_core_version").replace("{version}", () => runtime.core_version));
+  }
   element(details, "p", "detail", text("runtime_tools"));
   if (runtime.core_helpers_match === true) {
     element(details, "p", "detail", text("runtime_helpers_verified"));
@@ -419,8 +420,8 @@ function renderPlugins() {
       configure.disabled = unavailable;
       configure.onclick = () => openPluginConfig(id);
     }
-    element(heading, "span", "plugin-id", id);
-    element(row, "p", "detail plugin-state", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available"));
+    element(heading, "span", "plugin-id", [id, (item || preset).version].filter(Boolean).join(" · "));
+    element(row, "p", "detail plugin-state", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available")).dataset.enabled = String(item?.enabled === true);
     if (id === "desktop-commander" || id === "p2mcp") {
       element(row, "p", "detail", text(id === "p2mcp" ? "preset_p2mcp" : "preset_desktop"));
     } else if (preset?.description) {
@@ -467,12 +468,16 @@ function renderPluginConfig(row, item, unavailable) {
     element(panel, "p", "detail", text("plugin_cli_config"));
     return;
   }
-  element(panel, "pre", "", review.config);
-  if (item.id !== "p2mcp") {
+  const declaration = element(panel, "details", "inset-note");
+  element(declaration, "summary", "", text("plugin_inspect"));
+  element(declaration, "pre", "", review.manifest.config);
+  const field = pluginEditor.schema?.fields?.find(f => f.key === "port" && f.type === "integer");
+  if (item.id !== "p2mcp" || !field || field.minimum !== 1 || field.maximum !== 65535
+      || !Number.isInteger(field.value) || field.mutable_when_disabled !== true) {
     element(panel, "p", "detail", text("plugin_cli_config"));
     return;
   }
-  if (item.enabled) {
+  if (item.enabled || pluginEditor.schema.enabled !== false) {
     element(panel, "p", "detail", text("plugin_disable_before_config"));
     return;
   }
@@ -498,10 +503,13 @@ async function openPluginConfig(id) {
   try {
     if (presetIds.has(id)) {
       const reviewed = await pluginRequest(id, "inspect");
-      if (reviewed.id !== id || typeof reviewed.config !== "string") throw new Error("plugin_failure");
-      pluginEditor = {id, reviewed};
-      const port = reviewed.config.match(/http:\/\/127\.0\.0\.1:(\d+)\/mcp/);
-      pluginPortDraft = port?.[1] || "";
+      if (!validPluginReview(reviewed, id)) throw new Error("plugin_failure");
+      const schema = await pluginRequest(id, "config");
+      if (schema.id !== id || schema.source !== "installed" || !Array.isArray(schema.fields)
+          || schema.schema_version !== 1) throw new Error("plugin_failure");
+      pluginEditor = {id, reviewed, schema};
+      const field = schema.fields.find(f => f.key === "port" && f.type === "integer");
+      pluginPortDraft = Number.isInteger(field?.value) ? String(field.value) : "";
     }
   } catch { pluginFeedback = "plugin_review_stale"; }
   finally { pluginBusy = false; renderPlugins(); }
@@ -520,17 +528,27 @@ async function savePluginPort(id, reviewed, port) {
   renderPlugins();
   try {
     await pluginRequest(id, "configure_port", reviewed, port);
-    pluginEditor = {id, reviewed: await pluginRequest(id, "inspect")};
+    const next = await pluginRequest(id, "inspect");
+    if (!validPluginReview(next, id)) throw new Error("plugin_failure");
+    const schema = await pluginRequest(id, "config");
+    const field = schema.fields?.find(f => f.key === "port" && f.type === "integer");
+    if (schema.id !== id || schema.source !== "installed" || field?.value !== port) throw new Error("plugin_failure");
+    pluginEditor = {id, reviewed: next, schema};
+    pluginPortDraft = String(field.value);
     await readPluginCatalog();
     pluginFeedback = "plugin_config_changed";
   } catch (error) { pluginFeedback = ["plugin_review_stale", "config_busy"].includes(error.message) ? error.message : "plugin_failure"; }
   finally { pluginBusy = false; renderPlugins(); }
 }
 
+function validPluginReview(review, id) {
+  return review?.manifest?.id === id && typeof review.manifest.config === "string"
+    && typeof review.fingerprint === "string" && /^[a-f0-9]{64}$/.test(review.fingerprint);
+}
 async function pluginRequest(id, action, reviewed, port) {
   const response = await fetch("/plugins", {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ id, action, reviewed, port }),
+    body: JSON.stringify({ id, action, fingerprint: reviewed?.fingerprint, port }),
   });
   const value = await response.json().catch(() => null);
   if (!response.ok || !value) throw new Error(value?.key || "plugin_failure");
@@ -550,12 +568,13 @@ async function managePlugin(id, action) {
   renderPlugins();
   try {
     const inspection = ["inspect", "inspect_registry"].includes(action);
-    const reviewAction = action === "enable" || action === "inspect" ? "inspect" : "inspect_registry";
+    const reviewAction = action === "update" ? "inspect_update"
+      : action === "enable" || action === "inspect" ? "inspect" : "inspect_registry";
     let reviewed;
     if (inspection || ["install", "enable", "update"].includes(action)) {
       reviewed = await pluginRequest(id, reviewAction);
-      if (reviewed.id !== id || typeof reviewed.config !== "string") throw new Error("plugin_failure");
-      pluginReview.textContent = reviewed.name + " · " + reviewed.version + "\n\n" + reviewed.config;
+      if (!validPluginReview(reviewed, id)) throw new Error("plugin_failure");
+      pluginReview.textContent = reviewed.manifest.name + " · " + reviewed.manifest.version + "\n\n" + reviewed.manifest.config;
       pluginReview.hidden = false;
     }
     if (!inspection) {
