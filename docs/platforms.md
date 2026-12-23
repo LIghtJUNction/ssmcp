@@ -30,6 +30,12 @@ The versioned source archive excludes `packaging/aur` and `packaging/aur-bin` to
 
 Record completed runs with their source SHA, workflow URLs, actual test outcomes and packaged-asset checksums. Distinguish package digests from the outer GitHub Actions artifact ZIP digests. Final counts and run links may be added in an evidence commit after they exist; historical results do not establish that a new candidate passed.
 
+## Release verification for v0.30.7
+
+[Source](https://github.com/LIghtJUNction/ssmcp/commit/8d391c51f0e44f9b435b9f0e8ed5a5dad5376fa2) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.7) · [Native builds](https://github.com/LIghtJUNction/ssmcp/actions/runs/51265085686) · [Installer checks](https://github.com/LIghtJUNction/ssmcp/actions/runs/51267172663)
+
+All six native build jobs and all six exact-version installer jobs passed. The 23 published assets matched their recorded sizes and SHA-256 values. The SHA-256 of `SHA256SUMS` is `742339d18a6067d685dbec7a3931998b98091847ec20879df4e17a2a4ddff47f`. Every main branch verification workflow for the frozen commit passed. The ARM64 Magisk module was built with Kam 0.6.16 and NDK 30.0.16248370; its SHA-256 is `97f45caba42249187c92b302182a111a6541faabfd64aec54931c6baa43d9a52`. The signed manager 0.2.18 (code 30) and the non-root publisher 0.30.7.1 (code 12) use the same signing lineage as the previous stable package; the manager APK SHA-256 is `0823aa9bc48868795faba7515d930f5558acfcb8f10781d362ba01f7077d1f68`. The published APK and all update feeds matched the exact local bytes. No rooted-device installation test was performed by this release build.
+
 ## Release verification for v0.30.1
 
 [Source](https://github.com/LIghtJUNction/ssmcp/commit/6865c186c2e577d7e72a8e137f8cae9e39e11c29) · [Release](https://github.com/LIghtJUNction/ssmcp/releases/tag/v0.30.1) · [Native builds](https://github.com/LIghtJUNction/ssmcp/actions/runs/50975320733) · [Installer checks](https://github.com/LIghtJUNction/ssmcp/actions/runs/50976741791)
