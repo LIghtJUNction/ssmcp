@@ -1,6 +1,6 @@
 [package]
 name = "ssmcp"
-version = "0.30.7"
+version = "0.30.9"
 edition = "2024"
 rust-version = "1.100"
 description = "Share files, directories and executable MCP files over HTTPS"
@@ -13,6 +13,7 @@ include = [
     "/tests/https-tunnel.py",
     "/tests/skill-catalog.py",
     "/tests/file-transfer.py",
+    "/tests/upload-file.py",
     "/tests/device-transfer.py",
     "/tests/receive-file.py",
     "/tests/resource-access-e2e.py",
@@ -40,6 +41,7 @@ include = [
     "/examples/modular.d/**",
     "/examples/wag-providers.example.toml",
     "/scripts/import-legacy-mcp-oauth.py",
+    "/scripts/ssmcp_upload.py",
     "/scripts/install.sh",
     "/scripts/install.ps1",
     "/Cargo.lock",

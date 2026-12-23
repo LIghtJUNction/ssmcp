@@ -198,6 +198,69 @@ Cancellation removes the unfinished staged upload through the existing transfer 
 
 For streaming device copies, the hard deadline is six hours. Each publisher discards its ticket after 15 minutes without data progress. The original authorization must remain valid. Legacy jobs, external transfer URLs and `receive_file` retain the 15-minute deadline. The receiver retains at most 1,024 job records overall and 64 per owner, evicting older terminal records when needed. These records are in memory. A receiver restart loses the job. A publisher restart invalidates its prepared ticket; a job that already depended on that ticket needs a new job. If the receiver retained a job that paused before obtaining a ticket, recover the publisher and resume that same job. The `resume` operation recovers interrupted HTTP attempts while the original services and tickets remain available.
 
+## Agent cloud-sandbox upload helper
+
+Use the existing `receive_file` MCP tool directly when the ChatGPT or other
+file-aware host advertises a platform file input. The host uploads the actual
+sandbox file and expands its file reference; do not send a bare path to a raw
+MCP endpoint. This is the route for a sandbox with no network access. Check its
+returned job with `transfer status ID` until it reports `complete`.
+
+A network-enabled sandbox with Python 3 and the already-authorized MCP consumer
+credential can use the dependency-free [agent upload helper](../scripts/ssmcp_upload.py).
+It handles the existing `upload` ticket and binary HTTPS transfer automatically,
+without loading the whole file into RAM, inventing an additional server tool, or
+publishing the sandbox as a device:
+
+```sh
+# Supply SSMCP_MCP_TOKEN through the environment's authorized secret mechanism.
+python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_hosts/DEVICE/files/report.pdf \
+  --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
+```
+
+The script opens the regular file once (rejecting final symlinks and a
+replacement race), hashes that handle, submits the metadata to the
+authenticated account-root MCP endpoint, and sends the file bytes over HTTPS.
+The destination must be on an approved native device mount; publishing
+credentials are insufficient. It verifies the returned ticket and completion
+receipt, leaves existing files alone by default, and prints a small JSON receipt
+without the bearer token or signed transfer URL. If a PUT is interrupted, it
+checks HEAD and resumes the same ticket at the acknowledged offset. It never
+replays a failed/uncertain MCP ticket request against a second route. If
+completion remains uncertain, the command exits nonzero rather than promising
+delivery. `--overwrite` is an explicit opt-in, and `--expected-size` and
+`--expected-sha256` can independently check the generated file.
+
+The helper deliberately requires a certificate-verified HTTPS account-root
+`/mcp` endpoint and the same HTTPS origin for its transfer URL. It refuses
+redirects, URL credentials, fragments and cross-origin tickets rather than
+risk sending a capability or workload token to another host. Use the canonical
+public relay address if a deployment advertises a different host. It does not
+perform OAuth login or bypass a restricted sandbox's networking. Use the token
+already granted to this consumer (including a WAG workload token when
+applicable); the MCP call uses its consumer token; file PUT/HEAD requests
+include that same token only when the issued ticket explicitly requires it.
+
+A Python host can use the same helper as an SDK from a repository checkout:
+
+```python
+from scripts.ssmcp_upload import Uploader
+import os
+
+client = Uploader("https://mcp.example.com/mcp", os.environ["SSMCP_MCP_TOKEN"])
+receipt = client.upload_file("/mnt/data/report.pdf", "/_hosts/DEVICE/files/report.pdf")
+```
+
+If the calling host already holds a genuine expanded file reference supplied
+by its file platform, pass that mapping, rather than a local path, to the same
+`upload_file` method. It calls `receive_file` and returns `job_id` instead of
+claiming immediate publication. Use `client.transfer_status(receipt["job_id"])`
+to check the original job. This branch does not create or infer a platform URL;
+the file-aware MCP host remains responsible for uploading and expanding its
+file input. A no-network sandbox must invoke its host's MCP tool, not this
+network client. The two paths are selected by the supplied source type, not
+by attempting one and silently falling back after it fails.
+
 ## Upload
 
 First determine the local file's byte length and SHA-256. Send this command to the root MCP shell, replacing the path, size, and hash with your actual values:

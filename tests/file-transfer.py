@@ -18,6 +18,7 @@ from pathlib import Path
 import runpy
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -171,6 +172,92 @@ ca_file = "{cert}"
                 assert request("PUT", item["url"], b"replacement")[0] == 409
                 assert (files / "large.bin").read_bytes() == payload
                 checks.append("17 MiB single raw HTTPS upload; completed replay rejected")
+
+                # Real cloud-sandbox helper uses one file handle, a root MCP
+                # metadata ticket and binary HTTPS, not a base64 shell write.
+                helper = Path(__file__).resolve().parents[1] / "scripts/ssmcp_upload.py"
+                api = runpy.run_path(str(helper))
+                uploader = api["Uploader"](origin + "/mcp",
+                    oauth(secret, "1", origin + "/mcp", int(time.time()) + 600), context=tls)
+                sandbox = root / "sandbox"
+                sandbox.mkdir()
+                source = sandbox / "generated file.bin"
+                source.write_bytes(payload)
+                destination = PREFIX + "/files/helper-large.bin"
+                result = uploader.upload_file(source, destination)
+                assert result == {"route": "https_put", "status": "complete",
+                    "destination": destination, "size": len(payload),
+                    "offset": len(payload), "sha256": digest(payload)}, result
+                assert (files / "helper-large.bin").read_bytes() == payload
+
+                empty = sandbox / "empty.bin"
+                empty.write_bytes(b"")
+                cli_env = {**env, "SSL_CERT_FILE": str(cert),
+                    "SSMCP_MCP_TOKEN": oauth(secret, "1", origin + "/mcp", int(time.time()) + 600)}
+                cli = subprocess.run([sys.executable, str(helper),
+                    str(empty), PREFIX + "/files/helper-empty.bin", "--remote", origin + "/mcp"],
+                    check=True, capture_output=True, text=True, env=cli_env)
+                assert json.loads(cli.stdout)["status"] == "complete"
+                assert (files / "helper-empty.bin").read_bytes() == b""
+                for target in (destination, PREFIX + "/readonly/helper.bin"):
+                    try:
+                        uploader.upload_file(source, target)
+                    except api["UploadError"]:
+                        pass
+                    else:
+                        raise AssertionError("helper accepted a forbidden overwrite or readonly destination")
+                assert (files / "helper-large.bin").read_bytes() == payload
+                assert not (readonly / "helper.bin").exists()
+
+                # Interrupt the first attempted response after a real partial
+                # upload. The same ticket's HEAD provides the accepted offset.
+                class Partial(api["Uploader"]):
+                    interrupted = False
+                    resumed = False
+
+                    def _request(self, method, url, body=None, headers=None):
+                        if method == "PUT" and not self.interrupted:
+                            self.interrupted = True
+                            block = body.read(4096)
+                            status, _, receipt = super()._request(method, url, block,
+                                {**headers, "Content-Length": str(len(block))})
+                            assert status == 200 and json.loads(receipt)["status"] == "partial"
+                            raise OSError("fixture lost partial response")
+                        if method == "PUT":
+                            assert headers["Upload-Offset"] == "4096"
+                            self.resumed = True
+                        return super()._request(method, url, body, headers)
+
+                partial = Partial(origin + "/mcp",
+                    oauth(secret, "1", origin + "/mcp", int(time.time()) + 600), context=tls)
+                result = partial.upload_file(source, PREFIX + "/files/helper-resumed.bin")
+                assert partial.resumed and result["status"] == "complete"
+                assert (files / "helper-resumed.bin").read_bytes() == payload
+                checks.append("cloud helper actual CLI zero-byte and 17 MiB upload; no overwrite/readonly; interrupted PUT resumed via HEAD on same ticket")
+
+                # An expanded-looking reference still cannot bypass the relay's
+                # SSRF restrictions: exercise the real receive_file branch
+                # without downloading any external/public file in this fixture.
+                try:
+                    denied_reference = uploader.upload_file(
+                        {"download_url": "https://127.0.0.1/forbidden", "file_id": "file_private_fixture"},
+                        PREFIX + "/files/forbidden-reference.bin")
+                except api["UploadError"]:
+                    pass
+                else:
+                    until = time.monotonic() + 10
+                    while time.monotonic() < until:
+                        info = uploader.transfer_status(denied_reference["job_id"])
+                        if info["status"] in ("failed", "cancelled"):
+                            break
+                        assert info["status"] != "complete", info
+                        time.sleep(0.05)
+                    else:
+                        raise AssertionError("private source was not rejected")
+                assert not (files / "forbidden-reference.bin").exists()
+                checks.append("helper platform-reference route retains genuine receiver SSRF restrictions")
+
+
 
                 fetched = ticket(meta, "download", PREFIX + "/files/large.bin")
                 assert fetched["size"] == len(payload) and fetched["sha256"] == digest(payload)

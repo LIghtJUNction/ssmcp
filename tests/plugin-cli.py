@@ -53,13 +53,18 @@ for line in sys.stdin:
         assert (result.returncode == 0) == ok, (args, result)
         return result
 
+    def inspect_review(id, *opts):
+        result = json.loads(run("plugin", "inspect", id, *opts, "--fingerprint").stdout)
+        assert len(result["fingerprint"]) == 64
+        return result
+
     def manifest(id="fixture", version="1.0.0", *, body=None):
         if body is None:
             body = (
                 f'[resources."/{id}"]\n'
                 'type = "stdio"\n'
                 f'command = {json.dumps(sys.executable)}\n'
-                f'args = [{json.dumps(str(server))}, {json.dumps(str(marker))}]\n'
+                f'args = [{json.dumps(str(server))}, {json.dumps(str(marker))}, "synthetic-literal-secret-not-a-credential"]\n'
                 f'[mounts]\n"/{id}" = "resource:/{id}"\n'
             )
         return {"schema_version":1, "id":id, "name":"Synthetic fixture",
@@ -71,6 +76,8 @@ for line in sys.stdin:
         p.write_text(json.dumps(value), encoding="utf-8")
         return p
 
+    runtime = json.loads(run("plugin", "runtimes").stdout)
+    assert runtime["supported"] is False and runtime["runtimes"] == []
     listing = run("plugin", "search").stdout
     assert "p2mcp" in listing and "desktop-commander" in listing, listing
     assert "desktop-commander" in run("plugin", "search", "desktop").stdout
@@ -83,7 +90,15 @@ for line in sys.stdin:
     run("plugin", "validate", file)
     assert json.loads(run("plugin", "publish", file).stdout) == manifest()
     run("plugin", "inspect", file)
-    run("plugin", "install", file)
+    installed_result = run("plugin", "install", file)
+    assert "synthetic-literal-secret-not-a-credential" not in installed_result.stderr + installed_result.stdout
+    local_view = json.loads(run("plugin", "config", "fixture").stdout)
+    assert local_view["kind"] == "mcp-resource" and local_view["fields"] == []
+    assert local_view["source"] == "installed" and local_view["enabled"] is False
+    assert local_view["capabilities"]["stdio_runs_as_publisher"] is True
+    assert not local_view["capabilities"]["installs_program"]
+    assert str(marker) not in json.dumps(local_view) and str(server) not in json.dumps(local_view)
+    run("plugin", "configure", "fixture", "command", "123", "456", ok=False)
     assert not marker.exists(), "inspection or disabled installation started a process"
     enabled = fragment_dir / "plugin-fixture.toml"
     disabled = fragment_dir / "plugin-fixture.toml.disabled"
@@ -92,7 +107,12 @@ for line in sys.stdin:
     run("plugin", "install", file, ok=False)
     run("plugin", "enable", "fixture", ok=False)
     assert not marker.exists()
-    run("plugin", "enable", "fixture", "--yes")
+    run("plugin", "enable-exact", "fixture", "0"*64, "--yes", ok=False)
+    assert disabled.is_file() and not marker.exists()
+    digest = inspect_review("fixture")["fingerprint"]
+    assert "synthetic-literal-secret-not-a-credential" in inspect_review("fixture")["manifest"]["config"]
+    receipt = run("plugin", "enable-exact", "fixture", digest, "--yes")
+    assert "synthetic-literal-secret-not-a-credential" not in receipt.stderr + receipt.stdout
     assert enabled.is_file() and not disabled.exists()
     run("config", "validate")
     assert not marker.exists(), "config validation executed a program"
@@ -174,17 +194,46 @@ for line in sys.stdin:
     assert not (fragment_dir / "plugin-p2mcp.toml").exists()
     assert not (fragment_dir / "plugin-p2mcp.toml.disabled").exists()
     legacy.unlink()
-    run("plugin", "install", "p2mcp")
-    before = json.loads(run("plugin", "inspect", "p2mcp").stdout)
-    run("plugin", "configure-port", "p2mcp", "7330", "7399")
-    after = json.loads(run("plugin", "inspect", "p2mcp").stdout)
+    registry_review = inspect_review("p2mcp", "--registry")
+    run("plugin", "install-reviewed", "p2mcp", "0"*64, ok=False)
+    run("plugin", "install-reviewed", "p2mcp", registry_review["fingerprint"])
+    official_view = json.loads(run("plugin", "config", "p2mcp", "--registry").stdout)
+    assert official_view["source"] == "registry" and official_view["enabled"] is None
+    assert official_view["fields"][0]["key"] == "port"
+    assert official_view["fields"][0]["value"] == official_view["fields"][0]["default"] == 7330
+    assert official_view["capabilities"]["transport"] == ["streamable-http"]
+    assert official_view["capabilities"]["runtime_status"] == "not_checked"
+    assert official_view["capabilities"]["executes_install_scripts"] is False
+    desktop_view = json.loads(run("plugin", "config", "desktop-commander").stdout)
+    assert desktop_view["fields"] == [] and desktop_view["capabilities"]["stdio_runs_as_publisher"]
+    before_review = inspect_review("p2mcp")
+    before = before_review["manifest"]
+    run("plugin", "configure", "p2mcp", "port", "7330", "7399")
+    changed_view = json.loads(run("plugin", "config", "p2mcp").stdout)
+    assert changed_view["fields"][0]["value"] == 7399
+    assert changed_view["fields"][0]["minimum"] == 1 and changed_view["fields"][0]["maximum"] == 65535
+    assert changed_view["enabled"] is False and changed_view["reviewed_registry_variant"]
+    run("plugin", "configure", "p2mcp", "command", "7399", "7412", ok=False)
+    run("plugin", "configure", "p2mcp", "port", "7330", "7412", ok=False)
+    run("plugin", "update-reviewed", "p2mcp", registry_review["fingerprint"], ok=False)
+    planned_review = inspect_review("p2mcp", "--update")
+    planned = planned_review["manifest"]
+    assert ":7399/mcp" in planned["config"]
+    run("plugin", "update-reviewed", "p2mcp", planned_review["fingerprint"])
+    run("plugin", "update", "p2mcp")
+    assert json.loads(run("plugin", "config", "p2mcp").stdout)["fields"][0]["value"] == 7399
+    after_review = inspect_review("p2mcp")
+    after = after_review["manifest"]
     assert after == {**before, "config": before["config"].replace(":7330/mcp", ":7399/mcp")}
     assert (fragment_dir / "plugin-p2mcp.toml.disabled").is_file()
     run("plugin", "configure-port", "p2mcp", "7330", "7412", ok=False)
     run("plugin", "configure-port", "p2mcp", "7399", "0", ok=False)
-    run("plugin", "enable-reviewed", "p2mcp", json.dumps(before), "--yes", ok=False)
-    run("plugin", "enable-reviewed", "p2mcp", json.dumps(after), "--yes")
+    run("plugin", "enable-reviewed", "p2mcp", before_review["fingerprint"], "--yes", ok=False)
+    run("plugin", "enable-reviewed", "p2mcp", after_review["fingerprint"], "--yes")
     run("plugin", "configure-port", "p2mcp", "7399", "7412", ok=False)
+    run("plugin", "configure", "p2mcp", "port", "7399", "7412", ok=False)
+    run("plugin", "update-reviewed", "p2mcp", registry_review["fingerprint"], "--yes", ok=False)
+    assert json.loads(run("plugin", "config", "p2mcp").stdout)["fields"][0]["value"] == 7399
     run("config", "validate")
     run("plugin", "disable", "p2mcp")
     run("plugin", "remove", "p2mcp")

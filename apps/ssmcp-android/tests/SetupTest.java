@@ -24,6 +24,9 @@ public final class SetupTest {
             check(!ModuleControl.parse(0,bad).ready());
         check(ModuleControl.parse(0,"0.28.1\npid=4321\n{\"state\":\"connected\"}").pid.equals("4321"));
         check(!ModuleControl.parse(0,"0.28.1\npid=invalid\n{\"state\":\"connected\"}").ready());
+        check(ModuleControl.parse(0,"0.28.1\npid=4321\n{\"state\":\"connected\"}").traffic==null);
+        check(TrafficView.bytes(2_500_000_000L).equals("2.50 GB"));
+        check(TrafficView.bytes(0).equals("0 B"));
         String status=ModuleControl.command("status");
         check(status.contains("id -u") && status.contains("module.prop") && status.contains("bin/ssmcp"));
         check(!status.contains("ctl start") && !status.contains("ctl stop"));

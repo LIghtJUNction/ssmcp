@@ -28,7 +28,7 @@ use url::Url;
 use super::owner_terminal;
 use super::{
     Codec, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
-    PUBLISHER_HEADER, SESSION_HEADER, START, bridge_with_codec, compression, websocket_config,
+    PUBLISHER_HEADER, SESSION_HEADER, START, compression, websocket_config,
 };
 
 struct Channel {
@@ -368,13 +368,19 @@ impl Client {
                     if active.len() < MAX_CONNECTIONS {
                         let proxy = self.proxy.clone();
                         let owner_terminal = self.owner_terminal.clone();
+                        #[cfg(target_os = "android")]
+                        let meter = self.status.as_ref().and_then(|s| s.payload_meter());
                         active.spawn(async move {
                             let Channel { socket, codec, desktop: _desktop, .. } = channel;
                             #[cfg(target_os = "android")]
                             let _status = channel._status;
                             let (local, tunnel) = duplex(codec.capacity());
+                            #[cfg(target_os = "android")]
+                            let bridge = super::bridge_with_meter(socket, tunnel, codec, None, meter);
+                            #[cfg(not(target_os = "android"))]
+                            let bridge = super::bridge_with_codec(socket, tunnel, codec);
                             tokio::select! {
-                                result = bridge_with_codec(socket, tunnel, codec) => result,
+                                result = bridge => result,
                                 result = async {
                                     proxy.serve_terminal_bound(local, owner_terminal).await?;
                                     // Let the bridge drain the HTTP response after the connection closes.

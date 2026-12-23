@@ -19,9 +19,9 @@ function config(scope, action) {
   return backend(scope, ["config", action])
 }
 
-function plugin(scope, action, id, registry) {
-  // Only one manifest ID from validated JSON is ever accepted as an argument.
-  const commands = ["list", "search", "inspect", "install", "enable", "disable", "update", "remove"]
+function plugin(scope, action, id, preview, reviewed) {
+  // Only validated IDs and separately encoded argv are passed to the CLI.
+  const commands = ["list", "search", "inspect", "config", "install", "enable", "disable", "update", "remove", "configure"]
   if (!commands.includes(action)) throw new Error("Invalid plugin action")
   const args = ["plugin", action]
   if (!["list", "search"].includes(action)) {
@@ -29,8 +29,23 @@ function plugin(scope, action, id, registry) {
       throw new Error("Invalid plugin ID")
     args.push(id)
   }
-  if (registry && action === "inspect") args.push("--registry")
-  if (action === "enable" || action === "update") args.push("--yes")
+  if (preview === "update" && action === "inspect") args.push("--update")
+  else if (preview === true && ["inspect","config"].includes(action)) args.push("--registry")
+  if (action === "inspect") args.push("--fingerprint")
+  if (["install","enable","update"].includes(action)) {
+    if (!reviewed || reviewed.id !== id || typeof reviewed.config !== "string" || reviewed.schema_version !== 1
+        || !/^[a-f0-9]{64}$/.test(reviewed.fingerprint))
+      throw new Error("A reviewed manifest fingerprint is required")
+    args[1] = action === "enable" ? "enable-exact" : action + "-reviewed"
+    args.push(reviewed.fingerprint)
+    if (action !== "install") args.push("--yes")
+  }
+  if (action === "configure") {
+    if (!reviewed || typeof reviewed.key !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(reviewed.key)
+        || !Number.isSafeInteger(reviewed.old) || !Number.isSafeInteger(reviewed.value))
+      throw new Error("Invalid typed plugin setting")
+    args.push(reviewed.key, String(reviewed.old), String(reviewed.value))
+  }
   return backend(scope, args.concat(["--json"]))
 }
 

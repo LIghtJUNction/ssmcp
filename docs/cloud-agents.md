@@ -24,6 +24,20 @@ ls /_hosts/light/_skills
 
 把通用约定写在服务器层，个人偏好写在用户层，机器特有的路径和命令写在设备层。下层可以细化工作方式，不能扩大权限。规则存在冲突时保留更严格的约束。项目目录里的 `AGENTS.md` 仍属于项目，不会被云端规则替换。
 
+## 上传云沙箱生成的文件
+
+Agent 在云沙箱生成 PDF、图片等文件后，有两种既有传输路径，由文件来源和客户端能力选择：
+
+- ChatGPT 等支持平台文件参数的宿主：调用 `receive_file`，把已存在的沙箱文件交给宿主文件参数，填写明确授权的 `/_hosts/设备/挂载点/文件名`。宿主生成真实临时 HTTPS 引用；服务端主动拉取文件，返回任务 ID。通过 `transfer status ID` 查看 `complete`。
+- 可直接访问中继的普通云沙箱：使用仓库中的 Python 标准库上传助手，直接读取沙箱本地文件、算哈希、申请同源 HTTPS 上传票据并流式传输：
+
+```sh
+python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_hosts/DEVICE/files/report.pdf \
+  --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
+```
+
+由受授权的凭证管理机制提供消费者 token；默认不覆盖目标文件。助手断线时通过同一票据 HEAD 确认偏移再续传，收到真实完成回执后才报告成功。两条路径都避免把文件内容编码进 MCP JSON；平台文件引用由宿主生成，不能由 Agent 猜测。Python SDK 的 `Uploader.upload_file` 可按本地文件路径或宿主提供的真实展开引用选择对应路径。详见 [文件上传助手](file-transfer.md#agent-cloud-sandbox-upload-helper)。
+
 ## 编辑与更新
 
 读取本站的 `GET /oauth/relay/v1`，LMM API 使用 `GET /ssmcp/oauth/relay/v1`。客户端按返回的 `context_path` 和 `admin_path` 打开本站页面。独立站及 Worker 使用 `/account/context`，托管站使用 `/ssmcp/oauth/context`。

@@ -11,7 +11,9 @@ final class ModuleControl {
 
     static final class Result {
         final String state,version,pid;
-        private Result(String state,String version,String pid){this.state=state;this.version=version;this.pid=pid;}
+        final JSONObject traffic;
+        private Result(String state,String version,String pid,JSONObject traffic){this.state=state;this.version=version;this.pid=pid;this.traffic=traffic;}
+        private Result(String state,String version,String pid){this(state,version,pid,null);}
         private Result(String state,String version){this(state,version,"");}
         private Result(String state){this(state,"");}
 
@@ -103,8 +105,8 @@ final class ModuleControl {
                 if(!pid.isEmpty()&&!pid.matches("[1-9][0-9]{0,8}"))return new Result("invalid");
                 body=body.substring(line+1);
             }
-            String state=new JSONObject(body).getString("state");
-            Result result=new Result(state,version,pid);
+            JSONObject status=new JSONObject(body);
+            Result result=new Result(status.getString("state"),version,pid,TrafficView.valid(status.optJSONObject("traffic")));
             if(result.ready())return result;
         }catch(org.json.JSONException ignored){}
         return new Result("invalid");
@@ -146,6 +148,21 @@ final class ModuleControl {
     static Raw plugin(String action,String id,byte[] manifest){
         return raw(CHECK+PluginCommand.build(action,id,manifest.length),
                 manifest,PluginCommand.OUTPUT_LIMIT);
+    }
+    // Reuse the module's authenticated local browser Action and validator.
+    // Do not duplicate privileged shell-policy editing in the Manager.
+    static Raw openRuntimePolicy(){
+        return raw(CHECK+"[ -f \"$m/action.sh\" ] && [ ! -L \"$m/action.sh\" ] || exit 45\n"+
+                "exec /system/bin/sh \"$m/action.sh\"\n",new byte[0],32768);
+    }
+    static Raw pluginInstallLocal(String fingerprint,byte[] manifest){
+        return raw(CHECK+PluginCommand.installLocal(fingerprint,manifest.length),manifest,PluginCommand.OUTPUT_LIMIT);
+    }
+    static Raw pluginReviewed(String action,String id,String fingerprint){
+        return raw(CHECK+PluginCommand.reviewed(action,id,fingerprint),new byte[0],PluginCommand.OUTPUT_LIMIT);
+    }
+    static Raw pluginPort(String id,int expected,int port){
+        return raw(CHECK+PluginCommand.configurePort(id,expected,port),new byte[0],PluginCommand.OUTPUT_LIMIT);
     }
     static Raw androidResource(){return config("get /resources/~1local~1android",new byte[0]);}
     static Raw raw(String cmd, byte[] input,int limit){

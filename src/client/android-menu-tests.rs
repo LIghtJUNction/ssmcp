@@ -520,14 +520,15 @@ async fn android_plugin_routes_only_offer_reviewed_presets_and_exact_confirmatio
 case "$4" in
 list|search) printf '%s\n' '{{"plugins":[]}}' ;;
 inspect) [ "$5" = p2mcp ] || exit 1; printf '%s\n' '{}' ;;
-install|enable-reviewed|configure-port|update|disable|remove)
+config) printf '%s\n' '{{"schema_version":1,"id":"p2mcp","source":"installed","enabled":false,"fields":[]}}' ;;
+install-reviewed|enable-reviewed|configure|update-reviewed|disable|remove)
   [ "$5" = p2mcp ] || exit 1
-  case "$4" in enable-reviewed) [ "$7" = --yes ] || exit 1;; update) [ "$6" = --yes ] || exit 1;; esac
+  case "$4" in enable-reviewed|update-reviewed) [ "$7" = --yes ] || exit 1;; configure) [ "$6" = port ] || exit 1;; esac
   printf '%s\n' "$4" >> "{}/plugin-changes"
   printf '%s\n' '{{"changed":true}}' ;;
 *) exit 1;;
 esac
-"#, state.display(), manifest, state.display());
+"#, state.display(), json!({"manifest": manifest,"fingerprint": "a".repeat(64)}), state.display());
     fs::write(&executable, script).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(fixture.request("GET", "/plugins", "", &[("Authorization", None)]).await.0, 401);
@@ -537,29 +538,29 @@ esac
     assert_eq!(catalog["runtime"]["id"], "ssmcp-unix");
     assert_eq!(catalog["runtime"]["kind"], "android-runtime");
     assert_eq!(catalog["runtime"]["update_method"], "module_manager");
-    let req = |id: &str, action: &str, reviewed: Option<Value>| {
-        json!({"id":id,"action":action,"reviewed":reviewed}).to_string()
+    let req = |id: &str, action: &str, fingerprint: Option<String>| {
+        json!({"id":id,"action":action,"fingerprint":fingerprint}).to_string()
     };
-    let stale = req("p2mcp", "enable", Some(json!({"id":"p2mcp","config":"wrong"})));
+    let stale = req("p2mcp", "enable", Some("b".repeat(64)));
     assert_eq!(fixture.request("POST", "/plugins", &stale, &[]).await.0, 409);
     assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "install", None), &[]).await.0, 409);
     assert_eq!(fixture.request("POST", "/plugins", &req("../anything", "enable", None), &[]).await.0, 400);
     assert_eq!(fixture.request("POST", "/plugins", &req("ssmcp-unix", "install", None), &[]).await.0, 400);
     assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "exec", None), &[]).await.0, 400);
     assert!(!state.join("plugin-changes").exists());
-    let valid = req("p2mcp", "install", Some(manifest.clone()));
+    let valid = req("p2mcp", "install", Some("a".repeat(64)));
     assert_eq!(fixture.request("POST", "/plugins", &valid, &[("Origin", Some("http://wrong"))]).await.0, 401);
     assert_eq!(fixture.request("POST", "/plugins", &valid, &[]).await.0, 200);
     let review = req("p2mcp", "inspect_registry", None);
     let (code, body) = fixture.request("POST", "/plugins", &review, &[]).await;
     assert_eq!(code, 200);
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), manifest);
-    let port_change = json!({"id":"p2mcp","action":"configure_port","reviewed":manifest,"port":7399}).to_string();
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["manifest"], manifest);
+    let port_change = json!({"id":"p2mcp","action":"configure_port","fingerprint":"a".repeat(64),"port":7399}).to_string();
     assert_eq!(fixture.request("POST", "/plugins", &port_change, &[]).await.0, 200);
-    let bad_port = json!({"id":"p2mcp","action":"configure_port","reviewed":manifest,"port":0}).to_string();
+    let bad_port = json!({"id":"p2mcp","action":"configure_port","fingerprint":"a".repeat(64),"port":0}).to_string();
     assert_eq!(fixture.request("POST", "/plugins", &bad_port, &[]).await.0, 400);
-    assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "enable", Some(manifest)), &[]).await.0, 200);
-    assert_eq!(fs::read_to_string(state.join("plugin-changes")).unwrap(), "install\nconfigure-port\nenable-reviewed\n");
+    assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "enable", Some("a".repeat(64))), &[]).await.0, 200);
+    assert_eq!(fs::read_to_string(state.join("plugin-changes")).unwrap(), "install-reviewed\nconfigure\nenable-reviewed\n");
     fs::remove_file(&executable).unwrap();
     let (code, body) = fixture.request("GET", "/plugins", "", &[]).await;
     assert_eq!(code, 200);

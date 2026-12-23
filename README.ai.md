@@ -67,7 +67,7 @@ transfer status ID
 
 Substitute the returned ID. Report success at `complete`. Use `transfer list` after losing a receipt, `transfer resume ID` for a paused job, or `transfer cancel ID` to stop it. A transfer preserves existing files by default. The receiver verifies size and SHA-256 before finalizing the copy.
 
-For selected conversation files, follow the connector's advertised file input and `receive_file` contract. Use `upload` or `download` for an HTTP client. See [transfer limits and recovery](docs/file-transfer.md). For an explicitly enabled network exit, follow [Network Fabric](docs/network-fabric.md).
+For selected conversation files, follow the connector's advertised file input and `receive_file` contract. For a file generated in a network-enabled sandbox, use the [agent upload helper](docs/file-transfer.md#agent-cloud-sandbox-upload-helper) (`scripts/ssmcp_upload.py` or its Python `upload_file` method) with an authorized account-root MCP endpoint. It streams the local file via an HTTPS ticket; a file-aware host with no sandbox networking uses `receive_file` instead. Use `upload` or `download` for a raw HTTP client. See [transfer limits and recovery](docs/file-transfer.md). For an explicitly enabled network exit, follow [Network Fabric](docs/network-fabric.md).
 
 ## Configuration reference
 

@@ -69,6 +69,14 @@
 
 从 0.2.11 起，连接页无需登录即可打开「本机服务」，也可从已登录的「本机服务 → 本机 Root 服务与 Android MCP」进入。点击授权 Root 后可查看状态、启动、停止、重启，或直接编辑模块的 `/data/adb/ssmcp/config.toml`。保存时使用 CLI 的 `config save`，校验主文件和全部启用的 `config.d` 片段，若磁盘内容在编辑期间变化则拒绝覆盖。挂载改动遵循原有热加载逻辑；连接设置修改后手动重启。不会自动改写片段、环境文件、授权策略或重启现有连接。
 
+### 本机流量统计 / Local traffic
+
+打开「本机服务 → 授权 Root 并检查」，新版模块与 Manager 会显示本机当月中继传输有效负载总量、上传/下载以及每个已配置 `user@relay` 连接标签的统计；更改标签或端口会开始独立统计项。使用 UTC 自然月，从启用新版模块记录之日起累计；旧版或不可读取的数据呈现「暂不可用」，历史流量保持未知。模块私有目录分别保留至多 62 个连续记录日期和 62 个时间断层日期、64 个独立连接（超出合并至其他），每 5 秒尝试原子保存累积计数，正常停止时限时补存；突然退出或存储故障可能遗漏未持久化的样本。发生系统时钟异常跳变或跨日断层时，将异常范围独立记录，从不用于淘汰既有连续历史，并标注统计受限；系统本地时间没有外部授时保证。较旧的检查点可能表示空闲、服务停止或保存延迟。
+
+统计点是本机模块发布端实际收发的中继 WebSocket 二进制负载（含 MCP 请求/响应及重传，压缩后），与「账户、流量和会话」中的中继账户总配额、计费原始文件大小分别计算。TLS/WS 帧头及控制消息、握手、直接局域网传输、其他应用、SIM/Wi-Fi 与运营商流量均在该统计范围之外。无需中继登录即可通过本机现有 Root 授权查看；没有向远端上传本机计数或增加共享权限。
+
+The local Root service screen displays UTC month-to-date upload/download and per-account relay binary payload for this module publisher, starting with the first measurement. It is independent of relay account quotas and excludes TLS/WebSocket overhead, handshakes, direct LAN transfers, and SIM/Wi-Fi usage. Cumulative checkpoints are attempted every five seconds, with a bounded final flush on normal stop; abrupt exits and storage failures can lose unpersisted samples. Clock discontinuities preserve recorded days and mark the measurement limited. Older modules show unavailable.
+
 ### 本机插件管理
 
 Root 模式中，从「本机服务 → 授权 Root 并检查 → 插件管理」进入。需使用包含新版 \`plugin\` 命令的模块核心。用「检查本机插件」查看已安装配置和官方内置预设（p2mcp、Desktop Commander）。每个清单的版本、完整命令参数、资源/挂载均可核对；新安装默认禁用。也可粘贴已审核的本地 manifest JSON，先由 CLI 解析和校验，再确认安装；同名清单进入更新预览。启用、更新（预览内置或本地候选）、停用、移除受管配置均需在本机明确操作，更新不覆盖无关片段。插件配置由核心保存至 \`config.d/plugin-<id>.toml\` 或禁用文件。

@@ -164,6 +164,23 @@ fn compare_tools(live: &Path, source: &Path, owner: Owner) -> bool {
             .all(|name| equal_binary(&live.join(name), &source.join(name), owner, &[0o755, 0o555]))
 }
 
+// The runtime companion provides UNIX tools; the root publisher owns the
+// protected shell policy. Expose the shape without reading or leaking values
+// (exact nopasswd arguments may be sensitive). Existing reviewed editor is
+// still the only write path for this security-sensitive configuration.
+fn configuration_schema() -> Value {
+    json!({
+        "owner":"android-root-publisher","runtime":"ssmcp-unix","file":"shell.toml",
+        "editor":"android-shell-policy","managed_by":"root-module-action",
+        "values_exposed":false,"requires_explicit_review":true,
+        "fields":[
+            {"key":"path","type":"absolute-directory-list","separator":":"},
+            {"key":"auth","type":"enum","values":["none","device","biometric","credential","deny"]},
+            {"key":"nopasswd","type":"exact-command-and-arguments-list","sensitive":true}
+        ]
+    })
+}
+
 fn view_at(module: &Path, live: &Path, addon: &Path, owner: Owner) -> Value {
     let core_bin = module.join("bin");
     let core_version = dir(module, owner)
@@ -215,6 +232,8 @@ fn view_at(module: &Path, live: &Path, addon: &Path, owner: Owner) -> Value {
         "companion_status": addon_status,
         "active": active,
         "core_helpers_match": helpers_match,
+        "configuration": configuration_schema(),
+        "executes_install_scripts": false,
         "release_url": RELEASES,
         "update_method": "module_manager",
     })
@@ -231,6 +250,23 @@ pub(super) fn view(module: &Path) -> Value {
         &addon,
         Owner { uid: 0, gid: 0 },
     )
+}
+
+/// CLI discovery shares the same read-only verifier as the Android Action
+/// menu. Non-root extensions cannot inspect module-manager private files.
+#[cfg(target_os = "android")]
+pub(crate) fn cli_view() -> Value {
+    // SAFETY: geteuid has no arguments and performs no mutation.
+    let root = unsafe { libc::geteuid() } == 0;
+    if !root {
+        return json!({"supported":true,"platform":"android",
+            "runtimes":[{"id":"ssmcp-unix","kind":"android-runtime",
+                "status":"unavailable","update_method":"module_manager",
+                "configuration":configuration_schema(),"executes_install_scripts":false,
+                "release_url":RELEASES}]});
+    }
+    json!({"supported":true,"platform":"android",
+        "runtimes":[view(Path::new("/data/adb/modules/ssmcp"))]})
 }
 
 #[cfg(test)]
@@ -357,6 +393,9 @@ mod tests {
         assert_eq!(view["core_version"], "v0.30.4");
         assert_eq!(view["core_helpers_match"], true);
         assert_eq!(view["release_url"], RELEASES);
+        assert_eq!(view["configuration"]["file"], "shell.toml");
+        assert_eq!(view["configuration"]["values_exposed"], false);
+        assert_eq!(view["configuration"]["fields"][2]["sensitive"], true);
     }
 
     #[test]

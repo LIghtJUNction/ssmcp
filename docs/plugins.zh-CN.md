@@ -61,6 +61,21 @@ Windows npm 通常生成 `desktop-commander.cmd` 启动文件。安装前，通�
 
 Desktop Commander 的文件和终端工具以发布端系统账号的权限运行，仅给可信用户启用并限定运行环境。挂载路径本身不是进程沙箱；程序仍可以访问该系统账号有权访问的其他文件。stdio 子进程继承发布进程的环境；清单不含凭据并不意味着程序无法访问环境中的凭据。
 
+## 统一安全配置接口
+
+```sh
+ssmcp plugin config p2mcp
+ssmcp plugin disable p2mcp
+ssmcp plugin configure p2mcp port 7330 7399
+ssmcp plugin inspect p2mcp
+ssmcp plugin enable p2mcp --yes
+ssmcp plugin runtimes
+```
+
+根据 `plugin config` 返回的当前端口填写旧值。配置修改仅允许禁用、且与官方审核一致的预设，旧值不匹配会拒绝操作。注册表更新保留已审核的端口。图形客户端可以通过 `plugin inspect ID --update --fingerprint` 获取准确更新预览，再使用 `plugin update-reviewed ID FINGERPRINT --yes`；`plugin install-reviewed ID FINGERPRINT` 则仅安装与当前注册表一致的已审核清单，默认禁用。任意命令、参数、密钥和凭据不属于这套可编辑字段。
+
+Android 的 UNIX 伴侣 `ssmcp-unix` 是独立 Magisk/KernelSU 运行时模块，不是 MCP 挂载清单。通过 `plugin runtimes` 查看真实状态和模块管理器更新入口；普通非 Root 模式会报告不可用，非 Android 平台报告不支持，不会自动运行安装脚本。
+
 ## 管理插件
 
 | 命令 | 用途 |
@@ -160,3 +175,6 @@ ssmcp plugin disable notes
 命令只修改符合审核规范的 p2mcp 插件片段，继续保持禁用；配置过期或自定义内容
 会被拒绝。再次审核清单后显式启用。Android Root 操作页面提供相同的受限配置，
 高级清单则通过本地 CLI 管理。
+
+
+图形客户端审阅：`plugin inspect ID --fingerprint` 同时返回清单与 SHA-256 指纹。审阅后的修改命令只接收指纹；不要将原始清单或凭据放入进程参数。修改操作的诊断日志不输出清单内容。

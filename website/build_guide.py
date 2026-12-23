@@ -19,10 +19,10 @@ PAGE = Template("""<!doctype html>
   $metadata
   <link rel="stylesheet" href="/guide/style.css">
 </head>
-<body>
+<body class="standalone guide-page">
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="/"><img src="/guide/ssmcp-logo.svg" width="32" height="32" alt="">SSMCP</a>
+    <a class="brand" href="/">SSMCP<span class="brand-dot" aria-hidden="true">.</span></a>
     <nav aria-label="Language">
       <a href="/guide/en" lang="en" $current_en>English</a>
       <a href="/guide/zh" lang="zh-CN" $current_zh>简体中文</a>
@@ -64,8 +64,11 @@ PAGES = {
 }
 
 
-def metadata(path: str) -> str:
+def metadata(path: str, language: str = "zh-CN") -> str:
     title, description = map(escape, PAGES[path])
+    if path == "/" and language == "en":
+        title = "SSMCP | Self-hosted MCP gateway and device transfers"
+        description = "Access authorized files, commands and local MCP services from one endpoint. Install the client, explore plugins and self-host a relay."
     url = SITE + path
     tags = [
         f'<title>{title}</title>',
@@ -126,16 +129,16 @@ def plugin_cards(language: str) -> str:
 <p class="plugin-meta"><code>{e(plugin_id)}</code> · {"清单版本" if zh else "Manifest version"} {e(manifest["version"])}</p>
 <p>{e(description)}</p>
 <p><a href="{e(manifest["homepage"], quote=True)}">{"项目主页" if zh else "Project homepage"}</a> · <a href="{e(download, quote=True)}" download="{e(plugin_id)}.json">{"下载清单 JSON" if zh else "Download manifest JSON"}</a></p>
-<details><summary>{"查看配置与完整清单" if zh else "Review configuration and full manifest"}</summary>
+<details><summary>{"查看配置、清单和安装步骤" if zh else "Review configuration, manifest and installation"}</summary>
 <pre><code class="plugin-config">{e(manifest["config"])}</code></pre>
 <pre><code class="plugin-manifest">{e(raw)}</code></pre>
-</details>
 <p class="plugin-meta">{"1. 在发布设备上查看当前 CLI 的注册表清单：" if zh else "1. Review the current CLI registry manifest on the publishing device:"}</p>
 <pre><code class="plugin-command">{e(inspect)}</code></pre>
 <p class="plugin-meta">{"2. 安装配置（默认禁用）：" if zh else "2. Install configuration (disabled by default):"}</p>
 <pre><code class="plugin-command">{e(install)}</code></pre>
 <p class="plugin-meta">{"3. 确认信任且依赖已准备好后再启用：" if zh else "3. Enable only after confirming trust and preparing dependencies:"}</p>
 <pre><code class="plugin-command">{e(enable)}</code></pre>
+</details>
 </article>''')
     return "\n".join(cards)
 
@@ -195,16 +198,23 @@ def homepage_filters(unix: str, windows: str) -> str:
     def command(text: str) -> str:
         return escape(text).replace("$", "&#36;")
     install = (
-        '<section aria-labelledby="install-title"><h2 id="install-title">安装客户端</h2>'
+        '<section aria-labelledby="install-title"><h2 id="install-title"><span class="copy-zh" lang="zh-CN">安装客户端</span><span class="copy-en" lang="en">Install the client</span></h2>'
         '<h3>Linux / macOS</h3><pre><code id="install-unix">' + command(unix)
         + '</code></pre><h3>Windows PowerShell</h3><pre><code id="install-windows">'
         + command(windows) + '</code></pre>'
-        '<p><a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
-        '</section></main>'
+        '<p class="copy-zh" lang="zh-CN"><a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
+        '<p class="copy-en" lang="en"><a href="/guide/en">Read-only mount guide</a> · <a href="/guide/en#transfer">File transfers</a> · <a href="/guide/en#plugins">Plugin catalog</a> · <a href="/guide/zh">简体中文</a></p>'
+        '</section>'
+        '<section aria-labelledby="sponsor-title"><h2 id="sponsor-title"><span class="copy-zh" lang="zh-CN">项目赞助</span><span class="copy-en" lang="en">Sponsorship</span></h2>'
+        '<p><a href="https://www.cloudns.net/" rel="sponsored">ClouDNS</a>'
+        '<span class="copy-zh" lang="zh-CN"> 为 SSMCP 官方赞助商。</span>'
+        '<span class="copy-en" lang="en"> is an official sponsor of SSMCP.</span></p></section></main>'
     )
     filters = [
         ('<meta name="description" content="通过一个 MCP 地址访问发布端挂载的本地服务、命令、技能和文件。">', ''),
         ('<title>SSMCP</title>', metadata("/").replace("\n", " ")),
+        ('<meta name="description" content="Access authorized files, commands, skills and local MCP services from one endpoint.">', ''),
+        ('<title>SSMCP | Self-hosted MCP gateway</title>', metadata("/", "en").replace("\n", " ")),
         ('把本机资源<br>挂到同一个入口', 'SSMCP<br>跨设备 MCP 网关'),
         ('用 SSMCP 发布本地 MCP 服务、命令行工具、技能和文件。',
          'SSMCP 是可自建的模型上下文协议（MCP）网关。你可以发布指定的文件、命令行工具、技能和本地 MCP 服务。'),

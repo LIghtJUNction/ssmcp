@@ -10,6 +10,10 @@ on:
       - 'tests/plugin-cli.py'
       - 'src/client/android*'
       - 'tests/magisk-menu.js'
+      - 'scripts/ssmcp_upload.py'
+      - 'tests/upload-file.py'
+      - 'tests/file-transfer.py'
+      - 'tests/receive-file.py'
       - 'scripts/android-update-plan.py'
       - 'tests/android-update-plan.py'
       - 'packaging/magisk/**'
@@ -23,6 +27,10 @@ on:
       - 'tests/plugin-cli.py'
       - 'src/client/android*'
       - 'tests/magisk-menu.js'
+      - 'scripts/ssmcp_upload.py'
+      - 'tests/upload-file.py'
+      - 'tests/file-transfer.py'
+      - 'tests/receive-file.py'
       - 'scripts/android-update-plan.py'
       - 'tests/android-update-plan.py'
       - 'packaging/magisk/**'
@@ -71,6 +79,11 @@ jobs:
       - name: Exercise multiple targets over real TLS
         timeout-minutes: 5
         run: python3 tests/background-multi.py --bin-dir target/debug
+      - name: Check cloud upload helper contracts
+        run: python3 tests/upload-file.py
+      - name: Exercise cloud upload helper with real isolated TLS and publisher
+        timeout-minutes: 5
+        run: python3 tests/file-transfer.py --bin-dir target/debug
       - name: Receive a file over public HTTPS and the device tunnel
         timeout-minutes: 5
         run: python3 tests/receive-file.py --bin-dir target/debug

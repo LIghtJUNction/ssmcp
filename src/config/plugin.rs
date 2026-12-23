@@ -25,17 +25,25 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
   search [QUERY]                  Search the bundled, reviewed registry
   list                            List installed plugins and whether enabled
   inspect ID|MANIFEST             Print the full manifest, including commands
-  inspect ID --registry           Preview bundled manifest before updating
+  inspect ID --registry           Preview the bundled manifest
+  inspect ID --update             Preview update including retained reviewed settings
+  inspect ID --fingerprint        Return manifest and canonical SHA-256 fingerprint together
+  config ID [--registry]          Discover typed, safe local settings and resource capabilities
+  runtimes                        Discover platform-specific runtime companions (no mutation)
   init ID                         Print a developer manifest template
   validate MANIFEST               Validate a manifest (no changes)
   publish MANIFEST                Print reviewed registry-ready JSON; no upload
   install ID|MANIFEST [--enable]   Install disabled unless explicitly enabled
+  install-reviewed ID FINGERPRINT     Install disabled only if exact bundled manifest is still current
   enable ID --yes                 Activate after reviewing the manifest
   disable ID                      Disable without deleting its configuration
-  configure-port p2mcp OLD NEW    Change the disabled reviewed p2mcp preset port
-  enable-reviewed ID MANIFEST --yes  Enable only if exact reviewed preset still matches
+  configure ID KEY OLD NEW        Compare-and-set a typed setting of a disabled reviewed plugin
+  configure-port p2mcp OLD NEW    Compatible alias for configure p2mcp port OLD NEW
+  enable-reviewed ID FINGERPRINT --yes  Enable only if exact reviewed preset still matches
+  enable-exact ID FINGERPRINT --yes   Enable an installed local manifest only if the exact user-reviewed content still matches
   update ID [MANIFEST] [--yes]      Update from bundled registry or a local file
                                   (enabled plugin updates require --yes)
+  update-reviewed ID FINGERPRINT [--yes]  Update only if exact planned registry manifest is still current
   remove ID                       Remove the managed fragment
   --system                        Select /etc/ssmcp/config.toml, not -F FILE
   --json                          Explicitly request normal JSON output
@@ -296,7 +304,7 @@ pub(crate) fn reviewed_port(value: &Value) -> Option<u16> {
     p2mcp_port(&serde_json::from_value(value.clone()).ok()?)
 }
 
-fn p2mcp_port(manifest: &Manifest) -> Option<u16> {
+fn p2mcp_config_port(manifest: &Manifest) -> Option<u16> {
     if manifest.id != "p2mcp" {
         return None;
     }
@@ -312,6 +320,13 @@ fn p2mcp_port(manifest: &Manifest) -> Option<u16> {
     )
     .ok()?;
     let port = url.port_or_known_default()?;
+    // The exact safe configuration is compatible across registry metadata
+    // versions. This never grants review status to an older manifest.
+    (p2mcp_manifest(port).ok()?.config == manifest.config).then_some(port)
+}
+
+fn p2mcp_port(manifest: &Manifest) -> Option<u16> {
+    let port = p2mcp_config_port(manifest)?;
     (p2mcp_manifest(port).ok().as_ref() == Some(manifest)).then_some(port)
 }
 
@@ -378,7 +393,93 @@ fn from_operand(operand: &str, registry: &BTreeMap<String, Manifest>) -> Result<
 
 fn summary(manifest: &Manifest) -> Value {
     json!({"id":manifest.id, "name":manifest.name, "version":manifest.version,
-        "description":manifest.description,"homepage":manifest.homepage})
+        "description":manifest.description,"homepage":manifest.homepage,
+        "kind":"mcp-resource", "runtime_status":"not_checked",
+        "configurable":p2mcp_port(manifest).is_some()})
+}
+
+/// The CLI is the source of truth for safe editable fields. No raw command,
+/// arguments, environment, token reference or path is returned by this view.
+fn configuration_view(
+    manifest: &Manifest,
+    registry: &BTreeMap<String, Manifest>,
+    source: &str,
+    enabled: Option<bool>,
+) -> Result<Value> {
+    let fields = manifest.validate()?;
+    let resources = table(&fields, "resources")?;
+    let mut transports = BTreeSet::new();
+    for resource in resources.values() {
+        let kind = resource
+            .get("type")
+            .and_then(toml::Value::as_str)
+            .ok_or("missing resource type")?;
+        transports.insert(if kind == "http" {
+            "streamable-http"
+        } else {
+            kind
+        });
+    }
+    let mut settings = Vec::new();
+    if let Some(port) = p2mcp_port(manifest) {
+        let default = registry
+            .get("p2mcp")
+            .and_then(p2mcp_port)
+            .ok_or("invalid registry default")?;
+        settings.push(json!({
+            "key":"port","type":"integer","minimum":1,"maximum":65535,
+            "value":port,"default":default,"mutable_when_disabled":true,
+            "description":"Loopback p2mcp HTTP listener port."
+        }));
+    }
+    let reviewed = registry.get(&manifest.id) == Some(manifest) || p2mcp_port(manifest).is_some();
+    Ok(json!({
+        "schema_version":1,"id":manifest.id,"version":manifest.version,
+        "kind":"mcp-resource","source":source,"enabled":enabled,
+        "reviewed_registry_variant":reviewed,"fields":settings,
+        "capabilities":{
+            "transport":transports,
+            "runtime_status":"not_checked",
+            "installs_program":false,"executes_install_scripts":false,
+            "starts_upstream_on_install":false,"requires_activation_review":true,
+            "stdio_runs_as_publisher":transports.contains("stdio"),
+            "sandboxed":false,
+        }
+    }))
+}
+
+/// Retain the reviewed, typed port when refreshing the bundled preset rather
+/// than silently pointing an existing installation at a different listener.
+fn registry_update_manifest(
+    id: &str,
+    old: Option<&Manifest>,
+    registry: &BTreeMap<String, Manifest>,
+) -> Result<Manifest> {
+    let manifest = registry.get(id).cloned().ok_or("not in bundled registry")?;
+    if let Some(port) = old.and_then(p2mcp_config_port) {
+        return p2mcp_manifest(port);
+    }
+    Ok(manifest)
+}
+
+fn fingerprint(manifest: &Manifest) -> Result<String> {
+    let canonical = serde_json::to_vec(manifest)?;
+    Ok(data_encoding::HEXLOWER
+        .encode(ring::digest::digest(&ring::digest::SHA256, &canonical).as_ref()))
+}
+
+fn exact_review(operand: &str, expected: &Manifest) -> Result<()> {
+    if operand.len() != 64
+        || !operand
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err("invalid review fingerprint; inspect with --fingerprint again (never pass manifest JSON as an argument)".into());
+    }
+    if operand != fingerprint(expected)? {
+        return Err("reviewed plugin changed; inspect again".into());
+    }
+    Ok(())
 }
 
 struct Installed {
@@ -691,14 +792,14 @@ fn sync_directory(directory: &Path) -> Result<()> {
 
 fn review(manifest: &Manifest, enabled: bool) -> Result<()> {
     eprintln!(
-        "Plugin {} configuration ({}): {}",
+        "Plugin {} configuration ({}) fingerprint: {}",
         manifest.id,
         if enabled {
             "explicit activation"
         } else {
             "disabled staging"
         },
-        serde_json::to_string(&manifest.config)?
+        fingerprint(manifest)?
     );
     Ok(())
 }
@@ -714,6 +815,8 @@ struct Options {
     yes: bool,
     enable: bool,
     registry: bool,
+    update_preview: bool,
+    fingerprint: bool,
     operands: Vec<String>,
 }
 
@@ -727,13 +830,28 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
             "--" => positional = true,
             "--system" if !options.system => options.system = true,
             "--json" => {}
+            "--fingerprint" if action == "inspect" && !options.fingerprint => {
+                options.fingerprint = true
+            }
             "--yes"
-                if matches!(action, "enable" | "update" | "enable-reviewed") && !options.yes =>
+                if matches!(
+                    action,
+                    "enable" | "update" | "enable-reviewed" | "enable-exact" | "update-reviewed"
+                ) && !options.yes =>
             {
                 options.yes = true
             }
             "--enable" if action == "install" && !options.enable => options.enable = true,
-            "--registry" if action == "inspect" && !options.registry => options.registry = true,
+            "--registry"
+                if matches!(action, "inspect" | "config")
+                    && !options.registry
+                    && !options.update_preview =>
+            {
+                options.registry = true
+            }
+            "--update" if action == "inspect" && !options.update_preview && !options.registry => {
+                options.update_preview = true
+            }
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown plugin option {flag:?}").into());
             }
@@ -742,13 +860,14 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
     }
     let count = options.operands.len();
     let expected = match action {
-        "list" => count == 0,
+        "list" | "runtimes" => count == 0,
         "search" => count <= 1,
         "update" => (1..=2).contains(&count),
         "configure-port" => count == 3,
-        "enable-reviewed" => count == 2,
-        "inspect" | "init" | "validate" | "publish" | "install" | "enable" | "disable"
-        | "remove" => count == 1,
+        "configure" => count == 4,
+        "enable-reviewed" | "enable-exact" | "install-reviewed" | "update-reviewed" => count == 2,
+        "inspect" | "config" | "init" | "validate" | "publish" | "install" | "enable"
+        | "disable" | "remove" => count == 1,
         _ => return Err("unknown plugin command; use ssmcp plugin --help".into()),
     };
     if !expected {
@@ -767,6 +886,14 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
     if options.system && explicit.is_some() {
         return Err("choose -F FILE or --system".into());
     }
+    if action == "runtimes" {
+        #[cfg(target_os = "android")]
+        let output = crate::client::android::runtime_plugin::cli_view();
+        #[cfg(not(target_os = "android"))]
+        let output = json!({"runtimes": [], "supported":false, "platform":std::env::consts::OS});
+        println!("{}", serde_json::to_string_pretty(&output)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     let main = super::commands::absolute(if options.system {
         PathBuf::from(super::SYSTEM_PATH)
     } else {
@@ -782,7 +909,11 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
                 | "update"
                 | "remove"
                 | "configure-port"
+                | "configure"
                 | "enable-reviewed"
+                | "enable-exact"
+                | "install-reviewed"
+                | "update-reviewed"
         )
         && !main.is_file()
     {
@@ -799,9 +930,39 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
                 .to_lowercase().contains(&query)).map(summary).collect::<Vec<_>>()})
         }
         "list" => list(&directory)?,
+        "config" => {
+            let id = &options.operands[0];
+            check_id(id)?;
+            let local = if !options.registry && ensure_directory(&directory, false)? {
+                installed(&directory, id)?
+            } else {
+                None
+            };
+            if let Some(plugin) = local {
+                configuration_view(
+                    &plugin.manifest,
+                    &registry,
+                    "installed",
+                    Some(plugin.enabled),
+                )?
+            } else {
+                let manifest = registry
+                    .get(id)
+                    .ok_or("plugin is neither installed nor in the bundled registry")?;
+                configuration_view(manifest, &registry, "registry", None)?
+            }
+        }
         "inspect" => {
             let operand = &options.operands[0];
-            let manifest = if options.registry {
+            let manifest = if options.update_preview {
+                check_id(operand)?;
+                let local = if ensure_directory(&directory, false)? {
+                    installed(&directory, operand)?
+                } else {
+                    None
+                };
+                registry_update_manifest(operand, local.as_ref().map(|p| &p.manifest), &registry)?
+            } else if options.registry {
                 check_id(operand)?;
                 registry
                     .get(operand)
@@ -814,7 +975,11 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
             } else {
                 from_operand(operand, &registry)?
             };
-            serde_json::to_value(manifest)?
+            if options.fingerprint {
+                json!({"fingerprint": fingerprint(&manifest)?, "manifest": manifest})
+            } else {
+                serde_json::to_value(manifest)?
+            }
         }
         "validate" => {
             let manifest = manifest_file(Path::new(&options.operands[0]))?;
@@ -849,7 +1014,16 @@ fn mutate(
     directory: &Path,
     registry: &BTreeMap<String, Manifest>,
 ) -> Result<Value> {
-    let install = if action == "install" {
+    let is_install = matches!(action, "install" | "install-reviewed");
+    let install = if action == "install-reviewed" {
+        let id = &options.operands[0];
+        check_id(id)?;
+        let manifest = registry
+            .get(id)
+            .ok_or("plugin is not in the bundled registry")?;
+        exact_review(&options.operands[1], manifest)?;
+        Some(manifest.clone())
+    } else if action == "install" {
         Some(from_operand(&options.operands[0], registry)?)
     } else {
         check_id(&options.operands[0])?;
@@ -858,7 +1032,7 @@ fn mutate(
     let id = install
         .as_ref()
         .map_or(options.operands[0].as_str(), |m| m.id.as_str());
-    if matches!(action, "enable" | "enable-reviewed") && !options.yes {
+    if matches!(action, "enable" | "enable-reviewed" | "enable-exact") && !options.yes {
         return Err("review ssmcp plugin inspect ID, then explicitly pass --yes to enable; executable resources run as the publisher user".into());
     }
     reject_symlink(main)?;
@@ -866,7 +1040,7 @@ fn mutate(
     if parent.is_symlink() {
         return Err("configuration parent must not be a symbolic link".into());
     }
-    if action == "install" {
+    if is_install {
         fs::create_dir_all(parent)?;
     }
     if !ensure_directory(parent, false)? {
@@ -875,20 +1049,20 @@ fn mutate(
     reject_symlink(&main.with_extension("toml.lock"))?;
     let _lock = editor::lock(main)?;
     let present = ensure_directory(directory, false)?;
-    if !present && action != "install" {
+    if !present && !is_install {
         return Err("plugin is not installed".into());
     }
     let old = installed(directory, id)?;
     let (active, inactive) = paths(directory, id);
-    if action == "install" && old.is_some() {
+    if is_install && old.is_some() {
         return Err("plugin is already installed; use update".into());
     }
-    if action != "install" && old.is_none() {
+    if !is_install && old.is_none() {
         return Err("plugin is not installed".into());
     }
     let snapshot = sources::Snapshot::read(main)?;
     let output = match action {
-        "install" => {
+        "install" | "install-reviewed" => {
             let manifest = install.as_ref().ok_or("missing install manifest")?;
             let enabled = options.enable;
             validate_change(main, &snapshot, None, Some(manifest), enabled)?;
@@ -901,13 +1075,16 @@ fn mutate(
             create_record(target, &manifest.serialized()?)?;
             receipt(manifest, enabled, target, true, action)
         }
-        "enable" | "disable" | "enable-reviewed" => {
+        "enable" | "disable" | "enable-reviewed" | "enable-exact" => {
             let old = old.as_ref().ok_or("missing plugin")?;
             if action == "enable-reviewed" {
-                let value: Value = serde_json::from_str(&options.operands[1])?;
-                if !reviewed_preset(&value) || serde_json::to_value(&old.manifest)? != value {
+                exact_review(&options.operands[1], &old.manifest)?;
+                if !reviewed_preset(&serde_json::to_value(&old.manifest)?) {
                     return Err("reviewed plugin changed; inspect again".into());
                 }
+            }
+            if action == "enable-exact" {
+                exact_review(&options.operands[1], &old.manifest)?;
             }
             let enabled = action != "disable";
             if old.enabled == enabled {
@@ -933,10 +1110,26 @@ fn mutate(
                 receipt(&old.manifest, enabled, target, true, action)
             }
         }
-        "configure-port" => {
+        "configure-port" | "configure" => {
             let old = old.as_ref().ok_or("missing plugin")?;
-            let expected: u16 = options.operands[1].parse()?;
-            let port: u16 = options.operands[2].parse()?;
+            let (key, expected, value) = if action == "configure" {
+                (
+                    options.operands[1].as_str(),
+                    &options.operands[2],
+                    &options.operands[3],
+                )
+            } else {
+                ("port", &options.operands[1], &options.operands[2])
+            };
+            if key != "port" || id != "p2mcp" {
+                return Err("unsupported plugin setting; inspect plugin config first".into());
+            }
+            let expected: u16 = expected
+                .parse()
+                .map_err(|_| "expected port must be an integer between 1 and 65535")?;
+            let port: u16 = value
+                .parse()
+                .map_err(|_| "port must be an integer between 1 and 65535")?;
             if old.enabled || p2mcp_port(&old.manifest) != Some(expected) {
                 return Err("disable and inspect the reviewed p2mcp preset first".into());
             }
@@ -953,15 +1146,17 @@ fn mutate(
             }
             receipt(&manifest, false, &old.path, changed, action)
         }
-        "update" => {
+        "update" | "update-reviewed" => {
             let old = old.as_ref().ok_or("missing plugin")?;
-            let manifest = if let Some(file) = options.operands.get(1) {
+            let manifest = if action == "update-reviewed" {
+                let planned = registry_update_manifest(id, Some(&old.manifest), registry)?;
+                exact_review(&options.operands[1], &planned)?;
+                planned
+            } else if let Some(file) = options.operands.get(1) {
                 manifest_file(Path::new(file))?
             } else {
-                registry
-                    .get(id)
-                    .cloned()
-                    .ok_or("not in bundled registry; supply a local manifest")?
+                registry_update_manifest(id, Some(&old.manifest), registry)
+                    .map_err(|_| "not in bundled registry; supply a local manifest")?
             };
             if manifest.id != id {
                 return Err("updated manifest id must match the installed plugin id".into());
@@ -1032,6 +1227,18 @@ mod tests {
         let registry = registry().unwrap();
         assert!(registry.contains_key("p2mcp"));
         assert!(registry.contains_key("desktop-commander"));
+    }
+
+    #[test]
+    fn version_refresh_retains_safe_port_without_reviewing_old_metadata() {
+        let registry = registry().unwrap();
+        let mut old = p2mcp_manifest(7399).unwrap();
+        old.version = "0.9.0".into();
+        assert_eq!(p2mcp_port(&old), None);
+        assert!(!reviewed_preset(&serde_json::to_value(&old).unwrap()));
+        let refreshed = registry_update_manifest("p2mcp", Some(&old), &registry).unwrap();
+        assert_eq!(refreshed.version, registry["p2mcp"].version);
+        assert_eq!(p2mcp_port(&refreshed), Some(7399));
     }
 
     #[test]
