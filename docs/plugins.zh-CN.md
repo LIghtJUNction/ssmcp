@@ -151,3 +151,12 @@ ssmcp plugin disable notes
 更新官方插件时，提高 manifest 的版本并向同一注册表条目提交审核变更。用户先用 `inspect ID --registry` 查看注册表新条目，再与已安装清单（`inspect ID`）比较后，再执行 `ssmcp plugin update ID`，需要时显式确认。内置注册表是 SSMCP 构建时的快照，随 SSMCP 版本更新；独立发布或尚未收录的插件可以继续使用本地 manifest 安装。
 
 [官方注册表](../plugins/registry.json) · [Manifest 格式](../plugins/manifest.schema.json) · [配置片段](configuration.d.md)
+
+
+### 修改已审核 p2mcp 预设的本地端口
+
+先禁用已安装预设，查看实际配置，再执行
+`ssmcp plugin configure-port p2mcp 7330 7399`（数字分别为当前端口与期望端口）。
+命令只修改符合审核规范的 p2mcp 插件片段，继续保持禁用；配置过期或自定义内容
+会被拒绝。再次审核清单后显式启用。Android Root 操作页面提供相同的受限配置，
+高级清单则通过本地 CLI 管理。

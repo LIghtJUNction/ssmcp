@@ -53,7 +53,18 @@
     font: 600 .5em/1 var(--mono); letter-spacing: -.08em; vertical-align: .35em; }
   h2, .section-title { font: 600 1.3rem/1.3 var(--serif); letter-spacing: -.025em; }
   h3 { font-weight: 650; font-size: 1rem; line-height: 1.4; }
-  .preferences { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+  .preferences { display: grid; gap: .15rem; justify-items: stretch; }
+  #preferences summary { color: var(--muted); text-align: end; padding: .55rem 0; font-size: .9rem; }
+  #preferences label { justify-content: space-between; }
+  #preferences select { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+  #plugins-rows .secondary, nav .secondary { border: 0; color: var(--accent); padding-inline: .18rem; }
+  #plugins-rows .choices { gap: .2rem 1.05rem; }
+  #plugins-rows h2 { margin-right: auto; }
+  .plugin-config { margin-block: .6rem; }
+  .plugin-config input { color: var(--ink); background: transparent; font: inherit; border: 0; border-bottom: 1px solid var(--line); width: 7rem; padding: .3rem; }
+  .plugin-heading .flat { color: var(--accent); }
+  #runtime-controls .config-result { font-size: .85rem; color: var(--muted); }
+
   header label { display: inline-flex; align-items: center; gap: .4rem; }
   #preferences-message { margin-top: .35rem; color: var(--warning); font-size: .8rem; }
   #preferences-message:empty { display: none; }
@@ -168,16 +179,17 @@
     <p class="kicker" lang="en">Field notes</p>
     <h1>SSMCP</h1>
   </div>
-  <div>
+  <details id="preferences">
+    <summary data-i18n="display_settings"></summary>
     <div class="preferences">
-      <label><span class="sr-only" data-i18n="language"></span>
+      <label><span data-i18n="language"></span>
         <select id="language">
           <option value="auto" data-i18n="language_auto"></option>
           <option value="en" lang="en">English</option>
           <option value="zh-CN" lang="zh-CN">简体中文</option>
         </select>
       </label>
-      <label><span class="sr-only" data-i18n="theme"></span>
+      <label><span data-i18n="theme"></span>
         <select id="theme">
           <option value="system" data-i18n="theme_system"></option>
           <option value="light" data-i18n="theme_light"></option>
@@ -186,7 +198,7 @@
       </label>
     </div>
     <p id="preferences-message" role="status"></p>
-  </div>
+  </details>
 </header>
 <main>
   <div class="line overview">
@@ -206,7 +218,6 @@
     <button class="primary" id="start" data-i18n="start" disabled></button>
     <button class="secondary" id="stop" data-i18n="stop" disabled></button>
     <button class="secondary" id="edit" data-i18n="edit_config" aria-controls="config" disabled></button>
-    <button class="secondary" id="edit-shell" data-i18n="edit_shell" aria-controls="config" disabled></button>
   </nav>
   <p id="message" role="status"></p>
   <div class="line app">
@@ -214,7 +225,7 @@
     <p id="app-message" role="status"></p>
   </div>
   <p id="verifier-message" class="detail" role="status" hidden></p>
-  <section id="config" hidden>
+  <div id="config-home"><section id="config" hidden>
     <label id="config-help" for="config-text" data-i18n="config_help"></label>
     <div id="shell-help" hidden>
       <h2 id="shell-title" tabindex="-1" data-i18n="edit_shell"></h2>
@@ -229,7 +240,7 @@
       <button class="primary" id="save" data-i18n="save_config" disabled></button>
       <button id="cancel" data-i18n="cancel_edit" disabled></button>
     </div>
-  </section>
+  </section></div>
   <section id="trust" aria-labelledby="trust-title" hidden>
     <h2 id="trust-title" data-i18n="trust_title"></h2>
     <p data-i18n="trust_explanation"></p>
@@ -259,6 +270,11 @@
       <button class="flat" id="plugins-refresh" data-i18n="refresh_now" disabled></button>
     </div>
     <div id="plugins-rows"></div>
+    <div id="runtime-controls" hidden>
+      <button class="flat" id="edit-shell" data-i18n="plugin_configuration" aria-controls="config" disabled></button>
+      <p id="shell-result" class="config-result" role="status"></p>
+      <div id="runtime-editor-home"></div>
+    </div>
     <pre id="plugin-review" tabindex="0" hidden></pre>
   </details>
   <details id="logs">

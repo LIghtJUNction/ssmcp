@@ -27,7 +27,7 @@ Open **Action → Install or check app** in Magisk or KernelSU. The interactive 
 
 ### Bash and sudo
 
-Open **Action → Bash & sudo** to view or edit `/data/adb/ssmcp/shell.toml`. The next command receives the saved PATH. Each sudo request reads the latest policy.
+Open **Action → Plugins → Unix command-line environment → Configuration** to view or edit `/data/adb/ssmcp/shell.toml`. The next command receives the saved PATH. Each sudo request reads the latest policy.
 
 Both `/bash` and the compatibility path `/bin/sh` start the bundled Bash. To check the identities, replace `my-phone` in this command with the published device name.
 
@@ -180,7 +180,7 @@ On a Linux development host, `make test-magisk` checks installation and upgrade 
 
 每条 sudo 命令都有独立的临时目录。请在提权后的命令中使用 `$TMPDIR`，命令结束后目录会自动清理。手动更新需要跨服务重启时，用 root 执行 `/data/adb/modules/ssmcp/control.sh update-begin`，将返回的完整路径记作 `work`。把候选程序和回滚文件放在该目录中。确认更新或恢复成功后，执行 `/data/adb/modules/ssmcp/control.sh update-finish "$work"`。更新中断时先检查 `/data/adb/ssmcp/run/update`，未处理完前不能开启下一次手动更新。正常刷入模块无需手动执行这些命令。
 
-打开模块的「操作」→「Bash 与 sudo」，可直接编辑 `/data/adb/ssmcp/shell.toml`。默认挂载 `/bash`，旧入口 `/bin/sh` 也使用 Bash。普通命令以 UID 9999 运行。默认配置 `auth = "none"` 允许能执行 Shell 的用户通过 `sudo` 免验证运行任意 root 命令。
+打开模块的「操作」→「插件」→「Unix 命令行环境」→「配置」，可直接编辑 `/data/adb/ssmcp/shell.toml`。默认挂载 `/bash`，旧入口 `/bin/sh` 也使用 Bash。普通命令以 UID 9999 运行。默认配置 `auth = "none"` 允许能执行 Shell 的用户通过 `sudo` 免验证运行任意 root 命令。
 
 使用 `none` 或 `deny` 时，只装模块即可。启用验证后，打开或保存「Bash 与 sudo」配置会检查本机应用。若提示未安装，请点「安装或检查应用」，再打开应用选择 Root 模式。下载源版本过旧时会跳过下载。没有可用的应用时，要求验证的命令会被拒绝。
 
@@ -257,10 +257,22 @@ review the ZIP and its checksum, then use Magisk/KernelSU's module manager.
 There is no privileged download/installation action in the local web menu.
 The card also checks the core-owned sudo and doctor helpers against the
 main module, not the companion; it never changes authentication or mount policy.
+Select **Configuration** on the Unix card to edit the existing
+`/data/adb/ssmcp/shell.toml` directly, with the same parser, private atomic
+save and verifier checks as before. No migration or duplicate policy file is
+needed. Installed MCP plugins also expose a Configuration entry. The menu
+can edit the disabled, reviewed p2mcp preset's literal loopback port; save it,
+then review and enable separately. Other manifests require local CLI review
+and editing; the privileged menu does not expose arbitrary executable arguments
+or credentials.
 
 「插件」面板单列 Unix 命令行环境与 MCP 预设，刷新时比较实际部署的四个
 工具文件、内置备用环境及兼容独立插件。安装版本不代表已启用，两份软件包
 文件完全相同时也不会猜测活动来源。自定义、缺失或不安全的环境单独显示。
 独立插件发布页用于人工审核 ZIP 和校验值，通过 Magisk/KernelSU 模块管理器
 安装或更新；网页不下载、不自动安装。卡片独立核对核心 sudo 及 doctor
-文件，不更改授权、挂载或权限策略。
+文件，不更改授权、挂载或权限策略。Unix 卡片内的「配置」直接打开原有
+`/data/adb/ssmcp/shell.toml`，保留原有解析、私有原子保存和验证器检查，
+无需迁移或创建重复策略文件。已安装 MCP 插件也有「配置」入口。网页支持修改
+已禁用且符合审核规范的 p2mcp 预设本地端口，保存后另行审核启用。其他清单
+由本地 CLI 审核和编辑，特权网页不展示任意程序参数或凭证。

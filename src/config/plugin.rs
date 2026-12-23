@@ -32,6 +32,8 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
   install ID|MANIFEST [--enable]   Install disabled unless explicitly enabled
   enable ID --yes                 Activate after reviewing the manifest
   disable ID                      Disable without deleting its configuration
+  configure-port p2mcp OLD NEW    Change the disabled reviewed p2mcp preset port
+  enable-reviewed ID MANIFEST --yes  Enable only if exact reviewed preset still matches
   update ID [MANIFEST] [--yes]      Update from bundled registry or a local file
                                   (enabled plugin updates require --yes)
   remove ID                       Remove the managed fragment
@@ -261,6 +263,56 @@ fn check_namespace(id: &str, path: &str) -> Result<()> {
         return Err(format!("plugin {id:?} paths must remain within /{id}").into());
     }
     Ok(())
+}
+
+fn p2mcp_manifest(port: u16) -> Result<Manifest> {
+    if port == 0 {
+        return Err("port must be between 1 and 65535".into());
+    }
+    let mut manifest = registry()?.remove("p2mcp").ok_or("missing p2mcp preset")?;
+    manifest.config = manifest
+        .config
+        .replace(":7330/mcp", &format!(":{port}/mcp"));
+    manifest.validate()?;
+    Ok(manifest)
+}
+
+// Only the bundled preset, or the exact same p2mcp manifest with a custom
+// literal loopback port, may be shown/activated by the privileged menu.
+pub(crate) fn reviewed_preset(value: &Value) -> bool {
+    let Ok(manifest) = serde_json::from_value::<Manifest>(value.clone()) else {
+        return false;
+    };
+    if let Ok(registry) = registry()
+        && registry.get(&manifest.id) == Some(&manifest)
+    {
+        return true;
+    }
+    p2mcp_port(&manifest).is_some()
+}
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) fn reviewed_port(value: &Value) -> Option<u16> {
+    p2mcp_port(&serde_json::from_value(value.clone()).ok()?)
+}
+
+fn p2mcp_port(manifest: &Manifest) -> Option<u16> {
+    if manifest.id != "p2mcp" {
+        return None;
+    }
+    let table = manifest.validate().ok()?;
+    let url = url::Url::parse(
+        table
+            .get("resources")?
+            .as_table()?
+            .get("/p2mcp")?
+            .as_table()?
+            .get("url")?
+            .as_str()?,
+    )
+    .ok()?;
+    let port = url.port_or_known_default()?;
+    (p2mcp_manifest(port).ok().as_ref() == Some(manifest)).then_some(port)
 }
 
 fn registry() -> Result<BTreeMap<String, Manifest>> {
@@ -675,7 +727,11 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
             "--" => positional = true,
             "--system" if !options.system => options.system = true,
             "--json" => {}
-            "--yes" if matches!(action, "enable" | "update") && !options.yes => options.yes = true,
+            "--yes"
+                if matches!(action, "enable" | "update" | "enable-reviewed") && !options.yes =>
+            {
+                options.yes = true
+            }
             "--enable" if action == "install" && !options.enable => options.enable = true,
             "--registry" if action == "inspect" && !options.registry => options.registry = true,
             flag if flag.starts_with('-') => {
@@ -689,6 +745,8 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
         "list" => count == 0,
         "search" => count <= 1,
         "update" => (1..=2).contains(&count),
+        "configure-port" => count == 3,
+        "enable-reviewed" => count == 2,
         "inspect" | "init" | "validate" | "publish" | "install" | "enable" | "disable"
         | "remove" => count == 1,
         _ => return Err("unknown plugin command; use ssmcp plugin --help".into()),
@@ -718,7 +776,13 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
     if explicit.is_some()
         && matches!(
             action,
-            "install" | "enable" | "disable" | "update" | "remove"
+            "install"
+                | "enable"
+                | "disable"
+                | "update"
+                | "remove"
+                | "configure-port"
+                | "enable-reviewed"
         )
         && !main.is_file()
     {
@@ -794,7 +858,7 @@ fn mutate(
     let id = install
         .as_ref()
         .map_or(options.operands[0].as_str(), |m| m.id.as_str());
-    if action == "enable" && !options.yes {
+    if matches!(action, "enable" | "enable-reviewed") && !options.yes {
         return Err("review ssmcp plugin inspect ID, then explicitly pass --yes to enable; executable resources run as the publisher user".into());
     }
     reject_symlink(main)?;
@@ -837,9 +901,15 @@ fn mutate(
             create_record(target, &manifest.serialized()?)?;
             receipt(manifest, enabled, target, true, action)
         }
-        "enable" | "disable" => {
+        "enable" | "disable" | "enable-reviewed" => {
             let old = old.as_ref().ok_or("missing plugin")?;
-            let enabled = action == "enable";
+            if action == "enable-reviewed" {
+                let value: Value = serde_json::from_str(&options.operands[1])?;
+                if !reviewed_preset(&value) || serde_json::to_value(&old.manifest)? != value {
+                    return Err("reviewed plugin changed; inspect again".into());
+                }
+            }
+            let enabled = action != "disable";
             if old.enabled == enabled {
                 receipt(&old.manifest, old.enabled, &old.path, false, action)
             } else {
@@ -862,6 +932,26 @@ fn mutate(
                 sync_directory(directory)?;
                 receipt(&old.manifest, enabled, target, true, action)
             }
+        }
+        "configure-port" => {
+            let old = old.as_ref().ok_or("missing plugin")?;
+            let expected: u16 = options.operands[1].parse()?;
+            let port: u16 = options.operands[2].parse()?;
+            if old.enabled || p2mcp_port(&old.manifest) != Some(expected) {
+                return Err("disable and inspect the reviewed p2mcp preset first".into());
+            }
+            let manifest = p2mcp_manifest(port)?;
+            validate_change(main, &snapshot, Some(old), Some(&manifest), false)?;
+            if read_regular(&old.path)?.as_deref() != Some(&old.contents)
+                || sources::Snapshot::read(main)? != snapshot
+            {
+                return Err("configuration changed on disk; retry".into());
+            }
+            let changed = old.manifest != manifest;
+            if changed {
+                editor::replace(&old.path, &manifest.serialized()?)?;
+            }
+            receipt(&manifest, false, &old.path, changed, action)
         }
         "update" => {
             let old = old.as_ref().ok_or("missing plugin")?;

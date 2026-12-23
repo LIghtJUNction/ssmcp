@@ -151,3 +151,13 @@ To add a plugin to the official searchable registry:
 To update your registered plugin, increment its manifest version and submit a reviewed change to the same registry object. Users may compare the updated registry manifest (`inspect ID --registry`) with their installed manifest (`inspect ID`), then run `ssmcp plugin update ID` with explicit confirmation where required. An embedded registry is a snapshot of the SSMCP build, not a live remote package manager; updating SSMCP obtains its new registry. Using a local JSON manifest is the path for new or independently distributed plugins.
 
 [Registry](../plugins/registry.json) · [Manifest shape](../plugins/manifest.schema.json) · [Configuration fragments](configuration.d.md)
+
+
+### Change the reviewed p2mcp local port
+
+Disable the installed preset first, inspect it, and configure its port using
+`ssmcp plugin configure-port p2mcp 7330 7399` (replace the numbers with the
+observed and desired ports). This updates only the reviewed p2mcp managed
+fragment, keeps it disabled and rejects stale/custom configurations. Review
+the manifest and explicitly enable again. Android root Action offers this
+same limited setting; advanced manifests are managed with the local CLI.

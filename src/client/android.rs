@@ -806,6 +806,8 @@ mod runtime {
         action: String,
         #[serde(default)]
         reviewed: Option<Value>,
+        #[serde(default)]
+        port: Option<u16>,
     }
 
     // Presentation preferences live separately from publisher/sudo config.
@@ -1051,17 +1053,43 @@ mod runtime {
                 return json_response(StatusCode::CONFLICT, json!({"key":"config_busy"}));
             }
             // Root Action never enables a locally substituted manifest:
-            // installed configuration must equal the bundled reviewed preset.
+            // installed configuration must equal the bundled reviewed preset or
+            // its explicitly reviewed, loopback-only p2mcp port variant.
             let result = async {
                 match action {
-                    "inspect" => self.plugin_cli(&["inspect", id]).await,
+                    "inspect" => {
+                        let installed = self.plugin_cli(&["inspect", id]).await?;
+                        if !crate::config::plugin::reviewed_preset(&installed) {
+                            return Err("plugin_review_stale".into());
+                        }
+                        Ok(installed)
+                    }
+                    "configure_port" if id == "p2mcp" => {
+                        let installed = self.plugin_cli(&["inspect", id]).await?;
+                        let old_port = crate::config::plugin::reviewed_port(&installed)
+                            .ok_or("plugin_review_stale")?;
+                        if request.reviewed.as_ref() != Some(&installed) {
+                            return Err("plugin_review_stale".into());
+                        }
+                        let port = request
+                            .port
+                            .filter(|port| *port > 0)
+                            .ok_or("invalid port")?;
+                        self.plugin_cli(&[
+                            "configure-port",
+                            id,
+                            &old_port.to_string(),
+                            &port.to_string(),
+                        ])
+                        .await
+                    }
                     "inspect_registry" => self.plugin_cli(&["inspect", id, "--registry"]).await,
                     "install" | "enable" | "update" | "disable" | "remove" => {
                         if matches!(action, "install" | "enable" | "update") {
                             let registry = self.plugin_cli(&["inspect", id, "--registry"]).await?;
                             let observed = if action == "enable" {
                                 let installed = self.plugin_cli(&["inspect", id]).await?;
-                                if installed != registry {
+                                if !crate::config::plugin::reviewed_preset(&installed) {
                                     return Err("plugin_review_stale".into());
                                 }
                                 installed
@@ -1072,7 +1100,11 @@ mod runtime {
                                 return Err("plugin_review_stale".into());
                             }
                         }
-                        if matches!(action, "enable" | "update") {
+                        if action == "enable" {
+                            let manifest = serde_json::to_string(&request.reviewed)?;
+                            self.plugin_cli(&["enable-reviewed", id, &manifest, "--yes"])
+                                .await
+                        } else if action == "update" {
                             self.plugin_cli(&[action, id, "--yes"]).await
                         } else {
                             self.plugin_cli(&[action, id]).await

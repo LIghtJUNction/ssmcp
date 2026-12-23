@@ -65,7 +65,7 @@ async function fixture(initiallyConnected = true, options = {}) {
   let failure = false;
   let connected = initiallyConnected;
   let statusCode = 200;
-  const pluginManifest = {id:"p2mcp",name:"p2mcp", version:"1.0.0", config:"[mounts]\\n/p2mcp"};
+  const pluginManifest = {id:"p2mcp",name:"p2mcp", version:"1.0.0", config:"[mounts]\n/p2mcp\nurl = \"http://127.0.0.1:7330/mcp\""};
   let pluginInstalled = null;
   let runtime = {id:"ssmcp-unix",kind:"android-runtime",active:"bundled",companion_status:"not_installed",
     core_version:"v0.30.4",companion_version:null,core_helpers_match:true,
@@ -119,9 +119,16 @@ async function fixture(initiallyConnected = true, options = {}) {
           registry: presetError ? [] : [pluginManifest], runtime, preset_error:presetError }) };
         const request = JSON.parse(options.body);
         assert.equal(request.id, "p2mcp");
-        if (request.action.startsWith("inspect")) return {ok:true,json:async()=>pluginManifest};
-        if (["install","enable","update"].includes(request.action)) assert.deepEqual(request.reviewed,pluginManifest);
-        pluginInstalled = {...pluginManifest, enabled: request.action === "enable"};
+        if (request.action.startsWith("inspect")) return {ok:true,json:async()=>request.action==="inspect" && pluginInstalled ? {...pluginManifest,config:pluginInstalled.config} : pluginManifest};
+        if (request.action==="configure_port") {
+          assert.equal(pluginInstalled.enabled,false);
+          assert.equal(request.reviewed.config,pluginInstalled.config);
+          pluginInstalled.config=pluginInstalled.config.replace(/127\.0\.0\.1:\d+\/mcp/, "127.0.0.1:"+request.port+"/mcp");
+          return {ok:true,json:async()=>({changed:true})};
+        }
+        if (["install","update"].includes(request.action)) assert.deepEqual(request.reviewed,pluginManifest);
+        if (request.action==="enable") assert.equal(request.reviewed.config,pluginInstalled.config);
+        pluginInstalled = {...(pluginInstalled || pluginManifest), enabled: request.action === "enable"};
         return {ok:true,json:async()=>({changed:true})};
       }
       if (path === "/shell") {
@@ -452,7 +459,7 @@ async function main() {
     const editor = app.elements.get("#config-text");
     const save = app.elements.get("#save");
     const cancel = app.elements.get("#cancel");
-    const message = app.elements.get("#message");
+    const message = app.elements.get("#shell-result");
     const language = app.elements.get("#language");
     assert.equal(shell.disabled, false);
     assert.equal(app.calls.length, 0);
@@ -537,6 +544,13 @@ async function main() {
     ui.consent(true);
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_install).onclick();
     assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_disabled));
+    await find(rows.children[1],"button").find(b=>b.textContent===locales.en.plugin_configuration).onclick();
+    const port = find(rows.children[1],"input")[0];
+    assert.equal(port.value,"7330");
+    port.value="7399";
+    port.oninput();
+    await find(rows.children[1],"button").find(b=>b.textContent===locales.en.save_config).onclick();
+    assert.equal(find(rows.children[1],"input")[0].value,"7399");
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_enable).onclick();
     assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_enabled));
     assert.ok(ui.confirms.at(-1).includes(locales.en.plugins_warning));
@@ -547,7 +561,7 @@ async function main() {
     await ui.elements.get("#plugins-refresh").onclick();
     assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_active_bundled));
     assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_addon_not_installed));
-    assert.equal(find(rows.children[0],"button").length, 0);
+    assert.ok(rows.children[0].children.includes(ui.elements.get("#runtime-controls")));
     assert.equal(find(rows.children[0],"a")[0].href,"https://github.com/LIghtJUNction/ssmcp-android-unix/releases/latest");
     ui.runtime({id:"ssmcp-unix",kind:"android-runtime",active:"unverified",companion_status:"ready",
       core_version:"v0.30.4",companion_version:"v1.1.0",core_helpers_match:false});

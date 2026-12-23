@@ -14,6 +14,10 @@ const app = document.querySelector("#app");
 const verifierMessage = document.querySelector("#verifier-message");
 const appMessage = document.querySelector("#app-message");
 const config = document.querySelector("#config");
+const configHome = document.querySelector("#config-home");
+const runtimeControls = document.querySelector("#runtime-controls");
+const runtimeEditorHome = document.querySelector("#runtime-editor-home");
+const shellResult = document.querySelector("#shell-result");
 const editor = document.querySelector("#config-text");
 const save = document.querySelector("#save");
 const trust = document.querySelector("#trust");
@@ -41,6 +45,8 @@ const presetIds = new Set(["p2mcp", "desktop-commander"]);
 let pluginCatalog;
 let pluginBusy = false;
 let pluginFeedback = "";
+let pluginEditor;
+let pluginPortDraft = "";
 const headers = { Authorization: "Bearer " + token };
 const preferenceKey = "ssmcp-menu-ui-v1";
 const languageOptions = ["auto", "zh-CN", "en"];
@@ -301,7 +307,10 @@ function render() {
   const count = renderRelays();
   const feedback = view?.start;
   const redundant = count && ["start_pending", "start_success", "trust_required"].includes(feedback?.key);
-  sync(message, "textContent", describe(messageKey ? { key: messageKey, detail: messageDetail }
+  const shellMessage = editing === "shell" && (messageKey?.startsWith("shell_") ||
+    (!config.hidden && messageKey));
+  sync(shellResult, "textContent", shellMessage ? describe({key: messageKey, detail: messageDetail}) : "");
+  sync(message, "textContent", shellMessage ? "" : describe(messageKey ? { key: messageKey, detail: messageDetail }
     : startFeedback || (redundant ? null : feedback)));
   sync(status.dataset, "state", disconnected ? "failed" : view?.state || "");
   const display = disconnected ? text(expired ? "menu_disconnected" : "menu_reconnecting")
@@ -349,14 +358,18 @@ function render() {
 function renderRuntime(runtime) {
   if (!runtime || runtime.kind !== "android-runtime" || runtime.id !== "ssmcp-unix") return;
   const row = element(pluginsRows, "div", "relay runtime-row");
-  const heading = element(row, "h2", "", text("runtime_title"));
+  const top = element(row, "div", "line plugin-heading");
+  const heading = element(top, "h2", "", text("runtime_title"));
   element(heading, "span", "plugin-id", "ssmcp-unix");
+  top.append(editShell);
   const active = ["bundled", "companion", "both", "unverified", "missing", "incomplete"].includes(runtime.active)
     ? runtime.active : "unverified";
   element(row, "p", "detail lead", text("runtime_active_" + active));
   const addon = ["not_installed", "ready", "disabled", "incompatible", "invalid"].includes(runtime.companion_status)
     ? runtime.companion_status : "invalid";
   element(row, "p", "detail", text("runtime_addon_" + addon));
+  row.append(runtimeControls);
+  runtimeControls.hidden = false;
   if (runtime.core_version) {
     element(row, "p", "detail", text("runtime_core_version").replace("{version}", () => runtime.core_version));
   }
@@ -388,7 +401,7 @@ function renderPlugins() {
   sync(pluginsRefresh, "disabled", unavailable);
   sync(pluginsMessage, "textContent", pluginFeedback ? text(pluginFeedback) : "");
   // Avoid rebuilding the selected buttons on every status poll.
-  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy]);
+  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy, pluginEditor]);
   if (pluginsRows.renderKey === key) return;
   pluginsRows.renderKey = key;
   pluginsRows.replaceChildren();
@@ -399,7 +412,13 @@ function renderPlugins() {
   for (const id of new Set([...registry.keys(), ...installed.keys()])) {
     const item = installed.get(id), preset = registry.get(id);
     const row = element(pluginsRows, "div", "relay");
-    const heading = element(row, "h2", "", (item || preset).name);
+    const top = element(row, "div", "line plugin-heading");
+    const heading = element(top, "h2", "", (item || preset).name);
+    if (item) {
+      const configure = element(top, "button", "flat", text("plugin_configuration"));
+      configure.disabled = unavailable;
+      configure.onclick = () => openPluginConfig(id);
+    }
     element(heading, "span", "plugin-id", id);
     element(row, "p", "detail plugin-state", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available"));
     if (id === "desktop-commander" || id === "p2mcp") {
@@ -409,12 +428,13 @@ function renderPlugins() {
       element(details, "summary", "", text("plugins_read_more"));
       element(details, "p", "detail", preset.description);
     }
+    if (pluginEditor?.id === id) renderPluginConfig(row, item, unavailable);
     if (!presetIds.has(id) || !preset) {
       element(row, "p", "detail", text("plugin_cli_only"));
       continue;
     }
     const actions = element(row, "div", "choices");
-    for (const action of item ? ["inspect", "inspect_registry", item.enabled ? "disable" : "enable", "update", "remove"]
+    for (const action of item ? [item.enabled ? "disable" : "enable", "update", "remove"]
       : ["inspect_registry", "install"]) {
       const button = element(actions, "button", "secondary", text("plugin_" + action));
       button.disabled = unavailable;
@@ -440,10 +460,77 @@ async function loadPlugins() {
   finally { pluginBusy = false; renderPlugins(); }
 }
 
-async function pluginRequest(id, action, reviewed) {
+function renderPluginConfig(row, item, unavailable) {
+  const panel = element(row, "div", "plugin-config");
+  const review = pluginEditor.reviewed;
+  if (!review) {
+    element(panel, "p", "detail", text("plugin_cli_config"));
+    return;
+  }
+  element(panel, "pre", "", review.config);
+  if (item.id !== "p2mcp") {
+    element(panel, "p", "detail", text("plugin_cli_config"));
+    return;
+  }
+  if (item.enabled) {
+    element(panel, "p", "detail", text("plugin_disable_before_config"));
+    return;
+  }
+  const label = element(panel, "label", "line", text("plugin_port"));
+  const input = element(label, "input", "");
+  input.type = "number"; input.min = "1"; input.max = "65535"; input.step = "1"; input.inputMode = "numeric";
+  input.value = pluginPortDraft;
+  input.disabled = unavailable;
+  const savePort = element(panel, "button", "flat", text("save_config"));
+  const valid = () => /^\d+$/.test(input.value) && Number(input.value) >= 1 && Number(input.value) <= 65535;
+  savePort.disabled = unavailable || !valid();
+  input.oninput = () => { pluginPortDraft = input.value; savePort.disabled = unavailable || !valid(); };
+  savePort.onclick = () => savePluginPort(item.id, review, Number(input.value));
+}
+
+async function openPluginConfig(id) {
+  if (pluginBusy || busy || disconnected || !view) return;
+  if (pluginEditor?.id === id) { pluginEditor = undefined; renderPlugins(); return; }
+  pluginEditor = {id};
+  pluginBusy = true;
+  pluginFeedback = "";
+  renderPlugins();
+  try {
+    if (presetIds.has(id)) {
+      const reviewed = await pluginRequest(id, "inspect");
+      if (reviewed.id !== id || typeof reviewed.config !== "string") throw new Error("plugin_failure");
+      pluginEditor = {id, reviewed};
+      const port = reviewed.config.match(/http:\/\/127\.0\.0\.1:(\d+)\/mcp/);
+      pluginPortDraft = port?.[1] || "";
+    }
+  } catch { pluginFeedback = "plugin_review_stale"; }
+  finally { pluginBusy = false; renderPlugins(); }
+}
+
+async function savePluginPort(id, reviewed, port) {
+  if (pluginBusy || busy || disconnected || !view || !Number.isInteger(port) || port < 1 || port > 65535) return;
+  if (!config.hidden && editor.value !== savedConfig) {
+    pluginFeedback = "start_save_required";
+    renderPlugins();
+    return;
+  }
+  if (!window.confirm(text("plugin_port_confirm").replace("{port}", String(port)))) return;
+  pluginBusy = true;
+  pluginFeedback = "";
+  renderPlugins();
+  try {
+    await pluginRequest(id, "configure_port", reviewed, port);
+    pluginEditor = {id, reviewed: await pluginRequest(id, "inspect")};
+    await readPluginCatalog();
+    pluginFeedback = "plugin_config_changed";
+  } catch (error) { pluginFeedback = ["plugin_review_stale", "config_busy"].includes(error.message) ? error.message : "plugin_failure"; }
+  finally { pluginBusy = false; renderPlugins(); }
+}
+
+async function pluginRequest(id, action, reviewed, port) {
   const response = await fetch("/plugins", {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ id, action, reviewed }),
+    body: JSON.stringify({ id, action, reviewed, port }),
   });
   const value = await response.json().catch(() => null);
   if (!response.ok || !value) throw new Error(value?.key || "plugin_failure");
@@ -475,6 +562,7 @@ async function managePlugin(id, action) {
       const reviewText = reviewed ? "\n\n" + pluginReview.textContent : "";
       if (!window.confirm(text("plugin_" + action) + " " + id + "?\n" + text("plugins_warning") + reviewText)) return;
       await pluginRequest(id, action, reviewed);
+      pluginEditor = undefined;
       pluginFeedback = "plugin_config_changed";
       await readPluginCatalog();
     }
@@ -581,6 +669,7 @@ async function editConfig(file) {
     editing = file;
     configHelp.hidden = file !== "config";
     shellHelp.hidden = file !== "shell";
+    (file === "shell" ? runtimeEditorHome : configHome).append(config);
     config.hidden = false;
   } catch {
     messageKey = file + "_open_failure";

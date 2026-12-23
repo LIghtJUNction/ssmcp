@@ -514,16 +514,15 @@ async fn android_plugin_routes_only_offer_reviewed_presets_and_exact_confirmatio
     let bin = state.join("bin");
     fs::create_dir(&bin).unwrap();
     let executable = bin.join("ssmcp");
-    let manifest = json!({"id":"p2mcp","name":"p2mcp","version":"1.0.0",
-        "config":"[mounts]\n\"/p2mcp\" = \"resource:/p2mcp\"\n"});
+    let manifest = serde_json::from_str::<Value>(include_str!("../../plugins/registry.json")).unwrap()["plugins"][0].clone();
     let script = format!(r#"#!/bin/sh
 [ "$1" = -F ] && [ "$2" = "{}/config.toml" ] && [ "$3" = plugin ] || exit 1
 case "$4" in
 list|search) printf '%s\n' '{{"plugins":[]}}' ;;
 inspect) [ "$5" = p2mcp ] || exit 1; printf '%s\n' '{}' ;;
-install|enable|update|disable|remove)
+install|enable-reviewed|configure-port|update|disable|remove)
   [ "$5" = p2mcp ] || exit 1
-  case "$4" in enable|update) [ "$6" = --yes ] || exit 1;; esac
+  case "$4" in enable-reviewed) [ "$7" = --yes ] || exit 1;; update) [ "$6" = --yes ] || exit 1;; esac
   printf '%s\n' "$4" >> "{}/plugin-changes"
   printf '%s\n' '{{"changed":true}}' ;;
 *) exit 1;;
@@ -555,8 +554,12 @@ esac
     let (code, body) = fixture.request("POST", "/plugins", &review, &[]).await;
     assert_eq!(code, 200);
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), manifest);
+    let port_change = json!({"id":"p2mcp","action":"configure_port","reviewed":manifest,"port":7399}).to_string();
+    assert_eq!(fixture.request("POST", "/plugins", &port_change, &[]).await.0, 200);
+    let bad_port = json!({"id":"p2mcp","action":"configure_port","reviewed":manifest,"port":0}).to_string();
+    assert_eq!(fixture.request("POST", "/plugins", &bad_port, &[]).await.0, 400);
     assert_eq!(fixture.request("POST", "/plugins", &req("p2mcp", "enable", Some(manifest)), &[]).await.0, 200);
-    assert_eq!(fs::read_to_string(state.join("plugin-changes")).unwrap(), "install\nenable\n");
+    assert_eq!(fs::read_to_string(state.join("plugin-changes")).unwrap(), "install\nconfigure-port\nenable-reviewed\n");
     fs::remove_file(&executable).unwrap();
     let (code, body) = fixture.request("GET", "/plugins", "", &[]).await;
     assert_eq!(code, 200);
