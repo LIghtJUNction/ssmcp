@@ -350,7 +350,12 @@ pub async fn run() -> Result<ExitCode> {
     };
     let (config, file) = launch.load(true)?;
     match target {
-        Some(target) => publish(&config, target, browser, file).await,
+        Some(target) => {
+            let result = publish(&config, target, browser, file).await;
+            #[cfg(target_os = "android")]
+            android::flush_traffic().await;
+            result
+        }
         None => background(config, file).await,
     }
 }
@@ -425,6 +430,8 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
             result = shutdown() => {
                 publishers.abort_all();
                 while publishers.join_next().await.is_some() {}
+                #[cfg(target_os="android")]
+                android::flush_traffic().await;
                 result?;
                 return Ok(ExitCode::SUCCESS);
             }
@@ -432,7 +439,11 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
                 match result {
                     Some(Ok(())) => {},
                     Some(Err(error)) => return Err(error.into()),
-                    None => return Ok(ExitCode::SUCCESS),
+                    None => {
+                        #[cfg(target_os="android")]
+                        android::flush_traffic().await;
+                        return Ok(ExitCode::SUCCESS);
+                    },
                 }
             }
         }

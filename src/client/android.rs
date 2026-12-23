@@ -14,6 +14,10 @@ mod app;
 pub(crate) mod runtime_plugin;
 pub(crate) mod shell;
 mod traffic;
+#[cfg(target_os = "android")]
+pub(super) async fn flush_traffic() {
+    traffic::flush_active().await;
+}
 mod upgrade;
 
 #[cfg(target_os = "android")]

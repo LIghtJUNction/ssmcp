@@ -89,9 +89,11 @@ final class LocalModuleSheet {
         }
         a.space(actions,6);
         a.text(actions,t("记录始于 ","Measured since ")+TrafficView.date(traffic.optLong("first_seen"))+" UTC · "+t("最近记录 ","Last sample ")+TrafficView.date(traffic.optLong("updated_at"))+" UTC",12,a.sub,false);
+        if(traffic.optLong("checkpoint_at",0)>0)a.text(actions,t("最近保存 ","Last checkpoint ")+TrafficView.date(traffic.optLong("checkpoint_at"))+" UTC",12,a.sub,false);
+        if(traffic.optBoolean("stale"))a.text(actions,t("检查点较旧：可能处于空闲、服务停止或保存延迟。","Older checkpoint: idle, stopped or storage delayed."),12,a.sub,false);
         if(traffic.optBoolean("limited"))a.text(actions,t("部分连接合并显示或记录范围受限。","Some connections are grouped or history is limited."),12,a.sub,false);
-        a.text(actions,t("UTC自然月；仅本机模块发布端中继二进制负载（压缩后）；包括请求/响应及重传。每5秒保存，异常退出时可能漏记最后一段。运营商流量、TLS/WS控制、握手、直连局域网和账号配额另计。",
-            "UTC calendar month; this module publisher's relay binary payload after compression, including requests, responses and retries. Checkpointed every 5 seconds; abrupt exits may lose the last interval. Carrier data, TLS/WS control, handshake, direct LAN and account quota are separate."),12,a.sub,false);
+        a.text(actions,t("UTC自然月；仅本机模块发布端中继二进制负载（压缩后）；包括请求/响应及重传。每5秒尝试保存，正常停止时补存。异常退出或存储失败时可能漏记。运营商流量、TLS/WS控制、握手、直连局域网和账号配额另计。",
+            "UTC calendar month; this module publisher's relay binary payload after compression, including requests, responses and retries. Attempts checkpoints every 5 seconds and flushes on normal stop. Abrupt exits or storage failures may lose recent samples. Carrier data, TLS/WS control, handshake, direct LAN and account quota are separate."),12,a.sub,false);
         a.space(actions,12);
     }
     private void validate(){

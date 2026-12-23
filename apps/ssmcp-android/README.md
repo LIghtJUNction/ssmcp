@@ -71,11 +71,11 @@
 
 ### 本机流量统计 / Local traffic
 
-打开「本机服务 → 授权 Root 并检查」，新版模块与 Manager 会显示本机当月中继传输有效负载总量、上传/下载以及每个 `user@relay` 的统计。使用 UTC 自然月，从启用新版模块记录之日起累计；旧版或不可读取的数据呈现「暂不可用」，历史流量保持未知。模块私有目录最多保留约 62 天、64 个独立连接（超出合并至其他），每 5 秒原子保存累积计数，突然退出可能遗漏最后一段。
+打开「本机服务 → 授权 Root 并检查」，新版模块与 Manager 会显示本机当月中继传输有效负载总量、上传/下载以及每个已配置 `user@relay` 连接标签的统计；更改标签或端口会开始独立统计项。使用 UTC 自然月，从启用新版模块记录之日起累计；旧版或不可读取的数据呈现「暂不可用」，历史流量保持未知。模块私有目录保留 62 个已记录日期（时钟断层时额外保留一个日期）、64 个独立连接（超出合并至其他），每 5 秒尝试原子保存累积计数，正常停止时限时补存；突然退出或存储故障可能遗漏未持久化的样本。发生系统时钟异常跳变时保留已记录日期并标注统计受限。较旧的检查点可能表示空闲、服务停止或保存延迟。
 
 统计点是本机模块发布端实际收发的中继 WebSocket 二进制负载（含 MCP 请求/响应及重传，压缩后），与「账户、流量和会话」中的中继账户总配额、计费原始文件大小分别计算。TLS/WS 帧头及控制消息、握手、直接局域网传输、其他应用、SIM/Wi-Fi 与运营商流量均在该统计范围之外。无需中继登录即可通过本机现有 Root 授权查看；没有向远端上传本机计数或增加共享权限。
 
-The local Root service screen displays UTC month-to-date upload/download and per-account relay binary payload for this module publisher, starting with the first measurement. It is independent of relay account quotas and excludes TLS/WebSocket overhead, handshakes, direct LAN transfers, and SIM/Wi-Fi usage. Checkpoints every five seconds are cumulative; abrupt exits can lose the last interval. Older modules show unavailable.
+The local Root service screen displays UTC month-to-date upload/download and per-account relay binary payload for this module publisher, starting with the first measurement. It is independent of relay account quotas and excludes TLS/WebSocket overhead, handshakes, direct LAN transfers, and SIM/Wi-Fi usage. Cumulative checkpoints are attempted every five seconds, with a bounded final flush on normal stop; abrupt exits and storage failures can lose unpersisted samples. Clock discontinuities preserve recorded days and mark the measurement limited. Older modules show unavailable.
 
 ### 本机插件管理
 

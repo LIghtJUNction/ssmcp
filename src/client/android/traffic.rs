@@ -1,6 +1,6 @@
 //! Device-local, publisher relay binary payload meter. Never used for billing.
 //! UTC calendar buckets; checkpoints are cumulative, so restarts never replay a delta.
-#[cfg(any(target_os = "android", test))]
+#[cfg(test)]
 use super::nonce;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -9,13 +9,13 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-    sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(target_os = "android")]
-use std::{path::PathBuf, time::Duration};
+use std::sync::OnceLock;
 
 const FILE: &str = "relay-traffic-v1.json";
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -68,6 +68,8 @@ struct Ledger {
     version: u8,
     first_seen: u64,
     updated_at: u64,
+    #[serde(default)]
+    checkpoint_at: u64,
     limited: bool,
     days: BTreeMap<u64, BTreeMap<String, Bytes>>,
 }
@@ -77,6 +79,7 @@ impl Ledger {
             version: 1,
             first_seen: at,
             updated_at: at,
+            checkpoint_at: 0,
             limited: false,
             days: BTreeMap::new(),
         }
@@ -85,7 +88,7 @@ impl Ledger {
         self.version == 1
             && self.first_seen > 0
             && self.updated_at >= self.first_seen
-            && self.days.len() <= KEEP_DAYS as usize
+            && self.days.len() <= KEEP_DAYS as usize + 1
             && self
                 .days
                 .values()
@@ -108,20 +111,27 @@ impl Ledger {
             self.limited = true;
             return;
         }
-        let newest = self
-            .days
-            .keys()
-            .next_back()
-            .copied()
-            .unwrap_or(day)
-            .max(day);
-        let floor = newest.saturating_sub(KEEP_DAYS - 1);
-        if self.days.keys().next().is_some_and(|old| *old < floor) {
-            self.days.retain(|d, _| *d >= floor);
-        }
-        if day < floor {
-            self.limited = true;
-            return;
+        // Normally retain 62 distinct days. Reserve one discontinuous day so a
+        // long offline interval can be measured without evicting genuine history.
+        // A subsequent consecutive day can retire only old buckets.
+        if !self.days.contains_key(&day) && self.days.len() >= KEEP_DAYS as usize {
+            let previous = self.days.range(..day).next_back().map(|(d, _)| *d);
+            let oldest = *self.days.keys().next().expect("full ledger");
+            if previous.is_some_and(|p| day - p <= 1) && oldest < day.saturating_sub(KEEP_DAYS - 1)
+            {
+                while self.days.len() >= KEEP_DAYS as usize {
+                    let first = *self.days.keys().next().expect("full ledger");
+                    if first >= day.saturating_sub(KEEP_DAYS - 1) {
+                        break;
+                    }
+                    self.days.remove(&first);
+                }
+            } else {
+                self.limited = true;
+                if self.days.len() > KEEP_DAYS as usize {
+                    return;
+                }
+            }
         }
         let known = self.days.get(&day).is_some_and(|r| r.contains_key(route)) || {
             let unique: std::collections::BTreeSet<_> = self
@@ -170,7 +180,8 @@ impl Ledger {
         }
         json!({"version":1,"scope":"publisher_relay_ws_binary_payload","timezone":"UTC",
             "month":period,"first_seen":self.first_seen,"updated_at":self.updated_at,
-            "checkpoint_seconds":CHECKPOINT,"limited":self.limited,
+            "checkpoint_seconds":CHECKPOINT,"checkpoint_at":self.checkpoint_at,
+            "stale":self.checkpoint_at==0 || at.abs_diff(self.checkpoint_at)>CHECKPOINT*4,"limited":self.limited,
             "total":total,"relays":routes})
     }
 }
@@ -219,20 +230,32 @@ pub(super) fn view(state: &Path) -> Value {
     }
     load(&state.join(FILE)).map_or(Value::Null, |l| l.view(now()))
 }
+// One fixed staging name under the exclusive meter writer lock. Only remove our
+// own regular 0600 file; unknown files, links and directories fail closed.
 fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing ledger parent"))?;
-    let temp = parent.join(format!(
-        ".traffic-{}",
-        nonce().map_err(|_| io::Error::other("random source unavailable"))?
-    ));
+    let temp = parent.join(".relay-traffic-v1.pending");
+    match fs::symlink_metadata(&temp) {
+        Ok(m)
+            if m.is_file()
+                && m.uid() == unsafe { libc::geteuid() }
+                && m.mode() & 0o777 == 0o600
+                && m.nlink() == 1 =>
+        {
+            fs::remove_file(&temp)?
+        }
+        Ok(_) => return Err(io::Error::other("invalid traffic staging path")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
     let result = (|| {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         fs::rename(&temp, path)?;
@@ -243,9 +266,49 @@ fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     result
 }
+
+// A process-monotonic reference detects wall-clock discontinuities. UTC buckets
+// remain unaffected by timezone changes; an inaccurate clock is marked limited.
+struct Clock {
+    wall: u64,
+    monotonic: Instant,
+}
+impl Clock {
+    fn new(wall: u64) -> Self {
+        Self {
+            wall,
+            monotonic: Instant::now(),
+        }
+    }
+    fn accepts(&self, wall: u64, elapsed: u64) -> bool {
+        wall.abs_diff(self.wall.saturating_add(elapsed)) <= 300
+    }
+    fn current(&self, wall: u64) -> bool {
+        self.accepts(wall, self.monotonic.elapsed().as_secs())
+    }
+}
+#[cfg(target_os = "android")]
+static FLUSH: OnceLock<mpsc::Sender<tokio::sync::oneshot::Sender<bool>>> = OnceLock::new();
+#[cfg(target_os = "android")]
+pub(super) async fn flush_active() {
+    let Some(sender) = FLUSH.get() else {
+        return;
+    };
+    if !request_flush(sender).await {
+        eprintln!("ssmcp: traffic checkpoint incomplete at shutdown");
+    }
+}
+async fn request_flush(sender: &mpsc::Sender<tokio::sync::oneshot::Sender<bool>>) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    sender.send(tx).is_ok()
+        && matches!(
+            tokio::time::timeout(Duration::from_secs(3), rx).await,
+            Ok(Ok(true))
+        )
+}
 #[cfg(any(target_os = "android", test))]
 #[derive(Clone)]
-pub(super) struct Meter(Arc<Mutex<(Ledger, bool)>>);
+pub(super) struct Meter(Arc<Mutex<(Ledger, bool, Clock)>>);
 #[cfg(any(target_os = "android", test))]
 impl Meter {
     #[cfg(target_os = "android")]
@@ -279,45 +342,62 @@ impl Meter {
         if !ledger.valid() {
             return None;
         }
-        let meter = Self(Arc::new(Mutex::new((ledger, true))));
+        let meter = Self(Arc::new(Mutex::new((ledger, true, Clock::new(now())))));
+        let (tx, rx) = mpsc::channel::<tokio::sync::oneshot::Sender<bool>>();
         let worker = meter.clone();
         std::thread::Builder::new()
             .name("relay-traffic-checkpoint".into())
             .spawn(move || {
                 let _lock = lock;
-                loop {
-                    worker.checkpoint(&path);
-                    std::thread::sleep(Duration::from_secs(CHECKPOINT));
-                }
+                worker.run_worker(path, rx);
             })
             .ok()?;
+        FLUSH.set(tx).ok()?;
         Some(meter)
     }
-    fn checkpoint(&self, path: &Path) {
-        let snapshot = {
-            let Ok(mut l) = self.0.lock() else {
-                return;
-            };
-            if !l.1 {
-                return;
-            }
-            l.1 = false;
-            l.0.clone()
-        };
-        // Snapshot is cumulative and one worker owns writes. On failure, retain dirty state.
-        if serde_json::to_vec(&snapshot)
-            .ok()
-            .filter(|b| b.len() as u64 <= MAX_BYTES)
-            .is_none_or(|b| save(path, &b).is_err())
-        {
-            if let Ok(mut l) = self.0.lock() {
-                l.1 = true;
+    fn run_worker(&self, path: PathBuf, rx: mpsc::Receiver<tokio::sync::oneshot::Sender<bool>>) {
+        loop {
+            self.checkpoint(&path);
+            match rx.recv_timeout(Duration::from_secs(CHECKPOINT)) {
+                Ok(ack) => {
+                    let _ = ack.send(self.checkpoint(&path));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
     }
+    fn checkpoint(&self, path: &Path) -> bool {
+        let snapshot = {
+            let Ok(mut l) = self.0.lock() else {
+                return false;
+            };
+            if !l.1 {
+                return true;
+            }
+            l.1 = false;
+            let mut snapshot = l.0.clone();
+            snapshot.checkpoint_at = now();
+            snapshot
+        };
+        // Snapshot is cumulative and one worker owns writes. On failure, retain dirty state.
+        let ok = serde_json::to_vec(&snapshot)
+            .ok()
+            .filter(|b| b.len() as u64 <= MAX_BYTES)
+            .is_some_and(|b| save(path, &b).is_ok());
+        if !ok && let Ok(mut l) = self.0.lock() {
+            l.1 = true;
+        }
+        ok
+    }
     pub(super) fn record(&self, route: &str, up: bool, amount: usize) {
         if let Ok(mut l) = self.0.lock() {
-            l.0.record(now(), route, up, amount);
+            let wall = now();
+            if l.2.current(wall) {
+                l.0.record(wall, route, up, amount);
+            } else {
+                l.0.limited = true;
+            }
             l.1 = true;
         }
     }
@@ -355,7 +435,11 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.join(FILE);
-        let m = Meter(Arc::new(Mutex::new((Ledger::new(now()), true))));
+        let m = Meter(Arc::new(Mutex::new((
+            Ledger::new(now()),
+            true,
+            Clock::new(now()),
+        ))));
         let mut workers = vec![];
         for i in 0..8 {
             let m = m.clone();
@@ -378,7 +462,7 @@ mod tests {
             restored.view(now())["total"],
             json!({"upload":6800,"download":6800})
         );
-        let m = Meter(Arc::new(Mutex::new((restored, false))));
+        let m = Meter(Arc::new(Mutex::new((restored, false, Clock::new(now())))));
         m.record("b@relay", false, 1);
         m.checkpoint(&path);
         m.checkpoint(&path);
@@ -386,6 +470,103 @@ mod tests {
         fs::rename(&path, dir.join("saved")).unwrap();
         std::os::unix::fs::symlink(dir.join("saved"), &path).unwrap();
         assert!(view(&dir).is_null());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn wall_clock_jump_and_correction_preserve_existing_days() {
+        let mut l = Ledger::new(1798761599);
+        let start = l.first_seen;
+        for n in 0..62 {
+            l.record(start + n * 86400, "a@relay", true, 1);
+        }
+        let before = l.days.clone();
+        let current = start + 61 * 86400;
+        let clock = Clock::new(current);
+        assert!(!clock.accepts(current + 100 * 86400, 1));
+        assert!(clock.accepts(current + 2, 2));
+        // Even if a restarted process initially sees a bogus future date, a full
+        // ledger does not evict real history to accommodate the discontinuity.
+        l.record(current + 100 * 86400, "a@relay", true, 99);
+        assert!(l.limited);
+        assert_eq!(l.days.len(), before.len() + 1);
+        assert!(before.keys().all(|d| l.days.contains_key(d)));
+        assert_eq!(
+            l.days[&((current + 100 * 86400) / 86400)]["a@relay"].upload,
+            99
+        );
+        l.record(current, "a@relay", true, 1);
+        assert_eq!(l.days[&(current / 86400)]["a@relay"].upload, 2);
+        l.record(current + 86400, "a@relay", false, 2);
+        assert!(l.days.len() <= 63);
+        assert_eq!(l.days[&((current + 86400) / 86400)]["a@relay"].download, 2);
+    }
+    #[tokio::test]
+    async fn shutdown_request_flushes_dirty_checkpoint_before_periodic_tick() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ssmcp-traffic-shutdown-{}", nonce().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.join(FILE);
+        let meter = Meter(Arc::new(Mutex::new((
+            Ledger::new(now()),
+            true,
+            Clock::new(now()),
+        ))));
+        assert!(meter.checkpoint(&path));
+        let (tx, rx) = mpsc::channel();
+        let worker = meter.clone();
+        let p = path.clone();
+        let worker = std::thread::spawn(move || worker.run_worker(p, rx));
+        meter.record("a@relay", true, 19);
+        assert!(request_flush(&tx).await);
+        assert_eq!(load(&path).unwrap().view(now())["total"]["upload"], 19);
+        drop(tx);
+        worker.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn fixed_checkpoint_staging_recovery_and_failure_preserve_ledger() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ssmcp-traffic-stage-{}", nonce().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.join(FILE);
+        let pending = dir.join(".relay-traffic-v1.pending");
+        let m = Meter(Arc::new(Mutex::new((
+            Ledger::new(now()),
+            true,
+            Clock::new(now()),
+        ))));
+        m.record("a@relay", true, 1);
+        assert!(m.checkpoint(&path));
+        let original = fs::read(&path).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&pending)
+            .unwrap()
+            .write_all(b"crashed partial snapshot")
+            .unwrap();
+        m.record("a@relay", true, 2);
+        assert!(m.checkpoint(&path));
+        assert!(!pending.exists());
+        assert_eq!(load(&path).unwrap().view(now())["total"]["upload"], 3);
+        let latest = fs::read(&path).unwrap();
+        assert_ne!(original, latest);
+        std::os::unix::fs::symlink(&path, &pending).unwrap();
+        m.record("a@relay", true, 4);
+        assert!(!m.checkpoint(&path));
+        assert_eq!(fs::read(&path).unwrap(), latest);
+        assert!(pending.is_symlink());
+        fs::remove_file(&pending).unwrap();
+        assert!(m.checkpoint(&path));
+        assert_eq!(load(&path).unwrap().view(now())["total"]["upload"], 7);
+        assert!(
+            dir.read_dir()
+                .unwrap()
+                .all(|e| e.unwrap().file_name() == FILE)
+        );
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

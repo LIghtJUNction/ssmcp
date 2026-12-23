@@ -165,7 +165,7 @@ where
                     let leg = wire.as_ref().and_then(|tap| tap.leg(true));
                     let payload = frame.len();
                     timeout(IO_TIMEOUT, sink.send(Message::binary(frame))).await??;
-                    if let Some(meter) = &meter { if payload > 0 { meter(true, payload); } }
+                    if let Some(meter) = &meter && payload > 0 { meter(true, payload); }
                     if let Some(leg) = leg {
                         leg.record(payload, count);
                     }
