@@ -939,20 +939,50 @@ impl Relay {
                     };
                     rpc["params"]["arguments"]["command"] = serde_json::json!(command);
                     let request = Request::from_parts(parts.clone(), Body::from(rpc.to_string()));
-                    let response = self
-                        .forward_locked(
-                            key,
-                            request,
-                            billing.clone(),
-                            bound_session.as_ref(),
-                            root_guard.as_ref(),
-                        )
-                        .await;
+                    // The existing forward future is large in debug builds.
+                    // Keep one pinned allocation while the optional deadline
+                    // wrapper is polled instead of duplicating its stack state.
+                    let operation = Box::pin(self.forward_locked(
+                        key,
+                        request,
+                        billing.clone(),
+                        bound_session.as_ref(),
+                        root_guard.as_ref(),
+                    ));
+                    let response = match program.await_stage(operation).await {
+                        Ok(response) => response,
+                        Err(_) => {
+                            let _ = program
+                                .record(&command, crate::shell_program::Program::stage_timeout());
+                            break program.finish();
+                        }
+                    };
                     if !response.status().is_success() {
+                        if program.is_batch() {
+                            let status = response.status().as_u16();
+                            let result = serde_json::json!({"isError":true,"structuredContent":{"status":"upstream_http_error","http_status":status,"operation_outcome":"unknown_inspect_before_retry"}});
+                            let _ = program.record(&command, result);
+                            break program.finish();
+                        }
                         return response;
                     }
-                    let Ok(result) = hosts::stage_result(response, &rpc["id"]).await else {
-                        return StatusCode::BAD_GATEWAY.into_response();
+                    let read = hosts::stage_result(response, &rpc["id"]);
+                    let response_result = match program.await_stage(read).await {
+                        Ok(result) => result,
+                        Err(_) => {
+                            let _ = program
+                                .record(&command, crate::shell_program::Program::stage_timeout());
+                            break program.finish();
+                        }
+                    };
+                    let result = match response_result {
+                        Ok(result) => result,
+                        Err(_) if program.is_batch() => {
+                            let result = serde_json::json!({"isError":true,"structuredContent":{"status":"invalid_upstream_receipt","operation_outcome":"unknown_inspect_before_retry"}});
+                            let _ = program.record(&command, result);
+                            break program.finish();
+                        }
+                        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
                     };
                     if let Err(error) = program.record(&command, result) {
                         break hosts::tool_error(error);

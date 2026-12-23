@@ -1,12 +1,13 @@
 //! Compose mounted operations. Only an explicitly selected executable interprets
 //! a script. The receiver never evaluates command text or interpolates pipe data.
-use std::{borrow::Cow, collections::VecDeque};
+use std::{borrow::Cow, collections::VecDeque, time::Duration};
 
 use serde_json::{Value, json};
 
 pub(crate) const HELP: &str = "\
 exec PATH -- SCRIPT          Run the remaining script with a mounted interpreter (-c)
 A shell tool call with interpreter=PATH passes command verbatim as SCRIPT.
+batch {\"commands\":[\"stat /a\",\"read /a\"]} Ordered file operations, indexed receipts, stop on failure.
 Chain mounted operations with &&, ||, ; or newlines. Pipe text with | exec PATH.
 Use JSON for paths containing operators, e.g. read {\"path\":\"/a;b\"}.
 Example: read /notes | exec /bash -- grep -i todo | head";
@@ -16,7 +17,7 @@ pub(crate) fn tool() -> Value {
         "name":"shell",
         // A mounted interpreter can change files and contact external services.
         "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true},
-        "description":"Operate authorized mounts. Use help for syntax. Chain operations with &&, ||, ; or | exec. For full shell syntax use interpreter or exec PATH -- SCRIPT.",
+        "description":"Operate authorized mounts. Use help for syntax. Batch file operations with batch {\"commands\":[\"stat /a\",\"read /a\"]}; chain operations with &&, ||, ; or | exec. For full shell syntax use interpreter or exec PATH -- SCRIPT.",
         "inputSchema":{
             "type":"object",
             "properties":{
@@ -104,6 +105,175 @@ pub(crate) struct Program {
     stderr_truncated: bool,
     status: i64,
     pipe: Option<String>,
+    batch: Option<Batch>,
+}
+
+const BATCH_ITEMS: usize = 16;
+const BATCH_BYTES: usize = 256 * 1024;
+const BATCH_RECEIPTS: usize = BATCH_BYTES - 16 * 1024;
+const BATCH_TIME: Duration = Duration::from_secs(30);
+
+struct Batch {
+    total: usize,
+    results: Vec<Value>,
+    bytes: usize,
+    stopped: Option<&'static str>,
+    deadline: tokio::time::Instant,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchInput {
+    commands: Vec<String>,
+}
+
+/// Unlike Value, this rejects duplicate JSON keys before routing the path.
+struct StageFields(serde_json::Map<String, Value>);
+
+impl<'de> serde::Deserialize<'de> for StageFields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = StageFields;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a unique-key operation argument object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut input: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some((key, value)) = input.next_entry::<String, Value>()? {
+                    if fields.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom("duplicate batch operation field"));
+                    }
+                }
+                Ok(StageFields(fields))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+fn batch_stage(command: &str) -> Result<(), &'static str> {
+    let (verb, arg) = split(command.trim_start());
+    if !matches!(
+        verb,
+        "ls" | "stat" | "read" | "write" | "create" | "edit" | "append"
+    ) || arg.is_empty()
+    {
+        return Err(
+            "batch supports only ls, stat, read, write, create, edit and append with absolute paths",
+        );
+    }
+    let path = if arg.starts_with('{') {
+        let StageFields(args) = serde_json::from_str(arg)
+            .map_err(|_| "invalid or duplicate batch operation JSON fields")?;
+        let allowed: &[&str] = match verb {
+            "ls" | "stat" => &["path"],
+            "read" => &["path", "encoding", "offset", "limit"],
+            "create" => &["path", "text", "base64", "mode"],
+            "write" | "append" => &["path", "text", "base64"],
+            "edit" => &["path", "old_text", "new_text"],
+            _ => unreachable!(),
+        };
+        if args.keys().any(|key| !allowed.contains(&key.as_str())) {
+            return Err("unsupported batch operation field");
+        }
+        let string = |key: &str| args.get(key).is_some_and(Value::is_string);
+        if matches!(verb, "create" | "write" | "append")
+            && (string("text") == string("base64")
+                || args.get("text").is_some_and(|v| !v.is_string())
+                || args.get("base64").is_some_and(|v| !v.is_string()))
+        {
+            return Err("batch writes require exactly one of text or base64");
+        }
+        if let Some(encoded) = args.get("base64").and_then(Value::as_str)
+            && data_encoding::BASE64.decode(encoded.as_bytes()).is_err()
+        {
+            return Err("invalid batch base64 content");
+        }
+        if verb == "edit"
+            && (!args
+                .get("old_text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.is_empty())
+                || !string("new_text"))
+        {
+            return Err("batch edits require nonempty old_text and new_text");
+        }
+        if args.get("limit").is_some_and(|value| {
+            value.as_u64().is_none_or(|limit| {
+                !(1..=crate::config::native::FILE_LIMIT as u64).contains(&limit)
+            })
+        }) {
+            return Err("batch read limit must be between 1 and 262144 bytes");
+        }
+        if args
+            .get("encoding")
+            .is_some_and(|v| !matches!(v.as_str(), Some("text" | "base64")))
+            || ["offset", "limit"]
+                .iter()
+                .any(|key| args.get(*key).is_some_and(|v| v.as_u64().is_none()))
+            || args.get("mode").is_some_and(|v| {
+                v.as_str().is_none_or(|mode| {
+                    !(3..=4).contains(&mode.len())
+                        || !mode.bytes().all(|b| (b'0'..=b'7').contains(&b))
+                        || u16::from_str_radix(mode, 8).is_ok_and(|value| value > 0o777)
+                })
+            })
+        {
+            return Err("invalid batch operation argument");
+        }
+        args.get("path")
+            .and_then(Value::as_str)
+            .ok_or("batch operation requires a path")?
+            .to_owned()
+    } else {
+        if operator(arg).is_some()
+            || arg != arg.trim_end()
+            || matches!(verb, "write" | "create" | "edit" | "append")
+        {
+            return Err("batch requires one operation; writes require JSON arguments");
+        }
+        arg.to_owned()
+    };
+    if !path.starts_with('/')
+        || path.len() > 4096
+        || path.chars().any(|c| c.is_control() || c == '\\')
+        || path.split('/').any(|part| {
+            (!part.is_empty() && !crate::config::native::valid_segment(part))
+                || matches!(
+                    part,
+                    ".." | "."
+                        | "_users"
+                        | "_shared"
+                        | "_teams"
+                        | "_skills"
+                        | "_"
+                        | "AGENTS.md"
+                        | "SKILLS.md"
+                )
+        })
+    {
+        return Err("batch requires valid absolute paths within your own mounted resources");
+    }
+    Ok(())
+}
+
+/// Detect both direct and resumed commands before any shell context can rebase paths.
+pub(crate) fn is_batch_command(command: &str) -> bool {
+    let (verb, rest) = split(command.trim_start());
+    verb == "batch" || (verb == "resume" && split(split(rest).1).0 == "batch")
+}
+
+fn approval_required(result: &Value) -> bool {
+    result["structuredContent"]["status"] == "human_action_required"
+        || result["structuredContent"]["status"] == "approval_required"
+        || matches!(
+            result["resultType"].as_str(),
+            Some("input_required" | "approval_required")
+        )
 }
 
 const MAX_STAGES: usize = 32;
@@ -185,6 +355,40 @@ fn pipe_target(command: &str) -> Result<(String, Value), &'static str> {
 
 impl Program {
     pub(crate) fn parse(input: &str) -> Result<Option<Self>, &'static str> {
+        let (verb, arguments) = split(input.trim());
+        if verb == "batch" {
+            if arguments.len() > BATCH_BYTES {
+                return Err("batch input exceeds 256 KiB");
+            }
+            let input: BatchInput = serde_json::from_str(arguments)
+                .map_err(|_| "batch requires a JSON object containing commands")?;
+            if input.commands.is_empty() || input.commands.len() > BATCH_ITEMS {
+                return Err("batch requires 1 to 16 operations");
+            }
+            for command in &input.commands {
+                batch_stage(command)?;
+            }
+            let total = input.commands.len();
+            let stages = input
+                .commands
+                .into_iter()
+                .map(|command| Stage {
+                    gate: Gate::Always,
+                    command,
+                })
+                .collect();
+            return Ok(Some(Self {
+                stages,
+                batch: Some(Batch {
+                    total,
+                    results: Vec::new(),
+                    bytes: 0,
+                    stopped: None,
+                    deadline: tokio::time::Instant::now() + BATCH_TIME,
+                }),
+                ..Self::default()
+            }));
+        }
         if !input.trim().contains([';', '|', '\n']) && !input.contains("&&") {
             return Ok(None);
         }
@@ -276,6 +480,16 @@ impl Program {
     }
 
     pub(crate) fn next_command(&mut self) -> Result<Option<String>, &'static str> {
+        if let Some(batch) = &mut self.batch {
+            if batch.stopped.is_some() {
+                return Ok(None);
+            }
+            if !self.stages.is_empty() && tokio::time::Instant::now() >= batch.deadline {
+                batch.stopped = Some("deadline");
+                self.status = 1;
+                return Ok(None);
+            }
+        }
         while let Some(stage) = self.stages.pop_front() {
             let command = match stage.gate {
                 Gate::Success if self.status != 0 => continue,
@@ -296,6 +510,37 @@ impl Program {
     }
 
     pub(crate) fn record(&mut self, command: &str, result: Value) -> Result<(), &'static str> {
+        if let Some(batch) = &mut self.batch {
+            let failure = result["isError"] == true
+                || result["structuredContent"]["exitCode"]
+                    .as_i64()
+                    .is_some_and(|code| code != 0);
+            let approval = approval_required(&result);
+            let timed_out = result["structuredContent"]["status"] == "batch_stage_timeout";
+            let receipt = json!({"index":batch.results.len(), "result":result});
+            let bytes = receipt.to_string().len();
+            // Retain all earlier receipts and mark the last operation's output
+            // unavailable; do not silently execute the remaining stages.
+            if batch.bytes.saturating_add(bytes) > BATCH_RECEIPTS {
+                batch.results.push(json!({"index":batch.results.len(),"result":{"isError":true,"structuredContent":{"status":"output_limit","upstream_reported_error":failure,"approval_required":approval,"operation_outcome":"receipt_omitted_inspect_before_retry"}}}));
+                batch.stopped = Some("output_limit");
+                self.status = 1;
+            } else {
+                batch.results.push(receipt);
+                batch.bytes += bytes;
+                if failure || approval || timed_out {
+                    batch.stopped = Some(if timed_out {
+                        "deadline"
+                    } else if approval {
+                        "approval_required"
+                    } else {
+                        "operation_failed"
+                    });
+                    self.status = 1;
+                }
+            }
+            return Ok(());
+        }
         let data = &result["structuredContent"];
         self.stdout_truncated |= data["stdoutTruncated"] == true;
         self.stderr_truncated |= data["stderrTruncated"] == true;
@@ -344,7 +589,38 @@ impl Program {
         Ok(())
     }
 
+    pub(crate) fn is_batch(&self) -> bool {
+        self.batch.is_some()
+    }
+
+    pub(crate) fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.batch.as_ref().map(|batch| batch.deadline)
+    }
+
+    pub(crate) async fn await_stage<T>(
+        &self,
+        operation: impl std::future::Future<Output = T>,
+    ) -> Result<T, tokio::time::error::Elapsed> {
+        match self.deadline() {
+            Some(deadline) => tokio::time::timeout_at(deadline, operation).await,
+            None => Ok(operation.await),
+        }
+    }
+
+    pub(crate) fn unknown_outcome(message: &str) -> Value {
+        json!({"isError":true,"structuredContent":{"status":"invalid_upstream_receipt","operation_outcome":"unknown_inspect_before_retry"},"content":[{"type":"text","text":message}]})
+    }
+
+    pub(crate) fn stage_timeout() -> Value {
+        json!({"isError":true,"structuredContent":{"status":"batch_stage_timeout","operation_outcome":"unknown_inspect_before_retry"},"content":[{"type":"text","text":"Batch deadline expired during operation; inspect the outcome before retrying."}]})
+    }
+
     pub(crate) fn finish(self) -> Value {
+        if let Some(batch) = self.batch {
+            let completed = batch.results.len();
+            let info = json!({"kind":"batch","total":batch.total,"attempted":completed,"remaining":batch.total-completed,"stop_reason":batch.stopped,"results":batch.results});
+            return json!({"isError":self.status != 0, "structuredContent":info,"content":[{"type":"text","text":info.to_string()}]});
+        }
         let Self {
             stdout,
             stderr,
@@ -449,6 +725,166 @@ mod tests {
             list.finish()["structuredContent"],
             json!({"stdout":"out","stderr":"missing\nerr","exitCode":7})
         );
+    }
+
+    #[test]
+    fn batch_rejects_invalid_or_unbounded_requests_before_dispatch() {
+        for commands in [
+            vec![],
+            vec!["stat /a", "batch {\"commands\":[]}"],
+            vec!["read /a; write /b"],
+            vec!["read /_users/other"],
+            vec!["read /x/../_shared"],
+            vec!["read relative"],
+            vec!["exec /a {}"],
+            vec!["write {bad json}"],
+            vec!["ls /a"; BATCH_ITEMS + 1],
+        ] {
+            let input = format!("batch {}", json!({"commands":commands}));
+            assert!(Program::parse(&input).is_err(), "{input}");
+        }
+        assert!(
+            Program::parse(&format!(
+                "batch {}",
+                json!({"commands":["x".repeat(BATCH_BYTES)]})
+            ))
+            .is_err()
+        );
+        assert!(Program::parse("batch {\"commands\":[\"ls /a\"],\"extra\":true}").is_err());
+    }
+
+    #[test]
+    fn batch_preflights_every_path_and_unique_argument_set() {
+        for invalid in [
+            "read /bad\0path".to_owned(),
+            "read /bad\\path".to_owned(),
+            "read /bad\n".to_owned(),
+            format!("stat /{}", "a".repeat(4096)),
+            r#"read {"path":"/bad\u0000path"}"#.to_owned(),
+            r#"read {"path":"/ok","path":"/other"}"#.to_owned(),
+            r#"stat {"path":"/ok","source":"/other"}"#.to_owned(),
+            r#"write {"path":"/ok","text":"one","base64":"YQ=="}"#.to_owned(),
+            "read /_hosts/device/_skills/ssmcp/SKILL.md".to_owned(),
+            r#"write {"path":"/ok","base64":"not valid *"}"#.to_owned(),
+            r#"read {"path":"/ok","limit":0}"#.to_owned(),
+            format!(
+                r#"read {{"path":"/ok","limit":{}}}"#,
+                crate::config::native::FILE_LIMIT + 1
+            ),
+            r#"edit {"path":"/ok","old_text":"","new_text":"new"}"#.to_owned(),
+            "read /ok:bad".to_owned(),
+            "read /docs/.ssmcp-edit-temporary".to_owned(),
+        ] {
+            let input = format!(
+                "batch {}",
+                json!({"commands":[r#"write {"path":"/first","text":"must not run"}"#, &invalid]})
+            );
+            assert!(Program::parse(&input).is_err(), "{invalid}");
+        }
+        let valid = format!(
+            "batch {}",
+            json!({"commands":[
+                r#"write {"path":"/ok","base64":"YQ=="}"#,
+                r#"read {"path":"/ok","limit":1}"#,
+                r#"read {"path":"/ok","limit":262144}"#,
+                r#"edit {"path":"/ok","old_text":"old","new_text":""}"#
+            ]})
+        );
+        assert!(Program::parse(&valid).is_ok());
+        assert!(is_batch_command("resume old batch {}"));
+        assert!(!is_batch_command("resume old read /"));
+    }
+
+    #[test]
+    fn batch_retains_individual_receipts_and_stops_on_first_error_or_approval() {
+        for denied in [
+            json!({"isError":true,"structuredContent":{"reason":"Permission denied"}}),
+            json!({"structuredContent":{"status":"human_action_required","url":"https://example.invalid/"}}),
+            Program::stage_timeout(),
+        ] {
+            let mut batch = Program::parse(r#"batch {"commands":["stat /_hosts/a/docs","read /_hosts/b/note","stat /_hosts/b/skip"]}"#).unwrap().unwrap();
+            assert!(batch.needs_relay());
+            let first = batch.next_command().unwrap().unwrap();
+            assert_eq!(first, "stat /_hosts/a/docs");
+            batch
+                .record(&first, json!({"structuredContent":{"kind":"directory"}}))
+                .unwrap();
+            let second = batch.next_command().unwrap().unwrap();
+            batch.record(&second, denied.clone()).unwrap();
+            assert!(batch.next_command().unwrap().is_none());
+            let result = batch.finish();
+            assert_eq!(result["isError"], true);
+            assert_eq!(result["structuredContent"]["attempted"], 2);
+            assert_eq!(result["structuredContent"]["remaining"], 1);
+            assert_eq!(result["structuredContent"]["results"][1]["result"], denied);
+        }
+    }
+
+    #[tokio::test]
+    async fn actual_deadline_drops_pending_receipt_and_stops() {
+        let mut batch = Program::parse(r#"batch {"commands":["stat /a","write {\"path\":\"/b\",\"text\":\"new\"}","read /c"]}"#).unwrap().unwrap();
+        let first = batch.next_command().unwrap().unwrap();
+        batch
+            .record(&first, json!({"structuredContent":{"size":1}}))
+            .unwrap();
+        let second = batch.next_command().unwrap().unwrap();
+        batch.batch.as_mut().unwrap().deadline =
+            tokio::time::Instant::now() + Duration::from_millis(5);
+        assert!(
+            batch
+                .await_stage(std::future::pending::<Value>())
+                .await
+                .is_err()
+        );
+        batch.record(&second, Program::stage_timeout()).unwrap();
+        assert!(batch.next_command().unwrap().is_none());
+        let data = batch.finish()["structuredContent"].clone();
+        assert_eq!(data["attempted"], 2);
+        assert_eq!(data["remaining"], 1);
+        assert_eq!(
+            data["results"][1]["result"]["structuredContent"]["operation_outcome"],
+            "unknown_inspect_before_retry"
+        );
+    }
+
+    #[test]
+    fn batch_expired_before_stage_leaves_remaining_operations_unattempted() {
+        let mut batch = Program::parse(r#"batch {"commands":["stat /a","read /b"]}"#)
+            .unwrap()
+            .unwrap();
+        batch.batch.as_mut().unwrap().deadline = tokio::time::Instant::now();
+        assert!(batch.next_command().unwrap().is_none());
+        let result = batch.finish();
+        assert_eq!(result["isError"], true);
+        assert_eq!(result["structuredContent"]["stop_reason"], "deadline");
+        assert_eq!(result["structuredContent"]["attempted"], 0);
+        assert_eq!(result["structuredContent"]["remaining"], 2);
+    }
+
+    #[test]
+    fn batch_output_bound_stops_and_records_prior_receipts() {
+        let mut batch = Program::parse(r#"batch {"commands":["stat /a","read /b","read /c"]}"#)
+            .unwrap()
+            .unwrap();
+        let first = batch.next_command().unwrap().unwrap();
+        batch
+            .record(&first, json!({"structuredContent":{"size":42}}))
+            .unwrap();
+        let second = batch.next_command().unwrap().unwrap();
+        batch
+            .record(
+                &second,
+                json!({"structuredContent":{"text":"x".repeat(BATCH_BYTES)}}),
+            )
+            .unwrap();
+        assert!(batch.next_command().unwrap().is_none());
+        let result = batch.finish();
+        assert_eq!(result["structuredContent"]["stop_reason"], "output_limit");
+        assert_eq!(
+            result["structuredContent"]["results"][0]["result"]["structuredContent"]["size"],
+            42
+        );
+        assert_eq!(result["structuredContent"]["remaining"], 1);
     }
 
     #[test]

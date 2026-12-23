@@ -936,6 +936,13 @@ impl Relay {
                     let command = command.as_str();
                     let mut active = session.clone();
                     let (verb, tail) = split(command.trim_start());
+                    if crate::shell_program::is_batch_command(command)
+                        && (verb == "resume" || endpoint != "/")
+                    {
+                        break 'shell_call tool_error(
+                            "batch requires the authenticated root shell; resumed sessions are unsupported",
+                        );
+                    }
                     let command = if verb == "resume" {
                         let (context, command) = split(tail);
                         let saved = {
@@ -1113,12 +1120,17 @@ impl Relay {
                 .access_command(key, bearer, client, shell, command, check)
                 .await;
         };
+        if program.is_batch() && shell.root != "/" {
+            return Err(tool_error("batch requires the authenticated root shell"));
+        }
         let mut scoped = shell.clone();
         while let Some(cmd) = program.next_command().map_err(tool_error)? {
-            let result = self
-                .access_command(key, bearer, client, &mut scoped, &cmd, check)
-                .await
-                .unwrap_or_else(|err| err);
+            let operation =
+                Box::pin(self.access_command(key, bearer, client, &mut scoped, &cmd, check));
+            let result = match program.await_stage(operation).await {
+                Ok(result) => result.unwrap_or_else(|err| err),
+                Err(_) => crate::shell_program::Program::stage_timeout(),
+            };
             program.record(&cmd, result).map_err(tool_error)?;
         }
         Ok(program.finish())
@@ -1606,6 +1618,46 @@ fn location(shell: &Shell) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn batch_rejects_metered_projection_root_before_access_service() {
+        let relay = Relay {
+            credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                b"batch-access-test",
+            )),
+            meter: None,
+            native_owner_terminal: false,
+            public_url: "https://fixture.invalid".into(),
+            accounts: Default::default(),
+            publishers_changed: Default::default(),
+            root_sessions: Default::default(),
+            root_scopes: Default::default(),
+            empty_meta: crate::proxy::Proxy::empty_meta(),
+            access_sessions: Default::default(),
+            mailboxes: Default::default(),
+            transfers: crate::tunnel::server::transfer::Transfers::default(),
+            networks: crate::tunnel::server::network::Networks::default(),
+        };
+        for (owner, root) in [
+            ("alice", "/_users/bob/~device/docs"),
+            ("bob", "/_users/alice/~device/docs"),
+        ] {
+            let mut shell = Shell {
+                root: root.to_owned(),
+                cwd: root.to_owned(),
+                home: None,
+            };
+            let denied = relay.access_program(owner, &HeaderValue::from_static("Bearer synthetic"), "fixture-client", &mut shell, r#"batch {"commands":["read /note","create {\"path\":\"/new\",\"text\":\"bad\"}"]}"#, None).await.unwrap_err();
+            assert_eq!(denied["isError"], true);
+            assert_eq!(
+                denied["content"][0]["text"],
+                "batch requires the authenticated root shell"
+            );
+            assert_eq!(shell.root, root);
+            assert_eq!(shell.cwd, root);
+        }
+    }
 
     #[test]
     fn only_temporary_access_service_failures_are_retryable() {

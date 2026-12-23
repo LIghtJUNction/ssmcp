@@ -394,3 +394,129 @@ async fn unresponsive_origin_ping_is_bounded_for_another_device() {
 }
 
 mod long;
+
+// Use the actual publisher native filesystem for the write. Only its HTTP
+// response is fault-injected after the file has committed.
+#[tokio::test]
+async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch() {
+    use crate::config::native::NativeMount;
+    use hyper::service::service_fn;
+    use hyper_util::rt::TokioIo;
+    let relay = relay();
+    let _default = Device::new(&relay, "alice", "default");
+    let scratch = crate::config::native::tests::Scratch::new();
+    std::fs::write(scratch.0.join("note"), "initial").unwrap();
+    std::fs::write(scratch.0.join("later"), "unchanged").unwrap();
+    let proxy = PublisherProxy::new(Mounts::from([
+        ("/".to_owned(), Mount::Directory),
+        (
+            "/files".to_owned(),
+            Mount::Native(Arc::new(
+                NativeMount::open(&scratch.0, true, false).unwrap(),
+            )),
+        ),
+    ]));
+    let publisher = Arc::new(Publisher::default());
+    let _lease = publisher
+        .claim(HeaderValue::from_static("fixture-faulty-publisher"))
+        .unwrap();
+    register(&relay, "alice", "faulty", &publisher);
+    let mut receiver = publisher.park().unwrap();
+    let serving = publisher.clone();
+    let driver = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        while let Ok(assignment) = receiver.await {
+            while connections.try_join_next().is_some() {}
+            let proxy = proxy.clone();
+            connections.spawn(async move {
+                let service = service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                    let proxy = proxy.clone();
+                    async move {
+                        let response = if request.method() == Method::OPTIONS {
+                            Response::builder().header(header::CONTENT_TYPE, MOUNT_CATALOG_MEDIA_TYPE)
+                                .body(Body::from(json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT,"protocolVersions":[mcp::MODERN]}).to_string())).unwrap()
+                        } else {
+                            let bytes = to_bytes(Body::new(request.into_body()), SHELL_LIMIT).await.unwrap();
+                            let rpc: Value = serde_json::from_slice(&bytes).unwrap();
+                            let command = rpc["params"]["arguments"]["command"].as_str().unwrap();
+                            let result = proxy.filesystem(command).await.unwrap();
+                            if command.starts_with("append ") {
+                                assert_ne!(result["isError"], true);
+                                // A real post-commit body-stream failure, not a
+                                // pre-dispatch denial. Appending twice is observable.
+                                let stream = futures_util::stream::iter([Err::<Bytes, _>(std::io::Error::other("injected lost receipt"))]);
+                                Response::new(Body::from_stream(stream))
+                            } else if command.starts_with("write ") {
+                                // A committed valid write followed by invalid JSON-RPC identity.
+                                assert_ne!(result["isError"], true);
+                                Response::new(Body::from(json!({"jsonrpc":"2.0","id":"wrong-id","result":{"resultType":"complete","structuredContent":{"unexpected":true}}}).to_string()))
+                            } else {
+                                mcp::success(&rpc, result)
+                            }
+                        };
+                        Ok::<_, std::convert::Infallible>(response)
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(assignment.stream), service).await;
+            });
+            receiver = serving.park().unwrap();
+        }
+    });
+    let session = initialize(&relay, "alice", "/").await;
+    let commands = json!({"commands":[
+        "read /_hosts/faulty/files/note",
+        r#"write {"path":"/_hosts/faulty/files/note","text":"committed"}"#,
+        r#"write {"path":"/_hosts/faulty/files/later","text":"must not run"}"#
+    ]});
+    let (status, rpc) = shell(&relay, "alice", &session, &format!("batch {commands}")).await;
+    assert_eq!(status, StatusCode::OK, "{rpc}");
+    assert_eq!(rpc["result"]["isError"], true, "{rpc}");
+    let data = &rpc["result"]["structuredContent"];
+    assert_eq!(data["attempted"], 2, "{rpc}");
+    assert_eq!(data["remaining"], 1, "{rpc}");
+    assert_eq!(
+        data["results"][0]["result"]["structuredContent"]["text"],
+        "initial"
+    );
+    assert_eq!(
+        data["results"][1]["result"]["structuredContent"]["operation_outcome"],
+        "unknown_inspect_before_retry"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("note")).unwrap(),
+        "committed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("later")).unwrap(),
+        "unchanged"
+    );
+    let commands = json!({"commands":[
+        "read /_hosts/faulty/files/note",
+        r#"append {"path":"/_hosts/faulty/files/note","text":"-lost"}"#,
+        r#"write {"path":"/_hosts/faulty/files/later","text":"must not run"}"#
+    ]});
+    let (status, rpc) = shell(&relay, "alice", &session, &format!("batch {commands}")).await;
+    driver.abort();
+    assert_eq!(status, StatusCode::OK, "{rpc}");
+    assert_eq!(rpc["result"]["isError"], true, "{rpc}");
+    let data = &rpc["result"]["structuredContent"];
+    assert_eq!(data["attempted"], 2, "{rpc}");
+    assert_eq!(data["remaining"], 1, "{rpc}");
+    assert_eq!(
+        data["results"][0]["result"]["structuredContent"]["text"],
+        "committed"
+    );
+    assert_eq!(
+        data["results"][1]["result"]["structuredContent"]["operation_outcome"],
+        "unknown_inspect_before_retry"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("note")).unwrap(),
+        "committed-lost"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("later")).unwrap(),
+        "unchanged"
+    );
+}

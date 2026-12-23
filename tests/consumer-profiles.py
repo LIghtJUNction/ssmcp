@@ -244,6 +244,77 @@ def verify(client, daemon, root):
                 fixture["wait_for_publisher"](account_connection, publisher, f"fixture-oauth:{sub}",
                                               f"/mcp/_hosts/{device}", wait_seconds=15)
         src, dst = "/_hosts/source/files/file.bin", "/_hosts/destination/files/file.bin"
+        # Each batch uses the original authenticated MCP session's account.
+        # Same publisher names across accounts must never combine their files.
+        with contextlib.closing(fixture["Meta"](account_connection, "fixture-oauth:1")) as alice, contextlib.closing(fixture["Meta"](account_connection, "fixture-oauth:2")) as bob:
+            def batch(meta, *commands):
+                return meta.shell("batch " + json.dumps({"commands": commands}))
+            for meta, expected in ((alice, "account-0"), (bob, "account-1")):
+                commands = ("stat " + src, "read " + src, "ls /_hosts/destination/files")
+                before = meta.next_id
+                individual = [meta.structured(command) for command in commands]
+                assert meta.next_id - before == 3
+                before = meta.next_id
+                result = batch(meta, *commands)
+                assert meta.next_id - before == 1
+                assert result.get("isError") is False, result
+                data = result["structuredContent"]
+                assert data["attempted"] == 3 and data["remaining"] == 0, data
+                assert [row["result"]["structuredContent"] for row in data["results"]] == individual
+                assert data["results"][1]["result"]["structuredContent"]["text"] == expected
+            new_file = "/_hosts/destination/files/batch-proof.txt"
+            create = "create " + json.dumps({"path": new_file, "text": "alice only"})
+            result = batch(alice, create, "read " + new_file)
+            assert result.get("isError") is False, result
+            assert (root/"destination-0"/"batch-proof.txt").read_text() == "alice only"
+            assert not (root/"destination-1"/"batch-proof.txt").exists()
+            result = batch(alice, "read " + new_file, create,
+                           "write " + json.dumps({"path":new_file,"text":"must not run"}))
+            assert result.get("isError") is True and result["structuredContent"]["attempted"] == 2, result
+            assert result["structuredContent"]["remaining"] == 1
+            assert (root/"destination-0"/"batch-proof.txt").read_text() == "alice only"
+            result = batch(bob, "read " + new_file, "read " + src)
+            assert result.get("isError") is True and result["structuredContent"]["attempted"] == 1, result
+            assert result["structuredContent"]["remaining"] == 1
+            # Revoke permission between two batches even on the existing session.
+            (root/"destination-0"/"batch-proof.txt").chmod(0o200)
+            result = batch(alice, "stat " + new_file, "read " + new_file, "read " + src)
+            assert result.get("isError") is True and result["structuredContent"]["remaining"] >= 1, result
+            (root/"destination-0"/"batch-proof.txt").chmod(0o600)
+            # Reject cross-account and human actions before any stage runs.
+            for invalid in (
+                "read /_users/other/~source/files/file.bin", "human {}",
+                "read " + json.dumps({"path":"/bad\x00path"}),
+                "read " + json.dumps({"path":"/bad\npath"}),
+                "read " + json.dumps({"path":"/bad\\path"}),
+                "read /" + "a" * 4096,
+                'read {"path":"/valid","path":"/other"}',
+                'read {"path":"/valid","target":"/other"}',
+                'stat {"path":"/valid","offset":1}',
+                "read /_hosts/destination/_skills/ssmcp/SKILL.md",
+                'write {"path":"/valid","base64":"not valid *"}',
+                'read {"path":"/valid","limit":0}',
+                'read {"path":"/valid","limit":262145}',
+                'edit {"path":"/valid","old_text":"","new_text":"new"}',
+                "read /valid:bad",
+                "read /docs/.ssmcp-edit-boundary",
+
+            ):
+                rejected = batch(alice, "write " + json.dumps({"path":new_file,"text":"must not run"}), invalid)
+                assert rejected.get("isError") is True, rejected
+                assert (root/"destination-0"/"batch-proof.txt").read_text() == "alice only"
+            # A valid saved context and narrowed root cannot rebase batch paths.
+            saved = alice.structured("cd /_hosts/source/files")["context"]
+            bad = alice.shell("resume " + saved + " batch " + json.dumps({"commands":["stat /"]}))
+            assert bad.get("isError") is True, bad
+            bob_bad = bob.shell("resume " + saved + " batch " + json.dumps({"commands":["stat /"]}))
+            assert bob_bad.get("isError") is True, bob_bad
+            narrowed = alice.structured("chroot /files")
+            assert narrowed["root"] != "/", narrowed
+            rejected = batch(alice, "stat /")
+            assert rejected.get("isError") is True, rejected
+            assert batch(bob, "read " + src)["structuredContent"]["results"][0]["result"]["structuredContent"]["text"] == "account-1"
+        print("PASS real MCP batches: 3 separate calls -> 1 identical-results call per account; stop on denial and no-overwrite; reject human and cross-account actions")
         route = json.loads(cli("route", src, dst, ok=False).stdout)
         assert route["selected"] is None and all(row["eligible"] for row in route["candidates"])
         assert "--via" in route["reason"]
