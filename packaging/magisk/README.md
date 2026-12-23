@@ -152,6 +152,8 @@ Receivers with HTTP connection reuse keep completed requests on existing WSS cha
 
 Install the new ZIP for your chosen variant over the existing module to preserve configuration and sign-in. Reboot after installation to activate the new module files, then open Action to check its status. Use **Reinitialize** only when you intend to erase the module's configuration, sign-in, trust records, and logs.
 
+The [Android no-reboot update guide](../../docs/android-no-reboot-update.md) separates manager APK and publisher updates, and provides a read-only preflight to detect custom runtime files that the previous official ZIP cannot restore. It does not activate a staged module.
+
 Version 0.12.20 adds the update feed used by Magisk and KernelSU. Install this ZIP once to enable future update checks in the module manager. The feed points to the exact release ZIP and changelog for each version.
 
 ## Build
