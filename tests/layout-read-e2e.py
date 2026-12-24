@@ -78,12 +78,14 @@ def run(binaries):
         root = Path(temp)
         processes = f["Processes"](root)
         try:
-            for label, enable, system in (("disabled", False, False),
-                                          ("enabled", True, False),
-                                          ("conflict", True, True)):
+            for label, enable, system_meter, system_relay in (
+                    ("disabled", False, False, False),
+                    ("enabled", True, False, False),
+                    ("meter-only", True, True, False),
+                    ("conflict", True, True, True)):
                 site = f["Site"](label, root / label, processes, binaries,
                                  filesystem_layout_read=enable,
-                                 system_meter=system, system_relay=system)
+                                 system_meter=system_meter, system_relay=system_relay)
                 with ExitStack() as stack:
                     owner = f["Mcp"](site, f["OWNER"])
                     guest = f["Mcp"](site, f["GUEST"])
@@ -93,11 +95,11 @@ def run(binaries):
                     before = owner.structured("pwd")
                     cap = owner.structured("layout")
                     assert cap["active"] == "legacy" and cap["supported"] == ["legacy"]
-                    if not enable or system:
+                    if not enable or system_relay:
                         assert "read_only_projection" not in cap
                         assert command(owner, "ls", "/mnt")["isError"]
                         assert owner.structured("ls /_hosts/light/docs")["kind"] == "directory"
-                        if system:
+                        if system_relay and system_meter:
                             assert owner.structured("ls /_users/public")["kind"] == "directory"
                         continue
                     assert cap["read_only_projection"]["operations"] == ["ls", "stat"], cap
@@ -114,8 +116,15 @@ def run(binaries):
                                        "/_users/" + owner_name + "/~light/docs")
                     # Same privacy-filtered user catalog; no independently
                     # enumerated accounts and no visibility setting modified.
-                    equivalent_listing(owner, "/home", "/_users")
-                    equivalent_listing(guest, "/home", "/_users")
+                    owner_users = equivalent_listing(owner, "/home", "/_users")
+                    guest_users = equivalent_listing(guest, "/home", "/_users")
+                    if system_meter and not system_relay:
+                        # Meter alone must not negotiate system resources
+                        # through a receiver that keeps its flag OFF.
+                        for catalog in (owner_users, guest_users):
+                            assert "public" not in {entry["name"] for entry in catalog["entries"]}
+                        assert owner.command("ls /_users/public")["isError"]
+                        assert command(owner, "ls", "/home/public")["isError"]
                     old = owner.structured("stat /_hosts/light/docs/shared/report.txt")
                     new = structured(command(owner, "stat", "/mnt/light/docs/shared/report.txt"))
                     assert new["path"] == "/mnt/light/docs/shared/report.txt"
@@ -137,7 +146,7 @@ def run(binaries):
                     stack.callback(scoped.close)
                     scoped.structured("chroot /_hosts/light")
                     assert command(scoped, "ls", "/mnt")["isError"]
-            print("PASS real TLS gated read-only FHS: disabled by default, canonical ACL and privacy equivalent, no session change")
+            print("PASS real TLS gated read-only FHS: disabled, enabled, Meter-only, incompatible flags; canonical ACL/privacy/session preserved")
         except Exception:
             processes.diagnostics()
             raise
