@@ -9,6 +9,10 @@ on:
       - 'src/config/plugin.rs'
       - 'src/config/layout.rs'
       - 'src/config/commands.rs'
+      - 'src/server_trust.rs'
+      - 'src/publisher_oauth.rs'
+      - 'src/publisher_oauth/**'
+      - 'tests/server-trust.py'
       - 'tests/config-selection.py'
       - 'SKILLS.md'
       - 'skills/ssmcp/**'
@@ -35,6 +39,10 @@ on:
       - 'src/config/plugin.rs'
       - 'src/config/layout.rs'
       - 'src/config/commands.rs'
+      - 'src/server_trust.rs'
+      - 'src/publisher_oauth.rs'
+      - 'src/publisher_oauth/**'
+      - 'tests/server-trust.py'
       - 'tests/config-selection.py'
       - 'SKILLS.md'
       - 'skills/ssmcp/**'
@@ -82,6 +90,12 @@ jobs:
         run: cargo test --locked --all-targets
       - name: Build Linux binaries
         run: cargo build --locked --bins
+      - name: Exercise existing native portable smoke before release
+        timeout-minutes: 5
+        run: python3 tests/portable-smoke.py --bin-dir target/debug
+      - name: Check existing TLS identity and credential-release boundaries
+        timeout-minutes: 3
+        run: python3 tests/server-trust.py --bin-dir target/debug
       - name: Check offline config selection and virtual mount preview
         run: python3 tests/config-selection.py target/debug/ssmcp
       - name: Check plugin registry and real local MCP lifecycle

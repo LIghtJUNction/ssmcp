@@ -60,7 +60,20 @@ pub(super) fn latest_log(path: &Path) -> io::Result<String> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    let start = file.metadata()?.len().saturating_sub(LOG_VIEW_BYTES);
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    // Validate the opened file, not the path, before reading any log bytes.
+    // SAFETY: geteuid takes no arguments and has no side effects.
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "service log is unavailable",
+        ));
+    }
+    let start = metadata.len().saturating_sub(LOG_VIEW_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.take(LOG_VIEW_BYTES).read_to_end(&mut bytes)?;

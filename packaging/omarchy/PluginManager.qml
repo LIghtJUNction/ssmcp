@@ -207,6 +207,13 @@ FocusScope {
     })
   }
 
+  component MutedDetail: Text {
+    Layout.fillWidth: true
+    textFormat: Text.PlainText
+    color: Commons.Color.muted
+    font.pixelSize: Commons.Style.font.bodySmall
+  }
+
   ColumnLayout {
     anchors.fill: parent
     spacing: Commons.Style.space(10)
@@ -239,16 +246,12 @@ FocusScope {
       wrapMode: Text.WordWrap
       font.pixelSize: Commons.Style.font.bodySmall
     }
-    Text {
-      Layout.fillWidth: true
-      textFormat: Text.PlainText
+    MutedDetail {
       text: strings.t("pluginRuntimeStatus") + " · " + (root.runtime
         ? (root.runtime.supported ? strings.t("pluginRuntimeCount").arg(root.runtime.count)
           : strings.t("pluginRuntimeUnsupported").arg(root.runtime.platform))
         : strings.t("pluginRuntimeUnknown"))
-      color: Commons.Color.muted
       wrapMode: Text.WordWrap
-      font.pixelSize: Commons.Style.font.bodySmall
     }
     Ui.TextField {
       id: query
@@ -273,7 +276,7 @@ FocusScope {
               required property var modelData
               Layout.fillWidth: true
               bordered: root.selected === modelData.id
-              text: modelData.id + "\n" + modelData.version + " · " +
+              text: modelData.id + "\n" + strings.t("pluginManifestVersion").arg(modelData.version) + " · " +
                 strings.t(modelData.installed ? (modelData.enabled ? "pluginEnabled" : "pluginDisabled") : "pluginAvailable")
               focusable: true
               enabled: !root.operation && root.loaded
@@ -294,39 +297,35 @@ FocusScope {
         Text {
           Layout.fillWidth: true
           textFormat: Text.PlainText
-          text: root.manifest ? root.manifest.name + " · " + root.manifest.version
+          text: root.manifest ? root.manifest.name
             : root.chosen ? root.chosen.name : strings.t("pluginChoose")
           color: Commons.Color.foreground
           font.bold: true
           font.pixelSize: Commons.Style.font.body
           wrapMode: Text.WordWrap
         }
-        Text {
-          Layout.fillWidth: true
-          visible: root.pending === "update" && Boolean(root.chosen) && Boolean(root.manifest)
-          textFormat: Text.PlainText
-          text: root.chosen && root.manifest ? root.chosen.version + " → " + root.manifest.version : ""
-          color: Commons.Color.muted
-          font.pixelSize: Commons.Style.font.bodySmall
+        MutedDetail {
+          visible: Boolean(root.manifest) && Boolean(root.chosen)
+          text: root.manifest && root.chosen ? strings.t("pluginKindResource") + " · " + root.manifest.id + " · "
+            + strings.t("pluginManifestVersion").arg(root.manifest.version) + "\n"
+            + strings.t(root.pending === "install" || root.pending === "update" || !root.chosen.installed
+              ? "pluginSourceBundled" : "pluginSourceInstalled") : ""
+          wrapMode: Text.WrapAnywhere
         }
-        Text {
-          Layout.fillWidth: true
+        MutedDetail {
+          visible: root.pending === "update" && Boolean(root.chosen) && Boolean(root.manifest)
+          text: root.chosen && root.manifest ? root.chosen.version + " → " + root.manifest.version : ""
+        }
+        MutedDetail {
           visible: Boolean(root.manifest)
-          textFormat: Text.PlainText
           text: root.manifest ? root.manifest.description + "\n" + root.manifest.homepage : ""
-          color: Commons.Color.muted
-          font.pixelSize: Commons.Style.font.bodySmall
           wrapMode: Text.Wrap
         }
-        Text {
-          Layout.fillWidth: true
+        MutedDetail {
           visible: root.pending === "" && Boolean(root.configuration)
-          textFormat: Text.PlainText
           text: root.configuration ? strings.t("pluginTransport").arg(root.configuration.capabilities.transport.join(", "))
             + "\n" + strings.t("pluginRuntimeNotChecked")
             + (root.configuration.capabilities.stdio_runs_as_publisher ? "\n" + strings.t("pluginStdioWarning") : "") : ""
-          color: Commons.Color.muted
-          font.pixelSize: Commons.Style.font.bodySmall
           wrapMode: Text.WordWrap
         }
         ColumnLayout {
@@ -373,13 +372,9 @@ FocusScope {
           enabled: !root.operation
           onClicked: root.showManifest = !root.showManifest
         }
-        Text {
-          Layout.fillWidth: true
+        MutedDetail {
           visible: root.showManifest && Boolean(root.manifest)
-          textFormat: Text.PlainText
           text: root.manifest ? "SHA-256 · " + root.manifest.fingerprint : ""
-          color: Commons.Color.muted
-          font.pixelSize: Commons.Style.font.bodySmall
           wrapMode: Text.WrapAnywhere
         }
         ScrollView {

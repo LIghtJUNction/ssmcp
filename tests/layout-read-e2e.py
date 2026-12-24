@@ -170,6 +170,21 @@ def run(binaries):
                         assert ranged(owner, "/mnt/light/docs")["isError"]
                         eof = structured(ranged(owner, "/mnt/light/docs/shared/fixture.bin", offset=5))
                         assert eof["base64"] == "" and eof["offset"] == eof["next_offset"] == 5 and eof["eof"] is True
+                        # Normal explicit synthetic owner consent and revocation.
+                        # Reuse the existing guest session throughout; new stat
+                        # and read requests must observe the current grant.
+                        canonical_file = "/_hosts/light/docs/shared/fixture.bin"
+                        shared_file = "/home/" + owner_name + "/light/docs/shared/fixture.bin"
+                        assert ranged(guest, shared_file)["isError"]
+                        pending = f["grant"](owner, canonical_file, "r--")
+                        assert ranged(guest, shared_file)["isError"]
+                        f["approve"](site, pending, f["OWNER"])
+                        assert structured(ranged(guest, shared_file))["base64"] == new["base64"]
+                        assert not command(guest, "stat", shared_file).get("isError")
+                        f["revoke"](owner, canonical_file)
+                        assert ranged(guest, shared_file)["isError"]
+                        assert command(guest, "stat", shared_file)["isError"]
+                        assert structured(ranged(owner, "/mnt/light/docs/shared/fixture.bin"))["base64"] == new["base64"]
                     else:
                         assert ranged(owner, "/mnt/light/docs/shared/fixture.bin")["isError"]
                     # No public/admin/transfer/mutation fallback or FHS session.

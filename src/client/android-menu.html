@@ -6,203 +6,342 @@
 <style>
   :root {
     color-scheme: light dark;
-    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
-    --bg: #faf8f4; --ink: #28231d; --body: #4c443a; --muted: #74685a;
-    --soft: #f2eee7; --hover: #eae4da; --line: #ded6ca; --code-bg: #f1ede6;
-    --accent: #91431f; --accent-hover: #6e2d12; --accent-soft: #f1e2d3;
-    --warning: #815515; --error: #a3332d; --online: #356142;
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    --bg: #f7f8fa; --ink: #202127; --body: #454955; --muted: #5c6270;
+    --soft: #edf0f4; --hover: #e1e6ed; --line: #d6dae2; --code-bg: #edf0f7;
+    --accent: #365b95; --accent-hover: #284878; --accent-soft: #e4eaf4; --on-accent: #fff;
+    --nav: #f0f2f6; --warning: #855a13; --error: #a32731; --online: #28633f;
     --mono: ui-monospace, "Roboto Mono", "Cascadia Mono", monospace;
-    --serif: Georgia, "Songti SC", "Noto Serif CJK SC", serif;
-    --hand: "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive;
   }
   :root[data-theme="light"] { color-scheme: light; }
   :root[data-theme="dark"] {
-      color-scheme: dark;
-      --bg: #141210; --ink: #e8e1d8; --body: #c8c0b5; --muted: #9a9083;
-      --soft: #1b1815; --hover: #24201b; --line: #302a23; --code-bg: #191613;
-      --accent: #dba779; --accent-hover: #f1c49c; --accent-soft: #2b2119;
-      --warning: #e4b36e; --error: #f99a90; --online: #a6c394;
+    color-scheme: dark;
+    --bg: #0f1014; --ink: #d0d2dc; --body: #c0c4d0; --muted: #adb2c2;
+    --soft: #1a1b25; --hover: #292d39; --line: #343744; --code-bg: #181b23;
+    --accent: #bdc8e3; --accent-hover: #d4dcee; --accent-soft: #30384b; --on-accent: #252c3f;
+    --nav: #191b25; --warning: #f2c27d; --error: #ffa5ac; --online: #a5dfae;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]):not([data-theme="dark"]) {
       color-scheme: dark;
-      --bg: #141210; --ink: #e8e1d8; --body: #c8c0b5; --muted: #9a9083;
-      --soft: #1b1815; --hover: #24201b; --line: #302a23; --code-bg: #191613;
-      --accent: #dba779; --accent-hover: #f1c49c; --accent-soft: #2b2119;
-      --warning: #e4b36e; --error: #f99a90; --online: #a6c394;
+      --bg: #101114; --ink: #e6e7ec; --body: #c0c3cc; --muted: #a8aeba;
+      --soft: #1b1e24; --hover: #292d36; --line: #363a44; --code-bg: #171a20;
+      --accent: #adcbff; --accent-hover: #d1e0ff; --accent-soft: #242d3b; --on-accent: #142844;
+      --nav: #171a20; --warning: #f2c27d; --error: #ffa5ac; --online: #a5dfae;
     }
   }
   * { box-sizing: border-box; }
-  [hidden], #message:empty, #plugins-message:empty { display: none; }
+  [hidden], #message:empty, #plugins-message:empty, #preferences-message:empty { display: none !important; }
   ::selection { background: var(--accent-soft); }
+  html { scroll-padding-bottom: calc(94px + env(safe-area-inset-bottom)); }
   body {
-    max-width: 43rem; margin: 0 auto; padding: 1.15rem clamp(1.1rem, 5vw, 2.7rem) 3.2rem;
+    max-width: 52rem; margin: 0 auto; padding: clamp(42px, 9vh, 76px) clamp(18px, 4.6vw, 2rem) calc(94px + env(safe-area-inset-bottom));
     background: var(--bg); color: var(--ink); overflow-wrap: anywhere;
   }
   h1, h2, h3, p, pre { margin: 0; }
-  header, nav, footer, .line, .choices { display: flex; align-items: center; gap: .5rem; }
+  header, footer, .line, .choices, .service-actions { display: flex; align-items: center; gap: .6rem; }
   header, footer, .line { justify-content: space-between; }
-  header { align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: .85rem; }
-  .identity { min-width: 0; }
-  .kicker {
-    color: var(--accent); font: italic .92rem/1.35 var(--hand);
-    letter-spacing: .015em; margin-bottom: .2rem;
-  }
-  h1 { font: 600 clamp(2rem, 7vw, 2.7rem)/1.08 var(--serif); letter-spacing: -.055em; }
-  h1::before { content: ">_"; color: var(--accent); display: inline-block; margin-inline-end: .6em;
-    font: 600 .5em/1 var(--mono); letter-spacing: -.08em; vertical-align: .35em; }
-  h2, .section-title { font: 600 1.3rem/1.3 var(--serif); letter-spacing: -.025em; }
-  h3 { font-weight: 650; font-size: 1rem; line-height: 1.4; }
-  .preferences { display: grid; gap: .15rem; justify-items: stretch; }
-  #preferences summary { color: var(--muted); text-align: end; padding: .75rem 0; font-size: .8rem; }
-  #preferences[open] { flex-basis: 100%; margin-top: .55rem; }
-  #preferences[open] .preferences { gap: .3rem; padding-inline-start: 1rem; border-inline-start: 2px solid var(--line); }
-  #preferences label { justify-content: space-between; }
-  #preferences select { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-  #plugins-rows .secondary, nav .secondary { border: 0; color: var(--accent); padding-inline: .18rem; }
-  #plugins-rows .choices { gap: .15rem .85rem; margin-top: .35rem; }
-  #plugins-rows .choices button { justify-content: flex-start; min-width: 44px; padding-inline: 0; }
-  #plugins-rows .choices button:last-child:not(:first-child) { font-weight: 500; }
-  #plugins-rows .plugin-state { margin: .35rem 0 .18rem; font-size: .78rem; font-weight: 550; color: var(--muted); }
-  #plugins-rows .plugin-heading { align-items: flex-start; }
-  #plugins-rows .plugin-heading button { flex-shrink: 0; padding: 0 .2rem; }
-  #plugins-rows .relay { padding: 1.05rem 0 .75rem; }
-  #plugins-rows .plugin-config { padding-inline-start: .9rem; border-inline-start: 2px solid var(--line); }
-  .plugin-state[data-enabled="true"] { color: var(--online) !important; }
-  .plugin-state[data-enabled="true"]::before { content: "● "; font-size: .7em; }
-  #plugins > .detail { max-width: 33rem; }
-  #plugin-review { margin-top: .75rem; }
-  #plugins-rows h2 { margin-right: auto; }
-  .plugin-config { margin-block: .6rem; }
-  .plugin-config input { color: var(--ink); background: transparent; font: inherit; border: 0; border-bottom: 1px solid var(--line); width: 7rem; padding: .3rem; }
-  .plugin-heading .flat { color: var(--accent); }
-  #runtime-controls .config-result { font-size: .85rem; color: var(--muted); }
-
-  header label { display: inline-flex; align-items: center; gap: .4rem; }
-  #preferences-message { margin-top: .35rem; color: var(--warning); font-size: .8rem; }
-  #preferences-message:empty { display: none; }
-  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  header { margin: 0 4px 18px; }
+  .identity { display: flex; align-items: baseline; justify-content: space-between; gap: .7rem; width: 100%; min-width: 0; }
+  .glyph { width: 24px; height: 24px; flex: 0 0 auto; }
+  h1 { font-size: 33px; line-height: 1.2; font-weight: 400; letter-spacing: -.02em; }
+  .kicker { color: var(--muted); font-size: .8rem; }
+  h2 { font-size: 1rem; line-height: 1.4; font-weight: 500; }
+  h3 { font-size: 1rem; line-height: 1.4; font-weight: 500; }
   a, button, select, summary { cursor: pointer; touch-action: manipulation; font: inherit; color: inherit;
-    background: transparent; border: 0; min-height: 44px; }
-  button, a { border-radius: 6px; }
-  a, button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px;
-    font-size: .88rem; font-weight: 570; padding: .35rem .7rem; text-decoration: none; line-height: 1.35; }
+    background: transparent; border: 0; min-height: 48px; }
+  a, button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+    border-radius: 999px; min-width: 48px; font-size: .9rem; font-weight: 600; padding: .5rem .9rem;
+    text-decoration: none; line-height: 1.35; }
   button:disabled { opacity: .55; cursor: default; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   button:enabled:active, a:active { opacity: .7; }
-  label, #message, #trust p, .detail { color: var(--muted); font-size: .88rem; }
-  select { color: var(--ink); max-width: 100%; border: 1px solid var(--line); border-radius: 6px;
-    padding: .25rem .45rem; font-size: .85rem; }
+  label, #message, #trust p, .detail, .hint { color: var(--muted); font-size: .88rem; }
+  select { color: var(--ink); max-width: 100%; border: 1px solid var(--line); border-radius: 12px;
+    padding: .4rem .65rem; font-size: .9rem; }
   option { background: var(--bg); color: var(--ink); }
-  .flat { padding-inline: .25rem; color: var(--muted); }
-  .primary { color: var(--bg); background: var(--ink); border: 1px solid var(--ink); }
-  .secondary { border: 1px solid var(--line); }
-  #stop, #reset { color: var(--muted); }
-  #reset { color: var(--error); font-weight: 500; }
-  #status { font: 600 clamp(1.45rem, 6vw, 2rem)/1.2 var(--serif);
-    letter-spacing: -.025em; font-variant-numeric: tabular-nums; min-width: 0; }
-  #status[data-state="connected"] { color: var(--online); }
-  #status[data-state="failed"] { font: 600 1.15rem/1.4 system-ui, sans-serif; color: var(--error); }
-  .section-label { font: 600 .75rem/1.4 var(--mono); letter-spacing: .055em;
-    color: var(--muted); margin-bottom: .3rem; }
-  .overview { margin: 1.25rem 0 .95rem; align-items: center; padding: .9rem 1.05rem;
-    background: var(--soft); border: 1px solid var(--line); border-radius: 12px; }
-  #refresh { gap: .3rem; flex-shrink: 0; }
-  #refresh svg { width: 16px; height: 16px; transition: transform .25s ease; }
+  .flat { color: var(--accent); }
+  .primary { color: var(--on-accent); background: var(--accent); }
+  .secondary { background: var(--soft); border: 1px solid var(--line); }
+  #reset { color: var(--error); }
+  .overview { align-items: center; gap: 18px; }
+  .overview-content { flex: 1; min-width: 0; }
+  .status-card { border-radius: 20px; min-height: 112px; display: flex; flex-direction: column; justify-content: center; padding: 17px 18px; background: var(--accent-soft); }
+  .status-symbol { width: 31px; height: 31px; color: var(--body); }
+  .status-symbol .status-ok { display:none; }
+  .status-card[data-state="connected"] .status-symbol .status-ok { display:inline; }
+  .status-card[data-state="connected"] .status-symbol .status-wait { display:none; }
+  #status { font-weight: 400; font-size: 15px; line-height: 1.35; font-variant-numeric: tabular-nums; min-width: 0; }
+  #status[data-state="connected"] { color: var(--body); }
+  #status[data-state="failed"] { color: var(--error); font-size: 1.12rem; }
+  .section-label { font-size: 20px; font-weight: 500; color: var(--ink); margin-bottom: 3px; }
+  #refresh { flex: 0 0 auto; border-radius: 50%; padding: 0; }
+  #refresh .glyph { width: 24px; height: 24px; }
+  #refresh span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .service-actions { flex-wrap: wrap; justify-content: flex-start; gap: .2rem; margin-top: .08rem; }
+  .service-actions button { flex: 0 1 auto; padding: .3rem .65rem; font-size: .82rem; font-weight: 500; }
+  .service-actions .secondary { background: transparent; border: 0; color: var(--accent); }
+  #message { margin: .3rem 0 .45rem; white-space: pre-line; }
+  .app { margin-top: .65rem; padding: .1rem 0 .45rem; border-top: 1px solid var(--line); align-items: center; flex-wrap: wrap; gap: 0 .5rem; }
+  .app > .glyph { width: 21px; height: 21px; color: var(--accent); }
+  #app { flex: 1; min-width: 0; justify-content: flex-start; text-align: start; padding-inline: .25rem; font-weight: 500; }
+  #app-message { flex: 1 0 100%; color: var(--muted); font-size: .77rem; padding-inline: 1.85rem .1rem; }
+  #verifier-message { padding: .5rem .8rem; }
+  #trust, #config, #relay-section, main > details, footer { margin-top: 1rem; }
+  #relay-section { padding: .2rem 0; }
+  main > details { padding: .12rem 0; border-top: 1px solid var(--line); }
+  #config, #trust { border-radius: 16px; background: var(--soft); padding: .75rem .85rem; }
+  #relay-section h2, main > details > summary { display: flex; align-items: center; gap: .7rem; }
+  #relay-section h2 .glyph, main > details > summary .glyph { color: var(--accent); }
+  #relay-section h2 { color: var(--body); font-size: 14px; font-weight: 500; margin: 0 16px 9px; }
+  #relay-section h2 .glyph { display:none; }
+  #relay-empty { margin-top: .5rem; }
+  #relays:not([hidden]) + #relay-empty { display: none; }
   @keyframes ssmcp-spin { to { transform: rotate(360deg); } }
   #refresh[data-busy="true"] svg { animation: ssmcp-spin .9s linear infinite; }
   .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .25rem 0 .55rem; }
-  .log-filter { flex: 1 1 11rem; min-height: 38px; padding: .35rem .65rem; border: 1px solid var(--line);
-    border-radius: 8px; background: var(--soft); color: var(--ink); font: .85rem/1.4 var(--mono); }
+  .log-filter { flex: 1 1 11rem; min-height: 38px; padding: .35rem .65rem; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--ink); font: .85rem/1.4 var(--mono); }
   .log-filter:focus { outline: none; border-color: var(--accent); background: var(--bg); }
   #log-copy { min-height: 38px; padding: .25rem .7rem; font-size: .8rem; }
-  nav, .choices { flex-wrap: wrap; }
-  nav button { flex: 0 1 auto; }
-  #app { color: var(--accent); justify-content: flex-start; padding-inline: 0; flex: 0 0 auto; }
-  .app { margin-top: .4rem; flex-wrap: wrap; column-gap: .9rem; row-gap: 0; justify-content: flex-start; }
-  #app-message { flex: 1 1 10rem; font-size: .83rem; color: var(--muted); }
-  #save { flex: 0 1 auto; }
-  #message { margin: .65rem 0; white-space: pre-line; }
-  #trust, #config, #relays, main > details { margin-top: 1.6rem; }
-  #relays, main > details { border-top: 1px solid var(--line); }
-  #relays { padding-top: 1.15rem; }
-  #relays h2 { margin-bottom: .45rem; }
   #relay-list, #plugins-rows { min-width: 0; }
+  .relay { padding: .6rem 0; }
+  #relay-list { background: var(--soft); border-radius: 19px; overflow: hidden; }
+  #relay-list > .relay { padding: 11px 16px; min-height: 70px; }
+  #relay-list > .relay + .relay { border-top: 3px solid var(--bg); }
+  #relay-list > .relay > .line { justify-content: flex-start; gap: 15px; }
+  #relay-list .relay-name { flex: 1; }
+  .relay-glyph { width:26px; height:26px; position:relative; flex:0 0 26px; color: var(--body); }
+  .relay-glyph::before, .relay-glyph::after { content:""; position:absolute; left:3px; width:18px; height:7px; border:1.6px solid currentColor; border-radius:2px; }
+  .relay-glyph::before { top:3px; } .relay-glyph::after { top:14px; }
   .relay + .relay { border-top: 1px solid var(--line); }
-  #config label:not([hidden]) { display: block; }
-  #shell-help code { display: block; margin-top: .4rem; font: .8rem/1.6 var(--mono); user-select: all; }
-  #shell-help .warning, #verifier-message { color: var(--warning); }
-  #trust-fingerprint { user-select: all; -webkit-user-select: all; }
-  #trust { border-left: 2px solid var(--accent); padding: .5rem 0 .5rem .9rem; }
-  #trust p, #trust code { display: block; margin: .35rem 0 .8rem; }
-  #trust span, .hint { font-size: .8rem; color: var(--muted); }
-  textarea, pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: .8rem; }
-  textarea { display: block; width: 100%; min-height: 15rem; margin: .75rem 0;
-    font: .85rem/1.65 var(--mono); color: inherit; tab-size: 2; resize: vertical; }
-  .relay { padding: .8rem 0; }
-  .relay:last-child { padding-bottom: .35rem; }
-  .relay-name { min-width: 0; font: 550 .83rem/1.5 var(--mono); }
+  .relay:last-child { padding-bottom: .3rem; }
+  .relay-name { min-width: 0; font-size: 16px; font-weight: 500; line-height: 1.35; }
   .relay-name bdi { display: inline-block; max-width: 100%; }
-  .relay-state { color: var(--muted); font-size: .82rem; flex-shrink: 0; max-width: 44%; text-align: end; }
-  .relay-state::before { content: ""; display: inline-block; width: .42rem; height: .42rem; border-radius: 50%;
-    background: currentColor; margin-inline-end: .35rem; vertical-align: .08em; }
-  .relay-state[data-state="connected"] { color: var(--online); }
-  .copy { color: var(--accent); }
+  .relay-account, .relay-host { display: block; min-width: 0; }
+  .relay-host { font-size: 13.5px; color: var(--muted); line-height: 1.35; margin-top: 2px; font-weight: 400; }
+  .relay-state { color: var(--muted); font-size: 13px; font-weight: 400; flex-shrink: 0; max-width: 36%; text-align: end; }
+  .relay-state::before, .plugin-state[data-enabled="true"]::before { content: ""; display: inline-block; width: .55rem; height: .55rem;
+    border-radius: 50%; background: currentColor; margin-inline-end: .35rem; vertical-align: .08em; }
+  .relay-state[data-state="connected"], .plugin-state[data-enabled="true"] { color: var(--online); }
   .relay-state[data-state="failed"] { color: var(--error); }
   .relay-state[data-state="authorizing"], .relay-state[data-state="trust"] { color: var(--warning); }
   .detail { margin-top: .32rem; }
   .hint { margin-top: .45rem; }
-  .hint button, .relay > button { flex-shrink: 0; max-width: 44%; color: var(--accent); }
-  .hint button { font-size: .8rem; }
-  .device-code { font: 600 clamp(1.12rem, 5vw, 1.5rem)/1.5 var(--mono);
-    letter-spacing: .045em; user-select: all; -webkit-user-select: all; }
-  .copy { flex-shrink: 0; max-width: 46%; }
-  .sign-in { color: var(--accent); border: 1px solid var(--line); flex: 0 1 auto; min-width: 0; }
-  .sign-in::after, footer a::after, .external-link::after {
-    content: "↗"; margin-inline-start: .35em; font: 500 .9em/1 var(--mono);
-  }
-  .choices { margin-top: .55rem; }
-  main > details > summary { padding-block: .65rem; font: 600 1.3rem/1.4 var(--serif); letter-spacing: -.025em; }
-  summary::marker { color: var(--accent); }
-  .inset-note { margin-top: .3rem; }
-  .inset-note summary { min-height: 44px; padding-block: .58rem; font-size: .85rem; color: var(--accent); }
-  .inset-note .detail { padding-inline-start: .85rem; border-left: 1px solid var(--line); }
-  .external-link { color: var(--accent); padding-inline: 0; justify-content: flex-start;
-    text-decoration: underline; text-underline-offset: .22em; }
-  .plugin-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-block: .2rem .15rem; }
-  .plugin-toolbar .detail { flex: 1; margin: 0; }
-  .plugin-toolbar #plugins-refresh { padding-inline: 0; color: var(--accent); white-space: nowrap; }
-  #plugins-rows h2 { font-size: 1.07rem; line-height: 1.4; font-family: system-ui, sans-serif; }
-  .plugin-id { display: block; font: 400 .78rem/1.45 var(--mono); color: var(--muted); letter-spacing: 0; margin-top: .12rem; }
-  .plugin-state { color: var(--body); }
-  .runtime-row .lead { color: var(--body); margin-top: .35rem; }
-  .runtime-row .external-link { margin-top: .1rem; }
+  .hint button, .relay > button, .copy { flex-shrink: 0; max-width: 48%; color: var(--accent); font-size: .8rem; }
+  .device-code { font: 650 clamp(1.12rem, 5vw, 1.5rem)/1.5 var(--mono); letter-spacing: .045em; user-select: all; }
+  .sign-in { color: var(--accent); border: 1px solid var(--line); min-width: 0; }
+  .sign-in::after, footer a::after, .external-link::after { content: "↗"; font: 500 .9em/1 var(--mono); }
+  .choices { flex-wrap: wrap; margin-top: .55rem; }
+  #config label:not([hidden]) { display: block; }
+  #shell-help code { display: block; margin-top: .4rem; font: .8rem/1.6 var(--mono); user-select: all; }
+  #shell-help .warning, #verifier-message, #preferences-message { color: var(--warning); }
+  #trust { border: 1px solid var(--warning); }
+  #trust p, #trust code { display: block; margin: .35rem 0 .8rem; }
+  #trust span { font-size: .8rem; color: var(--muted); }
+  #trust-fingerprint { user-select: all; }
+  textarea, pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 14px; padding: .8rem; }
+  textarea { display: block; width: 100%; min-height: 15rem; margin: .75rem 0; color: inherit; font: .85rem/1.65 var(--mono); tab-size: 2; resize: vertical; }
   pre { max-height: 42vh; overflow: auto; white-space: pre-wrap; font: .8rem/1.55 var(--mono); }
-  footer { margin-top: 1.9rem; padding-top: .45rem; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  main > details > summary { cursor: pointer; font-size: 1rem; font-weight: 500; list-style: none; min-height: 48px; }
+  main > details > summary::-webkit-details-marker { display: none; }
+  main > details > summary::after { content: ""; width: 9px; height: 9px; margin-inline-start: auto; flex: 0 0 auto;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+  main > details[open] > summary::after { transform: rotate(225deg); }
+  .inset-note summary { padding-block: .65rem; color: var(--accent); font-size: .85rem; }
+  .inset-note .detail { padding-inline-start: .85rem; border-left: 2px solid var(--line); }
+  .external-link { color: var(--accent); padding-inline: 0; justify-content: flex-start; text-decoration: underline; text-underline-offset: .22em; }
+  .plugin-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+  .plugin-toolbar .detail { flex: 1; margin: 0; }
+  .plugin-search { display: grid; gap: .35rem; margin-block: .85rem; font-weight: 600; }
+  .plugin-search > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .plugin-search input::placeholder { color:var(--muted); }
+  .plugin-search input { font: inherit; min-width: 0; min-height: 48px; width: 100%; padding: .65rem .85rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 16px; }
+  #plugins-rows h2 { font-size: 1rem; margin-inline-end: auto; }
+  .plugin-id { display: block; font: 400 .78rem/1.45 var(--mono); color: var(--muted); margin-top: .12rem; }
+  .plugin-state { color: var(--muted); font-size: .8rem; font-weight: 600; margin-top: .3rem; }
+  .plugin-heading { align-items: flex-start; }
+  #plugins-rows .choices button { font-size: .83rem; }
+  .plugin-switch { position:relative; flex:0 0 60px; width:60px; min-width:60px; min-height:48px; padding:0; border-radius:24px; }
+  .plugin-switch::before { content:""; position:absolute; width:52px; height:31px; left:4px; border:2px solid var(--muted); border-radius:20px; background:var(--soft); }
+  .plugin-switch::after { content:""; position:absolute; width:19px; height:19px; left:11px; border-radius:50%; background:var(--muted); }
+  .plugin-switch[aria-checked="true"]::before { border-color:var(--accent); background:var(--accent); }
+  .plugin-switch[aria-checked="true"]::after { width:23px; height:23px; left:29px; background:var(--on-accent); }
+  .plugin-switch:disabled { opacity:.55; }
+  .plugin-gear::before { content:"⚙︎"; font-size:19px; }
+  .plugin-meta .detail { margin:.2rem 0; overflow-wrap:anywhere; }
+  #plugins-rows .secondary { color: var(--accent); }
+  .plugin-config { margin-block: .6rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--line); }
+  .plugin-config input { color: var(--ink); background: var(--code-bg); font: inherit; width: 7rem; padding: .5rem; border: 1px solid var(--line); border-radius: 10px; }
+  .runtime-row .lead { color: var(--body); margin-top: .35rem; }
+  #runtime-controls .config-result, #preferences-message { font-size: .85rem; }
+  #plugin-review { margin-top: .75rem; }
+  .preferences { margin-top: .3rem; display: grid; background:var(--soft); border-radius:19px; overflow:hidden; }
+  .preferences label { display:flex; align-items:center; justify-content:space-between; gap:.8rem; font-weight:500; font-size:16px; min-height:70px; padding:12px 17px; color:var(--ink); }
+  .preferences label + label { border-top:3px solid var(--bg); }
+  .preferences select { min-width: 105px; max-width: 55%; font-size:15px; font-weight:400; }
+  footer { flex-wrap: wrap; padding: .25rem .2rem; }
   footer a { color: var(--accent); }
-  @media (max-width: 25rem) {
-    nav { gap: .4rem; }
-    nav button { flex: 0 1 auto; padding-inline: .55rem; }
-    .choices { gap: .4rem; }
-    .choices button { flex: 0 1 auto; padding-inline: .55rem; }
-    .overview { align-items: center; }
-    #status[data-state="failed"] { font-size: 1rem; }
+  .section-nav {
+    position: fixed; z-index: 2; bottom: 0; left: 50%; transform: translateX(-50%);
+    width: min(100%, 52rem); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .15rem; padding: 7px 10px calc(9px + env(safe-area-inset-bottom));
+    background: var(--nav); border-top: 1px solid var(--line);
+  }
+  .section-nav button { display: flex; flex-direction: column; gap: 3px; min-width: 0; min-height: 56px;
+    padding: .1rem .15rem; font-size: 12.5px; font-weight: 400; text-align: center; border-radius: 8px; }
+  .nav-icon { display: grid; place-items: center; width: 59px; max-width: 100%; height: 31px; border-radius: 19px; color: var(--accent); }
+  .nav-icon .glyph { width: 24px; height: 24px; }
+  .section-nav button[aria-current="page"] { color: var(--accent); }
+  .section-nav button[aria-current="page"] .nav-icon { color: var(--accent); background: var(--accent-soft); }
+  .section-nav button:not([aria-current="page"]) .nav-icon { color: var(--muted); }
+  .section-nav button:focus-visible .nav-icon, .section-nav button:hover .nav-icon { background: var(--accent-soft); }
+  .page-panel { margin-top: 14px; }
+  .native-caption { margin: 18px 16px 9px; font-size:14px; font-weight:500; color:var(--body); }
+  .native-group { border-radius:19px; background:var(--soft); overflow:hidden; }
+  .native-row { width:100%; min-height:70px; border-radius:0; padding:10px 16px; justify-content:flex-start; gap:16px; text-align:start; color:var(--ink); font-weight:400; }
+  .native-row + .native-row { border-top:3px solid var(--bg); }
+  .native-row .row-copy { flex:1; min-width:0; text-align:start; }
+  .native-row .row-title { display:block; font-size:16px; font-weight:500; }
+  .native-row .row-subtitle { display:block; color:var(--muted); font-size:13.5px; margin-top:2px; font-weight:400; }
+  .native-row .glyph { width:26px; height:26px; color:var(--body); }
+  .native-row .chevron { width:19px; height:19px; margin-left:auto; color:var(--muted); }
+  .native-row:hover { background:var(--hover); }
+  .native-row:focus-visible { outline-offset:-3px; }
+  #home-management, #connections-page { margin-top:14px; }
+  #settings-page > h2, #preferences > h2, .settings-config h2 { color: var(--body); font-size:14px; font-weight:500; margin:18px 16px 9px; }
+  .settings-config { margin-block: .65rem 1rem; }
+  .settings-config h2 { color: var(--body); font-size: 14px; }
+  .config-summary { margin: .45rem 0; padding: .35rem .75rem; background: var(--soft); border-radius: 14px; }
+  .config-summary > div { padding: .55rem 0; display: flex; align-items: baseline; justify-content: space-between; gap: .8rem; }
+  .config-summary > div + div { border-top: 1px solid var(--line); }
+  .config-summary dt { font-size: .9rem; flex: 0 0 auto; }
+  .config-summary dd { margin: 0; min-width: 0; color: var(--muted); text-align: end; font-size: .78rem; }
+  .settings-config #edit { display: flex; width: 100%; justify-content: flex-start; font-weight: 500; text-align: start; }
+  .settings-config #edit::after { content: none; }
+  :root[data-page="relays"] .status-card { background: var(--accent-soft); }
+  #settings-page .service-actions { background:var(--soft); padding:11px 17px; min-height:70px; }
+  #settings-page .service-actions button { min-height:48px; font-size:16px; }
+  #app-settings-slot:not(:empty) .app { background:var(--soft); border-top:3px solid var(--bg); padding:6px 17px; margin:0; }
+  .service-settings-group > details { background:var(--soft); border-top:3px solid var(--bg); padding:8px 17px; min-height:70px; }
+  #settings-page > details { border-top: 1px solid var(--line); padding-top: .2rem; }
+  #settings-page > details > summary { display: flex; align-items: center; gap: .6rem; }
+  #plugins > .plugin-toolbar { margin-top: .3rem; }
+  .plugin-group { color: var(--body); font-size: 14px; margin: .1rem 0 .55rem; font-weight: 500; }
+  #plugins-rows > .runtime-row { background: var(--soft); border-radius: 19px; padding: 15px 17px; margin-block: 18px; }
+  #plugins-rows > .plugin-catalog-row { background: var(--soft); padding: 16px 17px; }
+  #plugins-rows > .plugin-catalog-row[data-first="true"] { margin-top: 18px; border-radius: 19px 19px 0 0; border-top: 0; }
+  #plugins-rows > .plugin-catalog-row[data-last="true"] { border-bottom-left-radius: 19px; border-bottom-right-radius: 19px; padding-bottom: 16px; }
+  #navigation-message, #plugin-global-message { color: var(--muted); font-size: .85rem; margin-block: .4rem; }
+  @media (min-width: 46rem) {
+    .status-card { padding: 17px 20px; }
+    .service-actions { justify-content: flex-start; }
+    .service-actions button { flex: 0 0 auto; }
   }
   @media (hover: hover) {
-    a:hover, .flat:enabled:hover, summary:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: .22em; }
-    .secondary:enabled:hover, .sign-in:hover { background: var(--soft); }
+    a:hover, .flat:enabled:hover { background: var(--hover); }
+    .secondary:enabled:hover { background: var(--hover); }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
   }
 </style>
-<header>
+<header id="home" tabindex="-1">
   <div class="identity">
-    <p class="kicker" data-i18n="menu_kicker"></p>
-    <h1>SSMCP</h1>
+    <h1 id="page-title" tabindex="-1">SSMCP</h1>
   </div>
-  <details id="preferences">
-    <summary data-i18n="display_settings"></summary>
+
+</header>
+<main>
+  <section class="status-card" id="status-card">
+  <div class="line overview">
+    <svg class="status-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path class="status-ok" d="M7 12l3 3 7-7"/><path class="status-wait" d="M12 7v5m0 4h.01"/></svg>
+    <div class="overview-content">
+      <p class="section-label" id="service-state" data-i18n="menu_service_label"></p>
+      <p id="status" role="status"></p>
+    </div>
+    <button class="flat" id="refresh" disabled>
+      <svg class="glyph" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 11a8 8 0 1 1-2.3-4.7L20 9M20 4v5h-5"/>
+      </svg>
+      <span data-i18n="refresh_now"></span>
+    </button>
+  </div>
+  </section>
+  <p id="message" role="status"></p>
+  <p id="navigation-message" role="status" hidden></p>
+  <p id="plugin-global-message" role="status" hidden></p>
+  <section id="trust" aria-labelledby="trust-title" hidden>
+    <h2 id="trust-title" data-i18n="trust_title"></h2>
+    <p data-i18n="trust_explanation"></p>
+    <code id="trust-target"></code>
+    <span data-i18n="trust_server"></span><code id="trust-server"></code>
+    <span data-i18n="trust_fingerprint"></span><code id="trust-fingerprint"></code>
+    <p id="trust-purpose"></p>
+    <div class="choices">
+      <button class="primary" id="trust-approve" data-i18n="trust_approve" disabled></button>
+      <button id="trust-reject" data-i18n="trust_reject" disabled></button>
+    </div>
+  </section>
+  <p id="verifier-message" class="detail" role="status" hidden></p>
+  <section id="relay-section" tabindex="-1" aria-labelledby="relay-title">
+    <h2 id="relay-title"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1m4-11h6m-6 11h6"/></svg><span data-i18n="relays"></span></h2>
+    <div id="relays" hidden><div id="relay-list"></div></div>
+    <p id="relay-empty" class="detail" data-i18n="relay_status_empty"></p>
+  </section>
+  <section id="home-management" class="page-panel"><h2 class="native-caption" data-i18n="menu_local_management"></h2><div class="native-group"><button type="button" class="native-row" id="home-config"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v6h5M8 13h8M8 17h8"/></svg><span class="row-copy"><span class="row-title" data-i18n="edit_config"></span><span class="row-subtitle" data-i18n="menu_config_file"></span></span><svg class="glyph chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button><button type="button" class="native-row" id="home-logs"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg><span class="row-copy"><span class="row-title" data-i18n="recent_log"></span><span class="row-subtitle" data-i18n="menu_logs_subtitle"></span></span><svg class="glyph chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button></div></section>
+  <section id="connections-page" class="page-panel" hidden><h2 class="native-caption" data-i18n="menu_connection_management"></h2><div class="native-group"><button type="button" class="native-row" id="connections-config"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v6h5M8 13h8M8 17h8"/></svg><span class="row-copy"><span class="row-title" data-i18n="menu_relay_config"></span><span class="row-subtitle" data-i18n="menu_config_file"></span></span><svg class="glyph chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button></div><p class="detail" data-i18n="connections_intro"></p></section>
+  <div id="app-alert-slot"></div>
+  <div class="line app" id="app-section" hidden>
+    <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/></svg>
+    <button class="flat" id="app" data-i18n="app_action" aria-describedby="app-message verifier-message" disabled></button>
+    <p id="app-message" role="status"></p>
+  </div>
+  <section id="plugins" class="page-panel" tabindex="-1" hidden>
+
+    <div class="plugin-toolbar">
+      <p class="detail" data-i18n="plugins_intro"></p>
+      <button class="flat" id="plugins-refresh" data-i18n="refresh_now" disabled></button>
+    </div>
+    <label class="plugin-search"><span data-i18n="plugins_search"></span><input type="search" id="plugins-search" autocomplete="off" spellcheck="false" maxlength="120"></label>
+    <p class="detail" id="plugins-search-empty" role="status" data-i18n="plugins_search_empty" hidden></p>
+    <p class="detail" id="plugins-message" role="status"></p>
+    <div id="plugins-rows"></div>
+    <div id="runtime-controls" hidden>
+      <button class="flat" id="edit-shell" data-i18n="plugin_configuration" aria-controls="config" disabled></button>
+      <p id="shell-result" class="config-result" role="status"></p>
+      <div id="runtime-editor-home"></div>
+    </div>
+    <details class="inset-note">
+      <summary data-i18n="plugins_read_more"></summary>
+      <p class="detail" data-i18n="plugins_warning"></p>
+      <p class="detail" data-i18n="plugins_git_publish"></p>
+      <a class="external-link" href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/plugins.md" target="_blank" rel="noopener noreferrer" data-i18n="plugin_guide"></a>
+    </details>
+    <p class="detail" data-i18n="plugins_android_mcp_unavailable"></p>
+    <p class="detail" data-i18n="plugins_create_unavailable"></p>
+    <pre id="plugin-review" tabindex="0" hidden></pre>
+  </section>
+  <section id="settings-page" class="page-panel" hidden>
+  <section class="settings-config"><h2 data-i18n="menu_local_config"></h2><div class="native-group"><button type="button" class="native-row" id="edit" aria-controls="config" disabled><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v6h5M8 13h8M8 17h8"/></svg><span class="row-copy"><span class="row-title" data-i18n="edit_config"></span><span class="row-subtitle" data-i18n="menu_config_details"></span></span><svg class="glyph chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button></div><p class="detail" data-i18n="config_persisted_note"></p></section>
+  <div id="config-home"><section id="config" hidden>
+    <label id="config-help" for="config-text" data-i18n="config_help"></label>
+    <div id="shell-help" hidden>
+      <h2 id="shell-title" tabindex="-1" data-i18n="edit_shell"></h2>
+      <label for="config-text"><code>/data/adb/ssmcp/shell.toml</code></label>
+      <p class="detail warning" data-i18n="shell_warning"></p>
+      <p class="hint" data-i18n="shell_auth"></p>
+      <p class="hint" data-i18n="shell_path"></p>
+      <code>nopasswd = [["/system/bin/id", "-u"]]</code>
+    </div>
+    <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+    <div class="choices">
+      <button class="primary" id="save" data-i18n="save_config" disabled></button>
+      <button id="cancel" data-i18n="cancel_edit" disabled></button>
+    </div>
+  </section></div>
+  <section id="preferences" tabindex="-1">
+    <h2 data-i18n="display_settings"></h2>
     <div class="preferences">
       <label><span data-i18n="language"></span>
         <select id="language">
@@ -220,97 +359,34 @@
       </label>
     </div>
     <p id="preferences-message" role="status"></p>
-  </details>
-</header>
-<main>
-  <div class="line overview">
-    <div>
-      <p class="section-label" data-i18n="menu_service_label"></p>
-      <p id="status" role="status"></p>
-    </div>
-    <button class="flat" id="refresh" disabled>
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M20 11a8 8 0 1 1-2.3-4.7L20 9M20 4v5h-5"/>
-      </svg>
-      <span data-i18n="refresh_now"></span>
-    </button>
-  </div>
-  <nav aria-label="SSMCP">
+  </section>
+    <h2 data-i18n="menu_service_controls"></h2>
+  <div class="native-group service-settings-group">
+  <nav class="service-actions" aria-label="SSMCP">
     <button class="primary" id="start" data-i18n="start" disabled></button>
     <button class="secondary" id="stop" data-i18n="stop" disabled></button>
-    <button class="secondary" id="edit" data-i18n="edit_config" aria-controls="config" disabled></button>
   </nav>
-  <p id="message" role="status"></p>
-  <div class="line app">
-    <button class="flat" id="app" data-i18n="app_action" aria-describedby="app-message verifier-message" disabled></button>
-    <p id="app-message" role="status"></p>
-  </div>
-  <p id="verifier-message" class="detail" role="status" hidden></p>
-  <div id="config-home"><section id="config" hidden>
-    <label id="config-help" for="config-text" data-i18n="config_help"></label>
-    <div id="shell-help" hidden>
-      <h2 id="shell-title" tabindex="-1" data-i18n="edit_shell"></h2>
-      <label for="config-text"><code>/data/adb/ssmcp/shell.toml</code></label>
-      <p class="detail warning" data-i18n="shell_warning"></p>
-      <p class="hint" data-i18n="shell_auth"></p>
-      <p class="hint" data-i18n="shell_path"></p>
-      <code>nopasswd = [["/system/bin/id", "-u"]]</code>
-    </div>
-    <textarea id="config-text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
-    <div class="choices">
-      <button class="primary" id="save" data-i18n="save_config" disabled></button>
-      <button id="cancel" data-i18n="cancel_edit" disabled></button>
-    </div>
-  </section></div>
-  <section id="trust" aria-labelledby="trust-title" hidden>
-    <h2 id="trust-title" data-i18n="trust_title"></h2>
-    <p data-i18n="trust_explanation"></p>
-    <code id="trust-target"></code>
-    <span data-i18n="trust_server"></span><code id="trust-server"></code>
-    <span data-i18n="trust_fingerprint"></span><code id="trust-fingerprint"></code>
-    <p id="trust-purpose"></p>
-    <div class="choices">
-      <button class="primary" id="trust-approve" data-i18n="trust_approve" disabled></button>
-      <button id="trust-reject" data-i18n="trust_reject" disabled></button>
-    </div>
-  </section>
-  <section id="relays" aria-labelledby="relay-title" hidden>
-    <h2 id="relay-title" data-i18n="relays"></h2>
-    <div id="relay-list"></div>
-  </section>
-  <details id="plugins">
-    <summary data-i18n="plugins_title"></summary>
-    <div class="plugin-toolbar">
-      <p class="detail" data-i18n="plugins_intro"></p>
-      <button class="flat" id="plugins-refresh" data-i18n="refresh_now" disabled></button>
-    </div>
-    <details class="inset-note">
-      <summary data-i18n="plugins_read_more"></summary>
-      <p class="detail" data-i18n="plugins_warning"></p>
-      <a class="external-link" href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/plugins.md" target="_blank" rel="noopener noreferrer" data-i18n="plugin_guide"></a>
-    </details>
-    <p class="detail" id="plugins-message" role="status"></p>
-    <div id="plugins-rows"></div>
-    <div id="runtime-controls" hidden>
-      <button class="flat" id="edit-shell" data-i18n="plugin_configuration" aria-controls="config" disabled></button>
-      <p id="shell-result" class="config-result" role="status"></p>
-      <div id="runtime-editor-home"></div>
-    </div>
-    <pre id="plugin-review" tabindex="0" hidden></pre>
-  </details>
+  <div id="app-settings-slot"></div>
   <details id="logs">
-    <summary data-i18n="recent_log"></summary>
+    <summary><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></svg><span data-i18n="recent_log"></span></summary>
     <div class="log-toolbar">
       <input id="log-filter" class="log-filter" type="search" placeholder="Filter logs…" aria-label="Filter logs" autocomplete="off" spellcheck="false">
       <button type="button" class="secondary" id="log-copy" data-i18n="log_copy"></button>
     </div>
     <pre id="log" tabindex="0"></pre>
   </details>
-</main>
+  </div>
 <footer>
   <a class="flat" href="SSMCP_GUIDE_URL" target="_blank" rel="noopener noreferrer" data-i18n="guide"></a>
   <button class="flat" id="reset" data-i18n="reset" disabled></button>
 </footer>
+  </section>
+</main>
+<nav class="section-nav" aria-label="SSMCP">
+  <button type="button" id="nav-home"><span class="nav-icon"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 21v-7h6v7"/></svg></span><span data-i18n="menu_home"></span></button>
+  <button type="button" id="nav-relays"><span class="nav-icon"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1m4-11h6m-6 11h6"/></svg></span><span data-i18n="menu_connections"></span></button>
+  <button type="button" id="nav-plugins"><span class="nav-icon"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span data-i18n="plugins_title"></span></button>
+  <button type="button" id="nav-settings"><span class="nav-icon"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="var(--soft)"/><circle cx="16" cy="12" r="2" fill="var(--soft)"/><circle cx="10" cy="17" r="2" fill="var(--soft)"/></svg></span><span data-i18n="menu_settings"></span></button>
+</nav>
 <script src="/menu.js" defer></script>
 </html>

@@ -60,6 +60,9 @@ final class Mcp implements AutoCloseable {
     }
     private static final String MODERN = "2026-07-28";
     private static final String[] LEGACY = {"2025-11-25", "2025-06-18", "2025-03-26"};
+    // Presentation helpers use the same exact supported protocol constants.
+    static boolean modernProtocol(String v){return MODERN.equals(v);}
+    static boolean legacyProtocol(String v){return Arrays.asList(LEGACY).contains(v);}
     private static final String MCP = "io.modelcontextprotocol/";
     private static final String DISCOVER = "server/discover";
 

@@ -15,7 +15,7 @@ use crate::config::{
     valid_mount,
 };
 
-use super::{MAX_CONFIG_BYTES, Update, read, save, save_checked};
+use super::{MAX_CONFIG_BYTES, Update, read, save_checked};
 
 #[derive(Clone, Serialize)]
 struct Source {
@@ -351,7 +351,7 @@ pub(super) fn edit(path: &Path, change: Edit) -> Result<()> {
             }
         }
     }
-    write_document(path, original, document)
+    write_document(path, original, document, &change.revision)
 }
 
 fn mount_value(source: String, mode: u16) -> Item {
@@ -427,19 +427,8 @@ pub(super) fn add_resource(path: &Path, new: NewResource) -> Result<()> {
             &mount.path,
             mount_value(format!("resource:{}", new.path), mount.mode.bits()?),
         );
-
-        let contents = document.to_string();
-        if contents.len() as u64 > MAX_CONFIG_BYTES {
-            return Err("configuration exceeds 1 MiB".into());
-        }
-        return save_checked(path, Update { original, contents }, |selected, original| {
-            if new.revision != source_revision(selected, original)? {
-                return Err("configuration changed on disk; reload before saving".into());
-            }
-            Ok(())
-        });
     }
-    write_document(path, original, document)
+    write_document(path, original, document, &new.revision)
 }
 
 fn validate_resource_mount(snapshot: &Value, mount: &NewResourceMount) -> Result<()> {
@@ -525,13 +514,24 @@ fn insert_resource(
     Ok(())
 }
 
-fn write_document(path: &Path, original: Option<String>, document: DocumentMut) -> Result<()> {
+fn write_document(
+    path: &Path,
+    original: Option<String>,
+    document: DocumentMut,
+    expected_revision: &str,
+) -> Result<()> {
     let contents = document.to_string();
     if contents.len() as u64 > MAX_CONFIG_BYTES {
         return Err("configuration exceeds 1 MiB".into());
     }
-    Config::parse_with_dropins(path, &contents)?;
-    save(path, Update { original, contents })
+    // All structured edits share the same complete snapshot check inside
+    // the commit lock. Changes to drop-ins while waiting must require reload.
+    save_checked(path, Update { original, contents }, |selected, original| {
+        if expected_revision != source_revision(selected, original)? {
+            return Err("configuration changed on disk; reload before saving".into());
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

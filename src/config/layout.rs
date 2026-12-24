@@ -265,6 +265,78 @@ fn plan(
     Ok((receipt, sidecar_text))
 }
 
+/// Preview only ordinary direct native declarations, not live file types or
+/// registered identity. Names remain separate from the canonical routes.
+fn prefix_preview(
+    prefix: &str,
+    config: &super::Config,
+    host: &super::Host,
+) -> crate::Result<serde_json::Value> {
+    let root = prefix
+        .strip_prefix('/')
+        .and_then(|rest| rest.split('/').next());
+    if prefix == "/"
+        || prefix.len() > 256
+        || !valid_mount(prefix)
+        || reserved_mount(prefix)
+        || crate::proxy::is_guide_path(prefix)
+        || prefix.contains(['~', '$'])
+        || root.is_none_or(|name| name.starts_with('_') || matches!(name, "home" | "mnt" | "srv"))
+    {
+        return Err("invalid or reserved display prefix".into());
+    }
+    let mut paths = BTreeSet::new();
+    let mut candidates = Vec::new();
+    let mut skipped = 0;
+    for (key, declaration) in config.mounts.iter().chain(host.mounts.iter()) {
+        let path = device_path(key)?;
+        if !paths.insert(path.clone()) || paths.len() > 512 {
+            return Err(
+                "duplicate canonical target or too many declared mounts for prefix preview".into(),
+            );
+        }
+        let spec = declaration.get_ref();
+        if path != "/"
+            && !spec.resource().trim().is_empty()
+            && !spec.resource().starts_with("resource:")
+            && spec.temporary().is_none()
+        {
+            let proposed = format!("{prefix}{path}");
+            if proposed.len() > 4096 {
+                return Err("proposed display path too long".into());
+            }
+            candidates
+                .push(serde_json::json!({"device_target":path,"proposed_display_path":proposed}));
+        } else {
+            skipped += 1;
+        }
+    }
+    // Check all declared paths, including skipped mount kinds, so a native
+    // parent never implies ownership of a distinct nested declaration.
+    for path in &paths {
+        if path == "/" && paths.len() > 1 {
+            return Err(
+                "overlapping canonical targets; prefix preview requires separate mounts".into(),
+            );
+        }
+        let child = format!("{path}/");
+        if paths
+            .range(child.clone()..)
+            .next()
+            .is_some_and(|p| p.starts_with(&child))
+        {
+            return Err(
+                "overlapping canonical targets; prefix preview requires separate mounts".into(),
+            );
+        }
+    }
+    Ok(serde_json::json!({
+        "prefix":prefix, "status":"proposed_only", "mappings":candidates,
+        "non_native_or_root_skipped":skipped, "native_types_verified":false,
+        "registered_identity_verified":false, "server_collision_check_pending":true
+    }))
+}
+
 /// A compare-and-swap dry-run receipt binds the exact immutable source
 /// snapshot and sidecar bytes, without displaying or writing their contents.
 /// Future mutation must independently re-read and validate under the root lock.
@@ -274,12 +346,24 @@ pub(super) fn migrate(
     config: &super::Config,
     target: &str,
     expect: Option<&str>,
+    prefix: Option<&str>,
 ) -> crate::Result<serde_json::Value> {
     let (mut receipt, sidecar) = plan(path, config, target)?;
-    let (destination, _) = config
+    let (destination, host) = config
         .host(target)
         .map_err(|_| "unknown configured target")?;
-    let bytes = serde_json::to_vec(&("ssmcp-layout-migrate-v2", destination, snapshot, sidecar))?;
+    let bytes = if let Some(prefix) = prefix {
+        receipt["publication_prefix"] = prefix_preview(prefix, config, host)?;
+        serde_json::to_vec(&(
+            "ssmcp-layout-prefix-preview-v1",
+            destination,
+            snapshot,
+            sidecar,
+            prefix,
+        ))?
+    } else {
+        serde_json::to_vec(&("ssmcp-layout-migrate-v2", destination, snapshot, sidecar))?
+    };
     let revision = data_encoding::HEXLOWER
         .encode(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
     if expect.is_some_and(|value| value != revision) {

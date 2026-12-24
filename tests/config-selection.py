@@ -66,6 +66,137 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     result = run("-F", main, "config", "get", "publisher_name")
     assert result.returncode == 0 and json.loads(result.stdout) == "fixture", result
 
+    # The dedicated files-only template must work without sign-in or an existing
+    # config. A user explicitly selecting it never overwrites the other file.
+    example = Path(__file__).resolve().parents[1] / "examples/file-first.toml"
+    selected = root / "onboarding"
+    selected.mkdir()
+    config = selected / "config.toml"
+    config.write_bytes(example.read_bytes())
+    original = config.read_bytes()
+    shared = selected / "shared"
+    shared.mkdir()
+    note = shared / "note.txt"
+    note.write_text("harmless synthetic text")
+    if os.name != "nt":
+        # The root directory mode is not recursive: select a natively read-only,
+        # non-executable test file instead of relying on the mount to rewrite it.
+        note.chmod(0o400)
+    unrelated = main.read_bytes()
+    assert run("-F", config, "--check-config").returncode == 0
+    info = run("-F", config, "mount", "show", "/files")
+    assert info.returncode == 0 and json.loads(info.stdout)["mode"] == "0500", info
+    listing = run("-F", config, "shell", "ls /files")
+    assert listing.returncode == 0 and "note.txt" in listing.stdout, listing
+    if os.name != "nt":
+        observed = run("-F", config, "shell", "stat /files/note.txt")
+        assert observed.returncode == 0 and json.loads(observed.stdout)["mode"] == "0400", observed
+    assert run("-F", config, "mount", "show", "/inbox").returncode != 0
+    assert config.read_bytes() == original and main.read_bytes() == unrelated
+    # Syntax validity does not claim the source or the account is ready.
+    missing_source = selected / "broken.toml"
+    missing_source.write_bytes(original.replace(b'source = "shared"', b'source = "missing"'))
+    assert run("-F", missing_source, "--check-config").returncode == 0
+    assert run("-F", missing_source, "shell", "ls /files").returncode != 0
+    unsupported = selected / "unsupported.toml"
+    unsupported.write_bytes(original.replace(b'mode = "0500"', b'mode = "0500", read_only = true'))
+    assert run("-F", unsupported, "--check-config").returncode != 0
+
+    # Leading-slash mount keys are rooted in the publisher, not the global
+    # consumer namespace or the native filesystem. One shared configuration
+    # can select explicit per-relay names without rewriting its mount keys.
+    device = root / "device-relative.toml"
+    device.write_text(
+        'publisher_name = "phk110"\n'
+        '[mounts]\n"/docs" = { source = "synthetic-readonly.txt", mode = "0444" }\n'
+        '[hosts."alice@example.test"]\nalias = "local-device"\n'
+        '[hosts."alice@other.example"]\nalias = "other-device"\npublisher_name = "other-phone"\n'
+    )
+    before_device = device.read_bytes()
+    assert run("-F", device, "--check-config").returncode == 0
+    for target, name in (("local-device", "phk110"), ("other-device", "other-phone")):
+        result = run("-F", device, "config", "layout-check", target)
+        assert result.returncode == 0 and not result.stderr, result
+        receipt = json.loads(result.stdout)
+        assert receipt["declared_mounts"] == [
+            {"device_target": "/docs", "virtual_target": f"/mnt/{name}/docs"}
+        ], receipt
+        assert receipt["runtime_layout_enabled"] is False
+        assert "synthetic-readonly.txt" not in result.stdout
+        assert device.read_bytes() == before_device
+
+    # The existing mount-specific editor checks canonical conflicts before
+    # writing. The same target on distinct host scopes remains valid.
+    scoped = root / "scoped-mounts.toml"
+    scoped.write_text('publisher_name = "fixture"\n'
+                      '[hosts."alice@example.test"]\nalias = "one"\n'
+                      '[hosts."alice@other.example"]\nalias = "two"\n'
+                      '[hosts."alice@example.test".mounts]\n'
+                      '"/notes/" = { source = "", mode = "0500" }\n')
+    before_scoped = scoped.read_bytes()
+    for scope in ((), ("--host", "one")):
+        result = run("-F", scoped, "mount", "add", "/notes", "", "--mode", "0500", *scope)
+        assert result.returncode != 0 and "conflicting scope" in result.stderr, result
+        assert scoped.read_bytes() == before_scoped
+    result = run("-F", scoped, "mount", "add", "/notes", "", "--host", "two", "--mode", "0500")
+    assert result.returncode == 0, result
+    for scope in ("one", "two"):
+        result = run("-F", scoped, "config", "layout-check", scope)
+        assert result.returncode == 0 and json.loads(result.stdout)["declared_mounts"] == [
+            {"device_target":"/notes", "virtual_target":"/mnt/fixture/notes"}], result
+
+    # Prefix preview is declaration-only, bounded, non-mutating and revision-bound.
+    prefix_config = root / "prefix-preview.toml"
+    prefix_config.write_text(
+        'publisher_name = "${HOSTNAME}"\n'
+        '[mounts]\n"/notes" = "/not-present/private-source-marker"\n'
+        '"/empty" = ""\n"/tool" = "resource:/tool"\n'
+        '[resources."/tool"]\ntype = "streamable-http"\nurl = "http://127.0.0.1:9/mcp"\n'
+        '[hosts."alice@example.test"]\nalias = "fixture"\n'
+        '[hosts."alice@example.test".mounts]\n"/documents" = "not-present-dir"\n'
+    )
+    original = prefix_config.read_bytes()
+    def prefix_plan(*args):
+        return run("-F", prefix_config, "config", "layout-migrate", "fixture", "--dry-run", *args)
+    previous = json.loads(prefix_plan().stdout)
+    proposal = prefix_plan("--prefix", "/work")
+    assert proposal.returncode == 0 and not proposal.stderr, proposal
+    receipt = json.loads(proposal.stdout)
+    assert receipt["declared_mounts"] == previous["declared_mounts"]
+    assert receipt["publisher_identity"] == previous["publisher_identity"] == "symbolic"
+    assert receipt["runtime_layout_enabled"] is False and receipt["migration"]["writes"] == 0
+    assert receipt["publication_prefix"] == {
+        "prefix":"/work", "status":"proposed_only", "mappings":[
+            {"device_target":"/notes","proposed_display_path":"/work/notes"},
+            {"device_target":"/documents","proposed_display_path":"/work/documents"},
+        ], "non_native_or_root_skipped":2, "native_types_verified":False,
+        "registered_identity_verified":False, "server_collision_check_pending":True,
+    }, receipt
+    assert "private-source-marker" not in proposal.stdout and "not-present-dir" not in proposal.stdout
+    revision = receipt["migration"]["revision"]
+    assert revision != previous["migration"]["revision"]
+    assert prefix_plan("--prefix", "/work", "--expect", revision).returncode == 0
+    same_target = run("-F", prefix_config, "config", "layout-migrate", "alice@example.test", "--dry-run", "--prefix", "/work", "--expect", revision)
+    assert same_target.returncode == 0, same_target
+    other_target = run("-F", prefix_config, "config", "layout-migrate", "bob@example.test", "--dry-run", "--prefix", "/work", "--expect", revision)
+    assert other_target.returncode != 0 and not other_target.stdout, other_target
+    assert prefix_plan("--prefix", "/other", "--expect", revision).returncode != 0
+    assert prefix_plan("--expect", revision).returncode != 0
+    assert prefix_plan("--prefix", "/work", "--prefix", "/other").returncode != 0
+    for bad in ("/", "relative", "/work/", "/work//x", "/work/../x", "/_admin", "/_shared", "/home/alice", "/mnt/device", "/srv/groups", "/${HOSTNAME}", "/~name", "/" + "x" * 256):
+        bad_result = prefix_plan("--prefix", bad)
+        assert bad_result.returncode != 0 and not bad_result.stdout, bad_result
+    assert run("-F", prefix_config, "config", "layout-check", "fixture", "--prefix", "/work").returncode != 0
+    assert run("-F", prefix_config, "config", "layout-migrate", "fixture", "--prefix", "/work").returncode != 0
+    assert prefix_config.read_bytes() == original
+    assert not (root / "client-layout.toml").exists()
+    assert json.loads(prefix_plan().stdout) == previous
+    for conflicting in ('"/notes/" = "other"\n', '"/notes/sub" = "nested"\n'):
+        prefix_config.write_bytes(original + conflicting.encode())
+        rejected = prefix_plan("--prefix", "/work")
+        assert rejected.returncode != 0 and not rejected.stdout, rejected
+    prefix_config.write_bytes(original)
+
     # The virtual layout preview neither resolves identity nor opens resources.
     preview = root / "layout.toml"
     preview.write_text(
@@ -166,5 +297,78 @@ source='/mnt/${HOSTNAME}/home'
     assert result.returncode == 1 and not result.stdout, result
     assert "PRIVATE_ENV_MARKER" not in result.stderr, result
     assert "invalid declared configuration" in result.stderr, result
+
+# On Linux prove the actual CLI observes a complete revision after acquiring
+# the same commit lock as ordinary local configuration tools.
+if sys.platform.startswith("linux"):
+    import fcntl
+    import time
+
+    with tempfile.TemporaryDirectory(prefix="ssmcp-config-commit-") as directory:
+        root = Path(directory)
+        env = dict(os.environ, HOME=directory, XDG_CONFIG_HOME=directory)
+        config = root / "ssmcp/config.toml"
+        config.parent.mkdir()
+        dropins = config.with_suffix(".d")
+        dropins.mkdir()
+        fragment = dropins / "fixture.toml"
+        original = '[mounts]\n"/local-test" = {mode = "0400"}\n'
+        for action, fields in (
+            ("mount", dict(previous="/local-test", path="/renamed-test", source="", mode="0400")),
+            ("resource", dict(path="/local-fixture", transport="http", source="http://127.0.0.1:19777/mcp")),
+            ("resource", dict(path="/local-fixture", transport="http", source="http://127.0.0.1:19777/mcp",
+                              mount=dict(path="/local-fixture-view", mode="0400"))),
+        ):
+            config.write_text(original)
+            fragment.write_text("# revision one\n")
+            tree = subprocess.run(
+                [client, "config", "tree"], env=env, text=True,
+                capture_output=True, check=True, timeout=5,
+            )
+            revision = json.loads(tree.stdout)["revision"]
+            with config.with_suffix(".toml.lock").open("a+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with subprocess.Popen(
+                    [client, "config", action], env=env,
+                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as process:
+                    try:
+                        process.stdin.write(json.dumps(dict(revision=revision, **fields)) + "\n")
+                        process.stdin.flush()
+                        # Wait for the child's commit-lock boundary, not a timed guess.
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            assert process.poll() is None, "config edit exited before commit lock"
+                            wait = Path(f"/proc/{process.pid}/wchan").read_text().strip()
+                            if "lock" in wait:
+                                break
+                            time.sleep(0.02)
+                        else:
+                            raise AssertionError("config edit did not reach the commit lock")
+                        fragment.write_text("# revision two\n")
+                        fcntl.flock(lock, fcntl.LOCK_UN)
+                        stdout, stderr = process.communicate(timeout=5)
+                        assert process.returncode != 0 and "changed" in stderr and not stdout, action
+                        assert config.read_text() == original, "stale edit changed main config"
+                        assert fragment.read_text() == "# revision two\n", "stale edit changed drop-in"
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+                            process.wait(timeout=3)
+            # A fresh complete revision can still be committed normally.
+            tree = subprocess.run(
+                [client, "config", "tree"], env=env, text=True,
+                capture_output=True, check=True, timeout=5,
+            )
+            fresh_revision = json.loads(tree.stdout)["revision"]
+            result = subprocess.run(
+                [client, "config", action], env=env,
+                input=json.dumps(dict(revision=fresh_revision, **fields)) + "\n",
+                text=True, capture_output=True, timeout=5,
+            )
+            assert result.returncode == 0, result.stderr
+            assert config.read_text() != original
+            assert fragment.read_text() == "# revision two\n"
+    print("PASS structured config commit CAS rejects changed drop-in under lock; fresh retry succeeds")
 
 print("PASS explicit config selection, implicit default compatibility and read-only layout preview")

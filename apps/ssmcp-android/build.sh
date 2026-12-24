@@ -96,6 +96,10 @@ if [[ ! $expected_code =~ ^[0-9]+$ || $expected_code != "$manifest_code" ||
 fi
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$manifest" --java "$work/java" "${extra[@]}" -o "$work/base.apk" "$work/res.zip"
+# Use the already verified bundled companion manifest as the display-only
+# native reference, not a network update check or a hard-coded release guess.
+mkdir -p "$work/java/app/ssmcp/relay"
+printf 'package app.ssmcp.relay; final class ReleaseReference { static final String CORE="%s"; }\n'   "${expected_name%.*}" > "$work/java/app/ssmcp/relay/ReleaseReference.java"
 find src "$work/java" -name '*.java' > "$work/files"
 if [[ ${1:-} == --fixture ]]; then
   sed -i '/\/Main.java$/d' "$work/files"

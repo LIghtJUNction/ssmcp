@@ -1,15 +1,19 @@
-# Filesystem layout protocol contract (proposal; not enabled)
+# Filesystem layout protocol contract (read-only subset and proposal)
 
 The public SSMCP filesystem shell currently uses the legacy namespace.
 An explicitly versioned layout capability must precede the use of a different
 namespace. Do not infer support from a website option, a client configuration
 preference, or a server software version. This document describes the
-candidate contract. It is available only in this source candidate, not the deployed receiver.
+existing opt-in read-only subset and compatibility requirements for later
+migration. The former fixed directory taxonomy is superseded by the
+[user-chosen prefix proposal](path-prefix-migration.md).
+Check the authenticated receiver capability for actual availability; a
+released binary alone is not evidence that a particular relay has enabled it.
 
 ## Discovery and compatibility check
 
-On the existing authenticated account-root shell, the candidate read-only
-`layout` command will return a structured result:
+On the existing authenticated account-root shell, the read-only
+`layout` command returns a structured result:
 
 ```json
 {"schema":1,"active":"legacy","supported":["legacy"],"preview_only":["fhs"]}
@@ -22,10 +26,10 @@ receiver really implements all required operations. Unsupported schemas,
 unknown fields, duplicate fields and malformed requests also fail closed.
 No client should silently present a FHS layout after such an error.
 
-## Feature-off read-only projection candidate
+## Default-off read-only projection
 
 A separate receiver setting, `[meter].filesystem_layout_read_v1`, defaults
-to false. Only an isolated compatibility fixture enables it currently.
+to false. Actual availability is determined by compatible receiver configuration and the negotiated descriptor.
 It does not enable system resources, alter existing private visibility, or
 activate an FHS session. The read-only subset is explicitly unavailable when
 the receiver's system-resources flag is set, until a future typed public
@@ -71,19 +75,21 @@ of work already started. A result must match canonical path, requested
 offset, bounded decoded bytes and a consistent next offset, size and EOF.
 Only the display path changes; validated bytes remain exact.
 
-The separate MCPFS source candidate adds an explicit `--layout fhs --read-only`
+The MCPFS implementation provides an explicit `--layout fhs --read-only`
 remote mount with positive versioned capability negotiation; the receiver
 supplies a synthetic root with only `/home` and `/mnt`. It uses the same
 stat/list/read envelope, rejects unsupported mutation/execution, and uses
 read-only/noexec/nodev/nosuid FUSE options. A disabled or older receiver
-cannot cause a fallback to the legacy namespace. The candidate does not
+cannot cause a fallback to the legacy namespace. The read-only implementation does not
 extend the transfer or invocation interface or activate production flags. Disabled or older receivers reject the explicit envelope without
 fallback. Keep the flag off on deployed receivers until independently
 reviewed and verified with the compatible full stack.
 
-## Future negotiated FHS
+## Compatibility requirements for later migration
 
-The receiver, not the caller, must interpret each negotiated display path.
+The current read-only FHS paths are preserved compatibility behavior, not a
+mandated future directory structure. The receiver, not the caller, must
+interpret each negotiated display path.
 Every operation must still resolve to the existing authorized resource
 before dispatch. Transfer/upload/download use the existing absolute
 `/_hosts/DEVICE/...` paths until genuine negotiated FHS support exists.

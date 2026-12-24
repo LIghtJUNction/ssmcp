@@ -4,6 +4,26 @@ Each command has one job: login saves authorization, publishing opens a connecti
 
 [简体中文](cli-management.zh-CN.md) · [Back to the README](../README.md)
 
+## Everyday command index
+
+Prefer one spelling per task. Run `ssmcp --help` to discover advanced or platform-specific options.
+
+| Task | Command |
+| --- | --- |
+| First-time setup | `ssmcp setup` |
+| Saved local account state | `ssmcp auth list` |
+| Configuration location / validation | `ssmcp config path` / `ssmcp config validate` |
+| Declared mounts / resources | `ssmcp mount list` / `ssmcp resource list` |
+| Browse entries in an authorized filesystem | `ssmcp resource ls PATH` |
+| Ordinary file transfer | [`ssmcp transfer`](routing.md) |
+| Managed local plugins | `ssmcp plugin list` |
+
+Use `login` and `logout` instead of repeating their grouped aliases. Prefer
+`config unset` over its `remove` alias. `config validate` provides JSON;
+`--check-config` remains available for readable validation. These existing
+interfaces stay compatible. Local declarations and saved account state do
+not prove that a device is online.
+
 ## A short working sequence
 
 Replace `alice@receiver.example` with your connection name and receiver address. The first login still requires checking the server's public-key fingerprint and authorizing in a browser or on another signed-in device.
@@ -142,11 +162,15 @@ ssmcp config set /mounts/~1notes /srv/shared-notes --string
 ssmcp config unset /mounts/~1notes
 ```
 
+The `~1` spelling belongs only to the configuration editor’s JSON Pointer. The TOML key is still `"/notes"` under `[mounts]`, and the mount-specific command uses the literal path (`ssmcp mount show /notes`). A nested mount key such as `/notes/archive` uses `/mounts/~1notes~1archive` only when addressing the configuration field.
+
 Replace example paths with your actual directories. New fields go into the main file by default; `--fragment 20-notes.toml` selects a file in the main file's `.d` directory. Existing fields are edited in their unique source file, preserving other fragments and existing comments. An explicit fragment that differs from the field's source produces an error naming the owner. Edit individual leaf fields when a table spans multiple files.
 
 Changes are validated as a combined configuration before being saved. Mount edits follow the existing reload rules. Connection settings such as target, port, CA, or publisher name require a publisher restart. See [modular configuration](configuration.d.md).
 
 ## Manage mounts and resources
+
+The built-in relay skills catalog retains its canonical `/_skills` path for older clients. The Android Manager root labels it `skills` with a relay skills detail; an ordinary publisher mount named `/skills` remains separate and unchanged. The label is not a path alias.
 
 ```sh
 ssmcp mount list

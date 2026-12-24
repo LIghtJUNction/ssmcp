@@ -156,7 +156,7 @@ abstract class Surface extends Activity {
             case PERMISSION:return lang("当前账号没有访问权限，请向资源所有者申请。","This account has no access. Request access from the resource owner.");
             case APPROVAL:return lang("需要在中继上确认访问权限。","Confirm access on the relay approval page.");
             case LAYOUT:return lang("此中继尚未提供完整只读 Linux 目录布局，可以手动打开传统挂载根目录。","Full read-only Linux layout is unavailable on this relay. You can manually open the legacy mount root.");
-            case VERSION:return lang("中继与应用没有共同支持的 MCP 版本，请核对双方版本或联系运营者。","No shared MCP protocol version. Check the client and relay versions or contact the operator.");
+            case VERSION:return lang("中继与应用协议不兼容，本次操作已停止。建议尽快升级到兼容版本，或联系运营者。","Incompatible client and relay protocols. The operation was stopped. Upgrade to compatible versions soon or contact the operator.");
             case UNAVAILABLE:return lang("中继或设备暂时不可用，请检查设备状态后重试。","The relay or device is temporarily unavailable. Check its status and retry.");
             default:break;
         }

@@ -76,6 +76,8 @@ $ssmcpExe = Join-Path $env:USERPROFILE '.cargo\bin\ssmcp.exe'
 
 ## 先在本地试用文件树
 
+若希望保留已有配置、先使用最小的普通文件挂载，请参见[文件优先](file-first.zh-CN.md)。
+
 [示例配置](../examples/quickstart.toml) 使用 0.20.0 的 `source`、`mode` 语法。下面会创建独立的演示目录，并下载对应发布版的示例。从源码目录操作时，也可直接复制其中的 `examples/quickstart.toml`。
 
 ### Linux 和 macOS

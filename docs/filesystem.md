@@ -4,6 +4,16 @@
 
 SSMCP places local paths and MCP connections in one filesystem. Nodes are files or directories; `rwx` permissions determine which operations are allowed. A skill is an ordinary directory containing instructions. An MCP connection is an ordinary directory containing executable files and resource files. The online entry point exposes one `shell` tool.
 
+**Separation plan (not yet implemented).** The shell frontend currently ships
+with SSMCP and uses its shared filesystem operations. The planned independent
+Shell package will have its own build, version, tests and release process;
+the Core remains responsible for resource identity, authentication,
+authorization and relay behavior. Begin by separating packaging, documentation
+and dependencies, then verify compatibility with existing client/relay
+versions and the current command and error contracts. A separately released
+frontend does not create an additional execution endpoint, broaden access,
+or replace the existing authorization checks.
+
 ## 1. Configure paths
 
 ```toml
@@ -24,7 +34,7 @@ Replace the sources with existing paths. The last entry requires a running MCP s
 
 `mode` is an octal string that limits the mounted node's permissions without changing the source's operating system permissions. The source and consumer authorization can restrict access further. A directory's mode does not recursively replace its descendants' modes; restrict the underlying files and receiver authorization when limiting an entire tree.
 
-Keep the namespaces separate: `./notes` is a source on the publisher, `/notes` is its local SSMCP mount, and `/_hosts/laptop/notes` addresses it through the relay. Use `ls /_hosts` and `ls /_hosts/laptop` to discover the actual device and mount names.
+Keep the namespaces separate: `./notes` is a native source on the publisher; `/notes` is a key rooted inside that device’s SSMCP tree. The legacy relay path is `/_hosts/laptop/notes`; the negotiated read-only FHS view projects the same authorized resource at `/mnt/laptop/notes`. Configure only the device-local key. Discover the registered device and its mounts using the relay’s actual listing; the read-only projection never adds write or execution permission.
 
 ## 2. Try the local tree
 

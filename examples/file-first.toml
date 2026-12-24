@@ -1,0 +1,11 @@
+# Files-only example; copy to a NEW directory, never replace an existing config.
+# Create the dedicated local shared directory and select its ordinary files first.
+# This is not a recursive read-only mount. Choose ordinary non-executable files
+# with native read-only permissions; the directory mode controls only this node.
+publisher_name = "${HOSTNAME}"
+
+[mounts]
+"/files" = { source = "shared", mode = "0500" }
+# Optional separate inbox; create the local directory and explicitly opt in.
+# Existing receiver authorization and local filesystem permission still apply.
+# "/inbox" = { source = "inbox", mode = "0700" }

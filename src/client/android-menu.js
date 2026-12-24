@@ -41,12 +41,35 @@ const reject = document.querySelector("#trust-reject");
 const plugins = document.querySelector("#plugins");
 const pluginsRefresh = document.querySelector("#plugins-refresh");
 const pluginsRows = document.querySelector("#plugins-rows");
+const pluginsSearch = document.querySelector("#plugins-search");
+const pluginsSearchEmpty = document.querySelector("#plugins-search-empty");
 const pluginsMessage = document.querySelector("#plugins-message");
 const pluginReview = document.querySelector("#plugin-review");
+const pageTitle = document.querySelector("#page-title");
+const statusCard = document.querySelector("#status-card");
+const relaySection = document.querySelector("#relay-section");
+const connectionsPage = document.querySelector("#connections-page");
+const settingsPage = document.querySelector("#settings-page");
+const appSection = document.querySelector("#app-section");
+const appAlertSlot = document.querySelector("#app-alert-slot");
+const appSettingsSlot = document.querySelector("#app-settings-slot");
+const homeManagement = document.querySelector("#home-management");
+const homeConfig = document.querySelector("#home-config");
+const connectionsConfig = document.querySelector("#connections-config");
+const serviceState = document.querySelector("#service-state");
+let appLocation;
+
+const navigationMessage = document.querySelector("#navigation-message");
+const pluginGlobalMessage = document.querySelector("#plugin-global-message");
+const pages = ["home", "relays", "plugins", "settings"];
+let currentPage = "home";
+let navigationBlocked = false;
+
 const presetIds = new Set(["p2mcp", "desktop-commander"]);
 let pluginCatalog;
 let pluginBusy = false;
 let pluginFeedback = "";
+const pluginFingerprints = new Map();
 let pluginEditor;
 let pluginPortDraft = "";
 let rawLogText = "";
@@ -257,8 +280,14 @@ function renderRelays() {
     row.renderKey = key;
     row.replaceChildren();
     const line = element(row, "div", "line");
+    element(line, "span", "relay-glyph").setAttribute("aria-hidden", "true");
     const name = element(line, "span", "relay-name");
-    for (const label of target.match(/[^.@]+[.@]?|[.@]/g) || []) element(name, "bdi", "", label);
+    const separator = target.lastIndexOf("@");
+    const parts = separator > 0 ? [["relay-account", target.slice(0, separator)], ["relay-host", target.slice(separator)]] : [["relay-account", target]];
+    for (const [style, value] of parts) {
+      const part = element(name, "span", style);
+      for (const label of value.match(/[^.@]+[.@]?|[.@]/g) || []) element(part, "bdi", "", label);
+    }
     element(line, "span", "relay-state", text("relay_" + state)).dataset.state = state;
     if (state === "failed" && item.detail) element(row, "p", "detail", item.detail);
     if (state === "authorizing" || state === "failed") loginChoices(row, target, item, pending);
@@ -282,6 +311,7 @@ function updateSave() {
 
 function translate() {
   document.documentElement.lang = locale();
+  pluginsSearch.placeholder = text("plugins_search");
   for (const item of document.querySelectorAll("[data-i18n]")) {
     item.textContent = text(item.dataset.i18n);
   }
@@ -300,6 +330,35 @@ function readVerifier(response) {
   verifier = ["missing", "old", "unknown", "ready"].includes(state) ? state : null;
 }
 
+// Existing actionable relay/approval states remain visible while on other pages.
+// Navigation changes only the presentation; the session fragment, editors,
+// existing handlers and server state remain untouched.
+function renderPageVisibility() {
+  const relayAttention = (view?.relays || []).some(item =>
+    ["authorizing", "failed", "trust"].includes(item.state) || item.prompt);
+  const serviceAttention = disconnected || view?.state === "failed" || !!view?.trust;
+  const overview = currentPage === "home" || currentPage === "relays";
+  document.documentElement.dataset.page = currentPage;
+  statusCard.hidden = !overview && !serviceAttention && !relayAttention;
+  relaySection.hidden = !overview && !relayAttention;
+  homeManagement.hidden = currentPage !== "home";
+  connectionsPage.hidden = currentPage !== "relays";
+  plugins.hidden = currentPage !== "plugins";
+  settingsPage.hidden = currentPage !== "settings";
+  const appAttention = ["app_pending", "app_check_failed", "app_install_failed", "app_feed_old", "app_busy", "app_unknown"].includes(appFeedback.key);
+  const appTarget = currentPage === "settings" ? appSettingsSlot : appAlertSlot;
+  if (appLocation !== appTarget) { appTarget.append(appSection); appLocation = appTarget; }
+  appSection.hidden = currentPage !== "settings" && verifierMessage.hidden && !appAttention;
+  const label = {home: "SSMCP", relays: text("menu_connections"), plugins: text("plugins_title"), settings: text("menu_settings")};
+  sync(pageTitle, "textContent", label[currentPage]);
+  for (const page of pages) document.querySelector("#nav-" + page).setAttribute("aria-current", page === currentPage ? "page" : "false");
+  if (config.hidden && !busy) navigationBlocked = false;
+  navigationMessage.hidden = !navigationBlocked;
+  sync(navigationMessage, "textContent", navigationBlocked ? text("menu_finish_edit") : "");
+  pluginGlobalMessage.hidden = currentPage === "plugins" || !pluginFeedback || pluginFeedback === "plugin_config_changed";
+  sync(pluginGlobalMessage, "textContent", pluginGlobalMessage.hidden ? "" : text(pluginFeedback));
+}
+
 function renderApp() {
   const { key, version } = appFeedback;
   const warn = verifier && verifier !== "ready" && !["app_pending", "app_feed_old"].includes(key);
@@ -307,6 +366,7 @@ function renderApp() {
   sync(verifierMessage, "textContent", warn ? text("verifier_" + verifier) : "");
   sync(app, "disabled", !view || disconnected || expired || key === "app_pending");
   sync(appMessage, "textContent", text(key).replace("{version}", () => version ? " " + version : ""));
+  renderPageVisibility();
 }
 
 function render() {
@@ -321,6 +381,9 @@ function render() {
   sync(message, "textContent", shellMessage ? "" : describe(messageKey ? { key: messageKey, detail: messageDetail }
     : startFeedback || (redundant ? null : feedback)));
   sync(status.dataset, "state", disconnected ? "failed" : view?.state || "");
+  statusCard.dataset.state = status.dataset.state;
+  const stateTitle = !disconnected && view?.state === "connected" ? text("menu_service_running") : text("menu_service_label");
+  sync(serviceState, "textContent", stateTitle);
   const display = disconnected ? text(expired ? "menu_disconnected" : "menu_reconnecting")
     : !view ? text("loading")
     : count || text("menu_" + view.state) || text("status_" + view.state) || view.description;
@@ -340,6 +403,8 @@ function render() {
     sync(button, "disabled", disabled);
     sync(button, "hidden", !config.hidden);
   }
+  sync(homeConfig, "disabled", disabled || !config.hidden);
+  sync(connectionsConfig, "disabled", disabled || !config.hidden);
   sync(cancel, "disabled", busy);
   sync(stop, "hidden", view?.state === "stopped" && !startPending);
   sync(start, "hidden", !!count && (startPending || view?.state === "connected"));
@@ -358,6 +423,7 @@ function render() {
   sync(document.querySelector("#trust-purpose"), "textContent", peer?.purpose || "");
   sync(approve, "disabled", disabled || !peer);
   sync(reject, "disabled", disabled || !peer);
+  renderPageVisibility();
 }
 
 function renderRuntime(runtime) {
@@ -365,20 +431,16 @@ function renderRuntime(runtime) {
   const row = element(pluginsRows, "div", "relay runtime-row");
   const top = element(row, "div", "line plugin-heading");
   const heading = element(top, "h2", "", text("runtime_title"));
-  element(heading, "span", "plugin-id", "ssmcp-unix");
+  element(heading, "span", "plugin-id", text("plugin_kind_runtime") + " · ssmcp-unix");
   top.append(editShell);
   const active = ["bundled", "companion", "both", "unverified", "missing", "incomplete"].includes(runtime.active)
     ? runtime.active : "unverified";
   element(row, "p", "detail lead", text("runtime_active_" + active));
   const addon = ["not_installed", "ready", "disabled", "incompatible", "invalid"].includes(runtime.companion_status)
     ? runtime.companion_status : "invalid";
-  element(row, "p", "detail", text("runtime_addon_" + addon));
+  if (addon !== "not_installed") element(row, "p", "detail", text("runtime_addon_" + addon));
   row.append(runtimeControls);
   runtimeControls.hidden = false;
-  if (runtime.companion_version || runtime.core_version) {
-    const versionKey = runtime.companion_version ? "runtime_addon_version" : "runtime_core_version";
-    element(row, "p", "detail", text(versionKey).replace("{version}", () => runtime.companion_version || runtime.core_version));
-  }
   // Keep the security-relevant warning visible; detailed inventory and
   // independent update instructions are available without a wall of text.
   if (runtime.core_helpers_match !== true) {
@@ -386,9 +448,9 @@ function renderRuntime(runtime) {
   }
   const details = element(row, "details", "inset-note");
   element(details, "summary", "", text("runtime_details"));
-  if (runtime.companion_version && runtime.core_version) {
-    element(details, "p", "detail", text("runtime_core_version").replace("{version}", () => runtime.core_version));
-  }
+  if (addon === "not_installed") element(details, "p", "detail", text("runtime_addon_" + addon));
+  if (runtime.core_version) element(details, "p", "detail", text("runtime_core_version").replace("{version}", () => runtime.core_version));
+  if (runtime.companion_version) element(details, "p", "detail", text("runtime_addon_version").replace("{version}", () => runtime.companion_version));
   element(details, "p", "detail", text("runtime_tools"));
   if (runtime.core_helpers_match === true) {
     element(details, "p", "detail", text("runtime_helpers_verified"));
@@ -396,7 +458,7 @@ function renderRuntime(runtime) {
   element(details, "p", "detail", text("runtime_update_hint"));
   // The only link is the compiled-in official release page, never a URL
   // supplied by a local manifest. No browser POST can install root binaries.
-  const release = element(row, "a", "external-link", text("runtime_releases"));
+  const release = element(details, "a", "external-link", text("runtime_releases"));
   release.href = "https://github.com/LIghtJUNction/ssmcp-android-unix/releases/latest";
   release.target = "_blank";
   release.rel = "noopener noreferrer";
@@ -406,47 +468,109 @@ function renderPlugins() {
   const unavailable = !view || disconnected || busy || pluginBusy || view?.start?.key === "start_pending";
   sync(pluginsRefresh, "disabled", unavailable);
   sync(pluginsMessage, "textContent", pluginFeedback ? text(pluginFeedback) : "");
+  renderPageVisibility();
   // Avoid rebuilding the selected buttons on every status poll.
-  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy, pluginEditor]);
+  const query = pluginsSearch.value.trim().toLowerCase();
+  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy, pluginEditor, query]);
   if (pluginsRows.renderKey === key) return;
   pluginsRows.renderKey = key;
   pluginsRows.replaceChildren();
+  pluginsSearchEmpty.hidden = true;
   if (!pluginCatalog) return;
   renderRuntime(pluginCatalog.runtime);
   const installed = new Map((pluginCatalog.installed || []).map(item => [item.id, item]));
   const registry = new Map((pluginCatalog.registry || []).map(item => [item.id, item]));
-  for (const id of new Set([...registry.keys(), ...installed.keys()])) {
+  let availableMatches = 0;
+  const displayedGroups = new Set();
+  let previousGroup, previousRow;
+  for (const id of new Set([...installed.keys(), ...registry.keys()])) {
     const item = installed.get(id), preset = registry.get(id);
-    const row = element(pluginsRows, "div", "relay");
+    if (!item) {
+      const matches = [id, preset?.name, preset?.description].some(value => typeof value === "string" && value.toLowerCase().includes(query));
+      if (!matches) continue;
+      availableMatches++;
+    }
+    const row = element(pluginsRows, "div", "relay plugin-catalog-row");
+    const group = item ? "plugins_group_installed" : "plugins_group_available";
+    if (previousRow && previousGroup !== group) previousRow.dataset.last = "true";
+    if (!displayedGroups.has(group)) {
+      row.dataset.first = "true";
+      element(row, "p", "plugin-group", text(group));
+      displayedGroups.add(group);
+    }
+    previousRow = row;
+    previousGroup = group;
     const top = element(row, "div", "line plugin-heading");
     const heading = element(top, "h2", "", (item || preset).name);
-    if (item) {
-      const configure = element(top, "button", "flat", text("plugin_configuration"));
-      configure.disabled = unavailable;
-      configure.onclick = () => openPluginConfig(id);
+    const reviewedPreset = presetIds.has(id) && !!preset;
+    const configKnown = typeof item?.enabled === "boolean";
+    if (item && reviewedPreset && configKnown) {
+      const toggle = element(top, "button", "plugin-switch");
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", String(item.enabled));
+      toggle.setAttribute("aria-label", text("plugin_config_switch") + ": " + item.name);
+      toggle.title = text(item.enabled ? "plugin_disable" : "plugin_enable");
+      toggle.disabled = unavailable;
+      // Never change the switch optimistically. The existing handler reviews,
+      // confirms and reloads authoritative catalog data after the mutation.
+      toggle.onclick = () => managePlugin(id, item.enabled ? "disable" : "enable");
     }
-    element(heading, "span", "plugin-id", [id, (item || preset).version].filter(Boolean).join(" · "));
-    element(row, "p", "detail plugin-state", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available")).dataset.enabled = String(item?.enabled === true);
+    const version = (item || preset).version;
+    element(heading, "span", "plugin-id", [text("plugin_kind_mcp"), id,
+      version ? text("plugin_manifest_version").replace("{version}", () => version) : text("plugin_manifest_unknown")].join(" · "));
+    element(row, "p", "detail plugin-state", text(item ? configKnown ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_state_unknown" : "plugin_available")).dataset.enabled = String(item?.enabled === true);
     if (id === "desktop-commander" || id === "p2mcp") {
       element(row, "p", "detail", text(id === "p2mcp" ? "preset_p2mcp" : "preset_desktop"));
-    } else if (preset?.description) {
-      const details = element(row, "details", "inset-note");
-      element(details, "summary", "", text("plugins_read_more"));
-      element(details, "p", "detail", preset.description);
+    }
+    const meta = element(row, "details", "inset-note plugin-meta");
+    element(meta, "summary", "", text("plugin_details"));
+    const metadata = item || preset;
+    const field = (label, value) => element(meta, "p", "detail", text(label) + ": " + value);
+    if (typeof metadata.description === "string" && metadata.description) element(meta, "p", "detail", metadata.description);
+    let homepage = text("plugin_not_provided");
+    if (typeof metadata.homepage === "string" && metadata.homepage) {
+      try {
+        const url = new URL(metadata.homepage);
+        if (url.protocol === "https:") homepage = url.username || url.password || url.search || url.hash ? url.origin : url.origin + url.pathname;
+      } catch { /* The catalog may not contain a public URL. */ }
+    }
+    field("plugin_source", homepage);
+    field("plugin_author", text("plugin_not_provided"));
+    field("plugin_license", text("plugin_not_provided"));
+    field("plugin_code_signature", text("plugin_not_verified"));
+    const fingerprint = pluginFingerprints.get(id + (item ? ":installed" : ":registry"));
+    field("plugin_reviewed_fingerprint", fingerprint || text("plugin_not_verified"));
+    field("plugin_namespace", "/" + id);
+    field("plugin_declared_mounts", text("plugin_mounts_not_provided"));
+    field("plugin_tools", text("plugin_tools_not_verified"));
+    if (item && reviewedPreset) {
+      const inspect = element(meta, "button", "flat", text("plugin_inspect"));
+      inspect.disabled = unavailable;
+      inspect.onclick = () => managePlugin(id, "inspect");
     }
     if (pluginEditor?.id === id) renderPluginConfig(row, item, unavailable);
     if (!presetIds.has(id) || !preset) {
       element(row, "p", "detail", text("plugin_cli_only"));
       continue;
     }
+    if (!item) element(row, "p", "detail", text("plugin_install_hint"));
     const actions = element(row, "div", "choices");
-    for (const action of item ? [item.enabled ? "disable" : "enable", "update", "remove"]
-      : ["inspect_registry", "install"]) {
-      const button = element(actions, "button", "secondary", text("plugin_" + action));
+    if (item && id === "p2mcp" && item.configurable === true) {
+      const configure = element(actions, "button", "flat plugin-gear", text("plugin_configuration"));
+      configure.disabled = unavailable;
+      configure.onclick = () => openPluginConfig(id);
+    } else if (item) {
+      element(row, "p", "detail", text("plugin_settings_unavailable"));
+    }
+    for (const action of item ? ["update", "remove"] : ["inspect_registry", "install"]) {
+      const primary = action === "install";
+      const button = element(actions, "button", primary ? "primary" : "secondary", text("plugin_" + action));
       button.disabled = unavailable;
       button.onclick = () => managePlugin(id, action);
     }
   }
+  if (previousRow) previousRow.dataset.last = "true";
+  pluginsSearchEmpty.hidden = !query || availableMatches > 0 || pluginCatalog.preset_error;
 }
 
 async function readPluginCatalog() {
@@ -533,6 +657,7 @@ async function savePluginPort(id, reviewed, port) {
   renderPlugins();
   try {
     await pluginRequest(id, "configure_port", reviewed, port);
+    pluginFingerprints.delete(id + ":installed");
     const next = await pluginRequest(id, "inspect");
     if (!validPluginReview(next, id)) throw new Error("plugin_failure");
     const schema = await pluginRequest(id, "config");
@@ -581,11 +706,15 @@ async function managePlugin(id, action) {
       if (!validPluginReview(reviewed, id)) throw new Error("plugin_failure");
       pluginReview.textContent = reviewed.manifest.name + " · " + reviewed.manifest.version + "\n\n" + reviewed.manifest.config;
       pluginReview.hidden = false;
+      if (inspection) pluginFingerprints.set(id + (action === "inspect" ? ":installed" : ":registry"), reviewed.fingerprint);
     }
     if (!inspection) {
       const reviewText = reviewed ? "\n\n" + pluginReview.textContent : "";
-      if (!window.confirm(text("plugin_" + action) + " " + id + "?\n" + text("plugins_warning") + reviewText)) return;
+      const removalScope = action === "remove" ? "\n" + text("plugin_remove_hint") : "";
+      if (!window.confirm(text("plugin_" + action) + " " + id + "?\n" + text("plugins_warning") + removalScope + reviewText)) return;
       await pluginRequest(id, action, reviewed);
+      pluginFingerprints.delete(id + ":installed");
+      pluginFingerprints.delete(id + ":registry");
       pluginEditor = undefined;
       pluginFeedback = "plugin_config_changed";
       await readPluginCatalog();
@@ -835,8 +964,39 @@ logs.ontoggle = async () => {
   if (refreshTask && !requestedLog) await refreshTask;
   if (logs.open && !document.hidden) await refresh();
 };
-plugins.ontoggle = () => plugins.open && loadPlugins();
 pluginsRefresh.onclick = loadPlugins;
+pluginsSearch.oninput = renderPlugins;
+function goPage(page) {
+  if (page === currentPage) return true;
+  if (!config.hidden || busy) {
+    navigationBlocked = true;
+    renderPageVisibility();
+    if (!config.hidden) editor.focus();
+    return false;
+  }
+  currentPage = page;
+  navigationBlocked = false;
+  renderPageVisibility();
+  pageTitle.scrollIntoView({block: "start"});
+  pageTitle.focus({preventScroll: true});
+  return true;
+}
+for (const page of pages) {
+  document.querySelector("#nav-" + page).onclick = () => {
+    if (goPage(page) && page === "plugins" && !pluginCatalog) return loadPlugins();
+  };
+}
+const openLocalConfig = () => {
+  if (goPage("settings") && !edit.disabled) return editConfig("config");
+};
+homeConfig.onclick = openLocalConfig;
+connectionsConfig.onclick = openLocalConfig;
+document.querySelector("#home-logs").onclick = () => {
+  if (!goPage("settings")) return;
+  logs.open = true;
+  logs.scrollIntoView({block: "start"});
+};
+
 language.onchange = changePreferences;
 theme.onchange = changePreferences;
 window.addEventListener?.("languagechange", () => {

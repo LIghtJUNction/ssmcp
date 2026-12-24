@@ -4,6 +4,25 @@
 
 [English](cli-management.md) · [返回 README](../README.zh-CN.md)
 
+## 常用命令索引
+
+每项任务优先使用一种写法。高级选项及平台专属选项见 `ssmcp --help`。
+
+| 任务 | 命令 |
+| --- | --- |
+| 首次配置 | `ssmcp setup` |
+| 本机已保存的账号状态 | `ssmcp auth list` |
+| 配置位置 / 校验 | `ssmcp config path` / `ssmcp config validate` |
+| 已声明的挂载 / 资源 | `ssmcp mount list` / `ssmcp resource list` |
+| 浏览已授权文件系统的实际条目 | `ssmcp resource ls PATH` |
+| 普通文件传输 | [`ssmcp transfer`](routing.md) |
+| 本机管理的插件 | `ssmcp plugin list` |
+
+登录和退出优先使用 `login`、`logout`，删除配置字段使用
+`config unset`；保留原有分组写法及 `remove` 别名兼容。
+`config validate` 输出 JSON，`--check-config` 保留可读校验输出。
+本机配置声明和已保存账号状态不代表设备在线。
+
 ## 最短使用流程
 
 把 `alice@receiver.example` 换成你的连接名与接收端地址。首次登录仍需核对服务器公钥指纹，并在浏览器或另一台已登录设备上完成授权。
@@ -140,11 +159,15 @@ ssmcp config set /mounts/~1notes /srv/shared-notes --string
 ssmcp config unset /mounts/~1notes
 ```
 
+`~1` 只属于配置编辑器的 JSON Pointer。TOML `[mounts]` 中的键仍然是 `"/notes"`，专用挂载命令直接使用路径（`ssmcp mount show /notes`）。嵌套挂载键 `/notes/archive` 仅在编辑配置字段时写成 `/mounts/~1notes~1archive`。
+
 路径示例需要换成你的实际目录。新字段默认写入主文件；`--fragment 20-notes.toml` 明确把它放到主文件旁的 `.d` 目录。已有字段会写回其唯一来源文件，保留其他片段和已有注释。字段已在其他文件时，显式选择错误片段会报出来源；删除或替换跨多个文件的整张表时，需要改为逐个叶子字段操作。
 
 配置更改经过组合校验后才落盘。挂载更改遵循现有重载规则；目标、端口、CA 或设备名等连接设置需要重启发布端。参见[模块化配置](configuration.d.md)。
 
 ## 管理挂载和资源
+
+中继内置技能目录保留 `/_skills` 规范路径，兼容旧客户端。Android Manager 根目录将其展示为 `skills`，次要信息标注中继技能；发布端的普通 `/skills` 挂载仍保持独立。展示名称不是路径别名。
 
 ```sh
 ssmcp mount list

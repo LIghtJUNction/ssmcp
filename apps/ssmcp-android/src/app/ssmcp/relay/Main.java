@@ -706,7 +706,8 @@ public final class Main extends Surface {
             add(body,button(lang("打开授权页","Open approval page"),true,()->openAccess(((Mcp.HumanAction)e).url)));
             space(body,10);
         }
-        if(e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.manualLegacyRoot(activePage.screen,activePage.slot))){
+        if(CompatibilityNotice.offerLegacyRoot(diagnosis,
+                e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.manualLegacyRoot(activePage.screen,activePage.slot)))){
             // Explicit user choice only. A historical root-only relay may lack /_hosts.
             // Never reinterpret a failed projected path or retry an unauthorized action.
             add(body,button(lang("打开传统挂载根目录","Open legacy mount root"),false,()->browse("/")));
@@ -763,17 +764,37 @@ public final class Main extends Surface {
             case "/_users":return lang("用户","Users");
             case "/_teams":return lang("用户组","Groups");
             case "/_shared":return lang("共享资源","Shared resources");
-            case "/_skills":return lang("中继技能","Relay skills");
+            case "/_skills":return Directory.skillsTitle(path,name);
             case "/_admin":return lang("管理资源","Administration");
             default:return name;
         }
     }
     private void layoutNotice(LinearLayout l,Snapshot s){
+        CompatibilityNotice version=CompatibilityNotice.from(s.info,ReleaseReference.CORE);
+        if(!version.nativeVersion.isEmpty()){
+            text(l,lang("中继自报 Native 版本：","Relay-reported native version: ")+version.nativeVersion,12,sub,false);
+        }else{
+            text(l,lang("Native 核心版本未知或不适用。","Native core version is unknown or not applicable."),12,sub,false);
+        }
+        if(version.olderNative){
+            text(l,lang("对端自报版本低于本应用配套核心（","Peer reports a native version older than the bundled core (")+
+                    ReleaseReference.CORE+lang("）。建议尽快升级；保留现有授权操作。","). Upgrade soon; existing authorized operations remain available."),
+                    14,ink,true);
+        }
+        if(version.protocol==CompatibilityNotice.Protocol.LEGACY){
+            text(l,lang("正在使用旧版兼容协议，建议尽快升级中继。现有授权范围保持不变。",
+                    "Using a legacy compatible protocol. Upgrade the relay soon; existing authorization still applies."),14,ink,true);
+        }else if(version.protocol==CompatibilityNotice.Protocol.UNKNOWN){
+            text(l,lang("协议版本未知，请刷新状态后核对。","Protocol version unknown. Refresh to check."),13,sub,false);
+        }
         if(s.fhs){
             text(l,lang("Linux 目录 · 只读","Linux layout · read-only"),16,ink,true);
             text(l,lang("仅显示中继已开放的目录，个人目录不自动重复显示设备。共享资源可从网页或传统根目录浏览。","Only relay-provided directories appear; personal directories do not duplicate devices automatically. Browse shares through the web or legacy root."),13,sub,false);
         }else{
             text(l,lang("兼容模式 · 此中继未开放完整只读 Linux 目录","Compatibility mode · Full read-only Linux layout unavailable"),14,sub,true);
+            if(version.protocol!=CompatibilityNotice.Protocol.LEGACY)
+                text(l,lang("旧版中继建议尽快升级；已升级的中继请核对能力启用状态。现有授权操作保持可用。",
+                        "For an older relay, upgrade soon; for an updated relay, check feature availability. Existing authorized operations remain available."),13,sub,false);
         }
         space(l,8);
         if(s.fhs||!s.single)row(l,"folder",lang("传统挂载根目录","Legacy mount root"),
