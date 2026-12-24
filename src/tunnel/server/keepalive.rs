@@ -55,7 +55,15 @@ impl Pool {
     pub(super) async fn take(&self) -> Option<Connection> {
         let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
         loop {
-            let mut connection = self.0.lock().expect("HTTP tunnel pool poisoned").pop()?;
+            let mut connection = {
+                let mut idle = self.0.lock().expect("HTTP tunnel pool poisoned");
+                loop {
+                    let candidate = idle.pop()?;
+                    if !candidate.sender.is_closed() && !candidate.driver.is_finished() {
+                        break candidate;
+                    }
+                }
+            };
             // This happens before dispatching the new request. Never retry a
             // request after send_request, because it may have reached the peer.
             match timeout_at(deadline, connection.sender.ready()).await {

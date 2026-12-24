@@ -434,12 +434,18 @@ pub(super) fn expire_sessions(sessions: Weak<Sessions>) {
             };
             let mut entries = sessions.entries.lock().expect("shell registry poisoned");
             sessions.reap(&mut entries);
+            if entries.capacity() > entries.len().saturating_mul(2) + 64 {
+                entries.shrink_to_fit();
+            }
             drop(entries);
             let mut contexts = sessions
                 .contexts
                 .lock()
                 .expect("shell context registry poisoned");
             sessions.reap(&mut contexts);
+            if contexts.capacity() > contexts.len().saturating_mul(2) + 64 {
+                contexts.shrink_to_fit();
+            }
         }
     });
 }

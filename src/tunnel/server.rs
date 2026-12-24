@@ -317,12 +317,14 @@ impl Server {
     pub(crate) async fn run(self) -> Result<()> {
         let listener = TcpListener::bind(self.address).await?;
         eprintln!("ssmcpd HTTPS on {}", listener.local_addr()?);
+        reap_relay_state(Arc::downgrade(&self.relay));
         let limit = Arc::new(Semaphore::new(MAX_HTTPS_CONNECTIONS));
         let mut connections = JoinSet::new();
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
+                    let _ = stream.set_nodelay(true);
                     if let Ok(permit) = limit.clone().try_acquire_owned() {
                         let (tls, relay) = (self.tls.clone(), self.relay.clone());
                         connections.spawn(async move {
@@ -353,6 +355,33 @@ impl Server {
             }
         }
     }
+}
+
+
+fn reap_relay_state(relay: Weak<Relay>) {
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            timer.tick().await;
+            let Some(relay) = relay.upgrade() else {
+                break;
+            };
+            {
+                let mut sessions = relay.root_sessions.lock().expect("root sessions poisoned");
+                sessions.retain(|_, entry| entry.last_request.elapsed() < ROOT_SESSION_IDLE);
+                if sessions.capacity() > sessions.len().saturating_mul(2) + 64 {
+                    sessions.shrink_to_fit();
+                }
+            }
+            {
+                let mut accounts = relay.accounts.lock().expect("accounts poisoned");
+                accounts.retain(|_, publishers| {
+                    publishers.retain(|_, weak| weak.strong_count() > 0);
+                    !publishers.is_empty()
+                });
+            }
+        }
+    });
 }
 
 impl Relay {
