@@ -2,7 +2,6 @@ mod access;
 mod agents;
 mod hosts;
 mod keepalive;
-#[cfg(test)]
 mod layout;
 mod network;
 mod owner_terminal;
