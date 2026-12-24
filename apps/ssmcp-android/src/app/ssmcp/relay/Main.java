@@ -973,6 +973,10 @@ public final class Main extends Surface {
                 row(l,"refresh",lang("资源通知暂不可用","Resource notices unavailable"),lang("点按重试","Tap to retry"),red,this::reloadInbox);
             }else if(notices==null){
                 text(l,lang("此中继尚未提供资源通知列表。设备审批仍可使用。","This relay does not yet provide resource notices. Device approvals are available."),14,sub,false);
+            }else if(!account.isEmpty() && account.equals(notices.optString("account")) && notices.has("in_app_enabled") && Boolean.FALSE.equals(notices.opt("in_app_enabled"))){
+                text(l,lang("已在中继关闭应用内资源通知；现有设备审批保持可用。","In-app resource notices are disabled on this relay. Device approvals remain available."),14,sub,false);
+                row(l,"web",lang("中继通知设置","Relay notification settings"),null,sub,
+                        ()->{if(visible && target.current() && r.current(target.epoch))openAccess(r.origin+"/account/notifications");});
             }else{
                 JSONArray entries=notices.optJSONArray("notifications");
                 int shown=0;

@@ -268,6 +268,7 @@ final class Relay {
             h.setReadTimeout(10000);
             h.setRequestProperty("Authorization","Bearer "+g.getString("management_token"));
             h.setRequestProperty("Accept","application/json");
+            if(notifications)h.setRequestProperty("Accept-Language",Words.english(app)?"en-US":"zh-CN");
             if(body!=null) {
                 byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
                 h.setRequestMethod("POST");
