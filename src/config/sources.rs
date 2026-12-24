@@ -95,6 +95,9 @@ impl Snapshot {
             for import in &mut part.imports {
                 import.shift_order(offset);
             }
+            if let Some(value) = part.prefix {
+                combined.prefix = Some(value);
+            }
             if let Some(value) = part.publisher_name {
                 combined.publisher_name = Some(value);
             }
@@ -188,6 +191,7 @@ fn merge_host(current: &mut Host, mut incoming: Host, explicit_port: bool) {
         token_env,
         lan_token_file,
         consumer_profile,
+        prefix,
         publisher_name,
         tunnel_connect,
         ca_file
@@ -531,5 +535,38 @@ ca_file = "ca.pem"
             config.mounts_for(destination, host).unwrap().routes["/plugins/echo"],
             Mount::Directory
         ));
+    }
+
+    #[test]
+    fn prefix_field_normalizes_and_sets_publisher_name() {
+        let fixture = Fixture::new();
+        let cfg = Config::parse_with_dropins(
+            &fixture.0.join("config.toml"),
+            "prefix = \"/phk110\"\n[background]\ntarget = \"a@b.example\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.publisher_name(), Some("phk110"));
+
+        let cfg2 = Config::parse_with_dropins(
+            &fixture.0.join("config.toml"),
+            "prefix = \"studio-1\"\n[background]\ntarget = \"a@b.example\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg2.publisher_name(), Some("studio-1"));
+
+        let cfg3 = Config::parse_with_dropins(
+            &fixture.0.join("config.toml"),
+            "prefix = \"${HOSTNAME}\"\n[background]\ntarget = \"a@b.example\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg3.publisher_name(),
+            Some(crate::config::HOSTNAME_PUBLISHER)
+        );
+
+        assert!(
+            Config::parse_with_dropins(&fixture.0.join("config.toml"), "prefix = \"/a/b\"\n",)
+                .is_err()
+        );
     }
 }

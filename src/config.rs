@@ -8,6 +8,7 @@ pub(crate) mod sources;
 #[cfg(target_os = "linux")]
 pub(crate) mod system;
 mod validation;
+pub(crate) use validation::normalize_prefix;
 
 pub(crate) use validation::{
     HOSTNAME_PUBLISHER, canonical_mount, reserved_mount, valid_destination, valid_mount,
@@ -41,6 +42,7 @@ pub(crate) struct Config {
     #[serde(default)]
     routing: Routing,
     mcpfs: Option<Mcpfs>,
+    prefix: Option<String>,
     publisher_name: Option<String>,
     #[serde(skip, default = "default_host")]
     default_host: Host,
@@ -97,6 +99,7 @@ pub(crate) struct Host {
     pub(crate) consumer_profile: Option<String>,
     #[serde(rename = "publisher")]
     _legacy_publisher: Option<serde::de::IgnoredAny>,
+    pub(crate) prefix: Option<String>,
     pub(crate) publisher_name: Option<String>,
     pub(crate) tunnel_connect: Option<TunnelConnect>,
     #[serde(default = "https_port")]
@@ -159,6 +162,7 @@ const DEFAULT_HOST: Host = Host {
     lan_token_file: None,
     consumer_profile: None,
     _legacy_publisher: None,
+    prefix: None,
     publisher_name: None,
     tunnel_connect: None,
     server_port: https_port(),
@@ -534,11 +538,21 @@ impl Config {
 
     fn finish(mut self) -> Result<Self> {
         let config = &mut self;
+        if let Some(prefix) = config.prefix.take() {
+            let normalized = validation::normalize_prefix(&prefix)?;
+            config.publisher_name = Some(normalized.clone());
+            config.prefix = Some(normalized);
+        }
+        config.default_host.prefix = config.prefix.clone();
         config.default_host.publisher_name = config.publisher_name.clone();
         config.default_host.transfer = config.transfer;
         for host in config.hosts.values_mut() {
             host.transfer = config.transfer;
-            if host.publisher_name.is_none() {
+            if let Some(prefix) = host.prefix.take() {
+                let normalized = validation::normalize_prefix(&prefix)?;
+                host.publisher_name = Some(normalized.clone());
+                host.prefix = Some(normalized);
+            } else if host.publisher_name.is_none() {
                 host.publisher_name = config.publisher_name.clone();
             }
         }

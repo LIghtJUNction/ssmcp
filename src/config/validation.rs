@@ -18,6 +18,16 @@ pub(crate) fn valid_publisher_setting(name: &str) -> bool {
     name == HOSTNAME_PUBLISHER || valid_publisher(name)
 }
 
+/// Normalize the minimal `prefix` field (e.g. `"/phk110"`, `"phk110"`, or `"${HOSTNAME}"`).
+pub(crate) fn normalize_prefix(raw: &str) -> crate::Result<String> {
+    let trimmed = raw.strip_prefix('/').unwrap_or(raw);
+    if valid_publisher_setting(trimmed) {
+        Ok(trimmed.to_owned())
+    } else {
+        Err("invalid prefix; use a single name (with optional leading '/'), at most 64 ASCII letters, digits, dots, underscores, or hyphens, or ${HOSTNAME}".into())
+    }
+}
+
 pub(crate) fn valid_publisher(name: &str) -> bool {
     name.len() <= 64 && name != "default" && valid_name(name)
 }

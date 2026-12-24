@@ -37,10 +37,12 @@ pub(super) async fn app_action(state: &Path) -> bool {
 
 pub(super) use log_file::rotate_log;
 use log_file::{atomic_write, latest_log, nonce};
+use status::Locale;
+#[cfg(test)]
+use status::STATUS_FILE;
 pub(super) use status::Status;
 #[cfg(test)]
 use status::module_description;
-use status::{Locale, STATUS_FILE};
 
 fn configured_publishers_snapshot(
     path: &Path,
@@ -79,6 +81,12 @@ fn configured_publisher(
 fn ensure_named_config(path: &Path) -> Result<()> {
     let contents = fs::read_to_string(path)?;
     let mut document = contents.parse::<toml_edit::DocumentMut>()?;
+    if let Some(value) = document.get("prefix") {
+        let name = value.as_str().ok_or("prefix must be a string")?;
+        crate::config::normalize_prefix(name)?;
+        crate::config::Config::parse_with_dropins(path, &contents)?;
+        return Ok(());
+    }
     if let Some(value) = document.get("publisher_name") {
         if let Some(name) = value.as_str() {
             if crate::config::valid_publisher_setting(name) {
@@ -1184,6 +1192,12 @@ mod runtime {
             return (Vec::new(), Vec::new());
         };
         let mut prefixes = Vec::new();
+        if let Some(prefix) = doc.get("prefix").and_then(toml::Value::as_str) {
+            let trimmed = prefix.trim().trim_start_matches('/');
+            if !trimmed.is_empty() {
+                prefixes.push(format!("/{trimmed}"));
+            }
+        }
         if let Some(imports) = doc.get("imports").and_then(toml::Value::as_array) {
             for item in imports {
                 if let Some(prefix) = item.get("prefix").and_then(toml::Value::as_str) {
