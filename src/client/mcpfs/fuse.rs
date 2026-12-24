@@ -110,6 +110,19 @@ fn file_type(kind: FileKind) -> FileType {
     }
 }
 
+// FHS is a remote, explicitly read-only, noexec namespace. Keep each new
+// kernel read on the existing server authorization boundary rather than
+// serving cached pages after a grant changes. Bytes previously delivered to
+// an application cannot be recalled. Other mounts retain existing mmap
+// behavior (notably native executables) and their existing cache policy.
+fn open_data_flags(readonly_fhs: bool, cache_eligible: bool) -> u32 {
+    if readonly_fhs || !cache_eligible {
+        fuser::consts::FOPEN_DIRECT_IO
+    } else {
+        0
+    }
+}
+
 impl Files {
     fn inode(&self, path: &str) -> Result<u64, i32> {
         let mut nodes = self.nodes.lock().unwrap();
@@ -156,12 +169,10 @@ impl Files {
     }
 
     fn open_flags(&self, ino: u64, fh: u64) -> u32 {
-        // Native executables must support the kernel's ELF mmap loader. Fresh
-        // read opens invalidate cached pages; writes bypass the page cache.
-        match self.handle(ino, fh) {
-            Ok(file) if !file.writable && file.script.is_none() && file.size_known => 0,
-            _ => fuser::consts::FOPEN_DIRECT_IO,
-        }
+        let cache_eligible = self
+            .handle(ino, fh)
+            .is_ok_and(|file| !file.writable && file.script.is_none() && file.size_known);
+        open_data_flags(self.namespace.readonly_layout(), cache_eligible)
     }
 
     fn file_attr(&self, ino: u64, metadata: &Metadata, size: u64) -> FileAttr {
@@ -918,6 +929,16 @@ mod tests {
     use super::super::Source;
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn readonly_fhs_always_bypasses_kernel_read_page_cache() {
+        let direct = fuser::consts::FOPEN_DIRECT_IO;
+        assert_eq!(open_data_flags(true, true), direct);
+        assert_eq!(open_data_flags(true, false), direct);
+        assert_eq!(open_data_flags(false, false), direct);
+        // Existing native/legacy known-size read-open policy is unchanged.
+        assert_eq!(open_data_flags(false, true), 0);
+    }
 
     #[test]
     fn oversized_or_overflowing_writes_leave_the_buffer_unchanged() {

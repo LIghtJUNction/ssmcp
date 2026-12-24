@@ -118,7 +118,10 @@ mount creation; it will never silently substitute the old tree.
 Only synthetic `/home`, `/mnt` and their authorized ordinary device resources
 are available. The receiver resolves existing canonical identities and
 access checks, and binary reads use bounded ranges. The mount is read-only,
-noexec, nodev and nosuid. It does not generate tool invocation scripts,
+noexec, nodev and nosuid. FHS data handles use direct I/O and fresh
+server-authorized reads rather than the kernel page cache; metadata TTL remains
+zero. Previously delivered bytes cannot be recalled, and an in-flight read
+may finish before revocation is observed. It does not generate tool invocation scripts,
 enable writes/execution, activate public/admin resources, migrate account
 home aliases, or change existing local or legacy mounts. This candidate is
 not available on stable 0.30.11.
