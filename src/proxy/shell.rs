@@ -219,10 +219,47 @@ impl Sessions {
         let result = match method {
             "server/discover" if modern => mcp::discover(),
             "ping" => json!({}),
-            "tools/list" => json!({"tools": [crate::shell_program::tool()]}),
+            "tools/list" => json!({"tools": [crate::shell_program::tool(), crate::wait_event::tool()]}),
             "tools/call" => {
                 let params = &message["params"];
-                if params["name"] != "shell" {
+                let tool_name = params["name"].as_str().unwrap_or_default();
+                if tool_name == "wait_event" {
+                    let wait_req = match crate::wait_event::Request::parse(&params["arguments"]) {
+                        Ok(req) => req,
+                        Err(error) => return rpc_error(id, -32602, &error),
+                    };
+                    if modern
+                        && shell_root.is_some()
+                        && let Some(cwd) = params["_meta"]["app.ssmcp/cwd"].as_str()
+                    {
+                        let cd = format!("cd {}", json!({"path":cwd}));
+                        let changed = shell.lock().await.run(proxy, &cd, catalog).await;
+                        if !changed.is_ok_and(|result| {
+                            result["isError"] != true && result["structuredContent"]["cwd"] == cwd
+                        }) {
+                            return rpc_error(id, -32602, "Device working directory unavailable");
+                        }
+                    }
+                    let result = crate::wait_event::run(wait_req, |cmd| {
+                        let cmd = cmd.to_owned();
+                        let shell = shell.clone();
+                        let path = path.clone();
+                        async move {
+                            self.run_shell(proxy, owner, &path, shell, &cmd, catalog)
+                                .await
+                                .map_err(|error| error.to_string())
+                        }
+                    })
+                    .await;
+                    let mut result = result;
+                    if shell_root.is_none()
+                        && let Some(format) = mcp::terminal::Format::requested(&message)
+                    {
+                        format.apply(&mut result);
+                    }
+                    return mcp::success(&message, result);
+                }
+                if tool_name != "shell" {
                     return rpc_error(id, -32602, "unknown tool");
                 }
                 let command = match crate::shell_program::tool_command(&params["arguments"]) {

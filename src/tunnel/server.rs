@@ -753,7 +753,7 @@ impl Relay {
                     } else {
                         let mut tool = crate::shell_program::tool();
                         transfer::decorate_shell(&mut tool);
-                        serde_json::json!({"tools":[tool, transfer::receive_descriptor()]})
+                        serde_json::json!({"tools":[tool, transfer::receive_descriptor(), transfer::wait_event_descriptor()]})
                     };
                     return public_response(mcp::success(&message, result), billing).await;
                 }
@@ -766,7 +766,7 @@ impl Relay {
                     }
                     Some("tools/call") => matches!(
                         message["params"]["name"].as_str(),
-                        Some("shell" | "receive_file")
+                        Some("shell" | "receive_file" | "wait_event")
                     ),
                     _ => false,
                 };

@@ -166,7 +166,7 @@ fn validate_modern(
     match method {
         "server/discover" | "tools/list" => Ok(true),
         "tools/call"
-            if rpc["params"]["name"] == "shell"
+            if matches!(rpc["params"]["name"].as_str(), Some("shell" | "wait_event"))
                 || (relay && rpc["params"]["name"] == "receive_file") =>
         {
             Ok(true)

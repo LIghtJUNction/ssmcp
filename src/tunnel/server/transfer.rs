@@ -6,6 +6,12 @@ pub(super) fn receive_descriptor() -> Value {
     tool
 }
 
+pub(super) fn wait_event_descriptor() -> Value {
+    let mut tool = crate::wait_event::tool();
+    super::agents::describe(&mut tool);
+    tool
+}
+
 pub(super) fn decorate_shell(tool: &mut Value) {
     let descriptor = receive_descriptor();
     super::agents::describe(tool);

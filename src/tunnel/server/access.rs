@@ -329,6 +329,7 @@ fn shell_tools(root: bool) -> Value {
     if root {
         tools.push(super::transfer::receive_descriptor());
     }
+    tools.push(super::transfer::wait_event_descriptor());
     json!({"tools":tools})
 }
 
@@ -991,7 +992,7 @@ impl Relay {
             if rpc["method"] == "tools/call"
                 && matches!(
                     rpc["params"]["name"].as_str(),
-                    Some("shell" | "receive_file")
+                    Some("shell" | "receive_file" | "wait_event")
                 )
                 && let Some((meter, bearer)) = &billing
                 && let Err(status) = meter.record_tool_call(bearer).await
@@ -1002,7 +1003,7 @@ impl Relay {
             if rpc["method"] == "tools/call"
                 && matches!(
                     rpc["params"]["name"].as_str(),
-                    Some("shell" | "receive_file")
+                    Some("shell" | "receive_file" | "wait_event")
                 )
             {
                 let (input, _) = super::agents::Input::extract(&mut rpc, id.as_deref());
@@ -1044,6 +1045,33 @@ impl Relay {
                     } else {
                         tool_error("Transfer authentication context unavailable")
                     }
+                }
+                Some("tools/call") if rpc["params"]["name"] == "wait_event" => 'wait_call: {
+                    let wait_req =
+                        match crate::wait_event::Request::parse(&rpc["params"]["arguments"]) {
+                            Ok(req) => req,
+                            Err(error) => break 'wait_call tool_error(&error),
+                        };
+                    let check = pending.as_ref().and_then(|batch| batch.check.as_ref());
+                    crate::wait_event::run(wait_req, |cmd| {
+                        let cmd = cmd.to_owned();
+                        let session = session.clone();
+                        let client = client.clone();
+                        async move {
+                            let (_current, mut shell) = match guarded_shell(&session, &session).await
+                            {
+                                Ok(guards) => guards,
+                                Err(error) => return Ok(error),
+                            };
+                            match self
+                                .access_program(key, bearer, &client, &mut shell, &cmd, check)
+                                .await
+                            {
+                                Ok(value) | Err(value) => Ok(value),
+                            }
+                        }
+                    })
+                    .await
                 }
                 Some("tools/call") if rpc["params"]["name"] == "shell" => 'shell_call: {
                     let command = match super::transfer::shell_command(&rpc["params"]["arguments"])
@@ -2052,10 +2080,12 @@ mod tests {
     fn receive_file_is_advertised_only_at_the_account_root() {
         let root = shell_tools(true);
         let scoped = shell_tools(false);
-        assert_eq!(scoped["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(scoped["tools"].as_array().unwrap().len(), 2);
         assert_eq!(scoped["tools"][0]["name"], "shell");
-        assert_eq!(root["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(scoped["tools"][1]["name"], "wait_event");
+        assert_eq!(root["tools"].as_array().unwrap().len(), 3);
         assert_eq!(root["tools"][1]["name"], "receive_file");
+        assert_eq!(root["tools"][2]["name"], "wait_event");
         assert_eq!(
             root["tools"][1]["_meta"]["openai/fileParams"],
             json!(["file"])

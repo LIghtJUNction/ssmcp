@@ -111,6 +111,7 @@ impl Decoration {
                         if root {
                             tools.push(super::transfer::receive_descriptor());
                         }
+                        tools.push(super::transfer::wait_event_descriptor());
                     }
                 }
                 Self::RootListing if rpc["result"]["structuredContent"]["path"] == "/" => {

@@ -9,6 +9,7 @@ mod shell_program;
 mod tunnel;
 mod update;
 mod virtual_layout;
+mod wait_event;
 
 pub mod client;
 pub mod daemon;
