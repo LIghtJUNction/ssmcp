@@ -2,6 +2,7 @@
 # Set your device name and receiving account before publishing.
 # Validate without connecting: ssmcp -F examples/modular.toml --check-config
 publisher_name = "${HOSTNAME}"
+# Mount targets remain device-relative. Preview virtual names with ssmcp config layout-check USER@SERVER.
 
 [background]
 target = "alice@receiver.example"

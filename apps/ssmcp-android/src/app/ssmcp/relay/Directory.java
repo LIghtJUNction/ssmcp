@@ -3,6 +3,8 @@ package app.ssmcp.relay;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.function.Predicate;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
@@ -55,6 +57,31 @@ final class Directory {
         List<T> result = new ArrayList<>(input);
         result.sort(Comparator.comparingInt((T item) -> rank(name.apply(item)))
                 .thenComparing(name, String.CASE_INSENSITIVE_ORDER).thenComparing(name));
+        return result;
+    }
+
+    // Operate on the returned directory only. Never synthesize a new target path.
+    static <T> List<T> visible(List<T> input, Function<T,String> name,
+                              Predicate<T> folder, String query, boolean scoped) {
+        String needle=query.trim().toLowerCase(Locale.ROOT);
+        List<T> result=new ArrayList<>();
+        for(T item:input) {
+            if(name.apply(item).toLowerCase(Locale.ROOT).contains(needle)) result.add(item);
+        }
+        result.sort(Comparator.comparingInt((T item)->scoped?rank(name.apply(item)):2)
+                .thenComparingInt(item->folder.test(item)?0:1)
+                .thenComparing(name,String.CASE_INSENSITIVE_ORDER).thenComparing(name));
+        return result;
+    }
+
+    /** Canonical prefixes of the current path, with no alias expansion. */
+    static List<String> breadcrumbs(String path) {
+        List<String> result=new ArrayList<>();
+        result.add("/");
+        for(int i=1;i<path.length();i++) {
+            if(path.charAt(i)=='/') result.add(path.substring(0,i));
+        }
+        if(!path.equals("/"))result.add(path);
         return result;
     }
 

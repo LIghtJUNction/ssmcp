@@ -102,6 +102,7 @@ ssmcp config list --system
 | `config unset KEY` | 删除字段；不存在时成功返回 `changed: false`。 |
 | `config remove KEY` | 与 `unset` 相同。 |
 | `config validate` | 校验主配置及 `.d` 片段，输出 JSON 校验结果。 |
+| `config layout-check TARGET` | 只读预览 Linux 风格虚拟挂载名称，保留现有运行时挂载路径。 |
 | `--check-config` | 保留原有校验入口，输出可读的来源文件列表。 |
 
 `list` 展示用户明确配置的值，不补写默认字段。`list` 和 `get` 会返回配置中的实际值，包括用户自行写入的敏感值；不要把完整输出直接粘贴到公开问题中。
