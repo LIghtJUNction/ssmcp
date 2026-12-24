@@ -1623,11 +1623,13 @@ token_env = "SSMCP_TOKEN"
 
     #[test]
     fn log_view_only_reads_recent_complete_lines() {
+        use std::os::unix::fs::PermissionsExt;
         let directory = std::env::temp_dir().join(format!("ssmcp-log-view-{}", nonce().unwrap()));
         fs::create_dir(&directory).unwrap();
         let path = directory.join("service.log");
         let body = format!("{}\nconnected\n", "x".repeat(17_000));
         fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(latest_log(&path).unwrap(), "connected\n");
         fs::remove_dir_all(directory).unwrap();
     }
