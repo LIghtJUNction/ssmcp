@@ -40,7 +40,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       SOURCE_SHA: ${{ inputs.source_sha }}
-      RUSTUP_TOOLCHAIN: 1.100.0-${{ matrix.target }}
+      RUSTUP_TOOLCHAIN: 1.101.0-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

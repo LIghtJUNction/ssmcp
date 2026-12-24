@@ -2,7 +2,7 @@
 name = "ssmcp"
 version = "0.30.19"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 description = "Share files, directories and executable MCP files over HTTPS"
 default-run = "ssmcp"
 license = "MIT"

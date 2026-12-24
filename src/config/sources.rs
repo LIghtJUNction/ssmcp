@@ -545,14 +545,14 @@ ca_file = "ca.pem"
             "prefix = \"/phk110\"\n[background]\ntarget = \"a@b.example\"\n",
         )
         .unwrap();
-        assert_eq!(cfg.publisher_name(), Some("phk110"));
+        assert_eq!(cfg.default_host.publisher_name.as_deref(), Some("phk110"));
 
         let cfg2 = Config::parse_with_dropins(
             &fixture.0.join("config.toml"),
             "prefix = \"studio-1\"\n[background]\ntarget = \"a@b.example\"\n",
         )
         .unwrap();
-        assert_eq!(cfg2.publisher_name(), Some("studio-1"));
+        assert_eq!(cfg2.default_host.publisher_name.as_deref(), Some("studio-1"));
 
         let cfg3 = Config::parse_with_dropins(
             &fixture.0.join("config.toml"),
@@ -560,7 +560,7 @@ ca_file = "ca.pem"
         )
         .unwrap();
         assert_eq!(
-            cfg3.publisher_name(),
+            cfg3.default_host.publisher_name.as_deref(),
             Some(crate::config::HOSTNAME_PUBLISHER)
         );
 
