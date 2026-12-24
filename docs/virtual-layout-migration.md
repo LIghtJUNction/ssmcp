@@ -1,8 +1,18 @@
-# Virtual Linux-style layout: compatibility and migration design
+# Historical virtual layout design and compatibility notes
 
-The receiver can negotiate an explicit schema-2 read-only subset for `/home` and `/mnt`; it is disabled by default. The full layout and personal alias design below are not yet generally available. Keep existing publisher mount keys. See [the layout protocol contract](layout-protocol-contract.md) for the supported runtime subset.
+The fixed directory taxonomy below is a **superseded design record**, retained
+for understanding previous previews and migration checks. It is not the
+mandatory layout or a current implementation plan. The current direction is
+[user-chosen publication prefixes](path-prefix-migration.md); those proposed
+prefixes are not an enabled interface.
 
-| New virtual view | Existing resource identity |
+The receiver can negotiate an explicit schema-2 read-only subset for `/home`
+and `/mnt`; it is disabled by default. Keep existing publisher mount keys.
+See [the current layout protocol contract](layout-protocol-contract.md) for
+actual supported runtime behavior, including legacy compatibility. The
+historical table does not advertise availability or confer access.
+
+| Historical proposed view | Existing resource identity |
 | --- | --- |
 | `/mnt/device/resource` | Existing authorized device mount |
 | `/home/user` | Personal mount namespace (currently empty; explicit owner-bound aliases remain pending) |
@@ -73,9 +83,12 @@ Do not insert new syntax into shipped defaults, comments or quick-start
 examples before the actual parser, server and consumers support it. Keep
 historical release examples and canonical SDK paths compatible.
 
-## One namespace across clients
+## Compatibility requirements retained from the historical design
 
-The existing authenticated read-only subset opts in explicitly; broader operations remain future work.
+The existing authenticated read-only subset opts in explicitly. The former
+fixed-layout proposal is superseded; the following authorization and
+compatibility requirements remain relevant to any separately reviewed
+migration, including user-chosen publication prefixes.
 The server maps each display path to the existing typed resource before
 performing the same authorized operation. Meter and CLI must use this
 authority rather than independently defining access rules.
@@ -91,18 +104,18 @@ paths and Linux account permissions are untouched.
 A release requires paired-account and legacy/new-view regression testing,
 including equivalent authorized and denied operations, path collisions,
 public read semantics, ordinary native mount names and all supported
-publisher platforms. This document and its tests alone do not enable
-the protocol or change any deployed configuration.
+publisher platforms. This historical document and its tests alone do not enable
+any additional protocol or change any deployed configuration.
 
 ### Shared projection and transfer boundaries
 
-The common offline preview now formats declared device targets through the
-same projection module reserved for future server integration. Its test-only
-candidate mapping intentionally returns different typed results for ordinary
-canonical paths, synthetic catalogues, public resources and administrative
-resources. It grants no access and is not the runtime resolver.
+The offline preview formats declared device targets without changing their
+canonical identities. Historical test-only projection mappings deliberately
+distinguish ordinary canonical paths, synthetic catalogues, public resources
+and administrative resources. They confer no access. Current runtime support
+is the separately documented, authenticated schema-2 read-only subset.
 
-On future server activation, distinct accounts with the same registered
+In any separately approved migration, distinct accounts with the same registered
 device display name must resolve to distinct existing account/device routes.
 A user-level alias first component must be allocated against the same
 authorized account namespace as device names: do not shadow a device and
@@ -144,22 +157,23 @@ provides own-account, administrator and public aggregate queries, not successful
 execution metrics. If enabled statistics storage is unavailable, the receiver
 returns 503 before dispatch without changing the existing byte accounting.
 
-### Read-only protocol compatibility (candidate test)
+### Historical schema-1 rejection fixture
 
-Do not select FHS merely by appending an extra JSON tool argument: older
-shell receivers may ignore unknown fields. The proposed first read-only
-adapter uses an explicit new verb envelope:
+Do not select a new view merely by appending an extra JSON tool argument:
+older shell receivers may ignore unknown fields. The earlier test proposal
+used the following schema-1 envelope; it is retained only to explain the
+old-server rejection fixture, not as a supported command. See the current
+[layout protocol contract](layout-protocol-contract.md) for schema 2:
 
 ```text
 layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/device"}
 ```
 
-This is a test-only protocol proposal; it is not an available user command.
-It permits only absolute, canonical-mappable own-device/user-projection
-paths and only list/stat. Public and admin nodes, synthetic root, shared
-resources, account-level aliases, transfer, executable and modifying commands
-are not part of this first subset. A full FHS view is not advertised before
-the rest of the negotiated namespace has been implemented and verified.
+The schema-1 example is test-only and is not an available user command.
+Its original proposed scope was absolute, canonical-mappable own-device/
+user-projection paths and list/stat only. The supported schema-2 subset and
+its exclusions are documented separately; the old fixed hierarchy must not
+be inferred from either the schema-1 fixture or a schema-2 descriptor.
 
 After the existing backend authorizes a canonical resource, a result
 projector may change its display path and projected directory child names.

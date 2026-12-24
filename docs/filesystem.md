@@ -4,6 +4,16 @@
 
 SSMCP places local paths and MCP connections in one filesystem. Nodes are files or directories; `rwx` permissions determine which operations are allowed. A skill is an ordinary directory containing instructions. An MCP connection is an ordinary directory containing executable files and resource files. The online entry point exposes one `shell` tool.
 
+**Separation plan (not yet implemented).** The shell frontend currently ships
+with SSMCP and uses its shared filesystem operations. The planned independent
+Shell package will have its own build, version, tests and release process;
+the Core remains responsible for resource identity, authentication,
+authorization and relay behavior. Begin by separating packaging, documentation
+and dependencies, then verify compatibility with existing client/relay
+versions and the current command and error contracts. A separately released
+frontend does not create an additional execution endpoint, broaden access,
+or replace the existing authorization checks.
+
 ## 1. Configure paths
 
 ```toml

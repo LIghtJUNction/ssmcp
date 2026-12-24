@@ -3,7 +3,12 @@
 The public SSMCP filesystem shell currently uses the legacy namespace.
 An explicitly versioned layout capability must precede the use of a different
 namespace. Do not infer support from a website option, a client configuration
-preference, or a server software version. This document describes the existing opt-in read-only subset and the future layout proposal. Check the authenticated receiver capability for actual availability; a released binary alone is not evidence that a particular relay has enabled it.
+preference, or a server software version. This document describes the
+existing opt-in read-only subset and compatibility requirements for later
+migration. The former fixed directory taxonomy is superseded by the
+[user-chosen prefix proposal](path-prefix-migration.md).
+Check the authenticated receiver capability for actual availability; a
+released binary alone is not evidence that a particular relay has enabled it.
 
 ## Discovery and compatibility check
 
@@ -80,9 +85,11 @@ extend the transfer or invocation interface or activate production flags. Disabl
 fallback. Keep the flag off on deployed receivers until independently
 reviewed and verified with the compatible full stack.
 
-## Future negotiated FHS
+## Compatibility requirements for later migration
 
-The receiver, not the caller, must interpret each negotiated display path.
+The current read-only FHS paths are preserved compatibility behavior, not a
+mandated future directory structure. The receiver, not the caller, must
+interpret each negotiated display path.
 Every operation must still resolve to the existing authorized resource
 before dispatch. Transfer/upload/download use the existing absolute
 `/_hosts/DEVICE/...` paths until genuine negotiated FHS support exists.
