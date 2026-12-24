@@ -15,7 +15,11 @@ public final class McpNegotiationTest {
     private static final String PREFIX = "io.modelcontextprotocol/";
 
     public static void main(String[] args) throws Exception {
-        for (String mode : Arrays.asList("modern", "old", "suggest", "mismatch", "denied", "no-common")) {
+        assert Mcp.diagnose(new java.net.UnknownHostException())==Mcp.Diagnosis.NETWORK;
+        assert Mcp.diagnose(new java.net.SocketTimeoutException())==Mcp.Diagnosis.NETWORK;
+        assert Mcp.diagnose(new javax.net.ssl.SSLException("fixture"))==Mcp.Diagnosis.CERTIFICATE;
+        assert Mcp.diagnose(new Mcp.HumanAction("https://example.invalid/approval"))==Mcp.Diagnosis.APPROVAL;
+        for (String mode : Arrays.asList("modern", "old", "suggest", "mismatch", "denied", "unauthorized", "unavailable", "no-common")) {
             check(mode);
         }
     }
@@ -48,8 +52,8 @@ public final class McpNegotiationTest {
                 }
                 int status = 200;
                 if (probe && !modern) {
-                    if (mode.equals("old") || mode.equals("denied")) {
-                        exchange.sendResponseHeaders(mode.equals("old") ? 400 : 403, -1);
+                    if (mode.equals("old") || mode.equals("denied") || mode.equals("unauthorized") || mode.equals("unavailable")) {
+                        exchange.sendResponseHeaders(mode.equals("old") ? 400 : mode.equals("unauthorized") ? 401 : mode.equals("unavailable") ? 503 : 403, -1);
                         return;
                     }
                     status = 400;
@@ -100,7 +104,7 @@ public final class McpNegotiationTest {
             }
         });
         server.start();
-        boolean fail = Arrays.asList("mismatch","denied","no-common").contains(mode);
+        boolean fail = Arrays.asList("mismatch","denied","unauthorized","unavailable","no-common").contains(mode);
         try (Mcp client = new Mcp("http://127.0.0.1:" + server.getAddress().getPort() + "/mcp","fixture")) {
             assert client.initialize().getString("protocolVersion").equals(mode.equals("modern") ? VERSION : legacy);
             assert client.list("/").length() == 0;
@@ -109,6 +113,11 @@ public final class McpNegotiationTest {
             assert !fail;
         } catch (IOException ex) {
             if (!fail) throw ex;
+            Mcp.Diagnosis expected=mode.equals("denied")?Mcp.Diagnosis.PERMISSION:
+                    mode.equals("unauthorized")?Mcp.Diagnosis.AUTH:
+                    mode.equals("unavailable")?Mcp.Diagnosis.UNAVAILABLE:
+                    mode.equals("no-common")?Mcp.Diagnosis.VERSION:Mcp.Diagnosis.OTHER;
+            assert Mcp.diagnose(ex)==expected : mode;
         } finally {
             server.stop(0);
         }

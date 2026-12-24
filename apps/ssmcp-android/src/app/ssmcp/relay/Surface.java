@@ -151,6 +151,14 @@ abstract class Surface extends Activity {
     }
     void note(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     String error(Throwable t){
+        switch(Mcp.diagnose(t)){
+            case AUTH:return lang("登录已失效，请重新登录。","Sign-in expired. Sign in again.");
+            case PERMISSION:return lang("当前账号没有访问权限，请向资源所有者申请。","This account has no access. Request access from the resource owner.");
+            case APPROVAL:return lang("需要在中继上确认访问权限。","Confirm access on the relay approval page.");
+            case VERSION:return lang("中继与应用没有共同支持的 MCP 版本，请核对双方版本或联系运营者。","No shared MCP protocol version. Check the client and relay versions or contact the operator.");
+            case UNAVAILABLE:return lang("中继或设备暂时不可用，请检查设备状态后重试。","The relay or device is temporarily unavailable. Check its status and retry.");
+            default:break;
+        }
         if(t instanceof UnknownHostException)return lang("找不到中继，请检查地址和网络","Check your network and relay address");
         if(t instanceof SocketTimeoutException)return lang("连接超时，请稍后重试","Connection timed out");
         if(t instanceof javax.net.ssl.SSLException)return lang("无法验证中继证书","Could not verify relay certificate");

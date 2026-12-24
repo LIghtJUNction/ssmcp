@@ -25,6 +25,21 @@ final class Mcp implements AutoCloseable {
         Unauthorized() { super("登录已失效，请重新登录"); }
     }
 
+    static final class Incompatible extends IOException {
+        Incompatible(){super("中继与应用没有共同支持的 MCP 版本");}
+    }
+    enum Diagnosis { AUTH, PERMISSION, APPROVAL, VERSION, UNAVAILABLE, NETWORK, CERTIFICATE, OTHER }
+    static Diagnosis diagnose(Throwable error){
+        if(error instanceof Unauthorized)return Diagnosis.AUTH;
+        if(error instanceof Denied)return Diagnosis.PERMISSION;
+        if(error instanceof HumanAction)return Diagnosis.APPROVAL;
+        if(error instanceof Incompatible)return Diagnosis.VERSION;
+        if(error instanceof Unavailable)return Diagnosis.UNAVAILABLE;
+        if(error instanceof javax.net.ssl.SSLException)return Diagnosis.CERTIFICATE;
+        if(error instanceof java.net.UnknownHostException || error instanceof java.net.SocketException
+                || error instanceof java.net.SocketTimeoutException)return Diagnosis.NETWORK;
+        return Diagnosis.OTHER;
+    }
     static final class Denied extends IOException { Denied(){super("当前账户无权访问此资源");} }
     static final class Unavailable extends IOException { Unavailable(){super("中继或设备暂时不可用");} }
 
@@ -56,7 +71,7 @@ final class Mcp implements AutoCloseable {
         }
         if (offered.contains(MODERN)) return MODERN;
         for (String v : LEGACY) if (offered.contains(v)) return v;
-        throw new IOException("中继与应用没有共同支持的 MCP 版本");
+        throw new Incompatible();
     }
 
     private static JSONObject clientInfo() throws JSONException {
@@ -114,7 +129,7 @@ final class Mcp implements AutoCloseable {
                         .put("capabilities", new JSONObject()).put("clientInfo", clientInfo()));
                 String agreed = result.optString("protocolVersion");
                 if (!Arrays.asList(LEGACY).contains(agreed)) {
-                    throw new IOException("中继使用的 MCP 版本暂不受支持");
+                    throw new Incompatible();
                 }
                 version = agreed;
             }
@@ -314,7 +329,7 @@ final class Mcp implements AutoCloseable {
             throw new IOException("未收到确认请求，请核对连接名和管理权限");
         String id=result.optString("action_id"),url=result.optString("url");
         if(!id.matches("[0-9a-f]{32}") || !managementLink(url,true) ||
-                !URI.create(url).getRawPath().endsWith("/"+id) || result.optLong("expires_at")<=Relay.now())
+                !URI.create(url).getRawPath().endsWith("/"+id) || result.optLong("expires_at")<=System.currentTimeMillis()/1000L)
             throw new IOException("中继返回的确认链接无效或已过期");
         return result;
     }
