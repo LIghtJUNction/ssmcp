@@ -22,6 +22,37 @@ receiver really implements all required operations. Unsupported schemas,
 unknown fields, duplicate fields and malformed requests also fail closed.
 No client should silently present a FHS layout after such an error.
 
+## Feature-off read-only projection candidate
+
+A separate receiver setting, `[meter].filesystem_layout_read_v1`, defaults
+to false. Only an isolated compatibility fixture enables it currently.
+It does not enable system resources, alter existing private visibility, or
+activate an FHS session. The read-only subset is explicitly unavailable when
+the receiver's system-resources flag is set, until a future typed public
+projector and collision preflight have been independently verified. If both
+flags are set, public/system behavior continues as before and the read-only
+projection fails closed. On a root account shell with the flag enabled,
+`layout` advertises a `read_only_projection` descriptor for schema 1 and
+the operations `ls` and `stat`. The supported active session layout
+remains legacy.
+
+The explicit envelope is:
+
+```text
+layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/device"}
+```
+
+Ordinary own-device and existing user-projection paths only are accepted.
+The receiver invokes its exact existing canonical authorized dispatcher
+with the original account and bearer. A cloned shell location isolates the
+read-only operation from the caller's root and cwd; any result must
+round-trip to the authorized canonical identity before names/paths change.
+No read of contents, transfer, mutation, execution, synthetic public or
+admin path, account alias, or FHS session activation is supported by this
+subset. Disabled or older receivers reject the explicit envelope without
+fallback. Keep the flag off on deployed receivers until independently
+reviewed and verified with the compatible full stack.
+
 ## Future negotiated FHS
 
 The receiver, not the caller, must interpret each negotiated display path.

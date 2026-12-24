@@ -14,7 +14,6 @@ pub(crate) fn preview_device(device: &str, path: &str) -> Result<String, &'stati
 
 // Runtime projection is deliberately not enabled yet. This contract defines
 // exact typed routes for the future authenticated negotiation implementation.
-#[cfg(test)]
 mod candidate {
     const LIMIT: usize = 4096;
 
@@ -134,6 +133,7 @@ mod candidate {
     /// Only an explicit own-device path may be considered by existing
     /// root-shell transfer validation. All existing native file checks,
     /// authorization, same-file rejection and quotas still apply downstream.
+    #[cfg(test)]
     pub(super) fn own_file_candidate(path: &str) -> Result<String, Error> {
         match resolve(path)? {
             Destination::Canonical(path)
@@ -247,8 +247,7 @@ mod tests {
 
 // Read-only protocol preparation. Not part of the server dispatch, and never
 // processes a real resource result until the feature-specific ACL review.
-#[cfg(test)]
-mod read_contract {
+pub(crate) mod read_contract {
     use super::candidate::{Destination, resolve};
     use serde::Deserialize;
     use serde_json::Value;
@@ -276,15 +275,25 @@ mod read_contract {
         path: String,
     }
 
-    struct Read {
+    pub(crate) struct Read {
         op: Op,
         display: String,
         canonical: String,
     }
 
+    impl Read {
+        pub(crate) fn canonical_command(&self) -> String {
+            let op = match self.op {
+                Op::Ls => "ls",
+                Op::Stat => "stat",
+            };
+            format!("{op} {}", serde_json::json!({"path":self.canonical}))
+        }
+    }
+
     /// Only this explicit new verb envelope may request the preview subset.
     /// Merely adding a tool argument is unsafe on older servers that ignore it.
-    fn parse(command: &str) -> Result<Read, &'static str> {
+    pub(crate) fn parse(command: &str) -> Result<Read, &'static str> {
         let json = command
             .strip_prefix("layout read ")
             .ok_or("read-only layout envelope required")?;
@@ -341,7 +350,7 @@ mod read_contract {
     /// Rewrite an already authorized canonical result only if each name/path
     /// is an exact child and round-trips to the same resource. No metadata,
     /// mode, grant or native-path data is manufactured by the projector.
-    fn project(read: &Read, mut result: Value) -> Result<Value, &'static str> {
+    pub(crate) fn project(read: &Read, mut result: Value) -> Result<Value, &'static str> {
         if result["path"] != read.canonical {
             return Err("canonical result path mismatch");
         }

@@ -1261,9 +1261,49 @@ impl Relay {
                     "layout discovery requires the authenticated account root",
                 ));
             }
+            // Public system resources require a separate typed projector.
+            // Never advertise the unverified combination of both flags.
+            let enabled = self.meter.as_ref().is_some_and(|meter| {
+                meter.filesystem_layout_read_v1() && !meter.system_resources_v1()
+            });
+            if arg.starts_with("read ") {
+                if !enabled {
+                    return Err(tool_error("read-only virtual layout is not enabled"));
+                }
+                let read = crate::virtual_layout::read_contract::parse(command.trim())
+                    .map_err(tool_error)?;
+                // The wrapper accepts only explicit ls/stat targets and calls
+                // the same canonical authorized dispatcher. Never mutate the
+                // original session location or forward an unknown layout path.
+                let canonical = read.canonical_command();
+                let mut scoped = shell.clone();
+                let result = Box::pin(self.access_command(
+                    key,
+                    bearer,
+                    client,
+                    &mut scoped,
+                    &canonical,
+                    check,
+                ))
+                .await?;
+                if result["isError"] == true {
+                    return Ok(result);
+                }
+                let projected = crate::virtual_layout::read_contract::project(
+                    &read,
+                    result["structuredContent"].clone(),
+                )
+                .map_err(tool_error)?;
+                return Ok(output(projected));
+            }
             let contract = super::layout::check(arg).map_err(tool_error)?;
-            let value = serde_json::to_value(contract)
+            let mut value = serde_json::to_value(contract)
                 .map_err(|_| tool_error("layout capability is unavailable"))?;
+            if enabled {
+                value["read_only_projection"] = json!({
+                    "schema":1,"envelope":"layout read","views":["fhs"],"operations":["ls","stat"],
+                });
+            }
             return Ok(output(value));
         }
         if matches!(

@@ -24,6 +24,8 @@ pub(crate) struct MeterConfig {
     owner_terminal_enabled: bool,
     #[serde(default)]
     system_resources_v1: bool,
+    #[serde(default)]
+    filesystem_layout_read_v1: bool,
 }
 
 #[derive(Clone)]
@@ -34,6 +36,7 @@ pub(super) struct Meter {
     public_url: Option<String>,
     owner_terminal_enabled: bool,
     system_resources_v1: bool,
+    filesystem_layout_read_v1: bool,
 }
 
 #[derive(Serialize)]
@@ -60,6 +63,7 @@ impl Meter {
             public_url: config.public_url,
             owner_terminal_enabled: config.owner_terminal_enabled,
             system_resources_v1: config.system_resources_v1,
+            filesystem_layout_read_v1: config.filesystem_layout_read_v1,
         })
     }
 
@@ -73,6 +77,10 @@ impl Meter {
 
     pub(super) fn system_resources_v1(&self) -> bool {
         self.system_resources_v1
+    }
+
+    pub(super) fn filesystem_layout_read_v1(&self) -> bool {
+        self.filesystem_layout_read_v1
     }
 
     pub(super) async fn terminal_publication(

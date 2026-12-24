@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Feature-off default and explicit isolated TLS read-only FHS projection.
+
+This fixture never enables production configuration or touches a user file.
+"""
+import argparse
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import time
+from contextlib import ExitStack
+
+f = runpy.run_path(str(Path(__file__).with_name("resource-access-e2e.py")))
+
+
+def command(actor, op, path):
+    return actor.command("layout read " + json.dumps(
+        {"schema": 1, "view": "fhs", "op": op, "path": path}))
+
+
+def structured(result):
+    assert not result.get("isError"), result
+    return result["structuredContent"]
+
+
+def equivalent_listing(actor, display, canonical):
+    old = actor.structured("ls " + canonical)
+    new = structured(command(actor, "ls", display))
+    assert new["path"] == display, new
+    assert old["path"] == canonical, old
+    assert old["kind"] == new["kind"] == "directory"
+    assert old["mode"] == new["mode"]
+    assert len(old["entries"]) == len(new["entries"])
+    for old_entry, new_entry in zip(old["entries"], new["entries"]):
+        old_name = old_entry["name"]
+        if canonical.startswith("/_users/") and canonical.count("/") == 2:
+            old_name = old_name.removeprefix("~")
+        assert new_entry["name"] == old_name
+        assert new_entry["path"] == display + "/" + old_name
+        for field in ("mode", "kind", "size", "locked"):
+            assert new_entry.get(field) == old_entry.get(field), (field, old_entry, new_entry)
+    return new
+
+
+def start_same_named_guest_publisher(site, guest):
+    directory = site.root / "guest-light"
+    directory.mkdir(mode=0o700)
+    environment = f["isolated_environment"](directory / "environment")
+    f["seed_publisher"](Path(environment["XDG_STATE_HOME"]),
+        site.keys["ACCESS_TEST_RECEIVER"], f["GUEST"], site.origin,
+        f["GUEST_NAME"], site.cert)
+    docs = directory / "docs"
+    docs.mkdir()
+    (docs / "guest-only.txt").write_text("Synthetic guest resource\n")
+    config = directory / "publisher.toml"
+    f["private_text"](config, f'''publisher_name = "light"
+[mounts]
+"/docs" = {json.dumps(str(docs))}
+[hosts."{f["GUEST_NAME"]}@localhost"]
+alias = "fixture"
+server_port = {site.tls_port}
+ca_file = {json.dumps(str(site.cert))}
+''')
+    process = site.processes.start("guest-light",
+        [site.publisher_binary, "-F", config, "fixture"], environment, directory)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        assert process.poll() is None, "synthetic guest publisher exited"
+        if "light" in {e["name"] for e in guest.structured("ls /_hosts")["entries"]}:
+            return
+        time.sleep(0.1)
+    raise AssertionError("synthetic guest publisher did not register")
+
+
+def run(binaries):
+    with tempfile.TemporaryDirectory(prefix="ssmcp-layout-read-e2e-") as temp:
+        root = Path(temp)
+        processes = f["Processes"](root)
+        try:
+            for label, enable, system in (("disabled", False, False),
+                                          ("enabled", True, False),
+                                          ("conflict", True, True)):
+                site = f["Site"](label, root / label, processes, binaries,
+                                 filesystem_layout_read=enable,
+                                 system_meter=system, system_relay=system)
+                with ExitStack() as stack:
+                    owner = f["Mcp"](site, f["OWNER"])
+                    guest = f["Mcp"](site, f["GUEST"])
+                    stack.callback(owner.close)
+                    stack.callback(guest.close)
+                    site.start_publishers(owner)
+                    before = owner.structured("pwd")
+                    cap = owner.structured("layout")
+                    assert cap["active"] == "legacy" and cap["supported"] == ["legacy"]
+                    if not enable or system:
+                        assert "read_only_projection" not in cap
+                        assert command(owner, "ls", "/mnt")["isError"]
+                        assert owner.structured("ls /_hosts/light/docs")["kind"] == "directory"
+                        if system:
+                            assert owner.structured("ls /_users/public")["kind"] == "directory"
+                        continue
+                    assert cap["read_only_projection"]["operations"] == ["ls", "stat"], cap
+                    start_same_named_guest_publisher(site, guest)
+                    own = equivalent_listing(owner, "/mnt", "/_hosts")
+                    assert "light" in {e["name"] for e in own["entries"]}
+                    owner_docs = equivalent_listing(owner, "/mnt/light/docs", "/_hosts/light/docs")
+                    guest_docs = equivalent_listing(guest, "/mnt/light/docs", "/_hosts/light/docs")
+                    assert "guest-only.txt" not in {e["name"] for e in owner_docs["entries"]}
+                    assert {e["name"] for e in guest_docs["entries"]} == {"guest-only.txt"}
+                    owner_name = f["OWNER_NAME"]
+                    equivalent_listing(owner, "/home/" + owner_name, "/_users/" + owner_name)
+                    equivalent_listing(owner, "/home/" + owner_name + "/light/docs",
+                                       "/_users/" + owner_name + "/~light/docs")
+                    # Same privacy-filtered user catalog; no independently
+                    # enumerated accounts and no visibility setting modified.
+                    equivalent_listing(owner, "/home", "/_users")
+                    equivalent_listing(guest, "/home", "/_users")
+                    old = owner.structured("stat /_hosts/light/docs/shared/report.txt")
+                    new = structured(command(owner, "stat", "/mnt/light/docs/shared/report.txt"))
+                    assert new["path"] == "/mnt/light/docs/shared/report.txt"
+                    assert {k: v for k, v in old.items() if k != "path"} == {k: v for k, v in new.items() if k != "path"}
+                    denied_path = "/_users/" + owner_name + "/~light/docs"
+                    assert guest.command("ls " + denied_path)["isError"]
+                    assert command(guest, "ls", "/home/" + owner_name + "/light/docs")["isError"]
+                    guest_name = f["GUEST_NAME"]
+                    equivalent_listing(guest, "/home/" + guest_name + "/light/docs",
+                                       "/_users/" + guest_name + "/~light/docs")
+                    assert command(owner, "ls", "/home/" + guest_name + "/light/docs")["isError"]
+                    # No public/admin/transfer/mutation fallback or FHS session.
+                    for op,path in (("ls","/etc"),("stat","/_admin/manage"),("write","/mnt/light/docs"),
+                                    ("read","/mnt/light/docs/shared/report.txt"),("ls","/proc"),("ls","/home/public")):
+                        assert command(owner, op, path)["isError"]
+                    assert owner.structured("pwd") == before
+                    assert owner.command('layout {"schema":1,"view":"fhs"}')["isError"]
+                    scoped = f["Mcp"](site, f["OWNER"], token=owner.token)
+                    stack.callback(scoped.close)
+                    scoped.structured("chroot /_hosts/light")
+                    assert command(scoped, "ls", "/mnt")["isError"]
+            print("PASS real TLS gated read-only FHS: disabled by default, canonical ACL and privacy equivalent, no session change")
+        except Exception:
+            processes.diagnostics()
+            raise
+        finally:
+            processes.close()
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    for key in ("ssmcp", "ssmcpd", "meter"):
+        p.add_argument("--" + key, required=True, type=Path)
+    a = p.parse_args()
+    run({key: getattr(a,key).resolve(strict=True) for key in ("ssmcp", "ssmcpd", "meter")})
