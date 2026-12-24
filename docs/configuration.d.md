@@ -23,6 +23,13 @@ The [plugin manager](plugins.md) uses this same loader. Managed plugins are stor
 
 Every relative path resolves from the main file's directory, including paths declared in fragments. For example, `cwd = "./tools"` in `config.d/10-tools.toml` refers to the `tools` directory beside `config.toml`.
 
+## Preview virtual mount names
+
+`ssmcp config layout-check TARGET` inspects declared mount keys from the same
+configuration snapshot. It neither opens resource sources nor authorizes
+new mounts. See [virtual layout migration](virtual-layout-migration.md) for
+the distinction between the preview and future runtime support.
+
 ## Define a module
 
 Main file, `config.toml`:

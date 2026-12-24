@@ -66,4 +66,52 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     result = run("-F", main, "config", "get", "publisher_name")
     assert result.returncode == 0 and json.loads(result.stdout) == "fixture", result
 
-print("PASS explicit config selection and implicit default compatibility")
+    # The virtual layout preview neither resolves identity nor opens resources.
+    preview = root / "layout.toml"
+    preview.write_text(
+        'publisher_name = "${HOSTNAME}"\n'
+        '[mounts]\n"/home" = "/private-source-marker"\n'
+        '[hosts."alice@example.test"]\nalias = "fixture"\n'
+        '[hosts."alice@example.test".mounts]\n'
+        '"/etc" = "/other-source-marker"\n'
+    )
+    before = preview.read_bytes()
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    assert result.returncode == 0 and not result.stderr, result
+    receipt = json.loads(result.stdout)
+    assert receipt == {
+        "schema": 1,
+        "layout_preference": "legacy",
+        "publisher_identity": "symbolic",
+        "runtime_layout_enabled": False,
+        "declared_mounts": [
+            {"device_target": "/home", "virtual_target": "/mnt/${HOSTNAME}/home"},
+            {"device_target": "/etc", "virtual_target": "/mnt/${HOSTNAME}/etc"},
+        ],
+        "imports_not_expanded": 0,
+    }, receipt
+    assert all(marker not in result.stdout for marker in
+               ("private-source-marker", "other-source-marker", "PRIVATE_ENV_MARKER"))
+    sidecar = root / "client-layout.toml"
+    assert not sidecar.exists()
+    sidecar.write_text("schema=1\nlayout='fhs'\n")
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    assert result.returncode == 0 and json.loads(result.stdout)["layout_preference"] == "fhs", result
+    assert preview.read_bytes() == before
+    assert sidecar.read_text() == "schema=1\nlayout='fhs'\n"
+    sidecar.write_text("schema=2\nlayout='fhs'\n")
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    assert result.returncode == 1 and not result.stdout, result
+    assert "unsupported client layout schema" in result.stderr, result
+    sidecar.write_text("schema=1\nlayout='fhs'\n")
+    preview.write_text(before.decode() + '"/home/" = "/collision-marker"\n')
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    assert result.returncode == 1 and not result.stdout, result
+    assert "duplicate canonical target" in result.stderr, result
+    preview.write_text('unknown_secret_field = "PRIVATE_ENV_MARKER"\n')
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    assert result.returncode == 1 and not result.stdout, result
+    assert "PRIVATE_ENV_MARKER" not in result.stderr, result
+    assert "invalid declared configuration" in result.stderr, result
+
+print("PASS explicit config selection, implicit default compatibility and read-only layout preview")

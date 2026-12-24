@@ -1,10 +1,12 @@
 //! Pure layout migration preview. This is deliberately not used to open a
 //! local path, register a mount, grant access, or change configuration.
-use super::{HOSTNAME_PUBLISHER, canonical_mount, reserved_mount, valid_mount, valid_publisher};
+use super::{
+    HOSTNAME_PUBLISHER, canonical_mount, reserved_mount, valid_mount, valid_publisher_setting,
+};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fs, io, path::Path};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Layout {
     Legacy,
@@ -28,6 +30,7 @@ impl ClientLayout {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 enum MountTarget {
     DevicePath(String),
@@ -47,6 +50,7 @@ fn device_path(path: &str) -> Result<String, &'static str> {
 /// The caller must provide the already-resolved local registered device
 /// identity, never a value from an untrusted route or process environment.
 /// This function only parses the representation; it cannot authorize it.
+#[cfg(test)]
 fn parse_target(
     layout: Layout,
     target: &str,
@@ -55,7 +59,7 @@ fn parse_target(
     if layout == Layout::Legacy {
         return device_path(target).map(MountTarget::DevicePath);
     }
-    if !valid_publisher(registered_device) {
+    if !super::valid_publisher(registered_device) {
         return Err("invalid registered device");
     }
     if let Some(relative) = target.strip_prefix("~/") {
@@ -84,7 +88,7 @@ fn preview_legacy(
     device: &str,
     paths: impl IntoIterator<Item = impl AsRef<str>>,
 ) -> Result<Vec<(String, String)>, &'static str> {
-    if !valid_publisher(device) {
+    if !valid_publisher_setting(device) {
         return Err("invalid registered device");
     }
     let mut seen = BTreeSet::new();
@@ -103,6 +107,52 @@ fn preview_legacy(
             Ok((path, display))
         })
         .collect()
+}
+
+/// Inspect the effective declared configuration snapshot only. No imports are
+/// loaded, credentials read, identity resolved or publisher contacted.
+pub(super) fn check(
+    path: &Path,
+    config: &super::Config,
+    target: &str,
+) -> crate::Result<serde_json::Value> {
+    let sidecar = path.with_file_name("client-layout.toml");
+    // An explicit config named client-layout.toml would be ambiguous.
+    if sidecar == path {
+        return Err("selected configuration collides with layout sidecar name".into());
+    }
+    let layout = match fs::read_to_string(&sidecar) {
+        Ok(text) => ClientLayout::parse(&text)?.layout,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !sidecar.is_symlink() => {
+            Layout::Legacy
+        }
+        Err(_) => return Err("cannot read client layout sidecar".into()),
+    };
+    let (_, host) = config
+        .host(target)
+        .map_err(|_| "unknown configured target")?;
+    let name = host
+        .publisher_name
+        .as_deref()
+        .ok_or("publisher name is not configured; preview requires a stable name or ${HOSTNAME}")?;
+    let paths = config.mounts.keys().chain(host.mounts.keys());
+    let rows = preview_legacy(name, paths)?
+        .into_iter()
+        .map(|(canonical, virtual_path)| {
+            serde_json::json!({
+                "device_target": canonical,
+                "virtual_target": virtual_path
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "schema": 1,
+        "layout_preference": layout,
+        "publisher_identity": if name == HOSTNAME_PUBLISHER { "symbolic" } else { "configured" },
+        "runtime_layout_enabled": false,
+        "declared_mounts": rows,
+        "imports_not_expanded": config.imports.len(),
+    }))
 }
 
 #[cfg(test)]

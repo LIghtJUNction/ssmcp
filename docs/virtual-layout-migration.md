@@ -1,7 +1,6 @@
 # Virtual Linux-style layout: migration design (not yet available)
 
-This is an implementation proposal. It documents a test-only representation
-and preview, not an installed client capability. Keep existing publisher
+This is an implementation proposal. It documents an offline preview and future runtime design, not an enabled virtual namespace. Keep existing publisher
 configuration until the versioned client/server layout negotiation is ready.
 
 | New virtual view | Existing resource identity |
@@ -29,13 +28,21 @@ The existing parser rejects unknown keys, so keep layout preference in
 a versioned separate client sidecar:
 
 ```toml
-# proposed client-layout.toml, not part of current config.toml
+# client-layout.toml preview preference, not part of config.toml
 schema = 1
 layout = "fhs"
 ```
 
-A future layout-aware configuration editor can preview new names without
-rewriting existing resource identities:
+Use the offline command `ssmcp config layout-check TARGET` (optionally
+`-F FILE` or `--system`) to inspect the declared mounts and sidecar
+preference. It reads the selected config and fragments, but does not load
+imported resources, resolve a symbolic device name or contact a relay.
+The JSON result states `runtime_layout_enabled: false`. Configured
+publisher names are declarations, not proof of registration or access.
+Missing sidecar means legacy. Unknown schema versions fail closed, and
+duplicate canonical targets require manual review.
+
+The layout preview shows new names without rewriting existing resource identities:
 
 ```text
 existing device target /documents   => /mnt/my-device/documents

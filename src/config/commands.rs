@@ -30,6 +30,7 @@ const HELP: &str = r#"Usage: ssmcp config COMMAND [OPTIONS]
   set KEY VALUE                Set or replace one setting
   unset KEY                    Remove one setting; missing keys are a successful no-op
   validate                     Validate the main file and its .d fragments
+  layout-check TARGET           Preview declared mount names in the virtual layout
   scan [PATH ...]              Discover existing local MCP configuration files
   generate                     Generate TOML importing discovered MCP configuration
   share-files                  Create 24-hour read-only references from JSON stdin
@@ -105,7 +106,7 @@ fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) ->
         "read" | "save" | "tree" | "mount" | "resource" | "terminal" | "share-files" => {
             return editor::run_at(&OsString::from(action), &path);
         }
-        "list" | "get" | "validate" => {
+        "list" | "get" | "validate" | "layout-check" => {
             let snapshot = if explicit.is_some() {
                 // An explicitly selected file must exist, just as it must for
                 // --check-config and ordinary client startup.
@@ -116,8 +117,18 @@ fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) ->
             } else {
                 Snapshot::read(&path)?
             };
-            let config = Config::parse_snapshot(&path, &snapshot)?;
-            if action == "validate" {
+            let config = if action == "layout-check" {
+                Config::parse_snapshot(&path, &snapshot)
+                    .map_err(|_| "invalid declared configuration")?
+            } else {
+                Config::parse_snapshot(&path, &snapshot)?
+            };
+            if action == "layout-check" {
+                println!(
+                    "{}",
+                    super::layout::check(&path, &config, &options.operands[0])?
+                );
+            } else if action == "validate" {
                 println!(
                     "{}",
                     json!({"valid": true, "sources": snapshot.paths(&path)})
@@ -210,6 +221,7 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
             | "unset"
             | "remove"
             | "validate"
+            | "layout-check"
             | "scan"
             | "generate"
             | "read"
@@ -277,7 +289,7 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
     }
     let expected = match action {
         "add" | "set" => Some(2),
-        "get" | "unset" | "remove" => Some(1),
+        "get" | "unset" | "remove" | "layout-check" => Some(1),
         "scan" => None,
         _ => Some(0),
     };
@@ -746,8 +758,9 @@ fn generate(config_path: &Path, options: &Options) -> Result<()> {
     if !imports.is_empty() {
         document.insert("imports", Item::ArrayOfTables(imports));
     }
-    let contents =
-        format!("# Generated local MCP references. Review before publishing.\n{document}");
+    let contents = format!(
+        "# Generated local MCP references. Review before publishing.\n# Mount targets are device-relative paths; config layout-check TARGET previews virtual names.\n{document}"
+    );
     if let Some(output) = &options.output {
         let output = absolute(output.clone())?;
         if output.is_symlink() {
