@@ -240,6 +240,18 @@ pub(super) fn read_mount(
             }
         }
     }
+    if server.get("token_env").is_some() {
+        return Err(
+            "token_env is not supported on HTTP mounts; use bearer_token_env_var or bearer_token_file"
+                .into(),
+        );
+    }
+    if server.get("token_file").is_some() {
+        return Err(
+            "token_file is not supported on HTTP mounts; use bearer_token_file or bearer_token_env_var"
+                .into(),
+        );
+    }
     let token_file = server.get("bearer_token_file");
     if token_file.is_some() && server.get("bearer_token_env_var").is_some() {
         return Err("choose either bearer_token_file or bearer_token_env_var".into());
@@ -398,4 +410,41 @@ fn insert_header(headers: &mut HeaderMap, name: HeaderName, value: &str) -> Resu
     value.set_sensitive(true);
     headers.insert(name, value);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn http_mount_rejects_host_style_token_fields() {
+        let env = Environment::default();
+        let err = read_mount(
+            &json!({
+                "type": "streamable-http",
+                "url": "http://127.0.0.1:8765/mcp",
+                "token_env": "ANDROID_MCP_TOKEN"
+            }),
+            Path::new("."),
+            &env,
+        )
+        .err().expect("expected error")
+        .to_string();
+        assert!(err.contains("bearer_token_env_var"));
+        assert!(err.contains("bearer_token_file"));
+
+        let err = read_mount(
+            &json!({
+                "type": "http",
+                "url": "http://127.0.0.1:8765/mcp",
+                "token_file": "/tmp/token"
+            }),
+            Path::new("."),
+            &env,
+        )
+        .err().expect("expected error")
+        .to_string();
+        assert!(err.contains("bearer_token_file"));
+    }
 }

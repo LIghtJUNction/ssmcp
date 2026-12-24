@@ -5,9 +5,12 @@
 //! centralizes exposure, naming, descriptions, root-scope gating, and dispatch
 //! resolution so server tools can be configured and iterated independently.
 
+use std::{path::Path, sync::Arc};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::wasmcp::{WasmPluginConfig, WasmRegistry, WasmToolTarget};
 use crate::Result;
 
 const MAX_NAME_LEN: usize = 64;
@@ -66,9 +69,17 @@ pub(crate) struct ToolsConfig {
     pub(crate) shell: ToolOverride,
     pub(crate) receive_file: ToolOverride,
     pub(crate) wait_event: ToolOverride,
+    #[serde(default)]
+    pub(crate) wasm: Vec<WasmPluginConfig>,
 }
 
 impl ToolsConfig {
+    pub(crate) fn resolve_relative(&mut self, base: &Path) {
+        for plugin in &mut self.wasm {
+            plugin.resolve_relative(base);
+        }
+    }
+
     fn override_for(&self, id: ToolId) -> &ToolOverride {
         match id {
             ToolId::Shell => &self.shell,
@@ -156,6 +167,7 @@ fn validate_tool_name(name: &str) -> Result<()> {
 #[derive(Clone, Debug)]
 pub(super) struct ToolRegistry {
     entries: [ToolEntry; 3],
+    wasm: Arc<WasmRegistry>,
 }
 
 impl Default for ToolRegistry {
@@ -174,7 +186,7 @@ impl ToolRegistry {
             )?,
             ToolEntry::from_override(ToolId::WaitEvent, config.override_for(ToolId::WaitEvent))?,
         ];
-        // Reject duplicate exposed names among enabled tools.
+        // Reject duplicate exposed names among enabled built-in tools.
         for i in 0..entries.len() {
             if !entries[i].enabled {
                 continue;
@@ -191,7 +203,21 @@ impl ToolRegistry {
                 }
             }
         }
-        Ok(Self { entries })
+        let wasm = WasmRegistry::load(&config.wasm)?;
+        for entry in &entries {
+            if entry.enabled && wasm.resolve(&entry.name).is_some() {
+                return Err(format!(
+                    "duplicate enabled tool name '{}' between built-in {} and wasmcp plugin",
+                    entry.name,
+                    entry.id.canonical_name()
+                )
+                .into());
+            }
+        }
+        Ok(Self {
+            entries,
+            wasm: Arc::new(wasm),
+        })
     }
 
     fn entry(&self, id: ToolId) -> &ToolEntry {
@@ -209,6 +235,26 @@ impl ToolRegistry {
             .map(|entry| entry.id)
     }
 
+    pub(super) fn resolve_wasm(&self, exposed_name: &str) -> Option<WasmToolTarget> {
+        self.wasm.resolve(exposed_name).cloned()
+    }
+
+    pub(super) fn handles(&self, exposed_name: &str) -> bool {
+        self.resolve(exposed_name).is_some() || self.wasm.resolve(exposed_name).is_some()
+    }
+
+    pub(super) async fn call_wasm(
+        &self,
+        target: &WasmToolTarget,
+        arguments: Value,
+        session_id: Option<String>,
+        protocol_version: String,
+    ) -> Value {
+        self.wasm
+            .call(target, arguments, session_id, protocol_version)
+            .await
+    }
+
     pub(super) fn is_enabled(&self, id: ToolId) -> bool {
         self.entry(id).enabled
     }
@@ -218,11 +264,14 @@ impl ToolRegistry {
     }
 
     pub(super) fn enabled_names(&self) -> Vec<&str> {
-        self.entries
+        let mut names: Vec<&str> = self
+            .entries
             .iter()
             .filter(|entry| entry.enabled)
             .map(|entry| entry.name.as_str())
-            .collect()
+            .collect();
+        names.extend(self.wasm.enabled_names());
+        names
     }
 
     pub(super) fn descriptor(&self, id: ToolId, instructions: Option<&str>) -> Value {
@@ -233,7 +282,7 @@ impl ToolRegistry {
     }
 
     pub(super) fn list(&self, root: bool, instructions: Option<&str>) -> Value {
-        let tools: Vec<Value> = ToolId::ALL
+        let mut tools: Vec<Value> = ToolId::ALL
             .into_iter()
             .filter(|&id| {
                 let entry = self.entry(id);
@@ -241,6 +290,7 @@ impl ToolRegistry {
             })
             .map(|id| self.descriptor(id, instructions))
             .collect();
+        tools.extend(self.wasm.descriptors(root));
         json!({"tools": tools})
     }
 
@@ -266,6 +316,7 @@ impl ToolRegistry {
                 tools.push(self.descriptor(id, None));
             }
         }
+        tools.extend(self.wasm.descriptors(root));
     }
 }
 

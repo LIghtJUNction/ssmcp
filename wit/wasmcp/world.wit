@@ -1,0 +1,7 @@
+package ssmcp:wasmcp-host@0.1.0;
+
+/// Host world for sandboxed SSMCP server-side meta-tool plugins implementing
+/// the standard `wasmcp:mcp-v20251125/tools@0.1.1` Component Model interface.
+world tool-plugin {
+    export wasmcp:mcp-v20251125/tools@0.1.1;
+}

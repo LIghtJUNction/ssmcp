@@ -313,11 +313,46 @@ impl Relay {
                 tools: self.tools.clone(),
             }));
         }
-        if rpc["method"] != "tools/call"
-            || rpc["params"]["name"]
-                .as_str()
-                .and_then(|name| self.tools.resolve(name))
-                != Some(super::tools::ToolId::Shell)
+        if rpc["method"] != "tools/call" {
+            return ShellDispatch::Forward(None);
+        }
+        if let Some(target) = rpc["params"]["name"]
+            .as_str()
+            .and_then(|name| self.tools.resolve_wasm(name))
+        {
+            let result = if target.root_only && restricted {
+                tool_error(&format!(
+                    "{} requires the authenticated account root MCP endpoint",
+                    target.exposed_name
+                ))
+            } else {
+                let session_id = request
+                    .headers()
+                    .get(MCP_SESSION_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let proto = request
+                    .headers()
+                    .get(mcp::PROTOCOL_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("2025-11-25")
+                    .to_owned();
+                self.tools
+                    .call_wasm(
+                        &target,
+                        rpc["params"]["arguments"].clone(),
+                        session_id,
+                        proto,
+                    )
+                    .await
+            };
+            let response = mcp::success(&rpc, result);
+            return ShellDispatch::Respond(public_response(response, billing.clone()).await);
+        }
+        if rpc["params"]["name"]
+            .as_str()
+            .and_then(|name| self.tools.resolve(name))
+            != Some(super::tools::ToolId::Shell)
         {
             return ShellDispatch::Forward(None);
         }

@@ -36,7 +36,7 @@ use session::{OWNER_SESSION_LIMIT, resumable};
 mod collaboration;
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected prefixes\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared prefix\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Clone)]
 struct Target {
@@ -204,17 +204,6 @@ impl Relay {
         } else if let Some(rest) = display.strip_prefix("/_hosts/") {
             let (device, tail) = rest.split_once('/').unwrap_or((rest, ""));
             (None, Some(device.to_owned()), format!("/{tail}"), false)
-        } else if display == "/_host" || display.starts_with("/_host/") {
-            (
-                None,
-                home.map(str::to_owned),
-                display
-                    .strip_prefix("/_host")
-                    .filter(|p| !p.is_empty())
-                    .unwrap_or("/")
-                    .to_owned(),
-                false,
-            )
         } else {
             if display
                 .split('/')
@@ -522,7 +511,6 @@ impl Relay {
         }
         if target.display == "/" {
             entries.extend([
-                directory_entry("_host", "/_host"),
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
                 directory_entry("_teams", "/_teams"),
@@ -664,7 +652,7 @@ impl Relay {
             if rpc["method"] == "tools/call"
                 && rpc["params"]["name"]
                     .as_str()
-                    .is_some_and(|name| self.tools.resolve(name).is_some())
+                    .is_some_and(|name| self.tools.handles(name))
                 && let Some((meter, bearer)) = &billing
                 && let Err(status) = meter.record_tool_call(bearer).await
             {
@@ -674,7 +662,7 @@ impl Relay {
             if rpc["method"] == "tools/call"
                 && rpc["params"]["name"]
                     .as_str()
-                    .is_some_and(|name| self.tools.resolve(name).is_some())
+                    .is_some_and(|name| self.tools.handles(name))
             {
                 let (input, _) = super::agents::Input::extract(&mut rpc, id.as_deref());
                 let shell = session.shell.lock().await;
@@ -693,6 +681,40 @@ impl Relay {
                     endpoint == "/" && session.shell.lock().await.root == "/",
                     None,
                 ),
+                Some("tools/call")
+                    if rpc["params"]["name"]
+                        .as_str()
+                        .and_then(|name| self.tools.resolve_wasm(name))
+                        .is_some() =>
+                {
+                    let target = rpc["params"]["name"]
+                        .as_str()
+                        .and_then(|name| self.tools.resolve_wasm(name))
+                        .expect("wasm target matched in guard");
+                    if target.root_only
+                        && (endpoint != "/" || session.shell.lock().await.root != "/")
+                    {
+                        tool_error(&format!(
+                            "{} requires the authenticated account root MCP endpoint",
+                            target.exposed_name
+                        ))
+                    } else {
+                        let proto = request
+                            .headers()
+                            .get(mcp::PROTOCOL_HEADER)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("2025-11-25")
+                            .to_owned();
+                        self.tools
+                            .call_wasm(
+                                &target,
+                                rpc["params"]["arguments"].clone(),
+                                id.clone(),
+                                proto,
+                            )
+                            .await
+                    }
+                }
                 Some("tools/call")
                     if rpc["params"]["name"].as_str().is_some_and(|name| {
                         self.tools.resolve(name) == Some(super::tools::ToolId::ReceiveFile)
@@ -1143,6 +1165,8 @@ impl Relay {
             verb,
             "stat"
                 | "mkdir"
+                | "mv"
+                | "rm"
                 | "ls"
                 | "read"
                 | "write"
@@ -1227,9 +1251,6 @@ impl Relay {
                 .collaboration_fs(bearer, client, shell, verb, &path, json_args)
                 .await;
         }
-        if verb == "mkdir" {
-            return Err(tool_error("mkdir requires a team folder"));
-        }
         let virtual_directory = matches!(path.as_str(), "/_hosts" | "/_users")
             || (path == "/" && self.primary_device(key).is_none());
         if virtual_directory && verb == "stat" {
@@ -1239,7 +1260,6 @@ impl Relay {
         }
         if verb == "ls" && path == "/" && self.primary_device(key).is_none() {
             let mut entries = vec![
-                directory_entry("_host", "/_host"),
                 directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
                 directory_entry("_teams", "/_teams"),
@@ -1308,7 +1328,7 @@ impl Relay {
         if verb == "stat" {
             return self.access_stat(bearer, client, &target).await.map(output);
         }
-        if matches!(verb, "create" | "write" | "edit") {
+        if matches!(verb, "create" | "write" | "edit" | "mkdir" | "mv" | "rm") {
             let mut parent = target.clone();
             parent.path = target
                 .path
@@ -1321,9 +1341,9 @@ impl Relay {
                 .map(|(path, _)| if path.is_empty() { "/" } else { path })
                 .unwrap_or("/")
                 .to_owned();
-            // Atomic replacement and entry creation both mutate the parent.
+            // Atomic replacement, entry creation, rename, delete, and mkdir all mutate the parent.
             self.access_check(bearer, client, &parent, "create").await?;
-            if verb == "create" {
+            if matches!(verb, "create" | "mkdir" | "mv" | "rm") {
                 let parent_node = self.publisher_stat(&parent).await?;
                 if parent_node["kind"] != "directory"
                     || node_mode(&parent_node).is_none_or(|mode| mode & 0o300 != 0o300)
@@ -1334,10 +1354,53 @@ impl Relay {
                 }
             }
         }
-        if verb != "create" {
+        let mut rename_display = None;
+        if verb == "mv" {
+            let to_raw = json_args
+                .as_ref()
+                .and_then(|obj| obj["to"].as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| tool_error("mv requires JSON {\"path\":\"...\",\"to\":\"...\"}"))?;
+            let to_display = normalized(&shell.root, &shell.cwd, to_raw).map_err(tool_error)?;
+            let to_target = self
+                .access_target(key, bearer, client, &to_display, shell.home.as_deref())
+                .await?;
+            if to_target.key != target.key || to_target.device != target.device {
+                return Err(tool_error(
+                    "mv requires source and destination on the same device",
+                ));
+            }
+            let mut to_parent = to_target.clone();
+            to_parent.path = to_target
+                .path
+                .rsplit_once('/')
+                .map(|(p, _)| if p.is_empty() { "/" } else { p })
+                .unwrap_or("/")
+                .to_owned();
+            to_parent.display = to_display
+                .rsplit_once('/')
+                .map(|(p, _)| if p.is_empty() { "/" } else { p })
+                .unwrap_or("/")
+                .to_owned();
+            self.access_check(bearer, client, &to_parent, "create")
+                .await?;
+            let to_parent_node = self.publisher_stat(&to_parent).await?;
+            if to_parent_node["kind"] != "directory"
+                || node_mode(&to_parent_node).is_none_or(|mode| mode & 0o300 != 0o300)
+            {
+                return Err(tool_error(
+                    "destination parent directory requires write and search permission",
+                ));
+            }
+            if let Some(obj) = json_args.as_mut().and_then(Value::as_object_mut) {
+                obj.insert("to".into(), json!(to_target.path));
+            }
+            rename_display = Some(to_display);
+        }
+        if !matches!(verb, "create" | "mkdir") {
             let permission = match verb {
                 "read" => "read",
-                "write" | "edit" | "append" => "write",
+                "write" | "edit" | "append" | "mv" | "rm" => "write",
                 "exec" => "exec",
                 _ => "traverse",
             };
@@ -1358,16 +1421,22 @@ impl Relay {
                 shell.cwd = path;
                 return Ok(output(location(shell)));
             }
-            if node["kind"] != "file" {
-                return Err(tool_error("operation requires a file"));
-            }
-            let required = match verb {
-                "read" => 0o400,
-                "exec" => 0o100,
-                _ => 0o200,
-            };
-            if mode & required == 0 {
-                return Err(tool_error("file permission denied"));
+            if matches!(verb, "mv" | "rm") {
+                if !matches!(node["kind"].as_str(), Some("file" | "directory")) {
+                    return Err(tool_error("operation requires a file or directory"));
+                }
+            } else {
+                if node["kind"] != "file" {
+                    return Err(tool_error("operation requires a file"));
+                }
+                let required = match verb {
+                    "read" => 0o400,
+                    "exec" => 0o100,
+                    _ => 0o200,
+                };
+                if mode & required == 0 {
+                    return Err(tool_error("file permission denied"));
+                }
             }
         }
         if verb == "exec" {
@@ -1424,6 +1493,9 @@ impl Relay {
             && let Some(data) = result.get_mut("structuredContent")
         {
             data["path"] = json!(path);
+            if let Some(to_display) = rename_display {
+                data["to"] = json!(to_display);
+            }
             if verb != "read" {
                 result = output(data.take());
             }

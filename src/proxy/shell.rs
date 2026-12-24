@@ -41,7 +41,7 @@ const SESSION_LIMIT: usize = 64;
 const TOTAL_SESSION_LIMIT: usize = 4096;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
-const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread PATH                    Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session";
+const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread PATH                    Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nmkdir PATH                   Create a new directory inside a writable mount\nmv {\"path\":\"…\",\"to\":\"…\"}     Rename or move a file or directory within a mount\nrm {\"path\":\"…\",\"recursive\":false} Remove a file or directory inside a writable mount\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session";
 
 pub(super) struct Sessions {
     entries: Mutex<HashMap<String, Entry>>,
@@ -625,6 +625,86 @@ impl Shell {
                 }
                 Ok(output(result))
             }
+            ("mkdir", input) if !input.is_empty() => {
+                let path = self.resolve(&path_arg(input)?)?;
+                if direct_file(mounts, &path) {
+                    return Err("mkdir requires a directory mount".into());
+                }
+                self.filesystem
+                    .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
+                    .await?;
+                let (mount, relative) =
+                    native_target(proxy, &path).ok_or("directory is not writable")?;
+                if relative.is_empty() {
+                    return Err("cannot create mount root".into());
+                }
+                let mount = mount.clone();
+                let relative = relative.to_owned();
+                tokio::task::spawn_blocking(move || mount.create_dir(&relative)).await??;
+                Ok(output(
+                    json!({"path":self.relative(&path),"status":"created"}),
+                ))
+            }
+            ("mv", input) if !input.is_empty() => {
+                let arguments: RenameFile = serde_json::from_str(input)?;
+                let from = self.resolve(&arguments.path)?;
+                let to = self.resolve(&arguments.to)?;
+                if direct_file(mounts, &from) || direct_file(mounts, &to) {
+                    return Err("rename requires paths inside a directory mount".into());
+                }
+                self.filesystem
+                    .check(proxy, mounts, super::filesystem::parent(&from), 0o300)
+                    .await?;
+                self.filesystem
+                    .check(proxy, mounts, super::filesystem::parent(&to), 0o300)
+                    .await?;
+                let (from_mount, from_rel) =
+                    native_target(proxy, &from).ok_or("source is not writable")?;
+                let (to_mount, to_rel) =
+                    native_target(proxy, &to).ok_or("destination is not writable")?;
+                if !Arc::ptr_eq(from_mount, to_mount) {
+                    return Err("rename requires source and destination in the same mount".into());
+                }
+                if from_rel.is_empty() || to_rel.is_empty() {
+                    return Err("cannot rename a mount root".into());
+                }
+                let mount = from_mount.clone();
+                let from_rel = from_rel.to_owned();
+                let to_rel = to_rel.to_owned();
+                tokio::task::spawn_blocking(move || mount.rename(&from_rel, &to_rel)).await??;
+                Ok(output(
+                    json!({"path":self.relative(&from),"to":self.relative(&to),"status":"renamed"}),
+                ))
+            }
+            ("rm", input) if !input.is_empty() => {
+                let arguments = if input.starts_with('{') {
+                    serde_json::from_str::<RemoveFile>(input)?
+                } else {
+                    RemoveFile {
+                        path: input.to_owned(),
+                        recursive: false,
+                    }
+                };
+                let path = self.resolve(&arguments.path)?;
+                if direct_file(mounts, &path) {
+                    return Err("cannot remove a direct file mount".into());
+                }
+                self.filesystem
+                    .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
+                    .await?;
+                let (mount, relative) =
+                    native_target(proxy, &path).ok_or("path is not writable")?;
+                if relative.is_empty() {
+                    return Err("cannot remove a mount root".into());
+                }
+                let mount = mount.clone();
+                let relative = relative.to_owned();
+                let recursive = arguments.recursive;
+                tokio::task::spawn_blocking(move || mount.remove(&relative, recursive)).await??;
+                Ok(output(
+                    json!({"path":self.relative(&path),"status":"deleted"}),
+                ))
+            }
             ("cd" | "chroot", input) => {
                 let directory = if input.is_empty() {
                     self.root.clone()
@@ -731,6 +811,21 @@ struct EditFile {
     new_text: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameFile {
+    path: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveFile {
+    path: String,
+    #[serde(default)]
+    recursive: bool,
+}
+
 fn path_arg(input: &str) -> Result<String> {
     if input.starts_with('{') {
         return Ok(serde_json::from_str::<FilePath>(input)?.path);
@@ -778,6 +873,73 @@ mod filesystem_tests {
         let read = shell.run(&proxy, "read /AGENTS.md", None).await.unwrap();
         assert_eq!(read["structuredContent"]["text"], "user file");
         assert!(shell.run(&proxy, "ls /_skills", None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn mkdir_rename_and_remove_stay_within_writable_mount() {
+        let scratch = crate::config::native::tests::Scratch::new();
+        std::fs::write(scratch.0.join("a.txt"), "hello").unwrap();
+        let proxy = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            (
+                "/docs".into(),
+                Mount::Native(Arc::new(
+                    NativeMount::open(&scratch.0, true, false).unwrap(),
+                )),
+            ),
+            (
+                "/ro".into(),
+                Mount::Native(Arc::new(NativeMount::open(&scratch.0, true, true).unwrap())),
+            ),
+        ]));
+        let mut shell = Shell::new("/".into());
+        let mk = shell.run(&proxy, "mkdir /docs/sub", None).await.unwrap();
+        assert_eq!(mk["structuredContent"]["status"], "created");
+        assert!(scratch.0.join("sub").is_dir());
+
+        let mv = shell
+            .run(
+                &proxy,
+                r#"mv {"path":"/docs/a.txt","to":"/docs/sub/b.txt"}"#,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(mv["structuredContent"]["status"], "renamed");
+        assert_eq!(mv["structuredContent"]["to"], "/docs/sub/b.txt");
+        assert!(!scratch.0.join("a.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(scratch.0.join("sub/b.txt")).unwrap(),
+            "hello"
+        );
+
+        // Collision and read-only mount are rejected.
+        std::fs::write(scratch.0.join("c.txt"), "keep").unwrap();
+        assert!(
+            shell
+                .run(
+                    &proxy,
+                    r#"mv {"path":"/docs/sub/b.txt","to":"/docs/c.txt"}"#,
+                    None,
+                )
+                .await
+                .is_err()
+        );
+        assert!(shell.run(&proxy, "rm /ro/c.txt", None).await.is_err());
+        assert!(shell.run(&proxy, "mkdir /ro/denied", None).await.is_err());
+
+        // Non-empty directory requires recursive=true.
+        assert!(shell.run(&proxy, "rm /docs/sub", None).await.is_err());
+        let rm_dir = shell
+            .run(&proxy, r#"rm {"path":"/docs/sub","recursive":true}"#, None)
+            .await
+            .unwrap();
+        assert_eq!(rm_dir["structuredContent"]["status"], "deleted");
+        assert!(!scratch.0.join("sub").exists());
+
+        let rm_file = shell.run(&proxy, "rm /docs/c.txt", None).await.unwrap();
+        assert_eq!(rm_file["structuredContent"]["status"], "deleted");
+        assert!(!scratch.0.join("c.txt").exists());
     }
 
     #[tokio::test]

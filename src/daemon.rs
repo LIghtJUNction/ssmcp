@@ -133,9 +133,35 @@ pub async fn run() -> Result<()> {
     match command {
         [] => {}
         [flag] if flag == "--check-config" => {}
+        [flag, wasm_path] if flag == "--inspect-wasm" => {
+            let info = crate::tunnel::inspect_component(std::path::Path::new(wasm_path))?;
+            println!(
+                "Component: {}\nSize:      {} bytes\nSHA-256:   {}\nInterface: {}\nTools ({}):",
+                info.path,
+                info.size_bytes,
+                info.sha256,
+                info.wit_interface,
+                info.tools.len()
+            );
+            for tool in &info.tools {
+                let name = tool["name"].as_str().unwrap_or("<unnamed>");
+                let desc = tool["description"].as_str().unwrap_or("");
+                println!("  - {name}: {desc}");
+            }
+            println!(
+                "\nSuggested receiver.toml snippet:\n{}",
+                info.config_snippet
+            );
+            return Ok(());
+        }
+        [flag, wasm_path, mode] if flag == "--inspect-wasm" && mode == "--json" => {
+            let info = crate::tunnel::inspect_component(std::path::Path::new(wasm_path))?;
+            println!("{}", serde_json::to_string_pretty(&info)?);
+            return Ok(());
+        }
         [flag] if flag == "-h" || flag == "--help" => {
             println!(
-                "Usage: ssmcpd [-F FILE] [--check-config]\n       ssmcpd update [--check | --rollback] [--version VERSION] [--dir DIRECTORY]\n       ssmcpd [-F FILE] accounts add USERNAME\n       ssmcpd [-F FILE] accounts list\n       ssmcpd [-F FILE] accounts revoke USERNAME\n\nReceive MCP mounts over HTTPS using OAuth or local LAN accounts. Default config: {DEFAULT_CONFIG}"
+                "Usage: ssmcpd [-F FILE] [--check-config]\n       ssmcpd --inspect-wasm FILE [--json]\n       ssmcpd update [--check | --rollback] [--version VERSION] [--dir DIRECTORY]\n       ssmcpd [-F FILE] accounts add USERNAME\n       ssmcpd [-F FILE] accounts list\n       ssmcpd [-F FILE] accounts revoke USERNAME\n\nReceive MCP mounts over HTTPS using OAuth or local LAN accounts. Default config: {DEFAULT_CONFIG}"
             );
             return Ok(());
         }
@@ -156,11 +182,12 @@ pub async fn run() -> Result<()> {
         }
     }
     let data = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let config: Config =
+    let mut config: Config =
         toml::from_str(&data).map_err(|error| format!("{}: {error}", path.display()))?;
     let base = path
         .parent()
         .ok_or("config file needs a parent directory")?;
+    config.tools.resolve_relative(base);
     if config.lan.is_some() && (config.meter.is_some() || config.server.token_key_env.is_some()) {
         return Err("LAN accounts and OAuth settings require separate ssmcpd instances".into());
     }

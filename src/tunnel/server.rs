@@ -7,8 +7,10 @@ mod owner_terminal;
 mod shares;
 mod tools;
 mod transfer;
+mod wasmcp;
 
 pub(crate) use tools::ToolsConfig;
+pub(crate) use wasmcp::inspect_component;
 
 use axum::{
     body::Body,
@@ -194,7 +196,6 @@ fn internal_mount(path: &str) -> bool {
     let mut segments = path.split('/').skip(1);
     match segments.next() {
         Some("_") => true,
-        Some("_host") => segments.next() == Some("_"),
         Some("_hosts") => {
             let _ = segments.next();
             segments.next() == Some("_")
@@ -804,7 +805,7 @@ impl Relay {
                     }
                     Some("tools/call") => message["params"]["name"]
                         .as_str()
-                        .is_some_and(|name| self.tools.resolve(name).is_some()),
+                        .is_some_and(|name| self.tools.handles(name)),
                     _ => false,
                 };
             if !allowed {
@@ -1437,7 +1438,6 @@ mod tests {
             "/mcp/_/",
             "/mcp/_/meta",
             "/mcp/_/meta?view=1",
-            "/mcp/_host/_/meta",
             "/mcp/_hosts/laptop/_",
             "/mcp/_hosts/laptop/_/meta/",
             "/mcp/_users/alice/_/meta",
@@ -1463,7 +1463,6 @@ mod tests {
             "/mcp/",
             "/mcp/docs/_/meta",
             "/mcp/_notes",
-            "/mcp/_host",
             "/mcp/_hosts",
             "/mcp/_hosts/laptop/docs",
             "/mcp/_hosts/laptop/_notes",

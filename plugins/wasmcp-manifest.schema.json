@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSMCP server-side wasmcp plugin manifest, schema version 1",
+  "description": "Standardized manifest for sandboxed server-side WebAssembly Component Model MCP tool plugins hosted by ssmcpd.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "id",
+    "name",
+    "version",
+    "description",
+    "homepage",
+    "wit_interface",
+    "component"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kind": { "const": "wasmcp-tool" },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Unique plugin identifier used in [[tools.wasm]].id."
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "version": { "type": "string", "pattern": "^[A-Za-z0-9.+-]{1,64}$" },
+    "description": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "homepage": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048 },
+    "wit_interface": { "const": "wasmcp:mcp-v20251125/tools@0.1.1" },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "root_only": { "type": "boolean", "default": false },
+        "prefix": { "type": "string", "maxLength": 63, "pattern": "^[A-Za-z0-9_-]*$" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_memory_mib": { "type": "integer", "minimum": 1, "maximum": 256, "default": 32 },
+            "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 60000, "default": 5000 },
+            "fuel": { "type": "integer", "minimum": 10000, "maximum": 1000000000, "default": 50000000 },
+            "max_concurrency": { "type": "integer", "minimum": 1, "maximum": 64, "default": 4 }
+          }
+        }
+      }
+    }
+  }
+}

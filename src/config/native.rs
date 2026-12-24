@@ -618,6 +618,88 @@ impl NativeMount {
         media::published(&dir, name, create);
         Ok(())
     }
+
+    pub(crate) fn create_dir(&self, path: &str) -> Result<()> {
+        if self.read_only {
+            return Err("mount is read-only".into());
+        }
+        if !self.is_directory() || path.is_empty() {
+            return Err("mkdir requires a path inside a directory mount".into());
+        }
+        let _guard = self
+            .writes
+            .lock()
+            .map_err(|_| "file writer is unavailable")?;
+        let (dir, name) = self.file_location(path)?;
+        require_permissions(directory_permissions(&dir)?, 0o3)?;
+        dir.create_dir(name)?;
+        Ok(())
+    }
+
+    pub(crate) fn rename(&self, from: &str, to: &str) -> Result<()> {
+        if self.read_only {
+            return Err("mount is read-only".into());
+        }
+        if !self.is_directory() || from.is_empty() || to.is_empty() {
+            return Err("rename requires paths inside a directory mount".into());
+        }
+        if from == to {
+            return Ok(());
+        }
+        if to
+            .strip_prefix(from)
+            .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return Err("cannot move a directory into itself".into());
+        }
+        let _guard = self
+            .writes
+            .lock()
+            .map_err(|_| "file writer is unavailable")?;
+        let (src_dir, src_name) = self.file_location(from)?;
+        let (dst_dir, dst_name) = self.file_location(to)?;
+        require_permissions(directory_permissions(&src_dir)?, 0o3)?;
+        require_permissions(directory_permissions(&dst_dir)?, 0o3)?;
+        let meta = src_dir.symlink_metadata(src_name)?;
+        if !meta.is_file() && !meta.is_dir() {
+            return Err("expected a regular file or directory".into());
+        }
+        match dst_dir.symlink_metadata(dst_name) {
+            Ok(_) => return Err("destination already exists".into()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        src_dir.rename(src_name, &dst_dir, dst_name)?;
+        Ok(())
+    }
+
+    pub(crate) fn remove(&self, path: &str, recursive: bool) -> Result<()> {
+        if self.read_only {
+            return Err("mount is read-only".into());
+        }
+        if !self.is_directory() || path.is_empty() {
+            return Err("remove requires a path inside a directory mount".into());
+        }
+        let _guard = self
+            .writes
+            .lock()
+            .map_err(|_| "file writer is unavailable")?;
+        let (dir, name) = self.file_location(path)?;
+        require_permissions(directory_permissions(&dir)?, 0o3)?;
+        let meta = dir.symlink_metadata(name)?;
+        if meta.is_file() {
+            dir.remove_file(name)?;
+        } else if meta.is_dir() {
+            if recursive {
+                dir.remove_dir_all(name)?;
+            } else {
+                dir.remove_dir(name)?;
+            }
+        } else {
+            return Err("expected a regular file or directory".into());
+        }
+        Ok(())
+    }
 }
 
 pub(crate) enum WriteAction<'a> {

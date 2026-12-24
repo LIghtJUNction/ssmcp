@@ -16,7 +16,7 @@ pub(crate) use client::PublisherConflict;
 pub(crate) use client::connect_tls;
 pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
-pub(crate) use server::{Server, ToolsConfig};
+pub(crate) use server::{Server, ToolsConfig, inspect_component};
 
 use self::compression::{Codec, Encoder};
 use crate::Result;
