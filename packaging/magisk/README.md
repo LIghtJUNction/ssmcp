@@ -276,3 +276,13 @@ or credentials.
 无需迁移或创建重复策略文件。已安装 MCP 插件也有「配置」入口。网页支持修改
 已禁用且符合审核规范的 p2mcp 预设本地端口，保存后另行审核启用。其他清单
 由本地 CLI 审核和编辑，特权网页不展示任意程序参数或凭证。
+
+### Optional device-local downloads
+
+The independently installed and reviewed [SSMCP Unix runtime companion](https://github.com/LIghtJUNction/ssmcp-android-unix) may supply `curl`, `aria2c` and its pinned CA bundle on ARM64. The main module consumes the complete optional trio only when the module manager enables the companion and all files pass ownership/type/mode/link checks. Older/incomplete/disabled companions leave the original runtime unchanged. The installer creates only the three managed links to its own protected runtime directory, removes them on disable, and never replaces a conflicting user file.
+
+Use the existing non-root shell and a user-authorized destination writable by that shell, e.g. `curl --fail --location --output "$HOME/file" https://example.org/file` or `aria2c --no-conf=true --enable-rpc=false --dir="$HOME" --out=file https://example.org/file`. Validate file provenance and hash before using it. HTTPS verification uses the runtime's pinned CA bundle. Network access remains subject to current shell permissions. Device-local transfers use the device's Wi-Fi or mobile data, not relay bandwidth; later reading the file over a relay still costs relay traffic. Nothing is fetched automatically or granted root access.
+
+### 可选手机本地下载
+
+独立安装并审核的 ARM64 Unix 运行环境可提供 `curl`、`aria2c` 与固定 CA 证书集合。主模块仅在运行环境启用并完整通过文件所有者、类型、权限和链接检查后提供这三个文件；旧版、缺失或禁用的运行环境保持基础工具不变。安装器保留用户文件，并在禁用时移除自身创建的链接。请使用现有的普通 shell、已经授权的下载来源和可写目标路径，下载后核对文件来源和哈希值。本地下载消耗手机 Wi-Fi 或移动网络流量，节省中继流量；之后跨中继读取文件仍计入中继流量。网络权限、挂载和 sudo 策略保持不变。

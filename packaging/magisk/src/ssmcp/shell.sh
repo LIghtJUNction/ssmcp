@@ -28,6 +28,89 @@ ssmcp_unix_payload() (
     printf '%s\n' "$addon/bin"
 )
 
+# The optional, separately installed download trio never participates in sudo
+# policy or mount decisions. Expose only an all-valid companion payload, never
+# the bundled fallback. A private marked directory avoids replacing user files.
+ssmcp_download_source() (
+    for name in curl aria2c cacert.pem; do
+        src=$1/$name
+        [ -f "$src" ] && [ -s "$src" ] && [ ! -L "$src" ] || exit 1
+        size=$(stat -c %s "$src") || exit 1
+        limit=134217728
+        [ "$name" != cacert.pem ] || limit=2097152
+        [ "$size" -gt 0 ] && [ "$size" -le "$limit" ] || exit 1
+        case "$name:$(stat -c %u:%g:%a:%h "$src")" in
+            curl:"$owner:755:1"|curl:"$owner:555:1"|aria2c:"$owner:755:1"|aria2c:"$owner:555:1"|cacert.pem:"$owner:644:1"|cacert.pem:"$owner:444:1") ;;
+            *) exit 1 ;;
+        esac
+    done
+)
+
+ssmcp_download_storage() (
+    storage=$1
+    [ -d "$storage" ] && [ ! -L "$storage" ] &&
+        [ "$(stat -c %u:%g:%a "$storage")" = "$owner:755" ] || exit 1
+    marker=$storage/.ssmcp-download-runtime
+    [ -f "$marker" ] && [ ! -L "$marker" ] &&
+        [ "$(stat -c %u:%g:%a:%h:%s "$marker")" = "$owner:444:1:2" ] &&
+        [ "$(cat "$marker")" = 1 ] || exit 1
+    for f in "$storage"/* "$storage"/.[!.]* "$storage"/..?*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "${f##*/}" in .ssmcp-download-runtime) continue ;; curl|aria2c|cacert.pem) ;; *) exit 1 ;; esac
+        [ -f "$f" ] && [ ! -L "$f" ] || exit 1
+        case "${f##*/}:$(stat -c %u:%g:%a:%h "$f")" in
+            curl:"$owner:555:1"|aria2c:"$owner:555:1"|cacert.pem:"$owner:444:1") ;;
+            *) exit 1 ;;
+        esac
+    done
+)
+
+ssmcp_download_runtime() (
+    root=$1 bin=$2 source=$3 mode=$4
+    storage=$root/download-tools
+    if [ "$mode" != install ] || [ -z "$source" ] || ! ssmcp_download_source "$source"; then
+        # Only exact links created by this installer belong to us. Unlink on
+        # disable/invalid payload even if an unexpected storage file exists.
+        for name in curl aria2c cacert.pem; do
+            dest=$bin/$name
+            if [ -L "$dest" ] && [ "$(readlink "$dest")" = "../download-tools/$name" ]; then
+                rm -f "$dest" || exit 1
+            fi
+        done
+        if ssmcp_download_storage "$storage"; then
+            rm -f "$storage/curl" "$storage/aria2c" "$storage/cacert.pem" "$storage/.ssmcp-download-runtime" || exit 1
+            rmdir "$storage" || exit 1
+        fi
+        exit 0
+    fi
+    for name in curl aria2c cacert.pem; do
+        dest=$bin/$name
+        if [ -L "$dest" ]; then
+            [ "$(readlink "$dest")" = "../download-tools/$name" ] || exit 1
+        else
+            [ ! -e "$dest" ] || exit 1
+        fi
+    done
+    if [ ! -e "$storage" ] && [ ! -L "$storage" ]; then
+        mkdir "$storage" && chmod 0755 "$storage" || exit 1
+        (umask 077; printf '1\n' > "$storage/.ssmcp-download-runtime") && chmod 0444 "$storage/.ssmcp-download-runtime" || exit 1
+    fi
+    ssmcp_download_storage "$storage" || exit 1
+    for name in curl aria2c cacert.pem; do
+        perm=0555
+        [ "$name" != cacert.pem ] || perm=0444
+        temporary=$(mktemp "$storage/.install.XXXXXXXX") || exit 1
+        if ! (cat "$source/$name" > "$temporary" && chmod "$perm" "$temporary" && mv -f "$temporary" "$storage/$name"); then
+            rm -f "$temporary"
+            exit 1
+        fi
+    done
+    for name in curl aria2c cacert.pem; do
+        dest=$bin/$name
+        [ -L "$dest" ] || ln -s "../download-tools/$name" "$dest" || exit 1
+    done
+)
+
 ssmcp_runtime() (
     root=/data/local/ssmcp
     bin=$root/bin
@@ -90,6 +173,15 @@ ssmcp_runtime() (
         fi
     done
 
+    # Optional download commands are exposed only after explicit installation
+    # of the separately managed companion; they are not elevated or mounted.
+    download_source=
+    [ "$unix" != /data/adb/modules/ssmcp-unix/bin ] || download_source=$unix
+    if ! ssmcp_download_runtime "$root" "$bin" "$download_source" "$mode"; then
+        ssmcp_download_runtime "$root" "$bin" '' remove || true
+        echo 'SSMCP: optional download tools unavailable; keeping the base runtime' >&2
+    fi
+
     # Only direct relative busybox links belong to this installer. Keep any
     # user files, and refuse a conflict instead of following or replacing it.
     set -f
@@ -97,7 +189,7 @@ ssmcp_runtime() (
     for name in $applets; do
         case "$name" in
             '['|'[['|true|false|printf|pwd|test) continue ;;
-            su|sudo|login|sh|bash|busybox|jq|rg|ssmcp-doctor|[!A-Za-z0-9]*|*[!A-Za-z0-9_.+-]*) exit 1 ;;
+            su|sudo|login|sh|bash|busybox|jq|rg|curl|aria2c|cacert.pem|ssmcp-doctor|[!A-Za-z0-9]*|*[!A-Za-z0-9_.+-]*) exit 1 ;;
         esac
         managed="$managed$name "
         dest=$bin/$name
