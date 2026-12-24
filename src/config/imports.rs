@@ -429,7 +429,8 @@ mod tests {
             Path::new("."),
             &env,
         )
-        .err().expect("expected error")
+        .err()
+        .expect("expected error")
         .to_string();
         assert!(err.contains("bearer_token_env_var"));
         assert!(err.contains("bearer_token_file"));
@@ -443,7 +444,8 @@ mod tests {
             Path::new("."),
             &env,
         )
-        .err().expect("expected error")
+        .err()
+        .expect("expected error")
         .to_string();
         assert!(err.contains("bearer_token_file"));
     }
