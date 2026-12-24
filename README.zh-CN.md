@@ -19,6 +19,10 @@
 
 **保持最简单。** 统一协议模型，一个主配置文件加一个配置片段目录，凭据和运行状态独立保存；以实际兼容性验证为依据评估 HTTP/2、HTTP/3（QUIC）等成熟标准，并保留安全的兼容路径。
 
+**发布端配置：** `~/.config/ssmcp/config.toml` + `config.d/`（Windows：`%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`）。非空 `XDG_CONFIG_HOME` 可覆盖用户配置根目录。
+Linux 系统配置：`/etc/ssmcp/config.toml` + `config.d/`；Android Root 模块：`/data/adb/ssmcp/config.toml` + `config.d/`。使用 `-F FILE` 时，片段目录将主文件扩展名替换为 `.d`。
+接收端 `ssmcpd` 默认使用 `/etc/ssmcpd/tunnel.toml`（或自身的 `-F FILE`），独立于发布端片段。[配置路径与覆盖规则](docs/configuration.d.md) · [Android 普通模式](apps/ssmcp-android/README.md)
+
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
 ## SSMCP 与 Desktop Commander 对比
