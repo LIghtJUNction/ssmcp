@@ -78,6 +78,9 @@ public final class UpdatePolicyTest {
         UpdatePolicy bundle38 = new UpdatePolicy("v0.30.15", "0.2.26", 38, 7000000, hash);
         check(bundle38.matches("app.ssmcp.relay", "app.ssmcp.relay", 37, 38, "0.2.26", releaseKey, releaseKey));
         check(!bundle38.matches("app.ssmcp.relay", "app.ssmcp.relay", 38, 38, "0.2.26", releaseKey, releaseKey));
+        UpdatePolicy bundle39 = new UpdatePolicy("v0.30.16", "0.2.27", 39, 7000000, hash);
+        check(bundle39.matches("app.ssmcp.relay", "app.ssmcp.relay", 38, 39, "0.2.27", releaseKey, releaseKey));
+        check(!bundle39.matches("app.ssmcp.relay", "app.ssmcp.relay", 39, 39, "0.2.27", releaseKey, releaseKey));
         check(!manager29.matches("app.ssmcp.relay", "app.ssmcp.relay", 28, 29, "0.2.17", releaseKey, new byte[]{9}));
         check(!manager29.matches("app.ssmcp.relay", "app.ssmcp.relay", 29, 29, "0.2.17", releaseKey, releaseKey));
         reject("android-v0.1.9", 10, 56789, hash);
