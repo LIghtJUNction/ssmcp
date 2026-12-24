@@ -80,7 +80,7 @@ public final class Main extends Surface {
     private JSONObject profile=new JSONObject();
     private final Handler clock=new Handler(Looper.getMainLooper());
     private int approvals;
-    private boolean managed;
+    private boolean managed,relayFilesystem;
     private final Runnable refreshInbox=()->{if(visible && mode.equals("home") && tab==2 && !busy)reloadInbox();};
     private LinearLayout queue,content;
     private String inboxText;
@@ -215,7 +215,11 @@ public final class Main extends Surface {
             if(current==null){finish();return;}
             show();return;
         }
-        if("list".equals(mode)||"file".equals(mode)){
+        if(FhsLayout.projected(mode)){
+            int pos=location.lastIndexOf('/');
+            String prev=pos<=0?"/":location.substring(0,pos);
+            if("/".equals(location)||"/".equals(prev))home(0);else browseFhs(prev);
+        }else if("list".equals(mode)||"file".equals(mode)){
             int pos=location.lastIndexOf('/');
             String prev=pos<=0?"/":location.substring(0,pos);
             if(location.equals("/") || (tab==0&&prev.equals("/_hosts")))home(tab);
@@ -426,7 +430,7 @@ public final class Main extends Surface {
     }
     private void choose(Relay r){
         desk.resetPreviewContext();
-        username="";current=r;approvals=0;lastBadge=0;managed=false;profile=new JSONObject();
+        username="";current=r;approvals=0;lastBadge=0;managed=false;relayFilesystem=false;profile=new JSONObject();
         if(r==null)connect("",false);
         else{
             getSharedPreferences("relays",0).edit().remove("pending").apply();
@@ -435,6 +439,9 @@ public final class Main extends Surface {
     }
     private void home(int index){tab=index;mode="home";location="";show();}
     private void browse(String path){mode="list";location=path;show();}
+    private void browseFhs(String path){tab=0;mode="fhs-list";location=path;show();}
+    private void fileFhs(String path){tab=0;mode="fhs-file";location=path;show();}
+
     private void file(String path){
         if(!ImagePreviewPolicy.mime(path).isEmpty()){desk.previewImage(current,path);return;}
         mode="file";location=path;show();
@@ -464,11 +471,16 @@ public final class Main extends Surface {
         String heading=top?new String[]{lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")}[tab]:
                 "resource".equals(mode)?resourceName:"tools".equals(mode)?lang("可用工具","Tools"):
                 Directory.basename(location);
+        if("list".equals(mode)){
+            int split=location.lastIndexOf('/');
+            String parent=split<=0?"/":location.substring(0,split);
+            heading="/".equals(location)?lang("传统挂载根目录","Legacy mount root"):legacyTitle(parent,location,heading);
+        }
         TextView header=title(page,heading);
         header.setMaxLines(3);header.setEllipsize(TextUtils.TruncateAt.END);
         if(!top && !"tools".equals(mode)){
             space(page,8);
-            if("list".equals(mode)||"file".equals(mode))breadcrumbs(page,location);
+            if(FhsLayout.listMode(mode)||FhsLayout.fileMode(mode))breadcrumbs(page,location);
             else {
                 TextView path=text(page,location,13,sub,false);
                 path.setTextIsSelectable(true);path.setMaxLines(4);
@@ -482,12 +494,13 @@ public final class Main extends Surface {
             announcement.setPadding(0,0,0,dp(12));
             announcement.setVisibility(View.GONE);
             hit(announcement,0,8,()->RelayPanel.open(this,current));
-            row(page,"folder",lang("浏览全部文件","Browse all files"),
-                    lang("挂载和共享资源","Mounts and shared resources"),blue,()->browse("/"));
-            space(page,8);
+
         }
-        if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
-        if("list".equals(mode))directorySearch(page);
+        if(FhsLayout.projected(mode)){
+            text(page,lang("只读 Linux 目录 · 写入、编辑和执行需切换传统挂载","Read-only Linux layout · use legacy mounts for editing or execution"),13,sub,false);
+            space(page,8);
+        }else if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
+        if(FhsLayout.listMode(mode))directorySearch(page);
         content=add(page,line(true));
         activePage=new Page(current,tab,mode,location);
         sync(false);
@@ -501,11 +514,16 @@ public final class Main extends Surface {
         for(int i=0;i<prefixes.size();i++){
             String prefix=prefixes.get(i);
             if(i>0)put(trail,type("›",16,sub,false),wrap,wrap,0);
-            TextView crumb=put(trail,type(i==0?lang("根目录","Root"):Directory.basename(prefix),14,
+            String label=i==0?(FhsLayout.projected(mode)?lang("根目录","Root"):lang("传统根目录","Legacy root")):
+                    FhsLayout.projected(mode)?Directory.basename(prefix):legacyTitle(prefixes.get(i-1),prefix,Directory.basename(prefix));
+            TextView crumb=put(trail,type(label,14,
                     i+1==prefixes.size()?ink:blue,i+1==prefixes.size()),wrap,dp(48),0);
             crumb.setGravity(Gravity.CENTER);pad(crumb,10,0);
             crumb.setContentDescription(prefix);
-            if(i+1<prefixes.size())hit(crumb,0,12,()->browse(prefix));
+            if(i+1<prefixes.size())hit(crumb,0,12,()->{
+                if(FhsLayout.projected(mode)){if("/".equals(prefix))home(0);else browseFhs(prefix);}
+                else browse(prefix);
+            });
         }
         viewport.post(()->viewport.scrollTo(trail.getWidth(),0));
     }
@@ -524,7 +542,7 @@ public final class Main extends Surface {
             @Override public void onTextChanged(CharSequence s,int start,int before,int count){
                 directoryQuery=s.toString();
                 if(displayed!=null && content!=null && activePage!=null && activePage.current()
-                        && "list".equals(mode)){
+                        && FhsLayout.listMode(mode)){
                     content.removeAllViews();entries(content,displayed,false);
                 }
             }
@@ -623,6 +641,8 @@ public final class Main extends Surface {
         displayed=s;
         content.removeAllViews();
         profile=s.profile;managed=profile.optBoolean("managed");
+        if(s.info!=null&&s.info.optJSONObject("serverInfo")!=null)
+            relayFilesystem="ssmcp-filesystem".equals(s.info.optJSONObject("serverInfo").optString("name"));
         if(activePage.slot==2 && !managed)refreshIcon.setVisibility(View.GONE);
         if(!managed&&approvals!=0){approvals=0;navigation();}
         if("home".equals(mode)&&tab==2)authorization(content);
@@ -677,6 +697,14 @@ public final class Main extends Surface {
             add(body,button(lang("打开授权页","Open approval page"),true,()->openAccess(((Mcp.HumanAction)e).url)));
             space(body,10);
         }
+        if(e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.projected(activePage.screen))){
+            // Explicit user choice only. Never reinterpret a failed projected path.
+            add(body,button(lang("打开传统挂载根目录","Open legacy mount root"),false,()->browse("/")));
+            space(body,10);
+            if(managed&&!worker())add(body,button(lang("在网页查看目录及共享","Open web mounts and shares"),false,
+                    ()->openAccess(current.portal(profile,"mounts"))));
+            space(body,10);
+        }
         add(body,button(lang("重试","Retry"),false,this::refresh));
         space(body,10);
         add(body,button(lang("重新登录","Sign in again"),false,()->reconnect(current)));
@@ -710,9 +738,50 @@ public final class Main extends Surface {
             if(keyboard && index<rows.getChildCount())rows.getChildAt(index).requestFocus();
         });
     }
+    private String legacyTitle(String parent,String path,String name){
+        if(!relayFilesystem)return name;
+        if(Directory.device(path))return name.startsWith("~")?name.substring(1):name;
+        if(!"/".equals(parent))return name;
+        switch(path){
+            case "/_hosts":return lang("设备","Devices");
+            case "/_host":return lang("主设备（传统快捷入口）","Primary device (legacy shortcut)");
+            case "/_users":return lang("用户","Users");
+            case "/_teams":return lang("用户组","Groups");
+            case "/_shared":return lang("共享资源","Shared resources");
+            case "/_skills":return lang("中继技能","Relay skills");
+            case "/_admin":return lang("管理资源","Administration");
+            default:return name;
+        }
+    }
+    private void layoutNotice(LinearLayout l,Snapshot s){
+        if(s.fhs){
+            text(l,lang("Linux 目录 · 只读","Linux layout · read-only"),16,ink,true);
+            text(l,lang("仅显示中继已开放的目录，个人目录不自动重复显示设备。共享资源可从网页或传统根目录浏览。","Only relay-provided directories appear; personal directories do not duplicate devices automatically. Browse shares through the web or legacy root."),13,sub,false);
+        }else{
+            text(l,lang("兼容模式 · 此中继未开放完整只读 Linux 目录","Compatibility mode · Full read-only Linux layout unavailable"),14,sub,true);
+        }
+        space(l,8);
+        if(s.fhs||!s.single)row(l,"folder",lang("传统挂载根目录","Legacy mount root"),
+                lang("现有文件与权限管理入口","Existing files and access management"),sub,()->browse("/"));
+        if(managed&&!worker())row(l,"folder",lang("网页目录与共享","Web mounts and shared resources"),
+                lang("打开中继网页导航","Open relay web navigation"),sub,()->openAccess(current.portal(profile,"mounts")));
+        space(l,12);
+    }
+    private void readOnlyProperties(JSONObject item){
+        LinearLayout l=line(true);
+        text(l,Directory.name(item.optString("name"),item.optString("path")),23,ink,true);
+        space(l,10);
+        text(l,item.optString("path"),14,sub,false).setTextIsSelectable(true);
+        text(l,lang("只读目录布局 · 权限 ","Read-only layout · Mode ")+item.optString("mode","—"),14,sub,false);
+        String url=item.optString("access_url","");
+        if(!url.isEmpty()&&!worker()){
+            space(l,12);add(l,button(lang("查看原资源权限页","Open original resource access page"),false,()->openAccess(url)));
+        }
+        sheet(l);
+    }
     private void entries(LinearLayout l,Snapshot s,boolean home){
-        String parent=home?(s.single?"/":"/_hosts"):location;
-        boolean scoped=Directory.scope(parent);
+        String parent=home?(s.fhs||s.single?"/":"/_hosts"):location;
+        boolean scoped=!s.fhs&&Directory.scope(parent);
         JSONArray items=s.items;
         List<JSONObject> entries=new ArrayList<>();
         for(int i=0;i<items.length();i++){
@@ -720,10 +789,11 @@ public final class Main extends Surface {
             if(entry!=null)entries.add(entry);
         }
         if(!home || scoped)items=new JSONArray(Directory.visible(entries,item->
-                Directory.name(item.optString("name"),item.optString("path")),
+                (s.fhs?Directory.name(item.optString("name"),item.optString("path")):legacyTitle(parent,item.optString("path"),Directory.name(item.optString("name"),item.optString("path")))),
                 item->"directory".equals(item.optString("kind")),home?"":directoryQuery,scoped));
         int count=items.length();
-        if(home){
+        if(home)layoutNotice(l,s);
+        if(home&&!s.fhs){
             LinearLayout summary=add(l,line(false));
             if(!s.single){
                 View dot=put(summary,new View(this),dp(8),dp(8),0);
@@ -735,7 +805,7 @@ public final class Main extends Surface {
             action.setGravity(Gravity.CENTER);pad(action,10,0);hit(action,0,18,this::code);
             space(l,12);
         }
-        if(!home && !worker() && count>0){
+        if(!s.fhs && !home && !worker() && count>0){
             for(int i=0;i<count;i++){
                 JSONObject item=items.optJSONObject(i);
                 if(item!=null&&item.has("access_url")){
@@ -744,12 +814,21 @@ public final class Main extends Surface {
             }
         }
         if(count==0){
-            text(l,home&&!s.single?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
+            text(l,home&&!s.single&&!s.fhs?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
                     lang("此目录为空","Empty folder"):lang("没有匹配的项目","No matching items"),16,sub,false);return;
         }
         paged(l,items,(rows,item)->{
             String path=item.optString("path"),perms=item.optString("mode");
             boolean dir="directory".equals(item.optString("kind"));
+            if(s.fhs){
+                String name=Directory.name(item.optString("name"),path);
+                String detail=dir?lang("目录","Folder"):item.has("size")?
+                        android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
+                LinearLayout row=row(rows,dir?"/mnt".equals(parent)?deviceIcon(name):"folder":"doc",name,
+                        detail,dir?blue:sub,dir?()->browseFhs(path):()->fileFhs(path));
+                row.setOnLongClickListener(v->{readOnlyProperties(item);return true;});
+                return;
+            }
             boolean host=home&&!s.single || "/_hosts".equals(location) || (dir && Directory.device(path));
             String name=Directory.name(item.optString("name"),path);
             boolean executable=!dir && Directory.executable(perms);
@@ -757,7 +836,7 @@ public final class Main extends Surface {
             String detail=host?null:dir?lang("目录","Folder"):executable?lang("可执行挂载","Executable"):item.has("size")?
                     android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
             Runnable click=dir?()->browse(path):executable&&Workbench.interpreter(path)?()->desk.terminal(current,path):executable?()->properties(item):()->file(path);
-            String title=name;
+            String title=legacyTitle(parent,path,name);
             if(scoped && dir && "$$skills".equals(name)){
                 title=lang("本地技能（旧挂载）","Local skills (legacy mount)");
                 detail=lang("独立共享目录","Separate share");
@@ -886,7 +965,7 @@ public final class Main extends Surface {
         }
         space(l,20);
         if(s.shell)row(l,"terminal",lang("终端","Terminal"),"MCP Shell",blue,()->desk.terminal(current,""));
-        if(s.shell)row(l,"folder",lang("挂载目录","Mounts"),lang("设备与共享资源","Devices and shared resources"),blue,()->browse("/"));
+        if(s.shell)row(l,"folder",lang("挂载目录","Mounts"),lang("设备与共享资源","Devices and shared resources"),blue,()->home(0));
         if(s.tools.length()>0)row(l,"grid",lang("可用工具","Tools"),s.tools.length()+lang(" 项"," items"),sub,()->{mode="tools";show();});
         section(l,lang("MCP 资源","MCP resources"));
         if(s.items.length()==0){
