@@ -17,7 +17,7 @@
 
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
-**保持最简单。** 统一协议模型、减少配置；以实际兼容性验证为依据评估 HTTP/2、HTTP/3（QUIC）等成熟标准，并保留安全的兼容路径。
+**保持最简单。** 统一协议模型，一个主配置文件加一个配置片段目录，凭据和运行状态独立保存；以实际兼容性验证为依据评估 HTTP/2、HTTP/3（QUIC）等成熟标准，并保留安全的兼容路径。
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 

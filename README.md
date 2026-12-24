@@ -17,7 +17,7 @@
 
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
-**Keep it simple.** Prefer one consistent protocol model and minimal configuration; evaluate mature standards such as HTTP/2 and HTTP/3 (QUIC) against verified interoperability, retaining safe compatibility paths.
+**Keep it simple.** Prefer one consistent protocol model, one main configuration file and one fragment directory, with credentials and runtime state kept separate; evaluate mature standards such as HTTP/2 and HTTP/3 (QUIC) against verified interoperability, retaining safe compatibility paths.
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
