@@ -294,7 +294,6 @@ fn shells(draft: &mut Draft, dest: &str, plan: &MountPlan) -> Result<Selection> 
             )?;
             if !path.strip_prefix('/').is_some_and(config::valid_name)
                 || config::reserved_mount(&path)
-                || crate::proxy::is_guide_path(&path)
             {
                 eprintln!(
                     "{}",

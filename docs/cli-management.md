@@ -132,7 +132,7 @@ For `config list`, `get`, and `validate`, `-F FILE` requires that file to exist 
 
 ```sh
 ssmcp config add /hosts/alice@receiver.example/alias work --string
-ssmcp config set publisher_name laptop --string
+ssmcp config set prefix /laptop --string
 ssmcp config set /background/target work --string
 ssmcp config get /hosts/alice@receiver.example
 ssmcp config validate
@@ -169,7 +169,7 @@ Changes are validated as a combined configuration before being saved. Mount edit
 
 ## Manage mounts and resources
 
-The built-in relay skills catalog retains its canonical `/_skills` path for older clients. The Android Manager root labels it `skills` with a relay skills detail; an ordinary publisher mount named `/skills` remains separate and unchanged. The label is not a path alias.
+Since v0.30.25, the built-in relay cloud context and virtual `/_skills`, `/AGENTS.md`, and `/SKILLS.md` paths have been removed. Roots expose only mounted resources, and users may freely mount their own `/AGENTS.md` or `/SKILLS.md` files. Top-level paths beginning with `/_` remain reserved for server-side mounts.
 
 ```sh
 ssmcp mount list
@@ -290,8 +290,8 @@ Authentication commands return structured results with `--json`. Configuration q
 ```sh
 ssmcp auth list --json
 ssmcp logout work --json
-ssmcp config get publisher_name
-ssmcp config set publisher_name laptop --string --json
+ssmcp config get prefix
+ssmcp config set prefix /laptop --string --json
 ```
 
 | Exit code | Meaning |
@@ -313,6 +313,15 @@ ssmcp auth --help
 ssmcp config --help
 ```
 
+
+## Diagnostics (`doctor`)
+
+Check local SSMCP version, platform, active configuration validity, background targets, and mount/conflict counts without connecting:
+
+```sh
+ssmcp doctor
+ssmcp [-F FILE] doctor --json
+```
 
 ## Native updates
 

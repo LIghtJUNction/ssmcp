@@ -449,7 +449,9 @@ impl Client {
                         &ring::rand::SystemRandom::new(),
                         &mut jitter,
                     )
-                    .map(|()| u64::from(u32::from_le_bytes(jitter)) % (base.as_millis() / 4).max(1) as u64)
+                    .map(|()| {
+                        u64::from(u32::from_le_bytes(jitter)) % (base.as_millis() / 4).max(1) as u64
+                    })
                     .unwrap_or(0);
                     let delay = base + Duration::from_millis(jitter_ms);
                     failures = failures.saturating_add(1);

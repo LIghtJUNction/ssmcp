@@ -238,23 +238,19 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
         }
         arg.to_owned()
     };
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    let reserved_root = match segments.as_slice() {
+        ["_hosts", _, mount, ..] => mount.starts_with('_'),
+        [first, ..] => first.starts_with('_') && *first != "_hosts",
+        [] => false,
+    };
     if !path.starts_with('/')
         || path.len() > 4096
         || path.chars().any(|c| c.is_control() || c == '\\')
-        || path.split('/').any(|part| {
+        || reserved_root
+        || segments.iter().any(|part| {
             (!part.is_empty() && !crate::config::native::valid_segment(part))
-                || matches!(
-                    part,
-                    ".." | "."
-                        | "_users"
-                        | "_shared"
-                        | "_teams"
-                        | "_admin"
-                        | "_skills"
-                        | "_"
-                        | "AGENTS.md"
-                        | "SKILLS.md"
-                )
+                || matches!(*part, ".." | ".")
         })
     {
         return Err("batch requires valid absolute paths within your own mounted resources");

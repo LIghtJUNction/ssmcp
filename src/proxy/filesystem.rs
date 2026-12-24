@@ -2,9 +2,7 @@
 #[path = "filesystem/downstream.rs"]
 mod downstream;
 
-use super::{
-    GUIDE_PATH, LEGACY_GUIDE_PATH, Proxy, is_guide_file, is_guide_path, shell::SKILLS, skills,
-};
+use super::Proxy;
 use crate::{
     Result,
     config::{
@@ -65,9 +63,6 @@ pub(super) fn native_target<'a, 'p>(
     proxy: &'a Proxy,
     path: &'p str,
 ) -> Option<(&'a Arc<NativeMount>, &'p str)> {
-    if is_guide_path(path) {
-        return None;
-    }
     let mut at = path;
     loop {
         match proxy.mounts.get(at).map(Mount::unrestricted) {
@@ -215,20 +210,6 @@ impl Filesystem {
         mounts: &Mounts,
         path: &str,
     ) -> Result<Value> {
-        if is_guide_file(path) {
-            let mut value = node(path, "file", 0o444);
-            value["size"] = json!(SKILLS.len());
-            return Ok(value);
-        }
-        if skills::under_catalog(path) {
-            if skills::directory(path) {
-                return Ok(node(path, "directory", 0o555));
-            }
-            let text = skills::document(path).ok_or("file not found")?;
-            let mut value = node(path, "file", 0o444);
-            value["size"] = json!(text.len());
-            return Ok(value);
-        }
         if let Some((native, relative)) = native_target(proxy, path) {
             let native = native.clone();
             let relative = relative.to_owned();
@@ -395,24 +376,6 @@ impl Filesystem {
             }
             entries.insert(name.into(), info?);
         }
-        if path == "/" {
-            // A native root or provider may also advertise the old guide name.
-            entries.remove(LEGACY_GUIDE_PATH.trim_start_matches('/'));
-            entries.insert(
-                GUIDE_PATH.trim_start_matches('/').into(),
-                self.unchecked(proxy, mounts, GUIDE_PATH).await?,
-            );
-            entries.insert(
-                skills::ROOT.trim_start_matches('/').into(),
-                self.unchecked(proxy, mounts, skills::ROOT).await?,
-            );
-        }
-        if let Some(children) = skills::children(path) {
-            for name in children {
-                let child = join(path, name);
-                entries.insert(name.into(), self.unchecked(proxy, mounts, &child).await?);
-            }
-        }
         value["entries"] = json!(entries.into_values().collect::<Vec<_>>());
         Ok(value)
     }
@@ -441,11 +404,7 @@ impl Filesystem {
             })
             .await??);
         }
-        let bytes = if is_guide_file(path) {
-            SKILLS.as_bytes().to_vec()
-        } else if let Some(text) = skills::document(path) {
-            text.as_bytes().to_vec()
-        } else {
+        let bytes = {
             let (base, mount, tail) = source_target(mounts, path).ok_or("file not found")?;
             match mount.resolve()? {
                 Mount::Http { .. } | Mount::Stdio(_) => {

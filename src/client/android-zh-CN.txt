@@ -66,7 +66,7 @@ shell_saved=已保存 shell.toml。新开的 Bash 使用更新后的 PATH，下�
 save_config=保存配置
 cancel_edit=取消
 discard_confirm=放弃尚未保存的配置修改？
-config_help=使用 publisher_name = "${HOSTNAME}" 自动解析本机主机名（通用主机名使用私有稳定别名），也可指定设备名。挂载目标相对于本设备，现有运行时路径保持不变。连接多个中继时，在 [background] 下用 targets 列出各个「连接名@地址」，保存后重启服务。
+config_help=使用 prefix = "${HOSTNAME}" 自动解析本机主机名（通用主机名使用私有稳定别名），也可指定如 "/phone" 的前缀。挂载目标相对于本设备，旧版 publisher_name 已弃用并将于 v0.32.0 移除。连接多个中继时，在 [background] 下用 targets 列出各个「连接名@地址」，保存后重启服务。
 config_open_failure=无法打开 config.toml。
 config_save_failure=无法保存配置。
 config_saved=配置已保存。如已更改中继，请重启服务。

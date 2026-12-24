@@ -32,7 +32,7 @@ Use top-level `prefix = "/<device>"` (or `prefix = "${HOSTNAME}"`) and define mo
 Main file, `config.toml`:
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [background]
 target = "alice@receiver.example"
@@ -59,7 +59,7 @@ Each explicit setting has one source. Defining it again in another file produces
 
 | Declaration | Across files |
 | --- | --- |
-| Top-level setting such as `publisher_name` | Define once. The exact `${HOSTNAME}` placeholder resolves at publish time; explicit per-host names override it. |
+| Top-level setting such as `prefix` | Define once (`prefix = "/<device>"` or `prefix = "${HOSTNAME}"`). The exact `${HOSTNAME}` placeholder resolves at publish time; explicit per-host values override it. Legacy `publisher_name` is deprecated until `v0.32.0` / `2027-03-31`. |
 | A mount path in `[mounts]` | Define once in that mount table. |
 | A named resource in `[resources]` | Define the complete resource in one file. |
 | A host in `[hosts."name@host"]` | Different fields may be split across files; repeating a field is an error. |

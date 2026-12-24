@@ -734,7 +734,7 @@ fn generate(config_path: &Path, options: &Options) -> Result<()> {
         imports.push(entry);
     }
     let mut document = DocumentMut::new();
-    document["publisher_name"] = value(super::HOSTNAME_PUBLISHER);
+    document["prefix"] = value(super::HOSTNAME_PUBLISHER);
     if let Some(target) = &options.target {
         if !super::valid_destination(target) {
             return Err("--target requires user@server".into());

@@ -149,7 +149,7 @@ def verify_modern(connect, token):
     assert request("tools/call", args)["structuredContent"]["entries"]
     discovery = request("server/discover")
     assert discovery["supportedVersions"] == [MODERN, "2025-11-25", "2025-06-18", "2025-03-26"]
-    assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell", "receive_file"]
+    assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell", "receive_file", "wait_event"]
     direct = {"name": "receive_file", "arguments": {}}
     bad = request("tools/call", direct, headers={"Mcp-Name": "receive_file"})
     assert bad.get("isError") and "Missing file input" in json.dumps(bad), bad
@@ -528,7 +528,7 @@ class Meta:
         self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
         self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
         assert self.request("notifications/initialized", notification=True)[0] == 202
-        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell", "receive_file"]
+        assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell", "receive_file", "wait_event"]
         scope = endpoint.removeprefix("/mcp").rstrip("/") or "/"
         if scope != "/":
             self.structured("chroot " + json.dumps({"path": scope}))
@@ -736,8 +736,8 @@ def verify_embedded_skill_bundle(shell, base="/_skills/ssmcp"):
 
 def verify_device_files(connect, token, device):
     with contextlib.closing(Meta(connect, token)) as shell:
-        verify_usage_guide(shell, f"{device}/SKILLS.md")
-        verify_embedded_skill_bundle(shell, f"{device}/_skills/ssmcp")
+        assert shell.shell(f"read {device}/SKILLS.md")["isError"]
+        assert shell.shell(f"ls {device}/_skills")["isError"]
         assert shell.structured('ls {"path":"/"}') == shell.structured("ls /")
         assert shell.structured('ls {"path":""}') == shell.structured("ls /")
         assert shell.structured("ls " + json.dumps({"path": device})) == shell.structured(f"ls {device}")
@@ -1133,31 +1133,10 @@ public_url = "https://localhost:{tls_port}"
             assert request(connect(), "GET", "/mcp")[0] == 401
             offline = Meta(connect, token)
             assert offline.structured("ls /_hosts")["entries"] == []
-            verify_usage_guide(offline)
-            verify_usage_guide(offline, "/AGENTS.md")
-            assert offline.structured("read /_users/me/AGENTS.md")["text"] == ""
-            verify_embedded_skill_bundle(offline)
-            # Explicit server override is authoritative; no fallback topic is
-            # mixed into it. All files here belong to the disposable test Meter.
-            override = scratch / "meter-data" / "contexts" / "server" / "skills" / "ssmcp" / "SKILL.md"
-            override.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            override.write_text("# Custom server skill\n")
-            try:
-                assert offline.structured("read /_skills/ssmcp/SKILL.md")["text"] == "# Custom server skill\n"
-                assert [entry["name"] for entry in offline.structured("ls /_skills/ssmcp")["entries"]] == ["SKILL.md"]
-                assert offline.shell("read /_skills/ssmcp/shell-basics.md")["isError"]
-            finally:
-                override.unlink()
-                override.parent.rmdir()
-            assert offline.structured("read /_skills/ssmcp/SKILL.md")["text"] == (Path(__file__).resolve().parent.parent / "skills/ssmcp/SKILL.md").read_text()
-            assert offline.shell("read /_users/me/_skills/ssmcp/shell-basics.md")["isError"]
-            assert offline.shell('write {"path":"/_users/me/AGENTS.md","text":"no"}')["isError"]
-            assert submit(editor_path, edit)[0] == 303
-            assert request(local(), "GET", "/SKILLS.md") == (200, guide.encode())
-            assert offline.structured("read /SKILLS.md")["text"] == guide
-            assert offline.structured("ls /SKILLS.md")["entries"][0]["size"] == len(guide.encode())
-            assert submit(editor_path, dict(edit, markdown="# Stale edit"))[0] == 409
-            assert offline.structured("read /SKILLS.md")["text"] == guide
+            assert offline.shell("read /AGENTS.md")["isError"]
+            assert offline.shell("read /SKILLS.md")["isError"]
+            assert offline.shell("read /_users/me/AGENTS.md")["isError"]
+            assert offline.shell("ls /_skills")["isError"]
             offline.close()
             verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh)
             foreign_headers = dict(reserve_headers, Authorization="Bearer " + oauth_fixture(token_key, "789", "publish", origin + "/tunnel/fixture-admin"))
@@ -1170,41 +1149,10 @@ public_url = "https://localhost:{tls_port}"
                 wait_for_account_publisher(publisher, token)
                 verify_agent_mail(connect, token, "/_hosts/default")
                 with contextlib.closing(Meta(connect, token)) as shell:
-                    assert shell.structured("read /_hosts/default/SKILLS.md")["text"] == guide
-                    assert shell.structured("read /AGENTS.md")["text"] == guide
-                    assert shell.structured("read /_hosts/default/AGENTS.md")["text"] == ""
-                    assert shell.shell("read /_hosts/missing/AGENTS.md")["isError"]
-                    # Live web changes must be visible without reconnecting or mixing scopes.
-                    def save_document(path, markdown):
-                        route = "/account/context"
-                        status, page = request(local(), "GET", route + "?" + urlencode({"path": path}), web)
-                        assert status == 200, (path, status)
-                        previous = re.search(rb'name="revision" value="([0-9a-f]{64})"', page)[1].decode()
-                        fields = dict(path=path, markdown=markdown, revision=previous, action="save")
-                        assert submit(route, fields)[0] == 303
-
-                    for base, body in (("/_users/me", "账号"), ("/_hosts/default", "设备")):
-                        path = base + "/AGENTS.md"
-                        save_document(path, body)
-                        assert shell.structured("read " + path)["text"] == body
-                        assert shell.structured("read " + base + "/SKILLS.md")["text"] == body
-                        assert shell.structured("stat " + path)["size"] == len(body.encode())
-                        names = [node["name"] for node in shell.structured("ls " + base)["entries"]]
-                        assert names.count("AGENTS.md") == names.count("_skills") == 1
-                        assert "SKILLS.md" not in names
-                        skill = base + "/_skills/demo/SKILL.md"
-                        save_document(skill, body + "技能")
-                        assert shell.structured("read " + skill)["text"] == body + "技能"
-                        assert shell.structured("ls " + base + "/_skills")["entries"][0]["name"] == "demo"
-                        assert shell.shell("exec " + skill)["isError"]
-                    assert shell.structured("read /AGENTS.md")["text"] == guide
-                    assert shell.structured("read /_users/me/AGENTS.md")["text"] == "账号"
-                    assert shell.structured("read /_host/AGENTS.md")["text"] == "设备"
-                    assert shell.structured("cd /_users/me/_skills/demo")["cwd"].endswith("/demo")
-                    assert shell.structured("read SKILL.md")["text"] == "账号技能"
-                    assert shell.structured("chroot /_hosts/default")["root"] == "/_hosts/default"
-                    assert shell.structured("read /AGENTS.md")["text"] == "设备"
+                    assert shell.shell("read /AGENTS.md")["isError"]
+                    assert shell.shell("read /_hosts/default/AGENTS.md")["isError"]
                     assert shell.shell("read /_users/me/AGENTS.md")["isError"]
+                    assert shell.shell("ls /_skills")["isError"]
                 verify_mount(connect, token, "/mcp/notes", 128)
                 with running([client, "-F", publisher_file, "dev"], publisher_env) as (secondary, _):
                     edge_endpoint = automatic_endpoint(connect, secondary, token)
@@ -2254,7 +2202,7 @@ ca_file = {ca_file}
         shutil.copy2(client, client_only / "ssmcp")
         client = client_only / "ssmcp"
         legacy = scratch / "legacy.toml"
-        legacy.write_text(config.read_text() + "\n[local]\nport = 8080\n")
+        legacy.write_text(config.read_text() + "\n[mcpfs]\nport = 8080\n")
         denied(["-F", legacy, "dev"], env, "unknown field")
         inline = scratch / "inline.toml"
         inline.write_text(config.read_text().replace(
@@ -2268,9 +2216,9 @@ ca_file = {ca_file}
         with running([daemon, "-F", server], server_env) as (process, _):
             wait_for_listener(process, tls_port)
             offline = Meta(connect, alice)
-            verify_usage_guide(offline)
-            assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md", "_skills"]
-            verify_embedded_skill_bundle(offline)
+            assert offline.structured("ls")["entries"] == []
+            assert offline.shell("read /AGENTS.md")["isError"]
+            assert offline.shell("ls /_skills")["isError"]
             with contextlib.closing(connect()) as connection:
                 stolen = {**offline.headers, "Authorization": f"Bearer {bob}"}
                 connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', stolen)
@@ -2530,7 +2478,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "github-1@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
-                assert [entry["name"] for entry in offline.structured("ls")["entries"]] == ["AGENTS.md", "_skills"]
+                assert offline.structured("ls")["entries"] == []
                 offline.close()
                 verify_meta(connect, alice, started)
                 verify_direct_call(connect, alice, started)

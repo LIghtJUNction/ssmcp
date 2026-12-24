@@ -226,7 +226,7 @@ Ask your AI to [copy a file between devices](#copy-a-file-between-devices) and c
 Create an empty folder on your computer. Inside it, save `Hello, SSMCP!` in `note.txt` and put the following in `config.toml`.
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }

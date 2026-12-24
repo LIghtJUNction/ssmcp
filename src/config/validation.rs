@@ -15,7 +15,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
 pub(crate) const HOSTNAME_PUBLISHER: &str = "${HOSTNAME}";
 
 pub(crate) fn valid_publisher_setting(name: &str) -> bool {
-    name == HOSTNAME_PUBLISHER || valid_publisher(name)
+    name == HOSTNAME_PUBLISHER || (!name.starts_with('_') && valid_publisher(name))
 }
 
 /// Normalize the minimal `prefix` field (e.g. `"/phk110"`, `"phk110"`, or `"${HOSTNAME}"`).
@@ -29,7 +29,10 @@ pub(crate) fn normalize_prefix(raw: &str) -> crate::Result<String> {
 }
 
 pub(crate) fn valid_publisher(name: &str) -> bool {
-    name.len() <= 64 && name != "default" && valid_name(name)
+    (!name.starts_with('_') || name.starts_with("_auto-"))
+        && name.len() <= 64
+        && name != "default"
+        && valid_name(name)
 }
 
 pub(super) const fn https_port() -> u16 {
@@ -67,15 +70,10 @@ pub(crate) fn canonical_mount(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+/// Any top-level path starting with `/_` is reserved for server-side mounts.
 pub(crate) fn reserved_mount(path: &str) -> bool {
-    ["/_hosts", "/_host", "/_users", "/_skills", "/_teams", "/_"]
-        .iter()
-        .any(|reserved| {
-            path == *reserved
-                || path
-                    .strip_prefix(*reserved)
-                    .is_some_and(|tail| tail.starts_with('/'))
-        })
+    path.strip_prefix('/')
+        .is_some_and(|rest| rest.starts_with('_'))
 }
 
 pub(super) fn valid_upstream(uri: &Uri) -> bool {
@@ -96,12 +94,15 @@ mod tests {
     fn validates_names_destinations_and_reserved_mounts() {
         assert!(valid_publisher_setting(HOSTNAME_PUBLISHER));
         assert!(!valid_publisher("default"));
+        assert!(!valid_publisher("_reserved"));
         assert!(valid_destination("alice@[::1]"));
         assert!(valid_destination("alice@relay.example.com"));
         assert!(!valid_destination("alice"));
         assert!(reserved_mount("/_hosts"));
         assert!(reserved_mount("/_users/alice"));
+        assert!(reserved_mount("/_custom"));
         assert!(!reserved_mount("/notes"));
+        assert!(!reserved_mount("/notes/_child"));
         assert_eq!(canonical_mount("/notes/"), "/notes");
         assert_eq!(canonical_mount("/"), "/");
     }

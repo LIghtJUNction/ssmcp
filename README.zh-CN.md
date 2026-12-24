@@ -226,7 +226,7 @@ AI 可以[在设备之间复制文件](#在设备之间复制文件)并核对结
 先在电脑上建一个空文件夹，在里面新建 `note.txt`，写入 `Hello, SSMCP!`。再把下面的内容保存到同一目录下的 `config.toml`。
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }

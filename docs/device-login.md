@@ -27,7 +27,7 @@ Android 模块的 Action 菜单按中继列出登录状态。先核对域名、�
 在配置中列出三个独立接收端，每台设备使用不同的发布名。以下为示例地址。
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 [background]
 targets = ["alice@one.example", "alice@two.example", "owner@three.example"]
 ```

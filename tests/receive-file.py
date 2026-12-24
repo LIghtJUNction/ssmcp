@@ -47,7 +47,7 @@ def command(meta, text):
 
 def catalog(meta):
     tools = rpc(meta, "tools/list")["tools"]
-    assert [tool["name"] for tool in tools] == ["shell", "receive_file"], tools
+    assert [tool["name"] for tool in tools] == ["shell", "receive_file", "wait_event"], tools
     tool = tools[0]
     assert tool["_meta"]["openai/fileParams"] == ["file"], tool
     schema = tool["inputSchema"]
@@ -206,7 +206,7 @@ def verify(client, daemon, root):
             # creates a separate, resumable context and leaves the caller at root.
             scoped.structured("chroot /files")
             assert scoped.structured("pwd")["root"] == "/files"
-            assert [t["name"] for t in rpc(scoped, "tools/list")["tools"]] == ["shell"]
+            assert [t["name"] for t in rpc(scoped, "tools/list")["tools"]] == ["shell", "wait_event"]
             refused = rpc(scoped, "tools/call", direct)
             assert refused.get("isError") and "account root" in json.dumps(refused), refused
         checks.append("chroot sessions neither list nor execute dedicated receive_file")

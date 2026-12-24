@@ -267,12 +267,6 @@ pub(crate) struct MountPlan {
 
 impl MountPlan {
     fn claim(&mut self, path: &str, source: String) -> bool {
-        if crate::proxy::is_guide_path(path) {
-            self.conflicts.push(format!(
-                "mount path {path:?} is reserved for the built-in SSMCP usage guide. Skipping {source}."
-            ));
-            return false;
-        }
         if reserved_mount(path) {
             self.conflicts.push(format!(
                 "mount path {path:?} is reserved for receiver namespaces. Skipping {source}."
@@ -385,12 +379,6 @@ fn validate_mounts(section: &str, mounts: &MountConfig) -> Result<()> {
         let resource = resource.get_ref().resource();
         if !valid_mount(canonical) {
             return Err(format!("{section} has an invalid mount path {path:?}").into());
-        }
-        if crate::proxy::is_guide_path(canonical) {
-            return Err(format!(
-                "{section} mount {path:?} is reserved for the built-in SSMCP usage guide"
-            )
-            .into());
         }
         if reserved_mount(canonical) {
             return Err(
@@ -1010,28 +998,12 @@ mod tests {
     }
 
     #[test]
-    fn built_in_guide_paths_are_reserved() {
+    fn user_can_mount_agents_and_skills_files_at_root() {
         let mut plan = super::MountPlan::default();
-        for guide in ["/AGENTS.md", "/SKILLS.md"] {
-            for suffix in ["", "/", "/child"] {
-                let path = format!("{guide}{suffix}");
-                let config: Config =
-                    toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
-                assert!(
-                    config
-                        .validate()
-                        .unwrap_err()
-                        .to_string()
-                        .contains("reserved")
-                );
-                assert!(!plan.claim(&path, "automatic import".into()));
-            }
-            for path in [format!("{guide}-extra"), format!("/docs{guide}")] {
-                let config: Config =
-                    toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
-                config.validate().unwrap();
-                assert!(plan.claim(&path, "automatic import".into()));
-            }
+        for path in ["/AGENTS.md", "/SKILLS.md", "/docs/AGENTS.md"] {
+            let config: Config = toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
+            config.validate().unwrap();
+            assert!(plan.claim(path, "user mount".into()));
         }
     }
 
@@ -1335,13 +1307,16 @@ target = "alice@server"
             "/_skills",
             "/_skills/example/SKILL.md",
             "/_/actions",
+            "/_custom",
+            "/_users-not-reserved",
         ] {
             let config: Config = toml::from_str(&format!("[mounts]\n{path:?} = \"\"\n")).unwrap();
             assert!(config.validate().is_err(), "{path}");
             let mut plan = super::MountPlan::default();
             assert!(!plan.claim(path, "automatic import".into()));
         }
-        assert!(!super::reserved_mount("/_users-not-reserved"));
+        assert!(super::reserved_mount("/_users-not-reserved"));
+        assert!(!super::reserved_mount("/docs/_child"));
     }
 
     #[test]
@@ -1497,6 +1472,7 @@ publisher_name = "studio"
         for name in [
             String::new(),
             "default".into(),
+            "_phone".into(),
             "-phone".into(),
             ".phone".into(),
             "my phone".into(),
@@ -1514,7 +1490,6 @@ publisher_name = "studio"
         for name in [
             "${HOSTNAME}".to_owned(),
             "Pixel_9-Pro.test".to_owned(),
-            "_phone".into(),
             "a".repeat(64),
         ] {
             let input = format!("publisher_name = {name:?}\n");

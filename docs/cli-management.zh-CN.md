@@ -130,7 +130,7 @@ ssmcp config list --system
 
 ```sh
 ssmcp config add /hosts/alice@receiver.example/alias work --string
-ssmcp config set publisher_name laptop --string
+ssmcp config set prefix /laptop --string
 ssmcp config set /background/target work --string
 ssmcp config get /hosts/alice@receiver.example
 ssmcp config validate
@@ -167,7 +167,7 @@ ssmcp config unset /mounts/~1notes
 
 ## 管理挂载和资源
 
-中继内置技能目录保留 `/_skills` 规范路径，兼容旧客户端。Android Manager 根目录将其展示为 `skills`，次要信息标注中继技能；发布端的普通 `/skills` 挂载仍保持独立。展示名称不是路径别名。
+自 v0.30.25 起，已移除内置中继云端上下文及虚拟 `/_skills`、`/AGENTS.md`、`/SKILLS.md` 路径。根目录仅展示实际挂载的资源，用户可自由挂载自己的 `/AGENTS.md` 或 `/SKILLS.md`；以 `/_` 开头的顶层路径保留给服务端挂载。
 
 ```sh
 ssmcp mount list
@@ -279,8 +279,8 @@ ssmcp config generate --source codex --mount \
 ```sh
 ssmcp auth list --json
 ssmcp logout work --json
-ssmcp config get publisher_name
-ssmcp config set publisher_name laptop --string --json
+ssmcp config get prefix
+ssmcp config set prefix /laptop --string --json
 ```
 
 | 退出码 | 含义 |
@@ -302,6 +302,15 @@ ssmcp auth --help
 ssmcp config --help
 ```
 
+
+## 环境诊断（`doctor`）
+
+不建立网络连接即可检查本地 SSMCP 版本、平台、当前配置有效性、后台目标以及挂载/冲突统计：
+
+```sh
+ssmcp doctor
+ssmcp [-F FILE] doctor --json
+```
 
 ## 原生程序更新
 

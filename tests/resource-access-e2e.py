@@ -1016,7 +1016,7 @@ def check_shell_scripts(site, owner, guest, checks):
 
 def check_filesystem_execution(site, owner, guest, stack, checks):
     status, _, response = owner.rpc("tools/list")
-    require(status == 200 and [tool["name"] for tool in response["result"]["tools"]] == ["shell", "receive_file"],
+    require(status == 200 and [tool["name"] for tool in response["result"]["tools"]] == ["shell", "receive_file", "wait_event"],
             "account root must expose shell and receive_file")
     status, _, direct = owner.rpc("tools/call", {"name": "receive_file", "arguments": {}})
     require(status == 200 and direct["result"].get("isError")

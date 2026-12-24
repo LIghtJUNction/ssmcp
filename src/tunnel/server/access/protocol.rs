@@ -1,11 +1,9 @@
-//! Wire-level MCP response builders, node redaction, and site guide loading for access routing.
+//! Wire-level MCP response builders and node redaction for access routing.
 use super::super::hosts::{output, tool_error};
-use super::cloud;
 use crate::proxy::mcp::{self, reply};
 use axum::{http::StatusCode, response::Response};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
-use std::io::Read;
 
 // Transport availability is separate from an authorization decision. Callers
 // that do not schedule resumable work still receive the original tool response.
@@ -37,32 +35,6 @@ impl AccessError {
             ),
         }
     }
-}
-
-const MAX_GUIDE: u64 = 64 * 1024;
-
-pub(super) fn site_guide() -> std::io::Result<String> {
-    let Some(path) =
-        std::env::var_os("SSMCP_AGENTS_FILE").or_else(|| std::env::var_os("SSMCP_SKILLS_FILE"))
-    else {
-        return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
-    };
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut text = String::new();
-    file.take(MAX_GUIDE + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > MAX_GUIDE || text.trim().is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid AGENTS.md",
-        ));
-    }
-    Ok(text)
 }
 
 // The FUSE adapter is Linux-only. These are the Linux errno wire values,
@@ -105,10 +77,6 @@ pub(super) fn redact_unreadable_descriptors(node: &mut Value) {
             fields.remove(field);
         }
     }
-}
-
-pub(super) fn shell_tools(root: bool) -> Value {
-    super::super::tools::ToolRegistry::default().list(root, Some(cloud::INSTRUCTIONS))
 }
 
 pub(super) fn directory_entry(name: &str, path: &str) -> Value {

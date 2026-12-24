@@ -5,16 +5,10 @@ mod local;
 pub(crate) mod mcp;
 pub(crate) mod network;
 mod shell;
-pub(crate) mod skills;
-pub(crate) use shell::SKILLS as DEFAULT_SKILLS;
 mod stdio;
 mod transfer;
 pub(crate) use shell::{ReadFile, render_read};
 pub(crate) use transfer::byte_range;
-
-pub(crate) use shell::{
-    GUIDE_PATH, LEGACY_GUIDE_PATH, is_guide_file, is_guide_path, read_text_file,
-};
 
 use axum::{
     body::Body,
@@ -819,10 +813,7 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_ne!(body["result"]["isError"], true, "{body}");
         assert_eq!(body["result"]["structuredContent"]["path"], "/");
-        assert_eq!(
-            body["result"]["structuredContent"]["entries"][0]["name"],
-            "AGENTS.md"
-        );
+        assert!(body["result"]["structuredContent"]["entries"].is_array());
     }
 
     #[tokio::test]

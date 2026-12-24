@@ -291,7 +291,7 @@ def verify(client, daemon, root):
                 'read {"path":"/valid","path":"/other"}',
                 'read {"path":"/valid","target":"/other"}',
                 'stat {"path":"/valid","offset":1}',
-                "read /_hosts/destination/_skills/ssmcp/SKILL.md",
+                "read /_hosts/destination/_teams/secret",
                 'write {"path":"/valid","base64":"not valid *"}',
                 'read {"path":"/valid","limit":0}',
                 'read {"path":"/valid","limit":262145}',

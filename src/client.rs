@@ -39,7 +39,7 @@ Put launch options before the target, --background, --check-config, local shell 
 Both in-memory sources resolve relative paths from the current directory, skip .d and
 ssmcp.env files, and disable file watching. Maximum input size is 1 MiB.
 --set KEY=VALUE overrides a top-level key or JSON pointer for this process, even on reload.
-Repeat in order, e.g. --set publisher_name=light --set /hosts/alice@server/server_port=8443.
+Repeat in order, e.g. --set prefix=/light --set /hosts/alice@server/server_port=8443.
 Use TOML literals or plain text. Quote strings that look like numbers or booleans.
 Network Fabric: publish an explicit network resource; use net help in the root MCP shell.
 Network sharing defaults off. net run sets a child-process proxy; it does not isolate arbitrary applications.

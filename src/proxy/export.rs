@@ -1,7 +1,7 @@
 //! Private publisher endpoint for grants checked by the receiving relay.
 //! Public reads and named, human-approved actions use separate request types.
 //! Neither route evaluates a shell command or contacts an MCP provider.
-use super::{Mount, Proxy, is_guide_path, shell, transfer};
+use super::{Mount, Proxy, shell, transfer};
 use crate::config::native::{self, Info, NativeMount, transfer::Stamp};
 use axum::{
     body::to_bytes,
@@ -42,7 +42,6 @@ fn resolve<'a, 'p>(proxy: &'a Proxy, path: &'p str) -> Option<(&'a NativeMount, 
     let relative = path.strip_prefix('/')?;
     if path.len() > 4096
         || relative.starts_with('_')
-        || is_guide_path(path)
         || matches!(relative.split('/').next(), Some("network" | "$$skills"))
         || !relative.split('/').all(native::export_segment)
     {

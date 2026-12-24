@@ -23,7 +23,7 @@ use path::{arguments, child, normalized, public_target_path, split, system_virtu
 pub(super) use protocol::AccessError;
 use protocol::{
     denied, directory_entry, node_mode, random_id, redact_unreadable_descriptors, rpc_failure,
-    rpc_result, shell_tools, site_guide, system_file_error,
+    rpc_result, system_file_error,
 };
 pub(super) use session::AccessSessions;
 use session::{
@@ -32,13 +32,11 @@ use session::{
 #[cfg(test)]
 use session::{OWNER_SESSION_LIMIT, resumable};
 
-#[path = "cloud.rs"]
-mod cloud;
 #[path = "collaboration.rs"]
 mod collaboration;
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nlayout [JSON]                Read supported namespace layouts without changing session\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Clone)]
 struct Target {
@@ -522,11 +520,6 @@ impl Relay {
 
             entry["path"] = json!(path);
         }
-        if target.path == "/" && !target.projection {
-            let device = (target.display != "/").then_some(target.device.as_str());
-            self.context_listing(bearer, client, &target.display, device, &mut entries)
-                .await;
-        }
         if target.display == "/" {
             entries.extend([
                 directory_entry("_host", "/_host"),
@@ -694,15 +687,11 @@ impl Relay {
                 }
             }
             let result = match rpc["method"].as_str() {
-                Some("server/discover") if modern => {
-                    let mut result = mcp::discover();
-                    result["instructions"] = json!(cloud::INSTRUCTIONS);
-                    result
-                }
+                Some("server/discover") if modern => mcp::discover(),
                 Some("ping") => json!({}),
                 Some("tools/list") => self.tools.list(
                     endpoint == "/" && session.shell.lock().await.root == "/",
-                    Some(cloud::INSTRUCTIONS),
+                    None,
                 ),
                 Some("tools/call")
                     if rpc["params"]["name"].as_str().is_some_and(|name| {
@@ -938,7 +927,7 @@ impl Relay {
                 sessions.insert(id.clone(), new_session());
                 return rpc_result(
                     &rpc,
-                    json!({"protocolVersion":version,"instructions":cloud::INSTRUCTIONS,"capabilities":{"tools":{}},"serverInfo":mcp::server_info(version == "2025-11-25")}),
+                    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":mcp::server_info(version == "2025-11-25")}),
                     Some(id),
                 );
             }
@@ -1233,17 +1222,6 @@ impl Relay {
                 .system_command(bearer, client, shell, verb, &path, json_args)
                 .await;
         }
-        if cloud::virtual_path(&path) {
-            return self
-                .context_command(
-                    key,
-                    bearer,
-                    client,
-                    shell,
-                    (verb, &path, json_args.as_ref()),
-                )
-                .await;
-        }
         if collaboration::virtual_path(&path) {
             return self
                 .collaboration_fs(bearer, client, shell, verb, &path, json_args)
@@ -1267,8 +1245,6 @@ impl Relay {
                 directory_entry("_teams", "/_teams"),
                 directory_entry("_shared", "/_shared"),
             ];
-            self.context_listing(bearer, client, "/", None, &mut entries)
-                .await;
             self.admin_listing(bearer, client, &mut entries).await;
             return Ok(output(
                 json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
@@ -1303,14 +1279,6 @@ impl Relay {
                 .access_query(bearer, json!({"op":op}), client)
                 .await
                 .map_err(|_| tool_error("User directory unavailable"))?;
-            if let Some(entries) = result["entries"].as_array_mut()
-                && self
-                    .context_data(bearer, client, "/_users/me")
-                    .await
-                    .is_ok()
-            {
-                entries.insert(0, directory_entry("me", "/_users/me"));
-            }
             result["kind"] = json!("directory");
             result["mode"] = json!("0555");
             return Ok(output(result));
@@ -1404,8 +1372,7 @@ impl Relay {
         }
         if verb == "exec" {
             let args = json_args.take().unwrap_or_else(|| json!({}));
-            let cwd = if cloud::virtual_path(&shell.cwd)
-                || collaboration::virtual_path(&shell.cwd)
+            let cwd = if collaboration::virtual_path(&shell.cwd)
                 || shell.cwd == "/_shared"
                 || shell.cwd.starts_with("/_shared/")
                 || shell
@@ -1666,8 +1633,8 @@ mod tests {
 
     #[test]
     fn receive_file_is_advertised_only_at_the_account_root() {
-        let root = shell_tools(true);
-        let scoped = shell_tools(false);
+        let root = crate::tunnel::server::tools::ToolRegistry::default().list(true, None);
+        let scoped = crate::tunnel::server::tools::ToolRegistry::default().list(false, None);
         assert_eq!(scoped["tools"].as_array().unwrap().len(), 2);
         assert_eq!(scoped["tools"][0]["name"], "shell");
         assert_eq!(scoped["tools"][1]["name"], "wait_event");
