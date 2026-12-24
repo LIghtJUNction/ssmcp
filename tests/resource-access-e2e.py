@@ -313,7 +313,8 @@ class ForgedRootMcp(ShellMcp):
 
 
 class Site:
-    def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None):
+    def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None,
+                 statistics=False, admin_ids=(OWNER, GUEST), meter_statistics=None, receiver_statistics=None):
         self.label, self.root, self.processes = label, root, processes
         self.issuer_path = issuer_path
         root.mkdir(mode=0o700)
@@ -333,13 +334,17 @@ class Site:
         self.tls = ssl.create_default_context(cafile=str(self.cert))
         meter = root / "meter.toml"
         issuer_config = f"oauth_issuer_path = {json.dumps(issuer_path)}\n" if issuer_path else ""
+        meter_statistics = statistics if meter_statistics is None else meter_statistics
+        receiver_statistics = statistics if receiver_statistics is None else receiver_statistics
+        statistics_config = "tool_call_statistics = true\n" if meter_statistics else ""
+        receiver_statistics_config = "tool_call_statistics = true\n" if receiver_statistics else ""
         private_text(meter, f'''listen = "127.0.0.1:{self.meter_port}"
 public_url = "{self.origin}"
-{issuer_config}state_dir = {json.dumps(str(root / 'meter-state'))}
+{issuer_config}{statistics_config}state_dir = {json.dumps(str(root / 'meter-state'))}
 session_key_env = "ACCESS_TEST_SESSION"
 receiver_key_env = "ACCESS_TEST_RECEIVER"
 metering_key_env = "ACCESS_TEST_INTERNAL"
-admin_github_ids = [{OWNER}, {GUEST}]
+admin_github_ids = [{", ".join(admin_ids)}]
 [oauth.github]
 client_id = "isolated-access-fixture"
 client_secret_env = "ACCESS_TEST_GITHUB"
@@ -355,7 +360,7 @@ key = {json.dumps(str(self.key))}
 token_key_env = "ACCESS_TEST_RECEIVER"
 public_url = "{self.origin}"
 [meter]
-listen = "127.0.0.1:{self.meter_port}"
+{receiver_statistics_config}listen = "127.0.0.1:{self.meter_port}"
 key_env = "ACCESS_TEST_INTERNAL"
 public_url = "{self.origin}"
 ''')
