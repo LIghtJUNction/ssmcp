@@ -126,3 +126,35 @@ for name in curl aria2c cacert.pem; do [[ $(cat "$testbin/$name") == "old:$name"
 ssmcp_download_runtime "$testroot" "$testbin" "$new" install
 for name in curl aria2c cacert.pem; do [[ $(cat "$testbin/$name") == "new:$name" ]]; done
 echo 'PASS concurrent lock and failed atomic publication preserve complete prior generation'
+
+testroot=$work/exchange; testbin=$testroot/bin; old=$testroot/old; new=$testroot/new
+mkdir -p "$testbin" "$old" "$new"
+for name in curl aria2c cacert.pem; do
+    printf 'old:%s\n' "$name" > "$old/$name"; printf 'new:%s\n' "$name" > "$new/$name"
+    chmod 755 "$old/$name" "$new/$name"
+done
+chmod 644 "$old/cacert.pem" "$new/cacert.pem"
+ssmcp_download_runtime "$testroot" "$testbin" "$old" install
+if (
+    # Interruption immediately after the same Linux rename-exchange primitive
+    # used by Android Toybox -x, before sync/collector has removed the old pointer.
+    ssmcp_download_publish() {
+        python3 - "$1" "$2" <<'PY'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+rename = libc.renameat2
+rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+if rename(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2):
+    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+PY
+        exit 97
+    }
+    ssmcp_download_runtime "$testroot" "$testbin" "$new" install
+); then exit 1; fi
+for name in curl aria2c cacert.pem; do [[ $(cat "$testbin/$name") == "new:$name" ]]; done
+[[ $(find "$testroot/download-tools" -type l -name '.publish.gen.*' | wc -l) == 1 ]]
+ssmcp_download_runtime "$testroot" "$testbin" "$new" install
+[[ $(find "$testroot/download-tools" -type l -name '.publish.gen.*' | wc -l) == 0 ]]
+[[ $(find "$testroot/download-tools" -maxdepth 1 -type d -name 'gen.*' | wc -l) == 1 ]]
+for name in curl aria2c cacert.pem; do [[ $(cat "$testbin/$name") == "new:$name" ]]; done
+echo 'PASS real Linux rename-exchange interruption, complete new pointer and stale old pointer cleanup'

@@ -98,8 +98,27 @@ ssmcp_download_collect() (
     for link in "$storage"/.publish.gen.*; do
         [ -L "$link" ] || continue
         name=${link##*/.publish.}
-        if ssmcp_download_generation_name "$name" && [ "$(readlink "$link")" = "$name" ]; then rm -f "$link" || exit 1; fi
+        target=$(readlink "$link") || exit 1
+        # Android atomic exchange leaves the old pointer at the staged name.
+        if ssmcp_download_generation_name "$name" && ssmcp_download_generation_name "$target"; then rm -f "$link" || exit 1; fi
     done
+)
+
+# Toybox mv -T rejects an existing symlink to a directory. Android's -x is
+# rename_exchange directly (no unlink or copy fallback). The absent case is a
+# same-filesystem rename; GNU mv -T is used only by non-Android test fixtures.
+ssmcp_download_publish() (
+    staged=$1 live=$2 previous=$3
+    if [ -d /system/bin ]; then
+        [ -x /system/bin/toybox ] || exit 1
+        if [ -n "$previous" ]; then
+            /system/bin/toybox mv -x "$staged" "$live"
+        else
+            /system/bin/toybox mv -T "$staged" "$live"
+        fi
+    else
+        mv -T "$staged" "$live"
+    fi
 )
 
 ssmcp_download_runtime() (
@@ -145,7 +164,7 @@ ssmcp_download_runtime() (
     if [ ! -e "$storage" ] && [ ! -L "$storage" ]; then
         initial=$(mktemp -d "$root/.download-storage.XXXXXXXX") || exit 1
         (umask 077; printf '1\n' > "$initial/.ssmcp-download-runtime") && chmod 0444 "$initial/.ssmcp-download-runtime" && chmod 0755 "$initial" || exit 1
-        mv -fT "$initial" "$storage" || exit 1
+        ssmcp_download_publish "$initial" "$storage" '' || exit 1
     fi
     ssmcp_download_storage "$storage" || exit 1
     previous=
@@ -181,7 +200,7 @@ ssmcp_download_runtime() (
     # Flush the staged generation and link directory before publishing. Toybox
     # versions without -f support fall back to ordinary sync at module install.
     sync -f "$storage" 2>/dev/null || sync || exit 1
-    mv -fT "$pointer" "$current" || exit 1
+    ssmcp_download_publish "$pointer" "$current" "$previous" || exit 1
     sync -f "$storage" 2>/dev/null || sync || exit 1
     ssmcp_download_collect "$storage" "$name"
 )
