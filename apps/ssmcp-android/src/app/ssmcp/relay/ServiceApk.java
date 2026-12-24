@@ -11,7 +11,7 @@ import java.util.Arrays;
 
 /** The system installer can read only the last verified companion APK. */
 public final class ServiceApk extends ContentProvider {
-    static final long VERSION_CODE=17;
+    static final long VERSION_CODE=18;
     static final String PACKAGE="app.ssmcp.publisher",FILE="ssmcp-service.apk";
     static final String TYPE="application/vnd.android.package-archive";
     static boolean supported(){
