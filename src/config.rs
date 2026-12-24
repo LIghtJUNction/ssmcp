@@ -2,6 +2,8 @@ pub(crate) mod commands;
 pub(crate) mod editor;
 pub(crate) mod environment;
 mod imports;
+#[cfg(test)]
+mod layout;
 pub(crate) mod native;
 pub(crate) mod plugin;
 pub(crate) mod sources;
