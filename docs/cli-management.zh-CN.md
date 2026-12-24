@@ -4,6 +4,25 @@
 
 [English](cli-management.md) · [返回 README](../README.zh-CN.md)
 
+## 常用命令索引
+
+每项任务优先使用一种写法。高级选项及平台专属选项见 `ssmcp --help`。
+
+| 任务 | 命令 |
+| --- | --- |
+| 首次配置 | `ssmcp setup` |
+| 本机已保存的账号状态 | `ssmcp auth list` |
+| 配置位置 / 校验 | `ssmcp config path` / `ssmcp config validate` |
+| 已声明的挂载 / 资源 | `ssmcp mount list` / `ssmcp resource list` |
+| 浏览已授权文件系统的实际条目 | `ssmcp resource ls PATH` |
+| 普通文件传输 | [`ssmcp transfer`](routing.md) |
+| 本机管理的插件 | `ssmcp plugin list` |
+
+登录和退出优先使用 `login`、`logout`，删除配置字段使用
+`config unset`；保留原有分组写法及 `remove` 别名兼容。
+`config validate` 输出 JSON，`--check-config` 保留可读校验输出。
+本机配置声明和已保存账号状态不代表设备在线。
+
 ## 最短使用流程
 
 把 `alice@receiver.example` 换成你的连接名与接收端地址。首次登录仍需核对服务器公钥指纹，并在浏览器或另一台已登录设备上完成授权。

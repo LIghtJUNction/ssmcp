@@ -4,6 +4,26 @@ Each command has one job: login saves authorization, publishing opens a connecti
 
 [简体中文](cli-management.zh-CN.md) · [Back to the README](../README.md)
 
+## Everyday command index
+
+Prefer one spelling per task. Run `ssmcp --help` to discover advanced or platform-specific options.
+
+| Task | Command |
+| --- | --- |
+| First-time setup | `ssmcp setup` |
+| Saved local account state | `ssmcp auth list` |
+| Configuration location / validation | `ssmcp config path` / `ssmcp config validate` |
+| Declared mounts / resources | `ssmcp mount list` / `ssmcp resource list` |
+| Browse entries in an authorized filesystem | `ssmcp resource ls PATH` |
+| Ordinary file transfer | [`ssmcp transfer`](routing.md) |
+| Managed local plugins | `ssmcp plugin list` |
+
+Use `login` and `logout` instead of repeating their grouped aliases. Prefer
+`config unset` over its `remove` alias. `config validate` provides JSON;
+`--check-config` remains available for readable validation. These existing
+interfaces stay compatible. Local declarations and saved account state do
+not prove that a device is online.
+
 ## A short working sequence
 
 Replace `alice@receiver.example` with your connection name and receiver address. The first login still requires checking the server's public-key fingerprint and authorizing in a browser or on another signed-in device.
