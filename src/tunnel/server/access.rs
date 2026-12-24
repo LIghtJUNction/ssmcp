@@ -984,6 +984,20 @@ impl Relay {
             if rpc.get("id").is_none() {
                 return StatusCode::ACCEPTED.into_response();
             }
+            // Count the admitted external request once, including a later
+            // semantic/tool error. A shell batch and its inner publisher calls
+            // are one request. The Meter is invoked only after normal live
+            // bearer, session, protocol and input reservation checks above.
+            if rpc["method"] == "tools/call"
+                && matches!(
+                    rpc["params"]["name"].as_str(),
+                    Some("shell" | "receive_file")
+                )
+                && let Some((meter, bearer)) = &billing
+                && let Err(status) = meter.record_tool_call(bearer).await
+            {
+                return status.into_response();
+            }
             let mut pending = None;
             if rpc["method"] == "tools/call"
                 && matches!(

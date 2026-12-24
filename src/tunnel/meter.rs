@@ -1,4 +1,13 @@
-use std::{io, net::SocketAddr, time::Duration};
+use ring::rand::{SecureRandom, SystemRandom};
+use std::{
+    io,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     body::{Body, Bytes},
@@ -23,6 +32,8 @@ pub(crate) struct MeterConfig {
     #[serde(default)]
     owner_terminal_enabled: bool,
     #[serde(default)]
+    tool_call_statistics: bool,
+    #[serde(default)]
     system_resources_v1: bool,
     #[serde(default)]
     filesystem_layout_read_v1: bool,
@@ -37,6 +48,8 @@ pub(super) struct Meter {
     key: HeaderValue,
     public_url: Option<String>,
     owner_terminal_enabled: bool,
+    tool_call_statistics: bool,
+    tool_call_protocol: Arc<AtomicBool>,
     system_resources_v1: bool,
     filesystem_layout_read_v1: bool,
     filesystem_layout_file_read_v1: bool,
@@ -65,6 +78,8 @@ impl Meter {
             key: super::token(&config.key_env)?.parse()?,
             public_url: config.public_url,
             owner_terminal_enabled: config.owner_terminal_enabled,
+            tool_call_statistics: config.tool_call_statistics,
+            tool_call_protocol: Arc::new(AtomicBool::new(false)),
             system_resources_v1: config.system_resources_v1,
             filesystem_layout_read_v1: config.filesystem_layout_read_v1,
             filesystem_layout_file_read_v1: config.filesystem_layout_file_read_v1,
@@ -77,6 +92,108 @@ impl Meter {
 
     pub(super) fn owner_terminal_enabled(&self) -> bool {
         self.owner_terminal_enabled
+    }
+
+    /// Notify the configured local Meter of one accepted external RPC. One
+    /// receiver-generated event survives an uncertain transport retry; never
+    /// use the caller's JSON-RPC ID as an idempotency key.
+    pub(super) async fn record_tool_call(
+        &self,
+        bearer: &HeaderValue,
+    ) -> std::result::Result<(), StatusCode> {
+        if !self.tool_call_statistics {
+            return Ok(());
+        }
+        if !self.tool_call_protocol.load(Ordering::Acquire) {
+            self.negotiate_tool_calls(bearer).await?;
+        }
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .as_secs();
+        let mut nonce = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let event = format!("{timestamp:020}:{}", data_encoding::HEXLOWER.encode(&nonce));
+        self.record_tool_event(bearer, &event).await
+    }
+
+    async fn negotiate_tool_calls(
+        &self,
+        bearer: &HeaderValue,
+    ) -> std::result::Result<(), StatusCode> {
+        let mut uri = self.endpoint.clone().into_parts();
+        uri.path_and_query = Some(
+            "/internal/tool-calls/capability"
+                .parse()
+                .expect("static statistics capability route"),
+        );
+        let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let request = Request::get(uri)
+            .header(header::AUTHORIZATION, bearer)
+            .header("x-meter-key", &self.key)
+            .body(Body::empty())
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        match timeout(Duration::from_secs(3), self.client.request(request)).await {
+            Ok(Ok(reply)) if reply.status() == StatusCode::NO_CONTENT => {
+                let mut versions = reply.headers().get_all("x-ssmcp-tool-calls").iter();
+                if versions.next().is_some_and(|v| v == "v1") && versions.next().is_none() {
+                    self.tool_call_protocol.store(true, Ordering::Release);
+                    Ok(())
+                } else {
+                    Err(StatusCode::SERVICE_UNAVAILABLE)
+                }
+            }
+            Ok(Ok(reply))
+                if matches!(
+                    reply.status(),
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+                ) =>
+            {
+                Err(reply.status())
+            }
+            _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    }
+
+    async fn record_tool_event(
+        &self,
+        bearer: &HeaderValue,
+        event: &str,
+    ) -> std::result::Result<(), StatusCode> {
+        let mut uri = self.endpoint.clone().into_parts();
+        uri.path_and_query = Some(
+            "/internal/tool-calls"
+                .parse()
+                .expect("static admissions route"),
+        );
+        let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let bytes = serde_json::to_vec(&serde_json::json!({"event":event}))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        for attempt in 0..2 {
+            let request = Request::post(uri.clone())
+                .header(header::AUTHORIZATION, bearer)
+                .header("x-meter-key", &self.key)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(bytes.clone()))
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            match timeout(Duration::from_secs(3), self.client.request(request)).await {
+                Ok(Ok(reply)) if reply.status() == StatusCode::NO_CONTENT => return Ok(()),
+                Ok(Ok(reply))
+                    if matches!(
+                        reply.status(),
+                        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+                    ) =>
+                {
+                    return Err(reply.status());
+                }
+                Ok(Ok(_)) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                _ if attempt == 0 => continue,
+                _ => return Err(StatusCode::SERVICE_UNAVAILABLE),
+            }
+        }
+        Err(StatusCode::SERVICE_UNAVAILABLE)
     }
 
     pub(super) fn system_resources_v1(&self) -> bool {
