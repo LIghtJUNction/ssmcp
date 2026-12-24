@@ -1,7 +1,6 @@
 #[cfg(test)]
 use std::collections::HashMap;
 use std::{
-    io::Read,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -12,20 +11,23 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use ring::{
-    digest,
-    rand::{SecureRandom, SystemRandom},
-};
+use ring::digest;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::hosts::{output, send_shell, send_shell_in, tool_error};
 mod path;
+mod protocol;
 mod session;
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
-use crate::proxy::mcp::{self, protocol_version, reply, request_id, valid_protocol_header};
+use crate::proxy::mcp::{self, protocol_version, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
 use path::{arguments, child, normalized, public_target_path, split, system_virtual_path};
+pub(super) use protocol::AccessError;
+use protocol::{
+    denied, directory_entry, node_mode, random_id, redact_unreadable_descriptors, rpc_failure,
+    rpc_result, shell_tools, site_guide, system_file_error,
+};
 pub(super) use session::AccessSessions;
 use session::{
     CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location, make_session_room,
@@ -38,64 +40,6 @@ mod cloud;
 #[path = "collaboration.rs"]
 mod collaboration;
 
-// Transport availability is separate from an authorization decision. Callers
-// that do not schedule resumable work still receive the original tool response.
-pub(super) struct AccessError {
-    pub(super) response: Value,
-    pub(super) retryable: bool,
-}
-
-impl From<Value> for AccessError {
-    fn from(response: Value) -> Self {
-        Self {
-            response,
-            retryable: false,
-        }
-    }
-}
-
-impl AccessError {
-    fn service(status: StatusCode, message: &str) -> Self {
-        Self {
-            response: tool_error(message),
-            retryable: matches!(
-                status,
-                StatusCode::REQUEST_TIMEOUT
-                    | StatusCode::TOO_MANY_REQUESTS
-                    | StatusCode::BAD_GATEWAY
-                    | StatusCode::SERVICE_UNAVAILABLE
-                    | StatusCode::GATEWAY_TIMEOUT
-            ),
-        }
-    }
-}
-
-const MAX_GUIDE: u64 = 64 * 1024;
-
-fn site_guide() -> std::io::Result<String> {
-    let Some(path) =
-        std::env::var_os("SSMCP_AGENTS_FILE").or_else(|| std::env::var_os("SSMCP_SKILLS_FILE"))
-    else {
-        return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
-    };
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(crate::proxy::DEFAULT_SKILLS.to_owned());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut text = String::new();
-    file.take(MAX_GUIDE + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > MAX_GUIDE || text.trim().is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid AGENTS.md",
-        ));
-    }
-    Ok(text)
-}
-
 const LIMIT: usize = 8 * 1024 * 1024;
 const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nlayout [JSON]                Read supported namespace layouts without changing session\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
@@ -107,102 +51,6 @@ struct Target {
     path: String,
     display: String,
     projection: bool,
-}
-
-// The FUSE adapter is Linux-only. These are the Linux errno wire values,
-// independent of the OS hosting the relay (including Windows).
-fn system_file_error(message: &str, errno: u32) -> Value {
-    let mut result = tool_error(message);
-    result["structuredContent"] = json!({"errno":errno});
-    result
-}
-
-fn random_id(prefix: &str) -> Result<String, StatusCode> {
-    let mut bytes = [0; 24];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(format!(
-        "{prefix}{}",
-        data_encoding::HEXLOWER.encode(&bytes)
-    ))
-}
-
-fn node_mode(node: &Value) -> Option<u16> {
-    if !matches!(node["kind"].as_str(), Some("file" | "directory")) {
-        return None;
-    }
-    let value = node["mode"].as_str()?;
-    (value.len() == 4
-        && value.starts_with('0')
-        && value.bytes().all(|byte| (b'0'..=b'7').contains(&byte)))
-    .then(|| u16::from_str_radix(value, 8).ok())
-    .flatten()
-}
-
-fn redact_unreadable_descriptors(node: &mut Value) {
-    if node_mode(node).is_some_and(|mode| mode & 0o400 != 0) {
-        return;
-    }
-    if let Some(fields) = node.as_object_mut() {
-        for field in ["description", "inputSchema", "outputSchema"] {
-            fields.remove(field);
-        }
-    }
-}
-
-fn shell_tools(root: bool) -> Value {
-    let mut tool = crate::shell_program::tool();
-    super::transfer::decorate_shell(&mut tool);
-    tool["description"] = json!(format!(
-        "{} {}",
-        cloud::INSTRUCTIONS,
-        tool["description"].as_str().unwrap_or_default()
-    ));
-    let mut tools = vec![tool];
-    if root {
-        tools.push(super::transfer::receive_descriptor());
-    }
-    tools.push(super::transfer::wait_event_descriptor());
-    json!({"tools":tools})
-}
-
-fn directory_entry(name: &str, path: &str) -> Value {
-    json!({"name":name,"path":path,"kind":"directory","mode":"0555"})
-}
-
-fn rpc_result(rpc: &Value, result: Value, session: Option<String>) -> Response {
-    if session.is_none() {
-        return mcp::success(rpc, result);
-    }
-    reply(
-        Ok(Some(
-            json!({"jsonrpc":"2.0","id":rpc["id"],"result":result}),
-        )),
-        session,
-    )
-}
-
-fn rpc_failure(rpc: &Value, message: &str) -> Response {
-    reply(
-        Ok(Some(
-            json!({"jsonrpc":"2.0","id":rpc["id"],"error":{"code":-32600,"message":message}}),
-        )),
-        None,
-    )
-}
-
-fn denied(mut decision: Value) -> Value {
-    if decision["status"].is_null() {
-        decision["status"] = json!("permission_denied");
-    }
-    let message = decision["reason"].as_str().unwrap_or("Permission denied");
-    let mut result = output(decision.clone());
-    result["isError"] = json!(true);
-    if decision["url"].is_null() {
-        result["content"] = json!([{"type":"text","text":message}]);
-    }
-    result
 }
 
 impl Relay {
