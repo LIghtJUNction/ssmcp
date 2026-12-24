@@ -134,6 +134,45 @@ pub(super) async fn mount_remote(
         .await
 }
 
+/// Explicit opt-in readonly FHS mount. Never redirect a failed negotiation
+/// to the ordinary legacy tree.
+pub(super) async fn mount_remote_fhs(
+    directory: &Path,
+    endpoint: &str,
+    token_env: &str,
+) -> Result<Mounted> {
+    let remote = remote_session(endpoint, token_env).await?;
+    let discovery = tokio::time::timeout(Duration::from_secs(10), remote.command("layout")).await;
+    let compatible =
+        discovery.is_ok_and(|result| result.is_ok_and(|reply| supports_fhs_mount(&reply)));
+    if !compatible {
+        let _ = tokio::time::timeout(Duration::from_secs(5), remote.shutdown()).await;
+        return Err("receiver has not negotiated the read-only FHS mount capability".into());
+    }
+    Prepared::new(directory, Source::RemoteFhs(remote))
+        .await?
+        .mount()
+        .await
+}
+
+fn supports_fhs_mount(reply: &Value) -> bool {
+    let cap = &reply["structuredContent"];
+    let projection = &cap["read_only_projection"];
+    reply["isError"] != true
+        && cap["schema"] == 1
+        && projection["schema"] == 2
+        && projection["envelope"] == "layout read"
+        && projection["mount_read_only"] == true
+        && projection["views"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item == "fhs"))
+        && projection["operations"].as_array().is_some_and(|items| {
+            ["ls", "stat", "read"]
+                .iter()
+                .all(|op| items.iter().any(|item| item == op))
+        })
+}
+
 /// Run one command without publishing a device or mounting a filesystem.
 pub(super) async fn remote_command(
     endpoint: &str,
@@ -167,6 +206,7 @@ type TestSource = Arc<dyn Fn(&str) -> std::result::Result<Value, i32> + Send + S
 enum Source {
     Local(Arc<PublisherProxy>),
     Remote(ShellSession),
+    RemoteFhs(ShellSession),
     #[cfg(test)]
     Test(TestSource),
 }
@@ -230,6 +270,25 @@ impl Metadata {
 }
 
 impl Namespace {
+    fn readonly_layout(&self) -> bool {
+        matches!(self.source, Source::RemoteFhs(_))
+    }
+
+    fn parse_metadata(&self, path: &str, value: &Value) -> std::result::Result<Metadata, i32> {
+        let mut metadata = Metadata::parse(path, value, self.mounted)?;
+        if self.readonly_layout() {
+            metadata.mode &= !0o222;
+            if metadata.kind == FileKind::File {
+                // No generated invocation scripts or execute permission in the
+                // read-only projection; authorized descriptor bytes stay bytes.
+                metadata.mode &= !0o111;
+                metadata.virtual_executable = false;
+                metadata.descriptor = None;
+            }
+        }
+        Ok(metadata)
+    }
+
     async fn raw(&self, command: &str) -> std::result::Result<Value, i32> {
         match &self.source {
             #[cfg(test)]
@@ -238,6 +297,7 @@ impl Namespace {
                 eprintln!("ssmcp: filesystem: {error}");
                 message_errno(&error.to_string())
             }),
+            Source::RemoteFhs(_) => Err(libc::ENOTSUP),
             Source::Remote(remote) => remote.command(command).await.map_err(|error| {
                 eprintln!("ssmcp: remote filesystem: {error:#}");
                 libc::EIO
@@ -246,6 +306,28 @@ impl Namespace {
     }
 
     async fn operation(&self, verb: &str, arguments: Value) -> std::result::Result<Value, i32> {
+        if let Source::RemoteFhs(remote) = &self.source {
+            if !matches!(verb, "stat" | "ls" | "read") {
+                return Err(libc::EROFS);
+            }
+            let expected = arguments["path"].as_str().ok_or(libc::EINVAL)?;
+            let mut envelope = arguments.as_object().cloned().ok_or(libc::EINVAL)?;
+            envelope.insert("schema".into(), json!(2));
+            envelope.insert("view".into(), json!("fhs"));
+            envelope.insert("op".into(), json!(verb));
+            let result = remote
+                .command(&format!("layout read {}", Value::Object(envelope)))
+                .await
+                .map_err(|_| libc::EIO)?;
+            if result["isError"] == true {
+                return Err(result_errno(&result));
+            }
+            let value = result.get("structuredContent").cloned().ok_or(libc::EIO)?;
+            if value["path"] != expected {
+                return Err(libc::EIO);
+            }
+            return Ok(value);
+        }
         let result = self.raw(&format!("{verb} {arguments}")).await?;
         if result["isError"] == true {
             return Err(result_errno(&result));
@@ -255,7 +337,7 @@ impl Namespace {
 
     pub(super) async fn stat(&self, path: &str) -> std::result::Result<Metadata, i32> {
         let value = self.operation("stat", json!({"path": path})).await?;
-        let mut metadata = Metadata::parse(path, &value, self.mounted)?;
+        let mut metadata = self.parse_metadata(path, &value)?;
         if metadata.virtual_executable && metadata.mode & 0o400 != 0 {
             // Read goes through the same source and receiver r check as file content.
             metadata.descriptor = Some(self.descriptor(path, metadata.size).await?);
@@ -316,7 +398,10 @@ impl Namespace {
             if !names.insert(name) {
                 return Err(libc::EIO);
             }
-            result.push(Metadata::parse(&child, entry, self.mounted)?);
+            if self.readonly_layout() && entry["path"] != child {
+                return Err(libc::EIO);
+            }
+            result.push(self.parse_metadata(&child, entry)?);
         }
         result.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         Ok(result)
@@ -406,12 +491,15 @@ impl Namespace {
         path: &str,
         args: serde_json::Map<String, Value>,
     ) -> std::result::Result<Value, i32> {
+        if self.readonly_layout() {
+            return Err(libc::ENOTSUP);
+        }
         self.raw(&format!("exec {}", json!({"path": path, "args": args})))
             .await
     }
 
     async fn shutdown(&self) {
-        if let Source::Remote(remote) = &self.source {
+        if let Source::Remote(remote) | Source::RemoteFhs(remote) = &self.source {
             match tokio::time::timeout(Duration::from_secs(5), remote.shutdown()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => eprintln!("ssmcp: remote filesystem cleanup: {error:#}"),
@@ -555,19 +643,22 @@ impl Prepared {
             owner,
         } = self;
         let mountpoint = directory.clone();
+        let readonly = namespace.readonly_layout();
         let filesystem = tokio::task::spawn_blocking(move || {
-            fuser::spawn_mount2(
-                mount,
-                mountpoint,
-                &[
-                    MountOption::FSName("ssmcp".into()),
-                    MountOption::DefaultPermissions,
-                    MountOption::NoDev,
-                    MountOption::NoSuid,
-                    MountOption::Exec,
-                ],
-            )
-            .map(|session| MountedFilesystem { session, owner })
+            let mut options = vec![
+                MountOption::FSName("ssmcp".into()),
+                MountOption::DefaultPermissions,
+                MountOption::NoDev,
+                MountOption::NoSuid,
+            ];
+            if readonly {
+                options.push(MountOption::RO);
+                options.push(MountOption::NoExec);
+            } else {
+                options.push(MountOption::Exec);
+            }
+            fuser::spawn_mount2(mount, mountpoint, &options)
+                .map(|session| MountedFilesystem { session, owner })
         })
         .await?;
         match filesystem {
@@ -648,6 +739,32 @@ fn prepare_directory(directory: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fhs_mount_requires_exact_positive_capability() {
+        let valid = json!({"structuredContent":{"schema":1,"read_only_projection":{
+            "schema":2,"envelope":"layout read","views":["fhs"],"operations":["ls","stat","read"],
+            "mount_read_only":true
+        }}});
+        assert!(supports_fhs_mount(&valid));
+        for missing in [
+            "mount_read_only",
+            "operations",
+            "views",
+            "schema",
+            "envelope",
+        ] {
+            let mut bad = valid.clone();
+            bad["structuredContent"]["read_only_projection"]
+                .as_object_mut()
+                .unwrap()
+                .remove(missing);
+            assert!(!supports_fhs_mount(&bad), "{missing}");
+        }
+        let mut denied = valid;
+        denied["isError"] = json!(true);
+        assert!(!supports_fhs_mount(&denied));
+    }
 
     #[test]
     fn remote_names_cannot_change_the_requested_directory() {

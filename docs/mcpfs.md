@@ -102,6 +102,27 @@ ssmcp shell --remote https://mcp.example.com/mcp \
 
 The token must authorize consumption of that MCP endpoint. Publisher login records are not used as consumer credentials. The CLI reads the named process environment variable; it does not start an OAuth authorization flow or refresh that token.
 
+## Opt-in FHS read-only candidate
+
+The source candidate includes an explicit remote mount mode for a compatible
+receiver, subject to independent release and deployment review:
+
+```sh
+ssmcp mount "$HOME/RemoteMCP" --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN --layout fhs --read-only
+```
+
+This candidate requires a receiver that positively negotiates the versioned
+read-only mount capability. An older or disabled receiver is rejected before
+mount creation; it will never silently substitute the old tree.
+Only synthetic `/home`, `/mnt` and their authorized ordinary device resources
+are available. The receiver resolves existing canonical identities and
+access checks, and binary reads use bounded ranges. The mount is read-only,
+noexec, nodev and nosuid. It does not generate tool invocation scripts,
+enable writes/execution, activate public/admin resources, migrate account
+home aliases, or change existing local or legacy mounts. This candidate is
+not available on stable 0.30.11.
+
 ## Mount the remote tree locally
 
 Using the same consumer token:
