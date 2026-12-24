@@ -58,8 +58,8 @@ use crate::{
     proxy::{Proxy, strip_hop_headers},
 };
 
-const MAX_HTTPS_CONNECTIONS: usize = 4096;
-const MAX_IDLE_CHANNELS_PER_PUBLISHER: usize = 8;
+const MAX_HTTPS_CONNECTIONS: usize = 8192;
+const MAX_IDLE_CHANNELS_PER_PUBLISHER: usize = 32;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATIC_PREFIX: &str = "_auto-";
 const MCP_SESSION_HEADER: &str = "mcp-session-id";

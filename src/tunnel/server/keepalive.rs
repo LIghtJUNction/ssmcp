@@ -13,7 +13,7 @@ use tokio::{io::DuplexStream, task::JoinHandle, time::timeout_at};
 
 use super::{ASSIGN_TIMEOUT, WireTap};
 
-const MAX_IDLE_HTTP_CONNECTIONS: usize = 2;
+const MAX_IDLE_HTTP_CONNECTIONS: usize = 16;
 
 // A pool belongs to exactly one Publisher instance, never to a device name or
 // an account-wide route. Replacing a publisher cannot inherit its connections.
@@ -376,7 +376,7 @@ mod tests {
         let second = Publisher::default();
         let mut tasks = Vec::new();
         let mut responses = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..=MAX_IDLE_HTTP_CONNECTIONS {
             tasks.push(peer(&first, |_| Response::new(Body::from("first"))));
             // Keep the response unread so the next request needs another tunnel.
             responses.push(call(&first).await);
@@ -386,11 +386,13 @@ mod tests {
         for response in responses {
             assert_eq!(finish(response).await, b"first");
         }
-        let a = first.http.take().await.unwrap();
-        let b = first.http.take().await.unwrap();
+        let mut retained = Vec::new();
+        for _ in 0..MAX_IDLE_HTTP_CONNECTIONS {
+            retained.push(first.http.take().await.unwrap());
+        }
         assert!(first.http.take().await.is_none());
         assert_eq!(finish(call(&second).await).await, b"second");
-        drop((a, b, first, second));
+        drop((retained, first, second));
         for task in tasks {
             stopped(task).await;
         }

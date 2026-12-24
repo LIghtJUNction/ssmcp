@@ -1,5 +1,5 @@
 //! Execute native file capabilities with bounded output and process lifetime.
-pub(super) const CONCURRENT_COMMANDS: usize = 8;
+pub(super) const CONCURRENT_COMMANDS: usize = 32;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use execute::{call_fixed, call_handle};

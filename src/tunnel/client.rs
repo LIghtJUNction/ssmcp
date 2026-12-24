@@ -39,7 +39,7 @@ struct Channel {
     #[cfg(target_os = "android")]
     _status: Option<crate::client::android::Connection>,
 }
-const IDLE_CONNECTIONS: usize = 2;
+const IDLE_CONNECTIONS: usize = 8;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const CONFLICT_RETRY_DELAY: Duration = Duration::from_secs(120);
 

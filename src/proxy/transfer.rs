@@ -149,7 +149,7 @@ impl Transfers {
     pub(super) fn new() -> Arc<Self> {
         let transfers = Arc::new(Self {
             entries: Mutex::new(HashMap::new()),
-            preparing: Semaphore::new(4),
+            preparing: Semaphore::new(8),
         });
         let weak = Arc::downgrade(&transfers);
         tokio::spawn(async move {
