@@ -200,3 +200,20 @@ cargo test --locked --lib
 cargo build --locked --bins
 python3 tests/mcpfs.py --bin-dir /path/to/cargo/debug
 ```
+
+
+## 选择 Linux 风格只读目录（候选版本）
+
+以下命令仅适用于支持该只读能力的新候选中继和客户端，稳定版 0.30.11
+尚不提供：
+
+```sh
+ssmcp mount "$HOME/RemoteMCP" --remote https://mcp.example.com/mcp \
+  --token-env SSMCP_MCP_TOKEN --layout fhs --read-only
+```
+
+客户端先确认中继明确启用版本化的只读挂载能力；不支持或关闭时直接
+拒绝挂载，不自动切回旧布局。当前只提供虚拟 `/home`、`/mnt` 及其
+已授权设备资源，使用原有规范权限校验和有界读取。FUSE 挂载只读、禁止
+执行、不启用工具调用脚本，保留旧的本地配置和挂载路径。公共目录、管理
+目录、用户级 home 别名、写入和执行均另行处理。生产能力开关仍关闭。

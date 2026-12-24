@@ -294,10 +294,15 @@ pub(crate) mod read_contract {
             .map_err(|_| "virtual layout file read timed out")
     }
 
+    enum Route {
+        SyntheticRoot,
+        Canonical(String),
+    }
+
     pub(crate) struct Read {
         op: Op,
         display: String,
-        canonical: String,
+        route: Route,
         range: Option<Range>,
     }
 
@@ -306,19 +311,43 @@ pub(crate) mod read_contract {
             self.op == Op::Read
         }
 
-        pub(crate) fn canonical_command(&self) -> String {
+        fn canonical_path(&self) -> Option<&str> {
+            match &self.route {
+                Route::Canonical(path) => Some(path),
+                Route::SyntheticRoot => None,
+            }
+        }
+
+        pub(crate) fn synthetic_root(&self) -> Option<Value> {
+            if !matches!(self.route, Route::SyntheticRoot) {
+                return None;
+            }
+            let mut node = serde_json::json!({"path":"/","kind":"directory","mode":"0555"});
+            if self.op == Op::Ls {
+                node["entries"] = serde_json::json!([
+                    {"name":"home","path":"/home","kind":"directory","mode":"0555"},
+                    {"name":"mnt","path":"/mnt","kind":"directory","mode":"0555"}
+                ]);
+            }
+            Some(node)
+        }
+
+        pub(crate) fn canonical_command(&self) -> Result<String, &'static str> {
+            let path = self
+                .canonical_path()
+                .ok_or("synthetic root has no canonical command")?;
             let op = match self.op {
                 Op::Ls => "ls",
                 Op::Stat => "stat",
                 Op::Read => "read",
             };
-            let mut args = serde_json::json!({"path":self.canonical});
+            let mut args = serde_json::json!({"path":path});
             if let Some(range) = self.range {
                 args["encoding"] = serde_json::json!("base64");
                 args["offset"] = serde_json::json!(range.offset);
                 args["limit"] = serde_json::json!(range.limit);
             }
-            format!("{op} {args}")
+            Ok(format!("{op} {args}"))
         }
     }
 
@@ -336,10 +365,22 @@ pub(crate) mod read_contract {
         if input.schema != 1 || input.view != View::Fhs {
             return Err("unsupported layout request");
         }
-        let Destination::Canonical(canonical) =
-            resolve(&input.path).map_err(|_| "invalid projection path")?
-        else {
-            return Err("projection requires an ordinary authorized resource route");
+        let canonical = match resolve(&input.path).map_err(|_| "invalid projection path")? {
+            Destination::Canonical(canonical) => canonical,
+            Destination::Root
+                if input.op != Op::Read
+                    && input.encoding.is_none()
+                    && input.offset.is_none()
+                    && input.limit.is_none() =>
+            {
+                return Ok(Read {
+                    op: input.op,
+                    display: input.path,
+                    route: Route::SyntheticRoot,
+                    range: None,
+                });
+            }
+            _ => return Err("projection requires an ordinary authorized resource route"),
         };
         // The first actual read-only adapter should cover own devices and
         // existing user projections; other namespace contracts stay separate.
@@ -384,7 +425,7 @@ pub(crate) mod read_contract {
         Ok(Read {
             op: input.op,
             display: input.path,
-            canonical,
+            route: Route::Canonical(canonical),
             range,
         })
     }
@@ -414,7 +455,10 @@ pub(crate) mod read_contract {
     /// is an exact child and round-trips to the same resource. No metadata,
     /// mode, grant or native-path data is manufactured by the projector.
     pub(crate) fn project(read: &Read, mut result: Value) -> Result<Value, &'static str> {
-        if result["path"] != read.canonical {
+        let canonical = read
+            .canonical_path()
+            .ok_or("synthetic root cannot project a canonical result")?;
+        if result["path"] != canonical {
             return Err("canonical result path mismatch");
         }
         if let Some(range) = read.range {
@@ -468,7 +512,7 @@ pub(crate) mod read_contract {
                 let name = entry["name"].as_str().ok_or("entry name required")?;
                 let path = entry["path"].as_str().ok_or("entry path required")?;
                 if !crate::config::native::valid_segment(name)
-                    || path != format!("{}/{name}", read.canonical)
+                    || path != format!("{}/{name}", canonical)
                 {
                     return Err("entry is not an exact canonical child");
                 }
@@ -492,12 +536,12 @@ pub(crate) mod read_contract {
     fn envelope_accepts_only_explicit_readonly_projection() {
         let req = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/phone"}"#)
             .unwrap();
-        assert_eq!(req.canonical, "/_hosts/phone");
+        assert_eq!(req.canonical_path(), Some("/_hosts/phone"));
         assert_eq!(
             parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt"}"#)
                 .unwrap()
-                .canonical,
-            "/_hosts"
+                .canonical_path(),
+            Some("/_hosts")
         );
         for cmd in [
             r#"ls /mnt/phone"#,
@@ -576,7 +620,7 @@ pub(crate) mod read_contract {
         let request = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a%2Fb","encoding":"base64","offset":1,"limit":2}"#).unwrap();
         assert!(request.is_content());
         assert_eq!(
-            request.canonical_command(),
+            request.canonical_command().unwrap(),
             r#"read {"encoding":"base64","limit":2,"offset":1,"path":"/_hosts/phone/docs/a%2Fb"}"#
         );
         for command in [
@@ -649,5 +693,16 @@ pub(crate) mod read_contract {
         .await;
         assert!(result.is_err());
         assert!(dropped.load(Ordering::SeqCst));
+    }
+    #[test]
+    fn synthetic_projection_root_has_no_legacy_resource_route() {
+        let root = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/"}"#).unwrap();
+        assert!(root.canonical_command().is_err());
+        let value = root.synthetic_root().unwrap();
+        assert_eq!(value["path"], "/");
+        assert_eq!(value["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(value["entries"][0]["name"], "home");
+        assert_eq!(value["entries"][1]["name"], "mnt");
+        assert!(parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/","encoding":"base64","offset":0,"limit":1}"#).is_err());
     }
 }

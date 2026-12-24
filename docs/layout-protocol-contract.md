@@ -71,13 +71,13 @@ of work already started. A result must match canonical path, requested
 offset, bounded decoded bytes and a consistent next offset, size and EOF.
 Only the display path changes; validated bytes remain exact.
 
-A future MCPFS opt-in needs a separately reviewed read-only and noexec
-mount setting, a synthetic root with authorized directory listing,
-explicit server capability checks, and a shared command envelope for
-stat/list/read. Unsupported mutation or execution must fail without
-fallback to legacy routing. The current candidate does not mount FHS,
-even when the isolated receiver flags are tested, and does not extend
-the transfer or invocation interface. Disabled or older receivers reject the explicit envelope without
+The separate MCPFS source candidate adds an explicit `--layout fhs --read-only`
+remote mount with positive versioned capability negotiation; the receiver
+supplies a synthetic root with only `/home` and `/mnt`. It uses the same
+stat/list/read envelope, rejects unsupported mutation/execution, and uses
+read-only/noexec/nodev/nosuid FUSE options. A disabled or older receiver
+cannot cause a fallback to the legacy namespace. The candidate does not
+extend the transfer or invocation interface or activate production flags. Disabled or older receivers reject the explicit envelope without
 fallback. Keep the flag off on deployed receivers until independently
 reviewed and verified with the compatible full stack.
 

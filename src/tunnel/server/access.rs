@@ -1283,7 +1283,13 @@ impl Relay {
                 // The wrapper accepts only explicit ls/stat targets and calls
                 // the same canonical authorized dispatcher. Never mutate the
                 // original session location or forward an unknown layout path.
-                let canonical = read.canonical_command();
+                if let Some(root) = read.synthetic_root() {
+                    if !file_read_enabled {
+                        return Err(tool_error("read-only layout mount root is not enabled"));
+                    }
+                    return Ok(output(root));
+                }
+                let canonical = read.canonical_command().map_err(tool_error)?;
                 let mut scoped = shell.clone();
                 let operation = Box::pin(self.access_command(
                     key,
@@ -1328,6 +1334,7 @@ impl Relay {
                 value["read_only_projection"] = json!({
                     "schema":1,"envelope":"layout read","views":["fhs"],
                     "operations": if file_read_enabled { vec!["ls","stat","read"] } else { vec!["ls","stat"] },
+                    "mount_read_only":file_read_enabled,
                 });
             }
             return Ok(output(value));
