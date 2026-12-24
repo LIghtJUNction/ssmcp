@@ -1,0 +1,88 @@
+# Virtual Linux-style layout: migration design (not yet available)
+
+This is an implementation proposal. It documents a test-only representation
+and preview, not an installed client capability. Keep existing publisher
+configuration until the versioned client/server layout negotiation is ready.
+
+| New virtual view | Existing resource identity |
+| --- | --- |
+| `/mnt/device/resource` | Existing authorized device mount |
+| `/home/user/device/resource` | Existing authorized account/device projection |
+| `/srv/groups/group` | Existing team catalogue and ACL |
+| `/srv/shared` | Existing shared catalogue and ACL |
+| `/etc`, `/usr/bin` | Reviewed public server resources only |
+| `/_admin` | Explicit administrative namespace only |
+
+These are virtual resource paths, never native operating-system paths.
+No aliases bypass authorization. User discovery remains separate from
+directory traversal: a visible username alone grants no access.
+Existing private visibility choices stay intact.
+
+## Configuration compatibility
+
+The existing publisher TOML uses device-relative absolute targets as keys
+and local resource source paths as values. For example, a published
+`/home` remains a real device resource even when the new consumer view has
+a virtual `/home`. Native source `~/Documents` still means the publishing
+device's local home, not the authenticated account's virtual directory.
+The existing parser rejects unknown keys, so keep layout preference in
+a versioned separate client sidecar:
+
+```toml
+# proposed client-layout.toml, not part of current config.toml
+schema = 1
+layout = "fhs"
+```
+
+A future layout-aware configuration editor can preview new names without
+rewriting existing resource identities:
+
+```text
+existing device target /documents   => /mnt/my-device/documents
+existing device target /home        => /mnt/my-device/home
+existing device target /            => /mnt/my-device/
+```
+
+Where the user intentionally writes a virtual target,
+`/mnt/${HOSTNAME}/documents` uses the existing device registration
+identity mechanism. The editor must consume the verified resolved device
+identity; it must not blindly interpolate a process environment variable,
+read device serials, or rewrite existing explicit aliases.
+A virtual `~/documents` declaration is an intent to create a distinct
+account-level mount alias, not an implicit primary-device route.
+That declaration must remain unresolved until its server-side owner,
+resource identity, revision, permission checks and a collision-free route
+are established. No pathname inference grants write permission.
+
+The migration preview rejects ambiguous canonical keys. Creation of new
+owner-bound aliases must additionally check overlapping device names,
+existing aliases, registered mount route revisions, and reserved
+synthetic nodes. Failed validation leaves the old configuration intact.
+Future file-writing support must reuse current locking, candidate
+validation, compare-and-swap revision checking and private atomic file
+replacement; it is outside these preview tests.
+
+Do not insert new syntax into shipped defaults, comments or quick-start
+examples before the actual parser, server and consumers support it. Keep
+historical release examples and canonical SDK paths compatible.
+
+## One namespace across clients
+
+A future authenticated protocol will opt in to the layout explicitly.
+The server maps each display path to the existing typed resource before
+performing the same authorized operation. Meter and CLI must use this
+authority rather than independently defining access rules.
+
+MCPFS should use the same negotiated remote namespace, display directory
+entries consistently, and translate structured authorization/not-found
+responses into EACCES/ENOENT. Do not infer user/group rights from generated
+FUSE UID/GID or chmod bits. Missing permission stays missing even when a
+user directory name is enumerable. Existing explicit access-request
+interaction remains separate from directory scanning. Host filesystem
+paths and Linux account permissions are untouched.
+
+A release requires paired-account and legacy/new-view regression testing,
+including equivalent authorized and denied operations, path collisions,
+public read semantics, ordinary native mount names and all supported
+publisher platforms. This document and its tests alone do not enable
+the protocol or change any deployed configuration.
