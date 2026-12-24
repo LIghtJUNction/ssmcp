@@ -78,11 +78,12 @@ impl Draft {
             self.add(&["hosts", dest, "server_port"], value(i64::from(port)))?;
         }
         if !has_name {
-            let prefix_value = if device == crate::config::HOSTNAME_PUBLISHER || device.starts_with('/') {
-                device.to_owned()
-            } else {
-                format!("/{device}")
-            };
+            let prefix_value =
+                if device == crate::config::HOSTNAME_PUBLISHER || device.starts_with('/') {
+                    device.to_owned()
+                } else {
+                    format!("/{device}")
+                };
             self.add(&["hosts", dest, "prefix"], value(prefix_value))?;
         }
         if self.config.background_targets().is_empty() {
