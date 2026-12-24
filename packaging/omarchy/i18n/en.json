@@ -58,8 +58,8 @@
   "discard": "Discard",
   "cancel": "Keep editing",
   "mountTree": "Mount manager",
-  "mountLocal": "Local sources",
-  "mountRemote": "Receiver mounts",
+  "mountLocal": "Local resources",
+  "mountRemote": "Configured mounts",
   "mountNoSources": "No registered local resources",
   "mountNew": "New mount",
   "mountRename": "Edit mount",
@@ -116,5 +116,9 @@
   "pluginConfirm.enable": "Enable this configuration? Its MCP server may run as the publisher user, inherit its environment, and is not sandboxed.",
   "pluginConfirm.disable": "Disable this plugin while retaining its configuration?",
   "pluginConfirm.update": "Replace the installed fragment with this bundled manifest? If enabled, the new resources may be loaded by the running publisher.",
-  "pluginConfirm.remove": "Remove this managed fragment? Its external program and data will remain."
+  "pluginConfirm.remove": "Remove this managed fragment? Its external program and data will remain.",
+  "mountReceiver": "Receiver",
+  "localResourceAdd": "Add resource",
+  "mountKind.network": "Network resource",
+  "mountKind.unknown": "Unknown type"
 }

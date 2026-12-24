@@ -95,6 +95,10 @@ Ui.BarWidget {
     owner: root
     bar: root.bar
     centerOnBar: root.editing || root.logging
+    // Keep the manager's outline neutral without changing the user's shell theme.
+    borderSpec: root.editing && !root.showingToml && !root.showingPlugins
+      ? Commons.Border.flat(Qt.alpha(Commons.Color.foreground, 0.18), 1)
+      : Commons.Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Commons.Style.space(2)))
     focusTarget: root.editing ? (root.showingToml ? editor.focusItem : root.showingPlugins ? plugins.focusItem : mountTree.focusItem) : root.logging ? serviceLog : body
     contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 760 : 480))
     contentHeight: fittedContentHeight(root.editing || root.logging
