@@ -230,3 +230,13 @@ On a compatible authenticated Meter relay, `ls /_users` includes the system-owne
 An explicitly configured administrator may discover `/_admin` and use `exec /_admin/manage {}` to open the authorized management entry. The same command can preview an announcement, ban or quota_adjust request with typed JSON (no mutation is performed by the MCP bearer). Actual changes use the existing independently authorized account-management token or browser administrator session; the Meter rechecks role and policy. Quota is local monthly bytes only (Quota/Prepaid mode); no LMM wallet or model credits are involved.
 
 With the same authenticated remote FUSE mount, read `_users/public/announcement` and invoke `_users/public/health {}` under the mount directory. Administrators also see `_admin/manage`, which returns only an action preview and the separately authorized management entry. The executable descriptors support the ordinary ranged-read and script contracts; the FUSE kernel and server both enforce access and read-only modes.
+
+The system namespace is disabled by default. A standalone operator must deploy
+a compatible reader-first Meter, complete its offline collision/journal
+preflight and explicitly enable both Meter's top-level
+`system_resources_v1 = true` and the receiver's
+`[meter].system_resources_v1 = true`. The receiver checks version and enabled
+state through the authenticated Meter channel. The legacy user catalogue and
+mount ACL remain authoritative when this feature is not negotiated. Rollback
+uses a compatible journal reader with the complete current ledger, never a
+pre-reader binary or a restored stale quota snapshot.

@@ -313,7 +313,7 @@ class ForgedRootMcp(ShellMcp):
 
 
 class Site:
-    def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None, admins=(OWNER,GUEST)):
+    def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None, admins=(OWNER,GUEST), system_meter=False, system_relay=False):
         self.label, self.root, self.processes = label, root, processes
         self.issuer_path = issuer_path
         root.mkdir(mode=0o700)
@@ -340,6 +340,7 @@ session_key_env = "ACCESS_TEST_SESSION"
 receiver_key_env = "ACCESS_TEST_RECEIVER"
 metering_key_env = "ACCESS_TEST_INTERNAL"
 admin_github_ids = [{",".join(admins)}]
+{("system_resources_v1 = true" if system_meter else "")}
 [oauth.github]
 client_id = "isolated-access-fixture"
 client_secret_env = "ACCESS_TEST_GITHUB"
@@ -355,6 +356,7 @@ key = {json.dumps(str(self.key))}
 token_key_env = "ACCESS_TEST_RECEIVER"
 public_url = "{self.origin}"
 [meter]
+{("system_resources_v1 = true" if system_relay else "")}
 listen = "127.0.0.1:{self.meter_port}"
 key_env = "ACCESS_TEST_INTERNAL"
 public_url = "{self.origin}"

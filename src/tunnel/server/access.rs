@@ -394,6 +394,25 @@ impl Relay {
             .await
     }
 
+    async fn negotiated_system_resources(&self, bearer: &HeaderValue, client: &str) -> bool {
+        if !self
+            .meter
+            .as_ref()
+            .is_some_and(|meter| meter.system_resources_v1())
+        {
+            return false;
+        }
+        // No capability is inferred from an HTTP success alone. Legacy or
+        // disabled Meter uses the original user namespace, with original ACLs.
+        self.access_query(
+            bearer,
+            json!({"op":"system","path":"/","action":{"verb":"capabilities"}}),
+            client,
+        )
+        .await
+        .is_ok_and(|reply| reply["system_resources_version"] == 1 && reply["enabled"] == true)
+    }
+
     async fn system_command(
         &self,
         bearer: &HeaderValue,
@@ -438,6 +457,9 @@ impl Relay {
     }
 
     async fn admin_listing(&self, bearer: &HeaderValue, client: &str, entries: &mut Vec<Value>) {
+        if !self.negotiated_system_resources(bearer, client).await {
+            return;
+        }
         entries.retain(|entry| entry["path"] != "/_admin" && entry["name"] != "_admin");
         if let Ok(data) = self
             .access_query(
@@ -476,7 +498,7 @@ impl Relay {
     ) -> Result<Target, AccessError> {
         let canonical = normalized("/", "/", display).map_err(tool_error)?;
         let display = canonical.as_str();
-        if system_virtual_path(display) {
+        if system_virtual_path(display) && self.negotiated_system_resources(bearer, client).await {
             return Err(
                 tool_error("System resources use their dedicated read-only interface").into(),
             );
@@ -1458,7 +1480,7 @@ impl Relay {
             shell.cwd = path;
             return Ok(output(location(shell)));
         }
-        if system_virtual_path(&path) {
+        if system_virtual_path(&path) && self.negotiated_system_resources(bearer, client).await {
             return self
                 .system_command(bearer, client, shell, verb, &path, json_args)
                 .await;
@@ -1524,8 +1546,13 @@ impl Relay {
             ));
         }
         if verb == "ls" && path == "/_users" {
+            let op = if self.negotiated_system_resources(bearer, client).await {
+                "users_v1"
+            } else {
+                "users"
+            };
             let mut result = self
-                .access_query(bearer, json!({"op":"users"}), client)
+                .access_query(bearer, json!({"op":op}), client)
                 .await
                 .map_err(|_| tool_error("User directory unavailable"))?;
             if let Some(entries) = result["entries"].as_array_mut()

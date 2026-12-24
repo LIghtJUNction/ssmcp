@@ -65,7 +65,25 @@ def main(binaries):
         root=Path(tmp)
         processes=f["Processes"](root)
         try:
-            site=f["Site"]("system",root/"system",processes,binaries,admins=(OWNER,))
+            site=f["Site"]("system",root/"system",processes,binaries,admins=(OWNER,),system_meter=True,system_relay=True)
+            # Both peers must opt in. Disabled Meter retains historical public account.
+            for i,(meter,receiver) in enumerate(((False,False),(False,True),(True,False))):
+                mixed=f["Site"](f"mixed-{i}",root/f"mixed-{i}",processes,binaries,admins=(OWNER,),system_meter=meter,system_relay=receiver)
+                actor=f["Mcp"](mixed,OWNER)
+                try:
+                    if not meter:
+                        assert mixed.web("/account/settings/name",OWNER,method="POST",fields={"name":"public"})[0]==303
+                    names=actor.structured("ls /_users")["entries"]
+                    assert any(e["name"]=="public" for e in names)==(not meter),names
+                    assert not any(e["name"]=="_admin" for e in actor.structured("ls /")["entries"])
+                    f["denied"](actor.command("exec /_users/public/health {}"),"disabled system resources")
+                    if not meter and receiver:
+                        mixed.start_publishers(actor)
+                        assert actor.read("/_users/public/~light/device-name")=="light\n"
+                        assert actor.read("/_users/public/~light/docs/shared/report.txt")==f["REPORT"]
+
+                finally:
+                    actor.close()
             with ExitStack() as stack:
                 admin=f["Mcp"](site,OWNER)
                 normal=f["Mcp"](site,GUEST)
