@@ -17,7 +17,7 @@
 
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
-**Keep it simple.** Prefer one consistent protocol model, one main configuration file and one fragment directory, with credentials and runtime state kept separate; evaluate mature standards such as HTTP/2 and HTTP/3 (QUIC) against verified interoperability, retaining safe compatibility paths.
+**Keep it simple. Convention over configuration.** Prefer one consistent protocol model, one main configuration file and one fragment directory, with credentials and runtime state kept separate; evaluate mature standards such as HTTP/2 and HTTP/3 (QUIC) against verified interoperability, retaining safe compatibility paths.
 
 **Publisher config:** `~/.config/ssmcp/config.toml` + `config.d/` (Windows: `%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`). Nonempty `XDG_CONFIG_HOME` overrides the user config root.
 Linux system: `/etc/ssmcp/config.toml` + `config.d/`; Android root module: `/data/adb/ssmcp/config.toml` + `config.d/`. With `-F FILE`, the fragment directory replaces the file extension with `.d`.

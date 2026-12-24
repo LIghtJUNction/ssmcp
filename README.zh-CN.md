@@ -17,7 +17,7 @@
 
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
-**保持最简单。** 统一协议模型，一个主配置文件加一个配置片段目录，凭据和运行状态独立保存；以实际兼容性验证为依据评估 HTTP/2、HTTP/3（QUIC）等成熟标准，并保留安全的兼容路径。
+**保持最简单，约定优于配置。** 统一协议模型，一个主配置文件加一个配置片段目录，凭据和运行状态独立保存；以实际兼容性验证为依据评估 HTTP/2、HTTP/3（QUIC）等成熟标准，并保留安全的兼容路径。
 
 **发布端配置：** `~/.config/ssmcp/config.toml` + `config.d/`（Windows：`%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`）。非空 `XDG_CONFIG_HOME` 可覆盖用户配置根目录。
 Linux 系统配置：`/etc/ssmcp/config.toml` + `config.d/`；Android Root 模块：`/data/adb/ssmcp/config.toml` + `config.d/`。使用 `-F FILE` 时，片段目录将主文件扩展名替换为 `.d`。
