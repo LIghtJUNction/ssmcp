@@ -176,6 +176,28 @@ fn validate_modern(
     }
 }
 
+/// Branding is advertised on discovery and modern initialization. An embedded
+/// project PNG avoids credential-bearing fetches, host-header-derived URLs, and
+/// per-operation icon traffic. Older protocol revisions keep their original shape.
+pub(crate) fn server_info(branded: bool) -> Value {
+    if !branded {
+        return json!({"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")});
+    }
+    static BRAND: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    BRAND.get_or_init(|| json!({
+        "name":"ssmcp-filesystem",
+        "version":env!("CARGO_PKG_VERSION"),
+        "title":"SSMCP",
+        "description":"Secure Sharing MCP: access explicitly authorized mounted resources.",
+        "websiteUrl":"https://github.com/LIghtJUNction/ssmcp",
+        "icons":[{
+            "src":format!("data:image/png;base64,{}", data_encoding::BASE64.encode(include_bytes!("../../website/ssmcp-icon.png"))),
+            "mimeType":"image/png",
+            "sizes":["256x256"]
+        }]
+    })).clone()
+}
+
 pub(crate) fn discover() -> Value {
     json!({"supportedVersions":versions(),"capabilities":{"tools":{}}})
 }
@@ -203,13 +225,12 @@ pub(crate) fn success(rpc: &Value, mut result: Value) -> Response {
             result["_meta"] = json!({});
         }
         result["resultType"] = json!("complete");
-        result["_meta"]["io.modelcontextprotocol/serverInfo"] = json!({
-            "name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")
-        });
-        if matches!(
+        let discovery = matches!(
             rpc["method"].as_str(),
             Some("server/discover" | "tools/list")
-        ) {
+        );
+        result["_meta"]["io.modelcontextprotocol/serverInfo"] = server_info(discovery);
+        if discovery {
             result["cacheScope"] = json!("private");
             result["ttlMs"] = json!(0);
         }
@@ -307,6 +328,55 @@ pub(crate) fn reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn branding_is_static_png_and_discovery_only() {
+        let brand = server_info(true);
+        assert_eq!(brand["title"], "SSMCP");
+        assert_eq!(
+            brand["websiteUrl"],
+            "https://github.com/LIghtJUNction/ssmcp"
+        );
+        assert_eq!(brand["icons"][0]["mimeType"], "image/png");
+        let png = data_encoding::BASE64
+            .decode(
+                brand["icons"][0]["src"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("data:image/png;base64,")
+                    .unwrap()
+                    .as_bytes(),
+            )
+            .unwrap();
+        assert_eq!(png, include_bytes!("../../website/ssmcp-icon.png"));
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 256);
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 256);
+        let plain = server_info(false);
+        assert_eq!(
+            plain,
+            json!({"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")})
+        );
+        for method in ["server/discover", "tools/list", "tools/call"] {
+            let rpc = json!({"jsonrpc":"2.0","id":1,"method":method,
+                "params":{"_meta":{(VERSION_KEY):MODERN}}});
+            let response = success(&rpc, json!({"fixture":true}));
+            let body = axum::body::to_bytes(response.into_body(), 32 * 1024)
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_slice(&body).unwrap();
+            let result = &value["result"];
+            assert_eq!(
+                &result["_meta"]["io.modelcontextprotocol/serverInfo"],
+                if method == "tools/call" {
+                    &plain
+                } else {
+                    &brand
+                }
+            );
+            assert_eq!(result["fixture"], true);
+        }
+    }
 
     #[test]
     fn legacy_handshake_never_returns_a_stateless_revision() {

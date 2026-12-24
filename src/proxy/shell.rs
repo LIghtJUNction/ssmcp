@@ -206,7 +206,7 @@ impl Sessions {
                     "result": {
                         "protocolVersion": version,
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "ssmcp-filesystem", "version": env!("CARGO_PKG_VERSION")}
+                        "serverInfo": mcp::server_info(version == "2025-11-25")
                     }
                 }))),
                 Some(session),

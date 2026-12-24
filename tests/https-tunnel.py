@@ -68,6 +68,20 @@ VERSION = "io.modelcontextprotocol/protocolVersion"
 CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 
 
+def verify_brand(info, branded):
+    assert info["name"] == "ssmcp-filesystem"
+    if not branded:
+        assert set(info) == {"name", "version"}, info.keys()
+        return
+    assert info["title"] == "SSMCP"
+    assert info["websiteUrl"] == "https://github.com/LIghtJUNction/ssmcp"
+    icon, = info["icons"]
+    assert icon["mimeType"] == "image/png" and icon["sizes"] == ["256x256"]
+    assert icon["src"].startswith("data:image/png;base64,")
+    png = base64.b64decode(icon["src"].split(",", 1)[1], validate=True)
+    assert png == (Path(__file__).resolve().parents[1] / "website/ssmcp-icon.png").read_bytes()
+
+
 def verify_modern(connect, token):
     def request(method, params=None, version=MODERN, status=200, headers=None, code=None):
         data = {"_meta": {VERSION: version, CAPABILITIES: {}}, **(params or {})}
@@ -89,6 +103,7 @@ def verify_modern(connect, token):
             return result["error"]
         data = result["result"]
         assert data["resultType"] == "complete" and "io.modelcontextprotocol/serverInfo" in data["_meta"], data
+        verify_brand(data["_meta"]["io.modelcontextprotocol/serverInfo"], method in ("server/discover", "tools/list"))
         if method != "tools/call":
             assert data["cacheScope"] == "private" and data["ttlMs"] == 0
         return data
@@ -509,6 +524,7 @@ class Meta:
         self.next_id = 0
         status, headers, payload = self.request("initialize", {"protocolVersion": "2025-11-25"})
         assert status == 200 and payload["result"]["serverInfo"]["name"] == "ssmcp-filesystem", payload
+        verify_brand(payload["result"]["serverInfo"], True)
         self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
         self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
         assert self.request("notifications/initialized", notification=True)[0] == 202
