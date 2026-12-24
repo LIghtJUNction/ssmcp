@@ -121,3 +121,23 @@ remain in force. Relative shell paths, FHS chroot behavior, transfer request
 fields, and canonical results all require a single negotiated server view
 before runtime support is advertised. Do not use a client-side rewrite as a
 substitute for that negotiated receiver authority.
+
+### Optional metered tool-call admission count
+
+The standalone Meter can retain accepted external MCP tool-call counts.
+The receiver feature is disabled unless `tool_call_statistics = true` is
+explicitly set in `[meter]` and the compatible standalone Meter has its
+top-level `tool_call_statistics = true`. Deploy Meter first, then receiver;
+disable receiver counting before rolling back Meter. Remove the new config
+key before rolling back to an older binary. The Worker and unmetered/embedded
+receiver paths are unaffected.
+
+One recognized, authenticated, session-valid `tools/call` after normal input
+admission counts once, including later tool errors and resource denials.
+Internal subcalls, discovery, notifications, invalid sessions and unknown tools
+do not count; one shell batch is one external call. A receiver-generated random
+admission event is reused across an uncertain local transport retry; another
+client submission is a new admission. The separate durable Meter ledger
+provides own-account, administrator and public aggregate queries, not successful
+execution metrics. If enabled statistics storage is unavailable, the receiver
+returns 503 before dispatch without changing the existing byte accounting.
