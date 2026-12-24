@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Focused cloud helper contract tests (no production access)."""
+from contextlib import redirect_stderr
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -21,8 +23,8 @@ JOB = "b" * 32
 
 
 class TestUploader(Uploader):
-    def __init__(self, token="safe-fixture", **changes):
-        super().__init__(ENDPOINT, token)
+    def __init__(self, token="safe-fixture", *, progress=False, **changes):
+        super().__init__(ENDPOINT, token, progress=progress)
         self.changes = changes
         self.calls = []
 
@@ -189,6 +191,89 @@ class Contract(unittest.TestCase):
         self.assertEqual(result["sha256"], SHA)
         self.assertEqual(result["status"], "complete")
         self.assertEqual([name for name, _ in client.calls], ["shell", "PUT", "HEAD"])
+
+    def test_progress_is_redacted_bounded_and_confirmed_only(self):
+        progress = io.StringIO()
+        client = TestUploader("fixture-private-token", progress=True)
+        with redirect_stderr(progress), patch("time.monotonic", return_value=1.0):
+            result = client.upload_file(self.source, DEST)
+        events = [json.loads(line) for line in progress.getvalue().splitlines()]
+        self.assertEqual([e["stage"] for e in events], [
+            "hashing", "prepared", "reading_for_send", "server_confirmed", "complete"])
+        self.assertEqual(events[-1]["offset"], len(PAYLOAD))
+        self.assertEqual(result["sha256"], SHA)
+        for secret in (DEST, TICKET, "fixture-private-token", self.source.name, SHA):
+            self.assertNotIn(secret, progress.getvalue())
+        self.assertEqual([name for name, _ in client.calls], ["shell", "PUT"])
+        closed = io.StringIO()
+        closed.close()
+        with redirect_stderr(closed):
+            self.assertEqual(TestUploader(progress=True).upload_file(self.source, DEST)["status"], "complete")
+        quiet = io.StringIO()
+        with redirect_stderr(quiet):
+            self.assertEqual(TestUploader().upload_file(self.source, DEST)["status"], "complete")
+        self.assertEqual(quiet.getvalue(), "")
+
+    def test_periodic_progress_coalesces_without_hiding_phase_change(self):
+        output = io.StringIO()
+        progress = SDK["Progress"](True)
+        times = iter([0.0, 0.1, 0.49, 0.5, 0.51, 0.52])
+        with redirect_stderr(output), patch("time.monotonic", side_effect=lambda: next(times)):
+            progress.emit("hashing", 100, 0)
+            progress.emit("hashing", 100, 1, periodic=True)
+            progress.emit("hashing", 100, 2, periodic=True)
+            progress.emit("hashing", 100, 80, periodic=True)
+            progress.emit("prepared", 100, 0)
+            progress.emit("reading_for_send", 100, 0)
+        self.assertEqual([(e["stage"], e["offset"]) for e in map(json.loads, output.getvalue().splitlines())],
+                         [("hashing", 0), ("hashing", 80), ("prepared", 0), ("reading_for_send", 0)])
+
+    def test_invalid_complete_receipt_has_no_confirmed_progress(self):
+        class BadReceipt(TestUploader):
+            def _request(self, method, url, body=None, headers=None):
+                self.calls.append((method, headers))
+                assert method == "PUT" and body.read(1024) == PAYLOAD
+                return 200, {}, json.dumps({"status": "complete", "offset": 1,
+                                            "size": len(PAYLOAD), "sha256": SHA}).encode()
+        output = io.StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(UploadError, "inconsistent completion"):
+            BadReceipt(progress=True).upload_file(self.source, DEST)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertFalse(any(e["stage"] in ("server_confirmed", "complete") for e in events))
+
+    def test_invalid_head_completion_has_no_confirmed_progress(self):
+        class InvalidStatus(TestUploader):
+            def _request(self, method, url, body=None, headers=None):
+                self.calls.append((method, headers))
+                if method == "PUT":
+                    assert body.read(1024) == PAYLOAD
+                    raise OSError("fixture response lost")
+                assert method == "HEAD"
+                return 200, {"Upload-Offset": "1", "Upload-Length": str(len(PAYLOAD)),
+                             "Upload-Complete": "true"}, b""
+        output = io.StringIO()
+        client = InvalidStatus(progress=True)
+        with redirect_stderr(output), patch("time.sleep"), self.assertRaisesRegex(UploadError, "inconsistent completion"):
+            client.upload_file(self.source, DEST)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertFalse(any(e["stage"] in ("server_confirmed", "complete") for e in events))
+        self.assertEqual([name for name, _ in client.calls], ["shell", "PUT", "HEAD"])
+
+    def test_progress_never_claims_completion_when_unconfirmed(self):
+        class Lost(TestUploader):
+            def _request(self, method, url, body=None, headers=None):
+                self.calls.append((method, headers))
+                if method == "PUT":
+                    assert body.read(1024) == PAYLOAD  # local read is not an acknowledgement
+                raise OSError("fixture response lost")
+        client = Lost(progress=True)
+        output = io.StringIO()
+        with redirect_stderr(output), patch("time.sleep"), self.assertRaises(UploadError):
+            client.upload_file(self.source, DEST)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertIn("retrying_same_ticket", [e["stage"] for e in events])
+        self.assertFalse(any(e["stage"] in ("server_confirmed", "complete") for e in events))
+        self.assertEqual(sum(name == "shell" for name, _ in client.calls), 1)
 
     def test_no_second_ticket_when_transport_is_lost(self):
         class Lost(TestUploader):
