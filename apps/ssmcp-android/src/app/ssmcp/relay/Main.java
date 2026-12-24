@@ -461,7 +461,7 @@ public final class Main extends Surface {
         nav=add(root,line(false));
         navigation();
         space(page,16);
-        String heading=top?new String[]{lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")}[tab]:
+        String heading=top?new String[]{lang("文件","Files"),lang("资源","Resources"),lang("通知与授权","Notifications")}[tab]:
                 "resource".equals(mode)?resourceName:"tools".equals(mode)?lang("可用工具","Tools"):
                 Directory.basename(location);
         TextView header=title(page,heading);
@@ -658,7 +658,7 @@ public final class Main extends Surface {
     }
     private void navigation(){
         nav.removeAllViews();pad(nav,12,9);
-        String[] names={lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")},icons={"folder","grid","shield"};
+        String[] names={lang("文件","Files"),lang("资源","Resources"),lang("通知","Notices")},icons={"folder","grid","shield"};
         for(int i=0;i<3;i++){
             final int n=i;int c=tab==i?blue:sub;
             LinearLayout tile=put(nav,line(true),0,wrap,1);tile.setGravity(Gravity.CENTER);
@@ -934,7 +934,15 @@ public final class Main extends Surface {
         Relay r=current;
         Page target=activePage;
         busy=true;
-        run(r::inbox,box->{
+        run(()->{
+            JSONObject device=r.inbox();
+            JSONObject notices=null;
+            boolean noticeError=false;
+            try{notices=r.notifications(target.epoch);}catch(Exception unavailable){noticeError=true;}
+            return new Object[]{device,notices,noticeError};
+        },result->{
+            JSONObject box=(JSONObject)result[0],notices=(JSONObject)result[1];
+            boolean noticeError=(Boolean)result[2];
             busy=false;
             if(!target.current()){refreshed(false);return;}
             refreshed(true);lastBadge=BrowseStore.now();
@@ -943,7 +951,7 @@ public final class Main extends Surface {
             if(raw!=null)for(int i=0;i<raw.length();i++)
                 if(Review.valid(raw.optJSONObject(i)))items.put(raw.optJSONObject(i));
             String account=box.optString("account");
-            String signature=account+"\n"+items;
+            String signature=account+"\n"+items+"\n"+notices+"\n"+noticeError;
             if(visible)clock.postDelayed(refreshInbox,20000);
             if(signature.equals(inboxText))return;
             inboxText=signature;
@@ -959,7 +967,43 @@ public final class Main extends Surface {
                 boolean number="number".equals(req.optString("mode"));
                 row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
             }
-            if(approvals==0)row(l,"yes",lang("暂无待审批请求","No pending requests"),null,good,null);
+            if(approvals==0)row(l,"yes",lang("暂无待审批设备请求","No pending device requests"),null,good,null);
+            section(l,lang("资源授权通知","Resource access notices"));
+            if(noticeError){
+                row(l,"refresh",lang("资源通知暂不可用","Resource notices unavailable"),lang("点按重试","Tap to retry"),red,this::reloadInbox);
+            }else if(notices==null){
+                text(l,lang("此中继尚未提供资源通知列表。设备审批仍可使用。","This relay does not yet provide resource notices. Device approvals are available."),14,sub,false);
+            }else{
+                JSONArray entries=notices.optJSONArray("notifications");
+                int shown=0;
+                if(entries==null || account.isEmpty() || !account.equals(notices.optString("account"))){
+                    text(l,lang("资源通知格式不可用","Resource notices unavailable"),14,sub,false);
+                }else{
+                    for(int i=0;i<Math.min(entries.length(),100);i++){
+                        JSONObject item=entries.optJSONObject(i);
+                        if(item==null || !OwnerNotice.valid(item.optString("kind"),item.optString("status"),
+                                item.optString("title"),item.optLong("expires_at")))continue;
+                        String status=item.optString("status"),title=item.optString("title"),url=item.optString("review_url","");
+                        boolean pending="pending".equals(status) && item.optLong("expires_at")>Relay.now();
+                        String detail=pending?lang("等待确认","Pending review"):"expired".equals(status)||"pending".equals(status)
+                                ?lang("已过期","Expired"):lang("已处理","Handled");
+                        boolean link=pending && OwnerNotice.reviewLink(r.origin,url);
+                        ++shown;
+                        row(l,"shield",title,detail,pending?blue:sub,link?()->{
+                            if(visible && target.current() && r.current(target.epoch) && item.optLong("expires_at")>Relay.now()){
+                                openAccess(url);
+                            }else note(lang("请求状态已变更，请刷新","Request changed. Refresh."));
+                        }:null);
+                    }
+                    if(shown==0)text(l,lang("当前没有可显示的资源通知","No resource notices to show"),14,sub,false);
+                    if(notices.optBoolean("has_more"))text(l,lang("更多记录可在中继查看","More items on the relay"),13,sub,false);
+                    row(l,"web",lang("中继通知页面","Relay notification page"),null,sub,
+                            ()->{if(visible && target.current() && r.current(target.epoch))openAccess(r.origin+"/account/notifications");});
+                    text(l,lang("此列表显示中继当前可用记录，并非永久历史。","This list shows records currently retained by the relay, not permanent history."),13,sub,false);
+                    row(l,"lock",lang("我的授权与撤销","My grants and revocation"),lang("在中继核对并确认撤销","Review and confirm revocation on the relay"),sub,
+                            ()->{if(visible && target.current() && r.current(target.epoch))openAccess(r.origin+"/account/grants");});
+                }
+            }
             navigation();
         },e->{
             busy=false;refreshed(false);inboxText=null;l.removeAllViews();approvals=0;navigation();
