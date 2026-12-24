@@ -85,7 +85,7 @@ final class LocalModuleSheet {
                 a.text(actions,row.connected?t("已连接","Connected"):t("暂无连接","No active connection"),13,a.sub,false);
             }
         }
-        a.text(actions,t("各中继独立重试。停止或重启本机服务影响全部连接。开机自启状态由模块管理器设置，当前未提供状态读数。",
+        a.text(actions,t("各中继独立重试。停止或重启本机服务影响全部连接。开机自启受本机模块及暂停状态影响，此处暂无状态读数。",
             "Relays reconnect independently. Stopping or restarting this local service affects all connections. Startup settings are managed locally; their status is unavailable here."),12,a.sub,false);
     }
     private void showTraffic(JSONObject traffic){

@@ -25,6 +25,10 @@ public final class SetupTest {
         check(ModuleControl.parse(0,"0.28.1\npid=4321\n{\"state\":\"connected\"}").pid.equals("4321"));
         check(!ModuleControl.parse(0,"0.28.1\npid=invalid\n{\"state\":\"connected\"}").ready());
         check(ModuleControl.parse(0,"0.28.1\npid=4321\n{\"state\":\"connected\"}").traffic==null);
+        String partial="0.30.14\npid=4321\n{\"state\":\"partial\",\"connections\":[{\"target\":\"owner@a.example\",\"connected\":true},{\"target\":\"owner@b.example\",\"connected\":false}]}";
+        check(ModuleControl.parse(0,partial).connections.online==1);
+        check(ModuleControl.parse(1,partial).connections==null);
+        check(ModuleControl.parse(0,"0.28.1\n{\"state\":\"connected\"}").connections==null);
         check(TrafficView.bytes(2_500_000_000L).equals("2.50 GB"));
         check(TrafficView.bytes(0).equals("0 B"));
         String status=ModuleControl.command("status");
