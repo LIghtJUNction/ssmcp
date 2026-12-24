@@ -745,6 +745,7 @@ pub(crate) async fn command(args: &[OsString], explicit: Option<&Path>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     struct Fixture(PathBuf);
     impl Fixture {

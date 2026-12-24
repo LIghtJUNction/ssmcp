@@ -2,9 +2,10 @@
 pub(crate) mod accounts;
 mod device;
 mod device_identity;
+mod storage;
 mod terminal_profile;
+
 use std::{
-    env,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -12,6 +13,9 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+#[cfg(unix)]
+pub(crate) use storage::resolve_publisher_name;
+use storage::{open_private, prepare_private_directory, private, state_directory, state_root};
 
 use axum::{
     Router,
@@ -1409,101 +1413,6 @@ fn open_browser(url: &Url) -> io::Result<tokio::process::Child> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-}
-
-fn state_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
-    let dir = explicit
-        .or_else(|| {
-            env::var_os("XDG_STATE_HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(|| {
-            crate::config::home_dir().map(|home| {
-                home.join(if cfg!(windows) {
-                    "AppData/Local"
-                } else {
-                    ".local/state"
-                })
-            })
-        })
-        .filter(|path| path.is_absolute())
-        .ok_or("cannot determine the SSMCP state directory")?;
-    Ok(dir.join("ssmcp"))
-}
-
-/// Resolve the name used by a locally publishing device for route references.
-#[cfg(unix)]
-pub(crate) fn resolve_publisher_name(configured: Option<&str>) -> Result<Option<String>> {
-    if configured != Some(crate::config::HOSTNAME_PUBLISHER) {
-        return Ok(configured.map(str::to_owned));
-    }
-    device_identity::resolve(configured, &state_root(None)?.join("oauth"))
-}
-
-fn state_directory(explicit: Option<PathBuf>, oauth: bool) -> Result<PathBuf> {
-    let parent = state_root(explicit)?;
-    fs::create_dir_all(&parent)?;
-    let directory = parent.join("oauth");
-    if !oauth {
-        return Ok(directory);
-    }
-    prepare_private_directory(&directory)?;
-    Ok(directory)
-}
-
-fn prepare_private_directory(directory: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    match builder.create(directory) {
-        Ok(()) => (),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(error) => return Err(error.into()),
-    }
-    let metadata = fs::symlink_metadata(directory)?;
-    if !metadata.is_dir() || !private(&metadata) {
-        return Err("OAuth credential directory must be private and owned by you".into());
-    }
-    Ok(())
-}
-
-fn private(metadata: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: geteuid requires no arguments.
-        metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        true
-    }
-}
-
-fn open_private(path: &Path, lock: bool) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(lock).create(lock);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || !private(&metadata) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "OAuth credential file must be private and owned by you",
-        ));
-    }
-    Ok(file)
 }
 
 #[cfg(test)]
