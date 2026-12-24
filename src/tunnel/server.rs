@@ -380,6 +380,7 @@ fn reap_relay_state(relay: Weak<Relay>) {
                     !publishers.is_empty()
                 });
             }
+            relay.root_scopes.reap();
         }
     });
 }

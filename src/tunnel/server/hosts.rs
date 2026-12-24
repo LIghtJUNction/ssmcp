@@ -54,6 +54,16 @@ pub(super) struct RootScopes {
     contexts: Mutex<HashMap<(String, HeaderValue, String), SavedScope>>,
 }
 
+impl RootScopes {
+    pub(super) fn reap(&self) {
+        let mut contexts = self.contexts.lock().expect("root scopes");
+        contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
+        if contexts.capacity() > contexts.len().saturating_mul(2) + 64 {
+            contexts.shrink_to_fit();
+        }
+    }
+}
+
 struct SavedScope {
     activity: Instant,
     scope: Arc<RootScope>,
@@ -233,7 +243,9 @@ impl Relay {
                 .filter(|value| valid_context(value))
             {
                 let mut contexts = self.root_scopes.contexts.lock().expect("root scopes");
-                contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
+                if contexts.len() >= MAX_ROOT_SESSIONS {
+                    contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
+                }
                 if contexts.len() < MAX_ROOT_SESSIONS {
                     contexts.insert(
                         (

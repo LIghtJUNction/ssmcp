@@ -56,25 +56,23 @@ impl Codec {
 
 #[derive(Default)]
 pub(super) struct Encoder {
+    #[cfg(any(test, target_arch = "wasm32"))]
     scratch: Vec<u8>,
     skip: u8,
 }
 
 impl Encoder {
-    // The standalone tunnel can send literal blocks from the read buffer.
-    pub(super) fn compress(&mut self, bytes: &[u8]) -> Result<Option<&[u8]>> {
+    fn compress_into(&mut self, bytes: &[u8], out: &mut [u8]) -> Result<Option<usize>> {
         debug_assert!(bytes.len() <= MAX_BLOCK);
         if bytes.len() < MIN_BLOCK {
             self.skip = 0;
         } else if self.skip == 0 {
-            self.scratch
-                .resize(block::get_maximum_output_size(MAX_BLOCK) + 3, 0);
-            let size = block::compress_into(bytes, &mut self.scratch[3..])? + 3;
+            let size = block::compress_into(bytes, &mut out[3..])? + 3;
             // Require at least 5% savings including the compressed header.
             if size * 100 <= bytes.len() * 95 {
-                self.scratch[0] = 1;
-                self.scratch[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
-                return Ok(Some(&self.scratch[..size]));
+                out[0] = 1;
+                out[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
+                return Ok(Some(size));
             }
             // Already compressed media needs only an occasional probe.
             self.skip = 7;
@@ -84,33 +82,31 @@ impl Encoder {
         Ok(None)
     }
 
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn compress(&mut self, bytes: &[u8]) -> Result<Option<&[u8]>> {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        if bytes.len() >= MIN_BLOCK && self.skip == 0 {
+            scratch.resize(block::get_maximum_output_size(MAX_BLOCK) + 3, 0);
+        }
+        let result = self.compress_into(bytes, &mut scratch)?;
+        self.scratch = scratch;
+        Ok(result.map(|size| &self.scratch[..size]))
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn compress_bytes(
         &mut self,
         bytes: &[u8],
         out: &mut tokio_util::bytes::BytesMut,
     ) -> Result<Option<tokio_util::bytes::Bytes>> {
-        debug_assert!(bytes.len() <= MAX_BLOCK);
-        if bytes.len() < MIN_BLOCK {
-            self.skip = 0;
-        } else if self.skip == 0 {
-            let needed = block::get_maximum_output_size(bytes.len()) + 3;
+        if bytes.len() >= MIN_BLOCK && self.skip == 0 {
             out.clear();
-            out.resize(needed, 0);
-            let size = block::compress_into(bytes, &mut out[3..])? + 3;
-            // Require at least 5% savings including the compressed header.
-            if size * 100 <= bytes.len() * 95 {
-                out[0] = 1;
-                out[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
-                out.truncate(size);
-                return Ok(Some(out.split().freeze()));
-            }
-            // Already compressed media needs only an occasional probe.
-            self.skip = 7;
-        } else {
-            self.skip -= 1;
+            out.resize(block::get_maximum_output_size(bytes.len()) + 3, 0);
         }
-        Ok(None)
+        Ok(self.compress_into(bytes, out)?.map(|size| {
+            out.truncate(size);
+            out.split().freeze()
+        }))
     }
 
     // The Worker receiver shares this file and needs an owned, contiguous block.
