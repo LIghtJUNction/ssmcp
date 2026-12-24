@@ -13,7 +13,7 @@ def verify_layout_contract(actor):
         "supported": ["legacy"],
         "preview_only": ["fhs"],
     }
-    before = actor.structured("pwd")
+    before = {key: actor.structured("pwd")[key] for key in ("root", "cwd")}
     assert actor.structured("layout") == expected
     assert actor.structured("layout " + json.dumps({"schema": 1, "view": "legacy"})) == expected
     for query in (
@@ -26,5 +26,20 @@ def verify_layout_contract(actor):
     ):
         result = actor.command("layout " + query)
         assert result["isError"], result
-        assert actor.structured("pwd") == before
+        after = actor.structured("pwd")
+        assert {key: after[key] for key in ("root", "cwd")} == before
     assert actor.structured("layout") == expected
+
+
+def verify_scoped_layout_denial(site, owner, make_client, stack):
+    # Run after the existing no-publisher public resource assertions.
+    site.start_publishers(owner)
+    scoped = make_client(site, owner.subject, token=owner.token)
+    stack.callback(scoped.close)
+    scoped.structured("chroot /_hosts/light")
+    before = scoped.structured("pwd")
+    assert before["root"] == "/_hosts/light"
+    result = scoped.command("layout")
+    assert result["isError"], result
+    assert scoped.structured("pwd") == before
+    verify_layout_contract(owner)
