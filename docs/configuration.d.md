@@ -118,3 +118,41 @@ matches, omits unavailable files from new listings, and removes expired
 managed fragments during reload maintenance. Ordinary permanent mounts
 and original files are unchanged. Temporary mounts are not public-export
 sources. Already downloaded data cannot be revoked.
+
+
+### Versioned layout migration preview
+
+The existing main TOML and .d files keep their device-relative mount keys and
+native source paths. The optional adjacent client-layout.toml is separate, so
+older clients continue to read the same configuration. Use schema 2, with
+layout = "fhs", to validate explicit personal-mount declarations locally:
+
+~~~toml
+schema = 2
+layout = "fhs"
+
+[[aliases]]
+target = "~/documents"
+source = "/mnt/${HOSTNAME}/docs"
+~~~
+
+The source must refer to an already declared mount on the selected configured
+publisher. No filesystem source is opened by the preview. The home destination
+is a literal virtual intent, not the native operating-system home directory.
+A home alias remains pending until the server verifies the registered owner
+and resource identity and checks for collisions with existing personal aliases
+and compatibility routes. No runtime alias binding is provided by this preview.
+
+~~~sh
+ssmcp config layout-check TARGET
+ssmcp config layout-migrate TARGET --dry-run
+ssmcp config layout-migrate TARGET --dry-run --expect REV
+~~~
+
+The second command emits a revision of the exact configuration snapshot and
+sidecar; the third fails on a changed snapshot. Both are read-only. They
+preserve all native sources, existing mount keys and authorization settings,
+and neither imports external files nor contacts a server. An explicit
+read-only FHS mount must separately negotiate the actual receiver projection
+schema. Existing transfer operations and normal publisher config use their
+legacy canonical paths.

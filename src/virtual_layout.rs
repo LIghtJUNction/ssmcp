@@ -28,6 +28,8 @@ mod candidate {
         Root,
         ServiceCatalog,
         Canonical(String),
+        PersonalHome(String),
+        LegacyDeviceAlias(String),
         // Public and administrative resources require their own real dispatcher.
         Public(PublicNode),
         Administration(String),
@@ -114,9 +116,10 @@ mod candidate {
                 Ok(Destination::Public(PublicNode::Tool((*name).to_owned())))
             }
             ["home", "public", ..] => Err(Error::NotFound),
-            ["home", owner] if username(owner) => canonical(&format!("/_users/{owner}"), &[]),
+            ["home", "me", ..] => Err(Error::NotFound),
+            ["home", owner] if username(owner) => Ok(Destination::PersonalHome((*owner).into())),
             ["home", owner, host, rest @ ..] if username(owner) && device(host) => {
-                canonical(&format!("/_users/{owner}/~{host}"), rest)
+                join(&format!("/_users/{owner}/~{host}"), rest).map(Destination::LegacyDeviceAlias)
             }
             ["mnt"] => canonical("/_hosts", &[]),
             ["mnt", host, rest @ ..] if device(host) => canonical(&format!("/_hosts/{host}"), rest),
@@ -174,11 +177,15 @@ mod tests {
         );
         assert_eq!(
             resolve("/home/alice/phone/report"),
-            Ok(Destination::Canonical("/_users/alice/~phone/report".into()))
+            Ok(Destination::LegacyDeviceAlias(
+                "/_users/alice/~phone/report".into()
+            ))
         );
         assert_eq!(
             resolve("/home/bob/phone/report"),
-            Ok(Destination::Canonical("/_users/bob/~phone/report".into()))
+            Ok(Destination::LegacyDeviceAlias(
+                "/_users/bob/~phone/report".into()
+            ))
         );
         assert_eq!(
             resolve("/srv/groups/team"),
@@ -296,6 +303,7 @@ pub(crate) mod read_contract {
 
     enum Route {
         SyntheticRoot,
+        PersonalHome(String),
         Canonical(String),
     }
 
@@ -314,8 +322,27 @@ pub(crate) mod read_contract {
         fn canonical_path(&self) -> Option<&str> {
             match &self.route {
                 Route::Canonical(path) => Some(path),
-                Route::SyntheticRoot => None,
+                Route::SyntheticRoot | Route::PersonalHome(_) => None,
             }
+        }
+
+        pub(crate) fn personal_home_owner(&self) -> Option<&str> {
+            match &self.route {
+                Route::PersonalHome(owner) => Some(owner),
+                _ => None,
+            }
+        }
+
+        /// The receiver must resolve this exact owner and match the
+        /// authenticated account before rendering. No automatic device mounts.
+        pub(crate) fn empty_personal_home(&self) -> Option<Value> {
+            self.personal_home_owner()?;
+            let mut node =
+                serde_json::json!({"path":self.display,"kind":"directory","mode":"0555"});
+            if self.op == Op::Ls {
+                node["entries"] = serde_json::json!([]);
+            }
+            Some(node)
         }
 
         pub(crate) fn synthetic_root(&self) -> Option<Value> {
@@ -362,11 +389,26 @@ pub(crate) mod read_contract {
         }
         let input: Request =
             serde_json::from_str(json).map_err(|_| "invalid layout read request")?;
-        if input.schema != 1 || input.view != View::Fhs {
+        if input.schema != 2 || input.view != View::Fhs {
             return Err("unsupported layout request");
         }
         let canonical = match resolve(&input.path).map_err(|_| "invalid projection path")? {
-            Destination::Canonical(canonical) => canonical,
+            Destination::Canonical(canonical) | Destination::LegacyDeviceAlias(canonical) => {
+                canonical
+            }
+            Destination::PersonalHome(owner)
+                if input.op != Op::Read
+                    && input.encoding.is_none()
+                    && input.offset.is_none()
+                    && input.limit.is_none() =>
+            {
+                return Ok(Read {
+                    op: input.op,
+                    display: input.path,
+                    route: Route::PersonalHome(owner),
+                    range: None,
+                });
+            }
             Destination::Root
                 if input.op != Op::Read
                     && input.encoding.is_none()
@@ -440,14 +482,14 @@ pub(crate) mod read_contract {
         } else if let Some(rest) = canonical.strip_prefix("/_users/") {
             let Some((owner, tail)) = rest.split_once('/') else {
                 let path = format!("/home/{rest}");
-                return matches!(resolve(&path), Ok(Destination::Canonical(ref value)) if value == canonical).then_some(path);
+                return matches!(resolve(&path), Ok(Destination::PersonalHome(ref owner)) if owner == rest).then_some(path);
             };
             let device = tail.strip_prefix('~')?;
             format!("/home/{owner}/{device}")
         } else {
             return None;
         };
-        matches!(resolve(&path), Ok(Destination::Canonical(ref value)) if value == canonical)
+        matches!(resolve(&path), Ok(Destination::Canonical(ref value) | Destination::LegacyDeviceAlias(ref value)) if value == canonical)
             .then_some(path)
     }
 
@@ -507,6 +549,11 @@ pub(crate) mod read_contract {
             if entries.len() > 4096 {
                 return Err("listing exceeds entry limit");
             }
+            // Legacy me context is separate, not a registered personal mount.
+            // Keep it accessible through the old namespace only.
+            if canonical == "/_users" {
+                entries.retain(|entry| !(entry["name"] == "me" && entry["path"] == "/_users/me"));
+            }
             let mut seen = BTreeSet::new();
             for entry in entries {
                 let name = entry["name"].as_str().ok_or("entry name required")?;
@@ -534,50 +581,61 @@ pub(crate) mod read_contract {
 
     #[test]
     fn envelope_accepts_only_explicit_readonly_projection() {
-        let req = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/phone"}"#)
+        let req = parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt/phone"}"#)
             .unwrap();
         assert_eq!(req.canonical_path(), Some("/_hosts/phone"));
         assert_eq!(
-            parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt"}"#)
+            parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt"}"#)
                 .unwrap()
                 .canonical_path(),
             Some("/_hosts")
         );
         for cmd in [
             r#"ls /mnt/phone"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"write","path":"/mnt/phone"}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"stat","path":"/etc/announcement"}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"stat","path":"/_admin/manage"}"#,
-            r#"layout read {"schema":1,"schema":1,"view":"fhs","op":"ls","path":"/mnt"}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt","extra":"x"}"#,
-            r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt"}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"../mnt"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"write","path":"/mnt/phone"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"stat","path":"/etc/announcement"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"stat","path":"/_admin/manage"}"#,
+            r#"layout read {"schema":2,"schema":2,"view":"fhs","op":"ls","path":"/mnt"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt","extra":"x"}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"../mnt"}"#,
         ] {
             assert!(parse(cmd).is_err(), "{cmd}");
         }
     }
 
     #[test]
-    fn listing_preserves_acl_projection_and_rejects_unrelated_paths() {
-        let req = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/home/alice"}"#)
+    fn personal_home_has_no_device_mirror_and_requires_receiver_owner_check() {
+        let req = parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/home/alice"}"#)
             .unwrap();
-        let authorized = serde_json::json!({"path":"/_users/alice","kind":"directory","entries":[
-            {"name":"~phone","path":"/_users/alice/~phone","kind":"directory","mode":"0500"}
+        assert_eq!(req.personal_home_owner(), Some("alice"));
+        assert!(req.canonical_command().is_err());
+        assert_eq!(
+            req.empty_personal_home().unwrap()["entries"],
+            serde_json::json!([])
+        );
+        assert!(parse(r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/home/alice","encoding":"base64","offset":0,"limit":1}"#).is_err());
+        let req =
+            parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/home"}"#).unwrap();
+        let listing = serde_json::json!({"path":"/_users","kind":"directory","entries":[
+            {"name":"alice","path":"/_users/alice","kind":"directory","mode":"0555"},
+            {"name":"me","path":"/_users/me","kind":"directory","mode":"0555"}
+        ]});
+        let out = project(&req, listing).unwrap();
+        assert_eq!(out["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(out["entries"][0]["path"], "/home/alice");
+        let req =
+            parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/home/alice/phone"}"#)
+                .unwrap();
+        let authorized = serde_json::json!({"path":"/_users/alice/~phone","kind":"directory","entries":[
+            {"name":"docs","path":"/_users/alice/~phone/docs","kind":"directory","mode":"0500"}
         ]});
         let out = project(&req, authorized.clone()).unwrap();
-        assert_eq!(out["path"], "/home/alice");
-        assert_eq!(out["entries"][0]["name"], "phone");
-        assert_eq!(out["entries"][0]["path"], "/home/alice/phone");
+        assert_eq!(out["entries"][0]["path"], "/home/alice/phone/docs");
         assert_eq!(out["entries"][0]["mode"], "0500");
-        for path in [
-            "/_users/bob/~phone",
-            "/_users/alice/phone",
-            "/_users/alice/~phone/secret",
-        ] {
-            let mut wrong = authorized.clone();
-            wrong["entries"][0]["path"] = serde_json::json!(path);
-            assert!(project(&req, wrong).is_err(), "{path}");
-        }
+        let mut wrong = authorized.clone();
+        wrong["entries"][0]["path"] = serde_json::json!("/_users/bob/~phone/docs");
+        assert!(project(&req, wrong).is_err());
         let mut duplicate = authorized.clone();
         duplicate["entries"]
             .as_array_mut()
@@ -589,7 +647,7 @@ pub(crate) mod read_contract {
     #[test]
     fn native_literal_tilde_and_percent_names_are_not_reinterpreted() {
         let req =
-            parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/home/alice/phone"}"#)
+            parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/home/alice/phone"}"#)
                 .unwrap();
         let out = project(&req, serde_json::json!({"path":"/_users/alice/~phone","kind":"directory","entries":[
             {"name":"~literal","path":"/_users/alice/~phone/~literal","kind":"file","mode":"0400"},
@@ -603,7 +661,7 @@ pub(crate) mod read_contract {
     #[test]
     fn stat_keeps_mode_and_reports_only_exact_expected_path() {
         let req = parse(
-            r#"layout read {"schema":1,"view":"fhs","op":"stat","path":"/mnt/phone/report"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"stat","path":"/mnt/phone/report"}"#,
         )
         .unwrap();
         let value =
@@ -617,25 +675,25 @@ pub(crate) mod read_contract {
 
     #[test]
     fn bounded_binary_read_maps_only_an_explicit_file_route() {
-        let request = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a%2Fb","encoding":"base64","offset":1,"limit":2}"#).unwrap();
+        let request = parse(r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a%2Fb","encoding":"base64","offset":1,"limit":2}"#).unwrap();
         assert!(request.is_content());
         assert_eq!(
             request.canonical_command().unwrap(),
             r#"read {"encoding":"base64","limit":2,"offset":1,"path":"/_hosts/phone/docs/a%2Fb"}"#
         );
         for command in [
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"text","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":0}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":262145}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":18446744073709551615,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone","encoding":"base64","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/home/alice/phone","encoding":"base64","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/_/secret","encoding":"base64","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/etc/announcement","encoding":"base64","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/_admin/manage","encoding":"base64","offset":0,"limit":1}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":1,"limit":2}"#,
-            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/phone/docs","limit":2}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"text","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":0}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":262145}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":18446744073709551615,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/home/alice/phone","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/_/secret","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/etc/announcement","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/_admin/manage","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":1,"limit":2}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt/phone/docs","limit":2}"#,
         ] {
             assert!(parse(command).is_err(), "{command}");
         }
@@ -643,7 +701,7 @@ pub(crate) mod read_contract {
 
     #[test]
     fn binary_read_receipt_is_bounded_and_exact() {
-        let read = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/file","encoding":"base64","offset":1,"limit":2}"#).unwrap();
+        let read = parse(r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/file","encoding":"base64","offset":1,"limit":2}"#).unwrap();
         let receipt = serde_json::json!({
             "path":"/_hosts/phone/file","base64":"/4A=","offset":1,
             "next_offset":3,"size":5,"eof":false
@@ -665,7 +723,7 @@ pub(crate) mod read_contract {
             invalid[field] = wrong;
             assert!(project(&read, invalid).is_err(), "{field}");
         }
-        let empty = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/file","encoding":"base64","offset":0,"limit":1}"#).unwrap();
+        let empty = parse(r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/phone/file","encoding":"base64","offset":0,"limit":1}"#).unwrap();
         assert!(project(&empty, serde_json::json!({"path":"/_hosts/phone/file","base64":"","offset":0,"next_offset":0,"size":0,"eof":true})).is_ok());
     }
 
@@ -696,13 +754,13 @@ pub(crate) mod read_contract {
     }
     #[test]
     fn synthetic_projection_root_has_no_legacy_resource_route() {
-        let root = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/"}"#).unwrap();
+        let root = parse(r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/"}"#).unwrap();
         assert!(root.canonical_command().is_err());
         let value = root.synthetic_root().unwrap();
         assert_eq!(value["path"], "/");
         assert_eq!(value["entries"].as_array().unwrap().len(), 2);
         assert_eq!(value["entries"][0]["name"], "home");
         assert_eq!(value["entries"][1]["name"], "mnt");
-        assert!(parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/","encoding":"base64","offset":0,"limit":1}"#).is_err());
+        assert!(parse(r#"layout read {"schema":2,"view":"fhs","op":"read","path":"/","encoding":"base64","offset":0,"limit":1}"#).is_err());
     }
 }

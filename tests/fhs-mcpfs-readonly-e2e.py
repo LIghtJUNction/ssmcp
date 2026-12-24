@@ -43,6 +43,7 @@ def verify_mount(root, site, binaries):
                 mf["wait_for"](lambda:os.path.ismount(mount),"FHS read-only mount",proc)
                 assert set(os.listdir(mount)) == {"home","mnt"}
                 current = mount/"mnt"/"light"/"docs"/expected
+                assert os.listdir(mount/"home"/own) == []
                 own_home = mount/"home"/own/"light"/"docs"/expected
                 data = current.read_bytes()
                 assert data and own_home.read_bytes() == data

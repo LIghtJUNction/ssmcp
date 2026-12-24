@@ -160,7 +160,7 @@ fn supports_fhs_mount(reply: &Value) -> bool {
     let projection = &cap["read_only_projection"];
     reply["isError"] != true
         && cap["schema"] == 1
-        && projection["schema"] == 1
+        && projection["schema"] == 2
         && projection["envelope"] == "layout read"
         && projection["mount_read_only"] == true
         && projection["views"]
@@ -312,7 +312,7 @@ impl Namespace {
             }
             let expected = arguments["path"].as_str().ok_or(libc::EINVAL)?;
             let mut envelope = arguments.as_object().cloned().ok_or(libc::EINVAL)?;
-            envelope.insert("schema".into(), json!(1));
+            envelope.insert("schema".into(), json!(2));
             envelope.insert("view".into(), json!("fhs"));
             envelope.insert("op".into(), json!(verb));
             let result = remote
@@ -743,7 +743,7 @@ mod tests {
     #[test]
     fn fhs_mount_requires_exact_positive_capability() {
         let valid = json!({"structuredContent":{"schema":1,"read_only_projection":{
-            "schema":1,"envelope":"layout read","views":["fhs"],"operations":["ls","stat","read"],
+            "schema":2,"envelope":"layout read","views":["fhs"],"operations":["ls","stat","read"],
             "mount_read_only":true
         }}});
         assert!(supports_fhs_mount(&valid));

@@ -32,17 +32,17 @@ the receiver's system-resources flag is set, until a future typed public
 projector and collision preflight have been independently verified. If both
 flags are set, public/system behavior continues as before and the read-only
 projection fails closed. On a root account shell with the flag enabled,
-`layout` advertises a `read_only_projection` descriptor for schema 1 and
+`layout` advertises a `read_only_projection` descriptor for schema 2 and
 the operations `ls` and `stat`. The supported active session layout
 remains legacy.
 
 The explicit envelope is:
 
 ```text
-layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/device"}
+layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt/device"}
 ```
 
-Ordinary own-device and existing user-projection paths only are accepted.
+Ordinary own-device and explicit legacy user-device bookmark paths only are accepted. Schema 2 presents an empty authenticated owner personal home until an explicit owner-bound mount registry exists. It never mirrors devices under /home. The separate legacy me context remains available only through the legacy namespace.
 The receiver invokes its exact existing canonical authorized dispatcher
 with the original account and bearer. A cloned shell location isolates the
 read-only operation from the caller's root and cwd; any result must
@@ -59,7 +59,7 @@ content reads.
 The explicit binary range form is:
 
 ```text
-layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/device/file","encoding":"base64","offset":0,"limit":262144}
+layout read {"schema":2,"view":"fhs","op":"read","path":"/mnt/device/file","encoding":"base64","offset":0,"limit":262144}
 ```
 
 The request must specify a concrete ordinary device resource, encoding

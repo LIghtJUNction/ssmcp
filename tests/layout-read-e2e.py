@@ -17,7 +17,7 @@ f = runpy.run_path(str(Path(__file__).with_name("resource-access-e2e.py")))
 
 def command(actor, op, path):
     return actor.command("layout read " + json.dumps(
-        {"schema": 1, "view": "fhs", "op": op, "path": path}))
+        {"schema": 2, "view": "fhs", "op": op, "path": path}))
 
 
 def structured(result):
@@ -115,13 +115,18 @@ def run(binaries):
                     assert "guest-only.txt" not in {e["name"] for e in owner_docs["entries"]}
                     assert {e["name"] for e in guest_docs["entries"]} == {"guest-only.txt"}
                     owner_name = f["OWNER_NAME"]
-                    equivalent_listing(owner, "/home/" + owner_name, "/_users/" + owner_name)
+                    personal = structured(command(owner, "ls", "/home/" + owner_name))
+                    assert personal["entries"] == [] and personal["path"] == "/home/" + owner_name
+                    assert command(guest, "ls", "/home/" + owner_name)["isError"]
                     equivalent_listing(owner, "/home/" + owner_name + "/light/docs",
                                        "/_users/" + owner_name + "/~light/docs")
                     # Same privacy-filtered user catalog; no independently
                     # enumerated accounts and no visibility setting modified.
-                    owner_users = equivalent_listing(owner, "/home", "/_users")
-                    guest_users = equivalent_listing(guest, "/home", "/_users")
+                    owner_users = structured(command(owner, "ls", "/home"))
+                    guest_users = structured(command(guest, "ls", "/home"))
+                    for actor, catalog in ((owner, owner_users), (guest, guest_users)):
+                        legacy = actor.structured("ls /_users")
+                        assert {e["name"] for e in catalog["entries"]} == {e["name"] for e in legacy["entries"] if e["name"] != "me"}
                     if system_meter and not system_relay:
                         # Meter alone must not negotiate system resources
                         # through a receiver that keeps its flag OFF.
@@ -146,7 +151,7 @@ def run(binaries):
                     binary.write_bytes(bytes([0, 255, 128, 65, 66]))
                     def ranged(actor, path, offset=1, limit=2):
                         return actor.command("layout read " + json.dumps({
-                            "schema":1,"view":"fhs","op":"read","path":path,
+                            "schema":2,"view":"fhs","op":"read","path":path,
                             "encoding":"base64","offset":offset,"limit":limit}))
                     if file_read:
                         old = owner.structured("read " + json.dumps({

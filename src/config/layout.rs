@@ -23,19 +23,33 @@ enum Layout {
 struct ClientLayout {
     schema: u32,
     layout: Layout,
+    #[serde(default)]
+    aliases: Vec<AliasDeclaration>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AliasDeclaration {
+    target: String,
+    source: String,
 }
 
 impl ClientLayout {
     fn parse(text: &str) -> Result<Self, &'static str> {
         let config: Self = toml::from_str(text).map_err(|_| "invalid client layout")?;
-        if config.schema != 1 {
+        if !matches!(config.schema, 1 | 2) {
             return Err("unsupported client layout schema");
+        }
+        if (config.schema == 1 || config.layout != Layout::Fhs) && !config.aliases.is_empty() {
+            return Err("home aliases require FHS sidecar schema 2");
+        }
+        if config.aliases.len() > 128 {
+            return Err("too many home alias declarations");
         }
         Ok(config)
     }
 }
 
-#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 enum MountTarget {
     DevicePath(String),
@@ -55,7 +69,6 @@ fn device_path(path: &str) -> Result<String, &'static str> {
 /// The caller must provide the already-resolved local registered device
 /// identity, never a value from an untrusted route or process environment.
 /// This function only parses the representation; it cannot authorize it.
-#[cfg(test)]
 fn parse_target(
     layout: Layout,
     target: &str,
@@ -64,7 +77,7 @@ fn parse_target(
     if layout == Layout::Legacy {
         return device_path(target).map(MountTarget::DevicePath);
     }
-    if !super::valid_publisher(registered_device) {
+    if !valid_publisher_setting(registered_device) {
         return Err("invalid registered device");
     }
     if let Some(relative) = target.strip_prefix("~/") {
@@ -72,7 +85,7 @@ fn parse_target(
             return Err("home root is reserved");
         }
         let path = format!("/{relative}");
-        if !valid_mount(&path) || reserved_mount(&path) {
+        if !valid_mount(&path) || reserved_mount(&path) || relative.starts_with('_') {
             return Err("invalid home alias");
         }
         return Ok(MountTarget::PendingHomeAlias(path));
@@ -114,10 +127,19 @@ const SIDECAR_LIMIT: u64 = 16 * 1024;
 
 /// Same regular-file/no-follow/nonblocking pattern as the existing plugin
 /// manifest reader, with a smaller independent limit and no content in errors.
-fn sidecar_layout(path: &Path) -> crate::Result<Layout> {
+fn sidecar_layout(path: &Path) -> crate::Result<(ClientLayout, Option<String>)> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Layout::Legacy),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((
+                ClientLayout {
+                    schema: 1,
+                    layout: Layout::Legacy,
+                    aliases: vec![],
+                },
+                None,
+            ));
+        }
         Err(_) => return Err("cannot inspect client layout sidecar".into()),
     };
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > SIDECAR_LIMIT {
@@ -160,7 +182,7 @@ fn sidecar_layout(path: &Path) -> crate::Result<Layout> {
     if text.len() as u64 > SIDECAR_LIMIT {
         return Err("client layout sidecar exceeds 16 KiB".into());
     }
-    Ok(ClientLayout::parse(&text)?.layout)
+    Ok((ClientLayout::parse(&text)?, Some(text)))
 }
 
 /// Inspect the effective declared configuration snapshot only. No imports are
@@ -170,12 +192,19 @@ pub(super) fn check(
     config: &super::Config,
     target: &str,
 ) -> crate::Result<serde_json::Value> {
+    Ok(plan(path, config, target)?.0)
+}
+
+fn plan(
+    path: &Path,
+    config: &super::Config,
+    target: &str,
+) -> crate::Result<(serde_json::Value, Option<String>)> {
     let sidecar = path.with_file_name("client-layout.toml");
-    // An explicit config named client-layout.toml would be ambiguous.
     if sidecar == path {
         return Err("selected configuration collides with layout sidecar name".into());
     }
-    let layout = sidecar_layout(&sidecar)?;
+    let (settings, sidecar_text) = sidecar_layout(&sidecar)?;
     let (_, host) = config
         .host(target)
         .map_err(|_| "unknown configured target")?;
@@ -184,23 +213,82 @@ pub(super) fn check(
         .as_deref()
         .ok_or("publisher name is not configured; preview requires a stable name or ${HOSTNAME}")?;
     let paths = config.mounts.keys().chain(host.mounts.keys());
-    let rows = preview_legacy(name, paths)?
-        .into_iter()
-        .map(|(canonical, virtual_path)| {
-            serde_json::json!({
-                "device_target": canonical,
-                "virtual_target": virtual_path
-            })
-        })
-        .collect::<Vec<_>>();
-    Ok(serde_json::json!({
-        "schema": 1,
-        "layout_preference": layout,
+    let pairs = preview_legacy(name, paths)?;
+    let declared: BTreeSet<_> = pairs.iter().map(|(path, _)| path.clone()).collect();
+    let rows = pairs.into_iter().map(|(canonical, virtual_path)| {
+        serde_json::json!({"device_target": canonical,"virtual_target": virtual_path})
+    }).collect::<Vec<_>>();
+    let mut aliases = BTreeSet::<String>::new();
+    let mut intentions = Vec::new();
+    for declaration in settings.aliases {
+        let MountTarget::PendingHomeAlias(alias) =
+            parse_target(Layout::Fhs, &declaration.target, name)?
+        else {
+            return Err("alias target must be a literal ~/ path".into());
+        };
+        let MountTarget::DevicePath(source) = parse_target(Layout::Fhs, &declaration.source, name)?
+        else {
+            return Err("alias source must be the configured device target".into());
+        };
+        if source
+            .strip_prefix('/')
+            .is_some_and(|part| part.starts_with('_'))
+            || !declared.contains(&source)
+        {
+            return Err("alias source is not an existing declared device mount".into());
+        }
+        if aliases.iter().any(|previous| {
+            previous == &alias
+                || previous.starts_with(&format!("{alias}/"))
+                || alias.starts_with(&format!("{previous}/"))
+        }) {
+            return Err("duplicate or overlapping home alias declaration".into());
+        }
+        aliases.insert(alias.clone());
+        intentions.push(serde_json::json!({
+            "target":format!("~{alias}"), "device_target":source,
+            "status":"pending_owner_binding"
+        }));
+    }
+    let mut receipt = serde_json::json!({
+        "schema": settings.schema,
+        "layout_preference": settings.layout,
         "publisher_identity": if name == HOSTNAME_PUBLISHER { "symbolic" } else { "configured" },
         "runtime_layout_enabled": false,
         "declared_mounts": rows,
         "imports_not_expanded": config.imports.len(),
-    }))
+    });
+    if settings.schema == 2 {
+        receipt["personal_aliases"] = serde_json::json!(intentions);
+        receipt["alias_registry"] = serde_json::json!("not_bound");
+    }
+    Ok((receipt, sidecar_text))
+}
+
+/// A compare-and-swap dry-run receipt binds the exact immutable source
+/// snapshot and sidecar bytes, without displaying or writing their contents.
+/// Future mutation must independently re-read and validate under the root lock.
+pub(super) fn migrate(
+    path: &Path,
+    snapshot: &super::sources::Snapshot,
+    config: &super::Config,
+    target: &str,
+    expect: Option<&str>,
+) -> crate::Result<serde_json::Value> {
+    let (mut receipt, sidecar) = plan(path, config, target)?;
+    let bytes = serde_json::to_vec(&(snapshot, sidecar))?;
+    let revision = data_encoding::HEXLOWER
+        .encode(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
+    if expect.is_some_and(|value| value != revision) {
+        return Err("configuration or layout sidecar changed; refresh migration preview".into());
+    }
+    receipt["migration"] = serde_json::json!({
+        "dry_run": true, "revision":revision, "writes":0, "proposed_schema":2,
+        "proposed_layout":"fhs", "native_sources_unchanged":true,
+        "personal_aliases_require_owner_binding":true,
+        "server_collision_check_pending": true
+    });
+    Ok(receipt)
 }
 
 #[cfg(test)]
@@ -213,11 +301,12 @@ mod tests {
             ClientLayout::parse("schema=1\nlayout='fhs'"),
             Ok(ClientLayout {
                 schema: 1,
-                layout: Layout::Fhs
+                layout: Layout::Fhs,
+                aliases: vec![]
             })
         );
         for config in [
-            "schema=2\nlayout='fhs'",
+            "schema=3\nlayout='fhs'",
             "schema=1\nlayout='fhs'\nextra=true",
             "layout='fhs'",
             "schema=1\nlayout='unknown'",
@@ -268,7 +357,10 @@ mod tests {
                 "{target}"
             );
         }
-        assert!(parse_target(Layout::Fhs, "/mnt/${HOSTNAME}/home", "${HOSTNAME}").is_err());
+        assert_eq!(
+            parse_target(Layout::Fhs, "/mnt/${HOSTNAME}/home", "${HOSTNAME}"),
+            Ok(MountTarget::DevicePath("/home".into()))
+        );
     }
 
     #[test]

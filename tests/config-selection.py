@@ -99,10 +99,44 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     assert result.returncode == 0 and json.loads(result.stdout)["layout_preference"] == "fhs", result
     assert preview.read_bytes() == before
     assert sidecar.read_text() == "schema=1\nlayout='fhs'\n"
-    sidecar.write_text("schema=2\nlayout='fhs'\n")
+    sidecar.write_text("schema=3\nlayout='fhs'\n")
     result = run("-F", preview, "config", "layout-check", "fixture")
     assert result.returncode == 1 and not result.stdout, result
     assert "unsupported client layout schema" in result.stderr, result
+    declaration = """schema=2
+layout='fhs'
+[[aliases]]
+target='~/documents'
+source='/mnt/${HOSTNAME}/home'
+"""
+    sidecar.write_text(declaration)
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    receipt = json.loads(result.stdout)
+    assert result.returncode == 0 and receipt["schema"] == 2
+    assert receipt["personal_aliases"] == [{"target":"~/documents","device_target":"/home","status":"pending_owner_binding"}]
+    assert receipt["alias_registry"] == "not_bound"
+    plan = run("-F", preview, "config", "layout-migrate", "fixture", "--dry-run")
+    assert plan.returncode == 0, plan
+    migration = json.loads(plan.stdout)["migration"]
+    assert migration["dry_run"] and migration["writes"] == 0 and migration["proposed_schema"] == 2
+    assert run("-F", preview, "config", "layout-migrate", "fixture", "--dry-run", "--expect", migration["revision"]).returncode == 0
+    assert run("-F", preview, "config", "layout-migrate", "fixture").returncode != 0
+    # CAS detects even changes to source snapshots or the sidecar; no writes.
+    preview.write_bytes(before + b"\n# changed\n")
+    result = run("-F", preview, "config", "layout-migrate", "fixture", "--dry-run", "--expect", migration["revision"])
+    assert result.returncode != 0 and "changed" in result.stderr and not result.stdout
+    preview.write_bytes(before)
+    assert sidecar.read_text() == declaration
+    for invalid in (
+        declaration.replace("source='/mnt/${HOSTNAME}/home'", "source='/mnt/foreign/home'"),
+        declaration.replace("source='/mnt/${HOSTNAME}/home'", "source='/mnt/${HOSTNAME}/missing'"),
+        declaration.replace("target='~/documents'", "target='~/../documents'"),
+        declaration + "[[aliases]]\ntarget='~/documents/sub'\nsource='/mnt/${HOSTNAME}/etc'\n",
+    ):
+        sidecar.write_text(invalid)
+        result=run("-F",preview,"config","layout-check","fixture")
+        assert result.returncode!=0 and not result.stdout, result
+    assert preview.read_bytes()==before
     sidecar.write_text("#" * (16 * 1024 + 1))
     result = run("-F", preview, "config", "layout-check", "fixture")
     assert result.returncode == 1 and "16 KiB" in result.stderr, result
