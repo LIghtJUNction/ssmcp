@@ -172,6 +172,10 @@ java -cp "build/tests:$ANDROID_JSON_JAR" app.ssmcp.relay.SudoRequestTest
 
 在独占的临时 Android 模拟器上运行 `ANDROID_HOME=/path/to/sdk bash apps/ssmcp-android/tests/run-account-storage-fixture.sh emulator-NNNN`，实际验证 AndroidKeyStore 加密、旧版迁移、重复身份拒绝、账户选择/移除、缓存与 grant 隔离。测试包使用独立应用 ID，只访问本地合成数据，退出后移除该测试包和转发。
 
+### 图片预览生命周期回归
+
+在全新的临时测试模拟器上运行 `ANDROID_HOME=/path/to/sdk bash apps/ssmcp-android/tests/run-image-preview-fixture.sh emulator-NNNN`。测试使用独立应用 ID、临时签名、本机合成 PNG、两个测试账号和私有缓存文件，验证真实 Android 解码、原始字节下载、格式不符、账号切换后拒绝旧图回调、页面切换和退到后台时关闭预览。退出时移除测试包及转发。请在验收后关闭并删除该临时模拟器。
+
 ### 模拟器 fixture
 
 以下命令仅针对测试模拟器，需要上述 Android 构建依赖及 adb。测试包使用独立应用 ID、合成数据与本机 HTTP 服务。普通构建不会编入测试授权。从仓库根目录运行：
