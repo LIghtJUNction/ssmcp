@@ -21,14 +21,30 @@ use crate::{
     shutdown, tunnel,
 };
 
-const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
-Run ssmcp setup (or --interactive) for guided login, shell mounting and MCP client instructions.
-Use login to save authorization without publishing; auth list shows saved identities and history.
-Use logout to clear one identity, or logout --all for every local OAuth record.
+const EVERYDAY_HELP: &str = "SSMCP: publish selected local resources over HTTPS.
+
+Everyday commands:
+  ssmcp setup                 Guided setup
+  ssmcp auth list             Saved local account state
+  ssmcp config path           Configuration location
+  ssmcp config validate       Validate configuration (JSON)
+  ssmcp mount list            Declared mounts
+  ssmcp resource list         Declared resources
+  ssmcp resource ls PATH      Authorized filesystem entries
+  ssmcp transfer              Ordinary file transfer (see usage below)
+  ssmcp plugin list           Managed local plugins
+
+Saved account state and local declarations do not prove a device is online.
+On first connection, verify the displayed TLS public-key fingerprint.
+Unknown or changed server identities are blocked before HTTP or credentials.
+";
+
+const HELP: &str = "Details:
+Run setup (or --interactive) for guided login, mounting and MCP client instructions.
+Login saves authorization without publishing; logout clears local OAuth authorization.
 Use config --help for atomic configuration edits, local discovery and generation.
-Use mount list/add/set/remove and resource list/add/set/remove for persistent declarations.
-Use plugin search/list/inspect/install/enable/disable/update/remove for managed .d fragments.
-Use --check-config to validate the effective configuration without connecting.
+Mount and resource management change persistent declarations; plugin commands manage .d fragments.
+Use --check-config for readable validation without connecting.
 --windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
 --windows-config-shell cmd|powershell selects a reviewed shell still enabled in persistent config.
 --windows-shells-capabilities prints available Windows shell capabilities without connecting.
@@ -42,11 +58,9 @@ Repeat in order, e.g. --set publisher_name=light --set /hosts/alice@server/serve
 Use TOML literals or plain text. Quote strings that look like numbers or booleans.
 Network Fabric: publish an explicit network resource; use net help in the root MCP shell.
 Network sharing defaults off. net run sets a child-process proxy; it does not isolate arbitrary applications.
-On first connection, verify and accept the displayed TLS public-key fingerprint.
 Device-code login uses a signed-in phone or computer; no callback port is required.
 Use --device-code to require it, --mobile to ask the SSMCP Android app for confirmation, or --browser for a local browser callback.
 Older OAuth servers use browser authorization. A .local host can use a private lan_token_file and ca_file instead.
-Unknown or changed server identities are blocked before HTTP or credentials.
 Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Mounts reload automatically when the main TOML file or its .d fragments change.
@@ -219,7 +233,7 @@ pub async fn run() -> Result<ExitCode> {
     }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
-            println!("{CLIENT_USAGE}\n\n{HELP}");
+            println!("{EVERYDAY_HELP}\n{CLIENT_USAGE}\n\n{HELP}");
             return Ok(ExitCode::SUCCESS);
         }
         [flag] if flag == "-V" || flag == "--version" => {
