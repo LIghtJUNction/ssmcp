@@ -142,6 +142,8 @@ ssmcp config set /mounts/~1notes /srv/shared-notes --string
 ssmcp config unset /mounts/~1notes
 ```
 
+The `~1` spelling belongs only to the configuration editor’s JSON Pointer. The TOML key is still `"/notes"` under `[mounts]`, and the mount-specific command uses the literal path (`ssmcp mount show /notes`). A nested mount key such as `/notes/archive` uses `/mounts/~1notes~1archive` only when addressing the configuration field.
+
 Replace example paths with your actual directories. New fields go into the main file by default; `--fragment 20-notes.toml` selects a file in the main file's `.d` directory. Existing fields are edited in their unique source file, preserving other fragments and existing comments. An explicit fragment that differs from the field's source produces an error naming the owner. Edit individual leaf fields when a table spans multiple files.
 
 Changes are validated as a combined configuration before being saved. Mount edits follow the existing reload rules. Connection settings such as target, port, CA, or publisher name require a publisher restart. See [modular configuration](configuration.d.md).

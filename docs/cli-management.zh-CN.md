@@ -140,6 +140,8 @@ ssmcp config set /mounts/~1notes /srv/shared-notes --string
 ssmcp config unset /mounts/~1notes
 ```
 
+`~1` 只属于配置编辑器的 JSON Pointer。TOML `[mounts]` 中的键仍然是 `"/notes"`，专用挂载命令直接使用路径（`ssmcp mount show /notes`）。嵌套挂载键 `/notes/archive` 仅在编辑配置字段时写成 `/mounts/~1notes~1archive`。
+
 路径示例需要换成你的实际目录。新字段默认写入主文件；`--fragment 20-notes.toml` 明确把它放到主文件旁的 `.d` 目录。已有字段会写回其唯一来源文件，保留其他片段和已有注释。字段已在其他文件时，显式选择错误片段会报出来源；删除或替换跨多个文件的整张表时，需要改为逐个叶子字段操作。
 
 配置更改经过组合校验后才落盘。挂载更改遵循现有重载规则；目标、端口、CA 或设备名等连接设置需要重启发布端。参见[模块化配置](configuration.d.md)。
