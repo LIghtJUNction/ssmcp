@@ -4,7 +4,12 @@ use super::{
     HOSTNAME_PUBLISHER, canonical_mount, reserved_mount, valid_mount, valid_publisher_setting,
 };
 use serde::Deserialize;
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{self, Read},
+    path::Path,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,6 +114,59 @@ fn preview_legacy(
         .collect()
 }
 
+const SIDECAR_LIMIT: u64 = 16 * 1024;
+
+/// Same regular-file/no-follow/nonblocking pattern as the existing plugin
+/// manifest reader, with a smaller independent limit and no content in errors.
+fn sidecar_layout(path: &Path) -> crate::Result<Layout> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Layout::Legacy),
+        Err(_) => return Err("cannot inspect client layout sidecar".into()),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > SIDECAR_LIMIT {
+        return Err("client layout sidecar must be a regular file no larger than 16 KiB".into());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT, never follow a raced symlink.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options
+        .open(path)
+        .map_err(|_| "cannot open client layout sidecar")?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "cannot inspect client layout sidecar")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > SIDECAR_LIMIT {
+        return Err("client layout sidecar must be a regular file no larger than 16 KiB".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT: reject non-symlink reparse points too.
+        if metadata.file_attributes() & 0x0400 != 0 {
+            return Err("client layout sidecar must not be a reparse point".into());
+        }
+    }
+    let mut text = String::new();
+    file.take(SIDECAR_LIMIT + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "cannot read client layout sidecar")?;
+    if text.len() as u64 > SIDECAR_LIMIT {
+        return Err("client layout sidecar exceeds 16 KiB".into());
+    }
+    Ok(ClientLayout::parse(&text)?.layout)
+}
+
 /// Inspect the effective declared configuration snapshot only. No imports are
 /// loaded, credentials read, identity resolved or publisher contacted.
 pub(super) fn check(
@@ -121,13 +179,7 @@ pub(super) fn check(
     if sidecar == path {
         return Err("selected configuration collides with layout sidecar name".into());
     }
-    let layout = match fs::read_to_string(&sidecar) {
-        Ok(text) => ClientLayout::parse(&text)?.layout,
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !sidecar.is_symlink() => {
-            Layout::Legacy
-        }
-        Err(_) => return Err("cannot read client layout sidecar".into()),
-    };
+    let layout = sidecar_layout(&sidecar)?;
     let (_, host) = config
         .host(target)
         .map_err(|_| "unknown configured target")?;

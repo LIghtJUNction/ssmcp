@@ -103,6 +103,21 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     result = run("-F", preview, "config", "layout-check", "fixture")
     assert result.returncode == 1 and not result.stdout, result
     assert "unsupported client layout schema" in result.stderr, result
+    sidecar.write_text("#" * (16 * 1024 + 1))
+    result = run("-F", preview, "config", "layout-check", "fixture")
+    assert result.returncode == 1 and "16 KiB" in result.stderr, result
+    if os.name != "nt":
+        sidecar.unlink()
+        sidecar.symlink_to(preview)
+        result = run("-F", preview, "config", "layout-check", "fixture")
+        assert result.returncode == 1 and not result.stdout, result
+        sidecar.unlink()
+        os.mkfifo(sidecar)
+        result = run("-F", preview, "config", "layout-check", "fixture")
+        assert result.returncode == 1 and not result.stdout, result
+        sidecar.unlink()
+    else:
+        sidecar.unlink()
     sidecar.write_text("schema=1\nlayout='fhs'\n")
     preview.write_text(before.decode() + '"/home/" = "/collision-marker"\n')
     result = run("-F", preview, "config", "layout-check", "fixture")

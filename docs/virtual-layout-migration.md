@@ -35,7 +35,9 @@ layout = "fhs"
 
 Use the offline command `ssmcp config layout-check TARGET` (optionally
 `-F FILE` or `--system`) to inspect the declared mounts and sidecar
-preference. It reads the selected config and fragments, but does not load
+preference. TARGET is a configured alias or a literal user@server using
+the existing default-host settings. The optional sidecar must be a regular
+file no larger than 16 KiB. It reads the selected config and fragments, but does not load
 imported resources, resolve a symbolic device name or contact a relay.
 The JSON result states `runtime_layout_enabled: false`. Configured
 publisher names are declarations, not proof of registration or access.
