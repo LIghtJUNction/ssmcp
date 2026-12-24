@@ -96,30 +96,6 @@ def run(binaries):
             old_receiver=fixture.Mcp(meter_only,GUEST)
             old_receiver.command("ls /")
             assert count(meter_only)==0
-            # Explicit FHS read flags coexist independently with admission counts.
-            # One externally accepted layout call counts once, not its internal
-            # canonical operation; unauthorized and disabled routes stay denied.
-            mixed=fixture.Site("layout-counting",root/"layout-counting",processes,binaries,
-                statistics=True,filesystem_layout_read=True,filesystem_layout_file_read=True)
-            mix_owner,mix_guest=fixture.Mcp(mixed,OWNER),fixture.Mcp(mixed,GUEST)
-            mixed.start_publishers(mix_owner)
-            baseline=count(mixed)
-            layout=mix_owner.structured("layout")
-            assert layout["active"]=="legacy" and layout["read_only_projection"]["operations"]==["ls","stat","read"]
-            projected=mix_owner.structured("layout read "+json.dumps({"schema":2,"view":"fhs","op":"ls","path":"/mnt/light/docs"}))
-            assert projected["path"]=="/mnt/light/docs"
-            denied=mix_guest.command("layout read "+json.dumps({"schema":2,"view":"fhs","op":"ls","path":"/home/"+fixture.OWNER_NAME+"/light/docs"}))
-            assert denied.get("isError") is True
-            assert count(mixed)==baseline+3
-            assert mix_owner.read("/_hosts/light/docs/shared/report.txt")==fixture.REPORT
-            assert count(mixed)==baseline+4
-            # Turning only FHS on does not activate the independent stats.
-            layout_only=fixture.Site("layout-only",root/"layout-only",processes,binaries,
-                filesystem_layout_read=True,filesystem_layout_file_read=True)
-            legacy=fixture.Mcp(layout_only,OWNER)
-            assert legacy.structured("layout")["read_only_projection"]["operations"]==["ls","stat","read"]
-            assert layout_only.web("/tool-calls")[0]==404
-            print("PASS mixed FHS read-only flags and statistics: external-only counts, owner/guest scope, legacy access, flags remain independent")
             print("PASS real receiver/Meter: admitted requests, exclusions, concurrent counts, subject/admin isolation, durable replay, public aggregate, default-off")
         except Exception:
             processes.diagnostics()

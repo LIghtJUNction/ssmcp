@@ -315,7 +315,6 @@ class ForgedRootMcp(ShellMcp):
 class Site:
     def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None,
                  admins=(OWNER,GUEST), system_meter=False, system_relay=False,
-                 filesystem_layout_read=False, filesystem_layout_file_read=False,
                  statistics=False, admin_ids=None, meter_statistics=None, receiver_statistics=None):
         if admin_ids is not None:
             admins = admin_ids
@@ -366,8 +365,6 @@ token_key_env = "ACCESS_TEST_RECEIVER"
 public_url = "{self.origin}"
 [meter]
 {receiver_statistics_config}{("system_resources_v1 = true" if system_relay else "")}
-{("filesystem_layout_read_v1 = true" if filesystem_layout_read else "")}
-{("filesystem_layout_file_read_v1 = true" if filesystem_layout_file_read else "")}
 listen = "127.0.0.1:{self.meter_port}"
 key_env = "ACCESS_TEST_INTERNAL"
 public_url = "{self.origin}"

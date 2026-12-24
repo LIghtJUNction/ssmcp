@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::{
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use axum::{
@@ -979,113 +979,6 @@ impl Relay {
                 json!({"content":[{"type":"text","text":format!("{HELP}\n{}\n{}", collaboration::HELP,crate::shell_program::HELP)}]}),
             );
         }
-        if verb == "layout" {
-            if shell.root != "/" {
-                return Err(tool_error(
-                    "layout discovery requires the authenticated account root",
-                ));
-            }
-            // Public system resources require a separate typed projector.
-            // Never advertise the unverified combination of both flags.
-            let enabled = self.meter.as_ref().is_some_and(|meter| {
-                meter.filesystem_layout_read_v1() && !meter.system_resources_v1()
-            });
-            let file_read_enabled = enabled
-                && self
-                    .meter
-                    .as_ref()
-                    .is_some_and(|meter| meter.filesystem_layout_file_read_v1());
-            if arg.starts_with("read ") {
-                if !enabled {
-                    return Err(tool_error("read-only virtual layout is not enabled"));
-                }
-                let read = crate::virtual_layout::read_contract::parse(command.trim())
-                    .map_err(tool_error)?;
-                if read.is_content() && !file_read_enabled {
-                    return Err(tool_error("virtual layout file reads are not enabled"));
-                }
-                // The wrapper accepts only explicit ls/stat targets and calls
-                // the same canonical authorized dispatcher. Never mutate the
-                // original session location or forward an unknown layout path.
-                if let Some(root) = read.synthetic_root() {
-                    if !file_read_enabled {
-                        return Err(tool_error("read-only layout mount root is not enabled"));
-                    }
-                    return Ok(output(root));
-                }
-                if let Some(owner) = read.personal_home_owner() {
-                    let identity = self
-                        .access_query(bearer, json!({"op":"resolve","owner":owner}), client)
-                        .await
-                        .map_err(|status| match status {
-                            StatusCode::NOT_FOUND => {
-                                system_file_error("Personal directory not found", 2)
-                            }
-                            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
-                                system_file_error("Personal directory permission denied", 13)
-                            }
-                            _ => system_file_error("Personal directory service unavailable", 5),
-                        })?;
-                    if identity["owner_key"].as_str() != Some(key) {
-                        return Ok(denied(
-                            json!({"allowed":false,"errno":13,"reason":"Personal directory permission denied; request an explicit grant"}),
-                        ));
-                    }
-                    return Ok(output(
-                        read.empty_personal_home()
-                            .ok_or_else(|| tool_error("Personal directory unavailable"))?,
-                    ));
-                }
-                let canonical = read.canonical_command().map_err(tool_error)?;
-                let mut scoped = shell.clone();
-                let operation = Box::pin(self.access_command(
-                    key,
-                    bearer,
-                    client,
-                    &mut scoped,
-                    &canonical,
-                    check,
-                ));
-                let result = if read.is_content() {
-                    // No detached retries; timeout drops the delegated future
-                    // rather than impersonating a completed byte range.
-                    crate::virtual_layout::read_contract::bounded_operation(
-                        operation,
-                        Duration::from_secs(30),
-                    )
-                    .await
-                    .map_err(tool_error)??
-                } else {
-                    operation.await?
-                };
-                if result["isError"] == true {
-                    return Ok(result);
-                }
-                let projected = crate::virtual_layout::read_contract::project(
-                    &read,
-                    result["structuredContent"].clone(),
-                )
-                .map_err(tool_error)?;
-                if read.is_content() {
-                    return Ok(json!({
-                        "content":[{"type":"text","text":projected["base64"]}],
-                        "structuredContent":projected
-                    }));
-                }
-                return Ok(output(projected));
-            }
-            let contract = super::layout::check(arg).map_err(tool_error)?;
-            let mut value = serde_json::to_value(contract)
-                .map_err(|_| tool_error("layout capability is unavailable"))?;
-            if enabled {
-                value["read_only_projection"] = json!({
-                    "schema":2,"envelope":"layout read","views":["fhs"],
-                    "operations": if file_read_enabled { vec!["ls","stat","read"] } else { vec!["ls","stat"] },
-                    "mount_read_only":file_read_enabled,
-                });
-            }
-            return Ok(output(value));
-        }
         if matches!(
             verb,
             "request" | "invite" | "probe" | "inbox" | "cancel" | "team"
@@ -1550,6 +1443,7 @@ impl Relay {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
     use super::*;
 
     #[tokio::test]

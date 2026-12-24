@@ -7,7 +7,6 @@ on:
     paths:
       - 'plugins/**'
       - 'src/config/plugin.rs'
-      - 'src/config/layout.rs'
       - 'src/config/commands.rs'
       - 'src/server_trust.rs'
       - 'src/publisher_oauth.rs'
@@ -36,7 +35,6 @@ on:
     paths:
       - 'plugins/**'
       - 'src/config/plugin.rs'
-      - 'src/config/layout.rs'
       - 'src/config/commands.rs'
       - 'src/server_trust.rs'
       - 'src/publisher_oauth.rs'

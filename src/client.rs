@@ -570,7 +570,7 @@ async fn filesystem_command(
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         if command == "mount" {
             println!(
-                "Usage: ssmcp mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME [--layout fhs --read-only]]\n\nExpose a local or remote filesystem tree through FUSE on Linux."
+                "Usage: ssmcp mount DIRECTORY [--target ALIAS | --remote URL --token-env NAME]\n\nExpose a local or remote filesystem tree through FUSE on Linux."
             );
         } else {
             println!(
@@ -597,22 +597,11 @@ async fn filesystem_command(
     let mut target = None;
     let mut remote = None;
     let mut token_env = None;
-    let mut layout = None;
-    let mut read_only = false;
     while let Some(option) = values.get(index) {
-        if *option == "--read-only" {
-            if read_only {
-                return Err("duplicate --read-only".into());
-            }
-            read_only = true;
-            index += 1;
-            continue;
-        }
         let slot = match *option {
             "--target" => &mut target,
             "--remote" => &mut remote,
             "--token-env" => &mut token_env,
-            "--layout" => &mut layout,
             "--" => {
                 index += 1;
                 break;
@@ -625,15 +614,6 @@ async fn filesystem_command(
         *slot = Some(*values.get(index + 1).ok_or("option needs a value")?);
         index += 2;
     }
-    let fhs_read_only = match (layout, read_only) {
-        (None, false) => false,
-        (Some("fhs"), true) if command == "mount" && remote.is_some() => true,
-        _ => {
-            return Err(
-                "FHS layout requires explicit --layout fhs --read-only on a remote mount".into(),
-            );
-        }
-    };
     if remote.is_some() && target.is_some() {
         return Err("--target and --remote are mutually exclusive".into());
     }
@@ -658,11 +638,7 @@ async fn filesystem_command(
         #[cfg(target_os = "linux")]
         {
             if let Some(directory) = directory {
-                let mounted = if fhs_read_only {
-                    mcpfs::mount_remote_fhs(&directory, endpoint, token_env).await?
-                } else {
-                    mcpfs::mount_remote(&directory, endpoint, token_env).await?
-                };
+                let mounted = mcpfs::mount_remote(&directory, endpoint, token_env).await?;
                 eprintln!(
                     "ssmcp: mounted {endpoint} at {}",
                     mounted.directory().display()
@@ -677,7 +653,7 @@ async fn filesystem_command(
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (endpoint, token_env, fhs_read_only);
+            let _ = (endpoint, token_env);
             return Err("remote shell and FUSE mounting currently require Linux".into());
         }
     }
