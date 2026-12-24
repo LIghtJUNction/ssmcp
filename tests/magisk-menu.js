@@ -17,7 +17,7 @@ const peer = { challenge: "observed-nonce", authority: "relay.example:443", fing
 function node(tagName) {
   return {
     tagName, textContent: "", value: "", hidden: false, disabled: false, children: [],
-    dataset: {}, setAttribute(key,value) { this[key]=value; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() { this.focused = true; },
+    dataset: {}, setAttribute(key,value) { this[key]=value; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0, focus() { this.focused = true; }, scrollIntoView() { this.scrolled = true; },
     set innerHTML(_) { throw new Error("menu must render untrusted strings as text"); },
     append(child) { this.children.push(child); child.remove = () => this.children.splice(this.children.indexOf(child), 1); },
     replaceChildren() { this.children = []; },
@@ -607,6 +607,24 @@ async function main() {
     assert.equal(ui.documentElement.lang,"zh-CN");
     assert.equal(ui.documentElement.dataset.theme,"dark");
     assert.deepEqual(JSON.parse(ui.storage.get("ssmcp-menu-ui-v1")),{language:"zh-CN",theme:"dark"});
+  }
+  {
+    const ui = await fixture();
+    const previousCalls = ui.calls.length;
+    const previousRequests = ui.requests.length;
+    for (const [shortcut, target, expands] of [
+      ["home", "home", false], ["relays", "relay-section", false],
+      ["plugins", "plugins", true], ["settings", "preferences", true],
+    ]) {
+      ui.elements.get("#nav-" + shortcut).onclick();
+      const section = ui.elements.get("#" + target);
+      assert.ok(section.scrolled && section.focused);
+      if (expands) assert.equal(section.open, true);
+    }
+    assert.equal(ui.calls.length, previousCalls);
+    assert.equal(ui.requests.length, previousRequests);
+    assert.equal(ui.elements.get("#trust").hidden, false);
+    assert.deepEqual(ui.confirms, []);
   }
   {
     // The server copy works across a newly opened menu on another origin.

@@ -172,3 +172,6 @@ plugin_disable_before_config=请先禁用预设再修改端口，保存后重新
 plugin_port=本地 p2mcp 端口
 plugin_port_confirm=将禁用的预设保存为本地端口 {port}？不会启动或启用服务。
 menu_kicker=本机工作台
+menu_home=首页
+menu_settings=设置
+relay_status_empty=暂无中继状态。

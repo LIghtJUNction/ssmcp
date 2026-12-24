@@ -832,6 +832,20 @@ logs.ontoggle = async () => {
 };
 plugins.ontoggle = () => plugins.open && loadPlugins();
 pluginsRefresh.onclick = loadPlugins;
+// Section shortcuts keep approval, editor and error states mounted. Do not
+// navigate by URL fragment: the initial fragment is the local session token.
+for (const [navId, targetId, expand] of [
+  ["nav-home", "home", false], ["nav-relays", "relay-section", false],
+  ["nav-plugins", "plugins", true], ["nav-settings", "preferences", true],
+]) {
+  document.querySelector("#" + navId).onclick = () => {
+    const target = document.querySelector("#" + targetId);
+    if (expand) target.open = true;
+    target.scrollIntoView({block: "start"});
+    target.focus({preventScroll: true});
+  };
+}
+
 language.onchange = changePreferences;
 theme.onchange = changePreferences;
 window.addEventListener?.("languagechange", () => {
