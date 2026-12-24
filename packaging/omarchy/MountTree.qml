@@ -33,6 +33,7 @@ FocusScope {
   readonly property var kinds: ["http", "stdio"]
   readonly property var leftRows: treeRows(snapshot.resources, localCollapsed)
   readonly property var rightRows: treeRows(effective(), remoteCollapsed)
+  readonly property bool compact: width < Commons.Style.space(600)
 
   function openFor(newScope, customized) {
     scope = newScope
@@ -105,7 +106,33 @@ FocusScope {
   }
 
   function label(item) {
-    return (item.alias ? "/" + item.alias + "/  →  " : "") + "/" + item.address + "/"
+    return (item.alias ? item.alias + "  ·  " : "") + item.address
+  }
+
+  function selectLocal(row) {
+    if (!row.source && !row.registered) return
+    selected = row
+    if (creating && !creatingLocal && row.registered)
+      sourceField.text = "resource:" + row.path
+  }
+
+  function toggleRow(row, local, collapsed) {
+    if (!row.children) return
+    const state = local ? localCollapsed : remoteCollapsed
+    const next = Object.assign({}, state)
+    next[row.path] = collapsed === undefined ? !state[row.path] : collapsed
+    if (local) localCollapsed = next
+    else remoteCollapsed = next
+  }
+
+  function rowMenu(row, local) {
+    if (local) {
+      localContextMenu.directory = row.folder ? row.path : root.parentOf(row.path)
+      localContextMenu.popup()
+    } else {
+      root.contextEntry = row
+      contextMenu.popup()
+    }
   }
 
   function createLocalAt(parent) {
@@ -278,21 +305,47 @@ FocusScope {
 
   ColumnLayout {
     anchors.fill: parent
-    spacing: Commons.Style.space(10)
+    spacing: Commons.Style.space(8)
 
     RowLayout {
       Layout.fillWidth: true
-      Ui.Button { text: strings.t("back"); focusable: true; onClicked: root.backRequested() }
+      spacing: Commons.Style.space(4)
+      Ui.Button {
+        text: "‹"
+        tooltipText: strings.t("back")
+        Accessible.name: strings.t("back")
+        focusable: true
+        onClicked: root.backRequested()
+      }
       Text {
         text: strings.t("mountTree")
         Layout.fillWidth: true
         color: Commons.Color.foreground
         font.bold: true
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.body * 1.15
+        elide: Text.ElideRight
       }
-      Ui.Button { text: strings.t("reload"); focusable: true; enabled: !root.operation; onClicked: root.request("tree") }
-      Ui.Button { text: strings.t("pluginManager"); focusable: true; enabled: !root.operation; onClicked: root.pluginsRequested() }
-      Ui.Button { text: strings.t("mountTextEditor"); focusable: true; enabled: !root.operation; onClicked: root.textRequested() }
+      ToolbarButton {
+        text: root.compact ? "↻" : strings.t("reload")
+        tooltipText: strings.t("reload")
+        Accessible.name: tooltipText
+        enabled: !root.operation
+        onClicked: root.request("tree")
+      }
+      ToolbarButton {
+        text: root.compact ? "󰐱" : strings.t("pluginManager")
+        tooltipText: strings.t("pluginManager")
+        Accessible.name: tooltipText
+        enabled: !root.operation
+        onClicked: root.pluginsRequested()
+      }
+      ToolbarButton {
+        text: root.compact ? "TOML" : strings.t("mountTextEditor")
+        tooltipText: strings.t("mountTextEditor")
+        Accessible.name: tooltipText
+        enabled: !root.operation
+        onClicked: root.textRequested()
+      }
     }
 
     Text {
@@ -306,10 +359,17 @@ FocusScope {
 
     RowLayout {
       Layout.fillWidth: true
+      spacing: Commons.Style.space(10)
+      Text {
+        text: strings.t("mountReceiver")
+        color: Commons.Color.muted
+        font.pixelSize: Commons.Style.font.bodySmall
+      }
       TreeCombo {
         id: receiver
         Layout.fillWidth: true
         editable: true
+        Accessible.name: strings.t("mountReceiver")
         model: root.snapshot.hosts.map(host => ({name: root.label(host), target: host.target}))
         textRole: "name"
         valueRole: "target"
@@ -321,18 +381,18 @@ FocusScope {
           else root.message = strings.t("targetHint")
         }
       }
-      Ui.Button {
-        text: strings.t("mountNew")
-        focusable: true
-        enabled: !root.operation && root.snapshot.revision !== undefined
-        onClicked: root.createAt("/")
-      }
+    }
+
+    Rectangle {
+      Layout.fillWidth: true
+      Layout.preferredHeight: 1
+      color: Qt.alpha(Commons.Color.foreground, 0.13)
     }
 
     RowLayout {
       Layout.fillWidth: true
       Layout.fillHeight: true
-      spacing: Commons.Style.space(10)
+      spacing: Commons.Style.space(13)
 
       TreePane {
         Layout.fillWidth: true
@@ -342,18 +402,26 @@ FocusScope {
         emptyText: strings.t("mountNoSources")
         model: root.leftRows
         local: true
+        actionText: strings.t("localResourceAdd")
+        onAction: root.createLocalAt("/")
       }
-
+      Rectangle {
+        Layout.fillHeight: true
+        Layout.preferredWidth: 1
+        color: Qt.alpha(Commons.Color.foreground, 0.13)
+      }
       TreePane {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 1
         title: strings.t("mountRemote")
+        actionText: strings.t("mountNew")
+        onAction: root.createAt("/")
         model: [Object.assign({kind: "directory"}, root.effective().find(row => row.path === "/") || {}, {
-          path: "/", name: root.host ? "/" + root.host.address + "/"
-            : root.target ? "/" + root.target.split("@")[1] + ":443/" : strings.t("mountShared"),
+          path: "/", name: "/",
           depth: 0, folder: true, children: root.rightRows.length > 0
-        })].concat(root.rightRows.map(row => Object.assign({}, row, {depth: row.depth + 1})))
+        })].concat(root.remoteCollapsed["/"] ? [] :
+          root.rightRows.map(row => Object.assign({}, row, {depth: row.depth + 1})))
       }
     }
 
@@ -460,6 +528,13 @@ FocusScope {
     }
   }
 
+  component ToolbarButton: Ui.Button {
+    focusable: true
+    horizontalPadding: Commons.Style.space(8)
+    verticalPadding: Commons.Style.space(6)
+    fontSize: Commons.Style.font.bodySmall
+  }
+
   component TreeCombo: ComboBox {
     palette.base: Commons.Color.background
     palette.text: Commons.Color.foreground
@@ -469,6 +544,13 @@ FocusScope {
     palette.buttonText: Commons.Color.foreground
     palette.highlight: Commons.Color.accent
     palette.highlightedText: Commons.Color.background
+    background: Rectangle {
+      implicitHeight: Commons.Style.space(36)
+      radius: Commons.Style.space(7)
+      color: Qt.alpha(Commons.Color.foreground, 0.06)
+      border.width: parent.activeFocus ? 1 : 0
+      border.color: Commons.Color.accent
+    }
   }
 
   component TreeField: TextField {
@@ -485,20 +567,34 @@ FocusScope {
     property string emptyText: ""
     property var model: []
     property bool local: false
+    property string actionText: ""
+    signal action()
+    spacing: Commons.Style.space(5)
 
-    Text {
-      text: pane.title
-      color: Commons.Color.foreground
-      font.bold: true
-      font.pixelSize: Commons.Style.font.body
+    RowLayout {
+      Layout.fillWidth: true
+      Text {
+        Layout.fillWidth: true
+        text: pane.title
+        color: Commons.Color.foreground
+        font.bold: true
+        font.pixelSize: Commons.Style.font.body
+        elide: Text.ElideRight
+      }
+      ToolbarButton {
+        text: root.compact ? "+" : "+ " + pane.actionText
+        tooltipText: pane.actionText
+        Accessible.name: pane.actionText
+        foreground: Commons.Color.accent
+        enabled: !root.operation && root.snapshot.revision !== undefined
+        visible: pane.actionText !== ""
+        onClicked: pane.action()
+      }
     }
 
-    Rectangle {
+    Item {
       Layout.fillWidth: true
       Layout.fillHeight: true
-      color: Qt.tint(Commons.Color.background, Qt.alpha(Commons.Color.foreground, 0.04))
-      border.color: Qt.alpha(Commons.Color.foreground, 0.18)
-      radius: Commons.Style.space(5)
 
       Text {
         anchors.centerIn: parent
@@ -518,26 +614,67 @@ FocusScope {
       }
 
       ListView {
+        id: list
         acceptedButtons: Qt.LeftButton
         anchors.fill: parent
-        anchors.margins: Commons.Style.space(4)
         clip: true
         model: pane.model
+        activeFocusOnTab: true
+        keyNavigationEnabled: true
+        Accessible.role: Accessible.Tree
+        Accessible.name: pane.title
         ScrollBar.vertical: ScrollBar {}
+        Keys.onLeftPressed: {
+          if (currentItem) root.toggleRow(currentItem.modelData,pane.local,true)
+        }
+        Keys.onRightPressed: {
+          if (currentItem) root.toggleRow(currentItem.modelData,pane.local,false)
+        }
+        Keys.onReturnPressed: {
+          if (!currentItem) return
+          const entry = currentItem.modelData
+          if (pane.local) root.selectLocal(entry)
+          else if (entry.editable && !root.operation) { root.editEntry(entry); return }
+          root.toggleRow(entry,pane.local)
+        }
+        Keys.onPressed: function(event) {
+          if (!currentItem) return
+          if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+            root.rowMenu(currentItem.modelData,pane.local)
+            event.accepted = true
+          }
+        }
 
         delegate: Item {
           id: row
           required property var modelData
+          required property int index
           objectName: (pane.local ? "local:" : "remote:") + modelData.path
           width: ListView.view.width
-          height: Commons.Style.space(29)
+          height: Commons.Style.space(32)
           readonly property bool highlighted: mouse.containsMouse || drop.containsDrag
             || (pane.local && root.selected?.path === modelData.path)
+          readonly property bool keyboardFocus: list.activeFocus && row.ListView.isCurrentItem
+          readonly property string kindLabel: row.modelData.transport
+            || (row.modelData.source && row.modelData.source.startsWith("resource:") ? "resource" : row.modelData.kind)
+            || (row.modelData.source ? "unknown" : "")
+          Accessible.role: Accessible.TreeItem
+          Accessible.name: row.modelData.name
+          Accessible.description: row.modelData.path + (row.kindLabel ? " · " + strings.t("mountKind." + row.kindLabel) : "")
+            + (row.modelData.mode ? " · " + row.modelData.mode : "")
+          Accessible.selected: row.keyboardFocus || (pane.local && root.selected?.path === modelData.path)
+          Accessible.onPressAction: {
+            if (pane.local) root.selectLocal(row.modelData)
+            else if (row.modelData.editable && !root.operation) { root.editEntry(row.modelData); return }
+            root.toggleRow(row.modelData,pane.local)
+          }
 
           Rectangle {
             anchors.fill: parent
             radius: Commons.Style.space(4)
-            color: row.highlighted ? Qt.alpha(Commons.Color.accent, 0.18) : "transparent"
+            color: row.highlighted || row.keyboardFocus ? Qt.alpha(Commons.Color.accent, 0.12) : "transparent"
+            border.width: row.keyboardFocus ? 1 : 0
+            border.color: Commons.Color.accent
           }
 
           RowLayout {
@@ -548,11 +685,20 @@ FocusScope {
             Text {
               text: row.modelData.children
                 ? ((pane.local ? root.localCollapsed : root.remoteCollapsed)[row.modelData.path] ? "▸" : "▾")
-                : row.modelData.folder ? "▱" : "·"
+                : " "
               color: Commons.Color.muted
               font.pixelSize: Commons.Style.font.body
               horizontalAlignment: Text.AlignHCenter
               Layout.preferredWidth: Commons.Style.space(12)
+            }
+            Text {
+              text: row.modelData.transport || row.kindLabel === "resource" ? "󰘦"
+                : row.modelData.folder ? "󰉋" : "󰈔"
+              color: row.modelData.folder ? Commons.Color.accent : Commons.Color.muted
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.icon
+              Layout.preferredWidth: Commons.Style.space(20)
+              horizontalAlignment: Text.AlignHCenter
             }
             Text {
               Layout.fillWidth: true
@@ -569,8 +715,8 @@ FocusScope {
               font.pixelSize: Commons.Style.font.bodySmall
             }
             Text {
-              visible: !row.modelData.folder && row.modelData.kind !== undefined
-              text: strings.t("mountKind." + row.modelData.kind)
+              visible: !root.compact && row.kindLabel !== "" && Boolean(row.modelData.source || row.modelData.transport || row.modelData.mode)
+              text: row.kindLabel ? strings.t("mountKind." + row.kindLabel) : ""
               color: Commons.Color.muted
               font.pixelSize: Commons.Style.font.bodySmall
             }
@@ -595,31 +741,17 @@ FocusScope {
             drag.target: pane.local && Boolean(row.modelData.source) ? ghost : null
             onPressed: function(event) {
               if (pane.local && (row.modelData.source || row.modelData.registered) && event.button === Qt.LeftButton) {
-                root.selected = row.modelData
-                if (root.creating && !root.creatingLocal
-                    && row.modelData.registered) sourceField.text = "resource:" + row.modelData.path
+                root.selectLocal(row.modelData)
                 ghost.x = event.x
                 ghost.y = event.y
               }
             }
             onReleased: if (ghost.Drag.active) ghost.Drag.drop()
             onClicked: function(event) {
-              if (event.button === Qt.RightButton) {
-                if (pane.local) {
-                  localContextMenu.directory = row.modelData.folder
-                    ? row.modelData.path : root.parentOf(row.modelData.path)
-                  localContextMenu.popup()
-                } else {
-                  root.contextEntry = row.modelData
-                  contextMenu.popup()
-                }
-              } else if (row.modelData.children) {
-                const map = pane.local ? root.localCollapsed : root.remoteCollapsed
-                const next = Object.assign({}, map)
-                next[row.modelData.path] = !map[row.modelData.path]
-                if (pane.local) root.localCollapsed = next
-                else root.remoteCollapsed = next
-              }
+              list.currentIndex = row.index
+              list.forceActiveFocus()
+              if (event.button === Qt.RightButton) root.rowMenu(row.modelData,pane.local)
+              else root.toggleRow(row.modelData,pane.local)
             }
             onDoubleClicked: {
               if (!pane.local && row.modelData.editable) root.editEntry(row.modelData)
