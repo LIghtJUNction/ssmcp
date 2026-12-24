@@ -25,6 +25,9 @@ final class Mcp implements AutoCloseable {
         Unauthorized() { super("登录已失效，请重新登录"); }
     }
 
+    static final class FhsUnavailable extends IOException {
+        FhsUnavailable(){super("此中继未开放完整只读 Linux 目录布局 / Full read-only Linux layout is unavailable on this relay");}
+    }
     static final class Denied extends IOException { Denied(){super("当前账户无权访问此资源");} }
     static final class Unavailable extends IOException { Unavailable(){super("中继或设备暂时不可用");} }
 
@@ -72,6 +75,7 @@ final class Mcp implements AutoCloseable {
     private String version;
     private JSONObject info;
     private JSONArray toolList;
+    private Boolean fhsLayout;
     private int serial;
     private boolean closed;
 
@@ -176,6 +180,101 @@ final class Mcp implements AutoCloseable {
             if (preview.length() > PREVIEW) break;
         }
         return preview(preview.toString(), false);
+    }
+
+    synchronized boolean isRelayFilesystem() throws Exception {
+        return "ssmcp-filesystem".equals(initialize().getJSONObject("serverInfo").optString("name"));
+    }
+
+    /** Only the actual authorized relay root's advertised full projection permits FHS. */
+    synchronized boolean layout() throws Exception {
+        if(fhsLayout!=null)return fhsLayout;
+        if(!isRelayFilesystem())return fhsLayout=false;
+        requireFilesystem();
+        JSONObject reply=call("tools/call",shellRequest("layout"));
+        if(reply.optBoolean("isError")){
+            JSONObject data=reply.optJSONObject("structuredContent");
+            if(data!=null&&"human_action_required".equals(data.optString("status"))&&managementLink(data.optString("url"),true))throw new HumanAction(data.getString("url"));
+            if(data!=null&&(data.optInt("errno")==13||"permission_denied".equals(data.optString("status"))))throw new Denied();
+            JSONArray content=reply.optJSONArray("content");
+            JSONObject first=content==null?null:content.optJSONObject(0);
+            String text=first==null?"":first.optString("text");
+            if(FhsLayout.explicitLegacyError(text))return fhsLayout=false;
+            throw new IOException("目录布局查询失败 / Layout capability query failed");
+        }
+        return fhsLayout=FhsLayout.full(reply.optJSONObject("structuredContent"));
+    }
+
+    private JSONObject fhsCall(String path,boolean read) throws Exception {
+        if(path==null||!path.startsWith("/")||path.length()>4096)throw new IOException("无效路径");
+        if(!path.equals("/"))for(String part:path.substring(1).split("/",-1))
+            if(!segment(part)||part.indexOf('\\')>=0)throw new IOException("无效路径");
+        if(!layout())throw new FhsUnavailable();
+        JSONObject request=new JSONObject().put("schema",2).put("view","fhs")
+                .put("op",read?"read":"ls").put("path",path);
+        if(read)request.put("encoding","base64").put("offset",0).put("limit",PREVIEW);
+        JSONObject result;
+        try{result=post("tools/call",shellRequest("layout read "+request));}
+        catch(Expired expired){
+            // The new session must negotiate the same explicit capability before replaying a read.
+            clear();initialize();
+            if(!layout())throw new FhsUnavailable();
+            result=post("tools/call",shellRequest("layout read "+request));
+        }
+        JSONObject data=result.optJSONObject("structuredContent");
+        if(result.optBoolean("isError")){
+            if(data!=null&&"human_action_required".equals(data.optString("status"))
+                    && managementLink(data.optString("url"),true))throw new HumanAction(data.getString("url"));
+            if(data!=null&&(data.optInt("errno")==13||"permission_denied".equals(data.optString("status"))))throw new Denied();
+            JSONArray content=result.optJSONArray("content");
+            JSONObject first=content==null?null:content.optJSONObject(0);
+            String text=first==null?"":first.optString("text");
+            if("read-only virtual layout is not enabled".equals(text)||"virtual layout file reads are not enabled".equals(text)
+                    ||"read-only layout mount root is not enabled".equals(text))throw new FhsUnavailable();
+            if(data!=null&&data.optInt("errno")==2)throw new IOException("目录不存在 / Directory not found");
+            if(data!=null&&data.optInt("errno")==5)throw new Unavailable();
+            throw new IOException("只读目录操作失败，请检查资源权限和设备状态 / Read-only layout operation failed");
+        }
+        if(data==null||!path.equals(data.optString("path")))throw new IOException("中继返回的路径不一致");
+        return data;
+    }
+
+    synchronized JSONArray listFhs(String path) throws Exception {
+        JSONObject data=fhsCall(path,false);
+        if(!"directory".equals(data.optString("kind")))throw new IOException("中继返回了无效的目录");
+        JSONArray entries=data.getJSONArray("entries");
+        if(entries.length()>4096)throw new IOException("目录过大");
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<entries.length();i++){
+            JSONObject item=entries.getJSONObject(i);
+            if(!(item.opt("name") instanceof String))throw new IOException("中继返回了无效的目录项");
+            String name=item.getString("name"),kind=item.optString("kind");
+            String child=FhsLayout.child(path,name);
+            if(!seen.add(name)||!child.equals(item.optString("path"))
+                    ||!("directory".equals(kind)||"file".equals(kind)))throw new IOException("中继返回了无效的目录项");
+            // Display metadata, never route a projected path into a legacy permission mutation.
+            item.remove("can_manage");
+            if(item.has("access_url")&&!managementLink(item.optString("access_url"),false))item.remove("access_url");
+        }
+        return entries;
+    }
+
+    synchronized String readFhs(String path) throws Exception {
+        JSONObject data=fhsCall(path,true);
+        byte[] bytes;
+        if(!(data.opt("base64") instanceof String))throw new IOException("中继返回了无效的文件内容");
+        try{bytes=Base64.getDecoder().decode(data.getString("base64"));}
+        catch(IllegalArgumentException bad){throw new IOException("中继返回了无效的文件内容");}
+        long size=FhsLayout.nonnegativeInteger(data,"size"),next=FhsLayout.nonnegativeInteger(data,"next_offset");
+        Object eof=data.opt("eof");
+        if(FhsLayout.nonnegativeInteger(data,"offset")!=0||next!=bytes.length||bytes.length>PREVIEW
+                ||next!=Math.min(size,(long)PREVIEW)||!(eof instanceof Boolean)||((Boolean)eof)!=(next==size))
+            throw new IOException("中继返回了无效的文件范围");
+        try{
+            String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            if(text.indexOf(0)<0)return preview(text,next<size);
+        }catch(java.nio.charset.CharacterCodingException binary){/* no binary or incomplete UTF-8 preview */}
+        throw new IOException("只读布局仅预览 UTF-8 文本 / Read-only layout previews UTF-8 text only");
     }
 
     synchronized JSONArray list(String path) throws Exception {
@@ -501,6 +600,7 @@ final class Mcp implements AutoCloseable {
         version = null;
         info = null;
         toolList = null;
+        fhsLayout = null;
     }
 
     private void release() {
