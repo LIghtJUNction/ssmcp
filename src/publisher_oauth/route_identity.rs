@@ -83,7 +83,7 @@ struct Stored {
     secret: String,
     mounts: BTreeMap<String, LocalMount>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LocalMount {
     /// HMAC with installation secret; raw native metadata is never persisted.
@@ -291,14 +291,29 @@ impl Identity {
         if self.failed || selected.len() > ROUTES {
             return Err("local personal route selection unavailable".into());
         }
+        // Reconcile every selected source in the same durable transaction.
+        // Deferring rotation until an eventual proof would let a successful
+        // source swap->restore (or mode flip->restore) resurrect the old key.
+        let mut next = BTreeMap::new();
         for target in &selected {
-            self.local_source(mounts, target)?;
+            let source = self.local_source(mounts, target)?;
+            let entry = match self
+                .stored
+                .mounts
+                .get(target)
+                .filter(|old| old.source == source)
+            {
+                Some(old) => old.clone(),
+                None => LocalMount {
+                    source,
+                    mount_key: nonce()?,
+                    route_id: None,
+                },
+            };
+            next.insert(target.clone(), entry);
         }
-        let before = self.stored.mounts.len();
-        self.stored
-            .mounts
-            .retain(|target, _| selected.contains(target));
-        if self.stored.mounts.len() != before {
+        if self.stored.mounts != next {
+            self.stored.mounts = next;
             self.persist()?;
         }
         self.selected = selected;
@@ -548,6 +563,43 @@ mod tests {
         assert!(!serialized.contains(&identity.stored.secret));
         assert!(!serialized.contains(&first.to_string_lossy().to_string()));
         assert!(!serialized.contains(&identity.stored.mounts["/docs"].source));
+        // Unchanged reload is durable-idempotent. A successful source swap
+        // and restore without *any* intervening manifest/proof must rotate
+        // both times, even when restoration looks like the original source.
+        let stable = fs::read(&path).unwrap();
+        let selection = BTreeSet::from(["/docs".into()]);
+        identity.select(&mounts, selection.clone()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), stable);
+        mounts.insert("/docs".into(), dir_mount(&second));
+        identity.select(&mounts, selection.clone()).unwrap();
+        let swapped = identity.stored.mounts["/docs"].mount_key.clone();
+        assert_ne!(swapped, id);
+        assert!(identity.stored.mounts["/docs"].route_id.is_none());
+        mounts.insert("/docs".into(), dir_mount(&first));
+        identity.select(&mounts, selection.clone()).unwrap();
+        let restored = identity.stored.mounts["/docs"].mount_key.clone();
+        assert_ne!(restored, swapped);
+        assert_ne!(restored, id);
+        assert!(identity.stored.mounts["/docs"].route_id.is_none());
+        let restored_route = nonce().unwrap();
+        identity
+            .remember_route(&mounts, "/docs", &restored, &restored_route)
+            .unwrap();
+        mounts.insert("/docs".into(), dir_mount(&first).with_mode(0o500));
+        identity.select(&mounts, selection.clone()).unwrap();
+        let mode = identity.stored.mounts["/docs"].mount_key.clone();
+        assert_ne!(mode, restored);
+        assert!(identity.stored.mounts["/docs"].route_id.is_none());
+        mounts.insert("/docs".into(), dir_mount(&first));
+        identity.select(&mounts, selection).unwrap();
+        let id = identity.stored.mounts["/docs"].mount_key.clone();
+        assert_ne!(id, mode);
+        assert_ne!(id, restored);
+        assert!(identity.stored.mounts["/docs"].route_id.is_none());
+        let route = nonce().unwrap();
+        identity
+            .remember_route(&mounts, "/docs", &id, &route)
+            .unwrap();
         // Explicit source change, same mount target. Old committed ID cannot be used.
         mounts.insert("/docs".into(), dir_mount(&second));
         let new_id = identity.manifest_key(&mounts, "/docs").unwrap();
