@@ -16,6 +16,7 @@ import tempfile
 f=runpy.run_path(str(Path(__file__).with_name("resource-access-e2e.py")))
 OWNER, GUEST=f["OWNER"], f["GUEST"]
 mf=runpy.run_path(str(Path(__file__).with_name("mcpfs.py")))
+layout=runpy.run_path(str(Path(__file__).with_name("layout-contract.py")))
 
 
 
@@ -74,6 +75,7 @@ def main(binaries):
                     stack.callback(c.close)
                 public="/_users/public"
                 for actor in (admin,normal,other):
+                    layout["verify_layout_contract"](actor)
                     names=actor.structured("ls /_users")["entries"]
                     assert any(e["path"]==public for e in names),names
                     assert actor.structured("ls "+public)["kind"]=="directory"
@@ -123,12 +125,13 @@ def main(binaries):
                     f["raw_denied"](site.request("POST","/mcp",denied_token,{"jsonrpc":"2.0","id":1,
                     "method":"initialize","params":{"protocolVersion":f["PROTOCOL"],"capabilities":{},"clientInfo":{"name":"unauth","version":"1"}}}),
                     "unauthenticated public")
+                layout["verify_scoped_layout_denial"](site,admin,f["Mcp"],stack)
         except Exception:
             processes.diagnostics()
             raise
         finally:
             processes.close()
-    print("PASS real TLS public/admin system resources: owner vs two ordinary accounts, protected namespace, explicit management")
+    print("PASS real TLS public/admin system resources: owner vs two ordinary accounts, protected namespace, explicit management; readonly layout discovery and scoped denial")
 
 
 if __name__=="__main__":
