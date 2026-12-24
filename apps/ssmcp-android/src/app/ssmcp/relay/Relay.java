@@ -264,8 +264,8 @@ final class Relay {
         try {
             h.setUseCaches(false);
             h.setInstanceFollowRedirects(false);
-            h.setConnectTimeout(8000);
-            h.setReadTimeout(10000);
+            h.setConnectTimeout(notifications?4000:8000);
+            h.setReadTimeout(notifications?5000:10000);
             h.setRequestProperty("Authorization","Bearer "+g.getString("management_token"));
             h.setRequestProperty("Accept","application/json");
             if(notifications)h.setRequestProperty("Accept-Language",Words.english(app)?"en-US":"zh-CN");

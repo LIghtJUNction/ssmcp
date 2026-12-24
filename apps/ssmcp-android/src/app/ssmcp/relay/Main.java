@@ -82,8 +82,11 @@ public final class Main extends Surface {
     private int approvals;
     private boolean managed;
     private final Runnable refreshInbox=()->{if(visible && mode.equals("home") && tab==2 && !busy)reloadInbox();};
-    private LinearLayout queue,content;
-    private String inboxText;
+    private LinearLayout queue,noticeQueue,content;
+    private String inboxText,noticeText,noticeAccount="";
+    private boolean noticeLoading;
+    private int noticeRequest;
+    private final java.util.Set<String> nativeNoticeIds=new java.util.HashSet<>();
     private final BrowseStore store=new BrowseStore();
     private final Runnable releaseConnection=()->IO.execute(store::close);
     private Page activePage;
@@ -189,7 +192,8 @@ public final class Main extends Surface {
         desk.close();reset();releaseConnection.run();super.onDestroy();
     }
     private void reset(){
-        generation++;desk.resetPreviewContext();busy=false;queue=null;
+        generation++;desk.resetPreviewContext();busy=false;queue=null;noticeQueue=null;
+        noticeLoading=false;noticeRequest++;noticeText=null;noticeAccount="";nativeNoticeIds.clear();
         announcement=null;refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
         activePage=null;displayed=null;content=null;hint=null;inboxText=null;directoryQuery="";
         awaitingBrowser=false;retrySignIn=null;
@@ -843,6 +847,15 @@ public final class Main extends Surface {
     }
     // This is browser-only: no app session or management token is exported.
     private void openAccessTab(String url,String origin){
+        openAccessTab(url,origin,()->true);
+    }
+    private boolean allowBrowserLaunch(java.util.function.BooleanSupplier stillCurrent){
+        if(stillCurrent.getAsBoolean())return true;
+        note(lang("请求状态已变更，请刷新","Request changed. Refresh."));
+        return false;
+    }
+    private void openAccessTab(String url,String origin,java.util.function.BooleanSupplier stillCurrent){
+        if(!allowBrowserLaunch(stillCurrent))return;
         Intent tabIntent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
         Bundle options=new Bundle();
         options.putBinder("android.support.customtabs.extra.SESSION",null);
@@ -864,12 +877,17 @@ public final class Main extends Surface {
         if(selected!=null){
             try{
                 tabIntent.setPackage(selected);
+                if(!allowBrowserLaunch(stillCurrent))return;
                 returningFromAccess=true;startActivity(tabIntent);return;
             }catch(ActivityNotFoundException|SecurityException unavailable){returningFromAccess=false;}
         }
-        new AlertDialog.Builder(this).setTitle(lang("需要在中继确认","Confirm on the relay"))
-                .setMessage("当前浏览器不支持应用内标签。可以选择在浏览器中打开 "+origin+"。")
+        showBrowserFallback(url,origin,stillCurrent);
+    }
+    private AlertDialog showBrowserFallback(String url,String origin,java.util.function.BooleanSupplier stillCurrent){
+        return new AlertDialog.Builder(this).setTitle(lang("需要在中继确认","Confirm on the relay"))
+                .setMessage(lang("当前浏览器不支持应用内标签。可以选择在浏览器中打开 ","Your browser does not support in-app tabs. You can open ")+origin+lang("。"," in your browser."))
                 .setNegativeButton(lang("取消","Cancel"),null).setPositiveButton(lang("打开浏览器","Open browser"),(d,i)->{
+                    if(!allowBrowserLaunch(stillCurrent))return;
                     returningFromAccess=true;browser(url);
                 }).show();
     }
@@ -917,7 +935,10 @@ public final class Main extends Surface {
             || "worker".equals(profile.optString("kind"));}
     private void authorization(LinearLayout l){
         if(managed){
-            queue=add(l,line(true));reloadInbox();
+            queue=add(l,line(true));
+            section(l,lang("资源授权通知","Resource access notices"));
+            noticeQueue=add(l,line(true));
+            reloadInbox();
         }else{
             text(l,lang("此中继需要在确认页完成审批。","This relay requires approval on its website."),15,sub,false);
         }
@@ -932,9 +953,20 @@ public final class Main extends Surface {
                 && current.id.equals(relay.id) && target.current() && relay.current(target.epoch)
                 && !isFinishing() && !isDestroyed();
     }
+    private void openOwnerNotice(Page target,Relay relay,String url,long expires){
+        // A delayed fallback dialog must not outlive the exact account, page,
+        // app lifecycle, lock or approval expiry. The browser still owns
+        // its own authentication and explicit human confirmation.
+        openAccessTab(url,relay.origin,ownerNoticeGuard(target,relay,url,expires));
+    }
+    private java.util.function.BooleanSupplier ownerNoticeGuard(Page target,Relay relay,String url,long expires){
+        return ()->ownerNoticeContext(target,relay) && (expires==0
+                ?url.equals(relay.origin+"/account/grants") || url.equals(relay.origin+"/account/notifications")
+                :expires>Relay.now() && OwnerNotice.reviewLink(relay.origin,url));
+    }
     private void ownGrantLink(LinearLayout l,Page target,Relay relay){
         row(l,"lock",lang("我的授权与撤销","My grants and revocation"),lang("在中继核对并确认撤销","Review and confirm revocation on the relay"),sub,
-                ()->{if(ownerNoticeContext(target,relay))openAccess(relay.origin+"/account/grants");});
+                ()->openOwnerNotice(target,relay,relay.origin+"/account/grants",0));
     }
     private void reloadInbox(){
         if(queue==null||busy||!managed)return;
@@ -943,95 +975,127 @@ public final class Main extends Surface {
         Relay r=current;
         Page target=activePage;
         busy=true;
-        run(()->{
-            JSONObject device=r.inbox();
-            JSONObject notices=null;
-            boolean noticeError=false;
-            try{notices=r.notifications(target.epoch);}catch(Exception unavailable){noticeError=true;}
-            return new Object[]{device,notices,noticeError};
-        },result->{
-            JSONObject box=(JSONObject)result[0],notices=(JSONObject)result[1];
-            boolean noticeError=(Boolean)result[2];
+        run(r::inbox,box->{
             busy=false;
             if(!target.current()){refreshed(false);return;}
             refreshed(true);lastBadge=BrowseStore.now();
             JSONArray raw=box.optJSONArray("requests"),items=new JSONArray();
             if(raw!=null)Watch.reconcile(this,r,target.epoch,raw);
-            if(raw!=null)for(int i=0;i<raw.length();i++)
-                if(Review.valid(raw.optJSONObject(i)))items.put(raw.optJSONObject(i));
-            String account=box.optString("account");
-            // An unchanged response can cross an expiry boundary while the
-            // app is in the background. Include only the expiry state, not
-            // wall-clock seconds, in the render identity.
-            StringBuilder expiryState=new StringBuilder();
-            JSONArray noticeItems=notices==null?null:notices.optJSONArray("notifications");
-            if(noticeItems!=null)for(int i=0;i<Math.min(noticeItems.length(),100);i++){
-                JSONObject item=noticeItems.optJSONObject(i);
-                expiryState.append(item!=null && item.optLong("expires_at")>Relay.now()?'1':'0');
-            }
-            String signature=account+"\n"+items+"\n"+notices+"\n"+noticeError+"\n"+expiryState;
-            if(visible)clock.postDelayed(refreshInbox,20000);
-            if(signature.equals(inboxText))return;
-            inboxText=signature;
-            l.removeAllViews();approvals=0;
-            username=account;
-            TextView owner=text(l,account.isEmpty()?r.label:account,14,sub,true);
-            if(!account.isEmpty())hit(owner,0,10,()->RelayPanel.copy(this,account));
-            space(l,18);
-            if(items!=null)for(int i=0;i<items.length();i++){
-                JSONObject req=items.optJSONObject(i);
+            nativeNoticeIds.clear();
+            if(raw!=null)for(int i=0;i<raw.length();i++){
+                JSONObject req=raw.optJSONObject(i);
                 if(!Review.valid(req))continue;
-                approvals++;
-                boolean number="number".equals(req.optString("mode"));
-                row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
+                items.put(req);
+                if("tap".equals(req.optString("mode")) && req.optString("id").matches("[a-f0-9]{32}"))
+                    nativeNoticeIds.add(req.optString("id"));
             }
-            if(approvals==0)row(l,"yes",lang("暂无待审批设备请求","No pending device requests"),null,good,null);
-            section(l,lang("资源授权通知","Resource access notices"));
-            if(noticeError){
-                row(l,"refresh",lang("资源通知暂不可用","Resource notices unavailable"),lang("点按重试","Tap to retry"),red,this::reloadInbox);
-            }else if(notices==null){
-                text(l,lang("此中继尚未提供资源通知列表。设备审批仍可使用。","This relay does not yet provide resource notices. Device approvals are available."),14,sub,false);
-            }else if(!account.isEmpty() && account.equals(notices.optString("account")) && notices.has("in_app_enabled") && Boolean.FALSE.equals(notices.opt("in_app_enabled"))){
-                text(l,lang("已在中继关闭应用内资源通知；现有设备审批保持可用。","In-app resource notices are disabled on this relay. Device approvals remain available."),14,sub,false);
-                row(l,"web",lang("中继通知设置","Relay notification settings"),null,sub,
-                        ()->{if(ownerNoticeContext(target,r))openAccess(r.origin+"/account/notifications");});
-                ownGrantLink(l,target,r);
-            }else{
-                JSONArray entries=notices.optJSONArray("notifications");
-                int shown=0;
-                if(entries==null || account.isEmpty() || !account.equals(notices.optString("account"))){
-                    text(l,lang("资源通知格式不可用","Resource notices unavailable"),14,sub,false);
-                }else{
-                    for(int i=0;i<Math.min(entries.length(),100);i++){
-                        JSONObject item=entries.optJSONObject(i);
-                        if(item==null || !OwnerNotice.valid(item.optString("kind"),item.optString("status"),
-                                item.optString("title"),item.optLong("expires_at")))continue;
-                        String status=item.optString("status"),title=item.optString("title"),url=item.optString("review_url","");
-                        boolean pending="pending".equals(status) && item.optLong("expires_at")>Relay.now();
-                        String detail=pending?lang("等待确认","Pending review"):"expired".equals(status)||"pending".equals(status)
-                                ?lang("已过期","Expired"):lang("已处理","Handled");
-                        boolean link=pending && OwnerNotice.reviewLink(r.origin,url);
-                        ++shown;
-                        row(l,"shield",title,detail,pending?blue:sub,link?()->{
-                            if(ownerNoticeContext(target,r) && item.optLong("expires_at")>Relay.now()){
-                                openAccess(url);
-                            }else note(lang("请求状态已变更，请刷新","Request changed. Refresh."));
-                        }:null);
-                    }
-                    if(shown==0)text(l,lang("当前没有可显示的资源通知","No resource notices to show"),14,sub,false);
-                    if(notices.optBoolean("has_more"))text(l,lang("更多记录可在中继查看","More items on the relay"),13,sub,false);
-                    row(l,"web",lang("中继通知页面","Relay notification page"),null,sub,
-                            ()->{if(ownerNoticeContext(target,r))openAccess(r.origin+"/account/notifications");});
-                    text(l,lang("此列表显示中继当前可用记录，并非永久历史。","This list shows records currently retained by the relay, not permanent history."),13,sub,false);
-                    ownGrantLink(l,target,r);
+            String account=box.optString("account");
+            String signature=account+"\n"+items;
+            if(visible)clock.postDelayed(refreshInbox,20000);
+            if(!signature.equals(inboxText)){
+                inboxText=signature;
+                l.removeAllViews();approvals=0;
+                username=account;
+                TextView owner=text(l,account.isEmpty()?r.label:account,14,sub,true);
+                if(!account.isEmpty())hit(owner,0,10,()->RelayPanel.copy(this,account));
+                space(l,18);
+                for(int i=0;i<items.length();i++){
+                    JSONObject req=items.optJSONObject(i);
+                    if(!Review.valid(req))continue;
+                    approvals++;
+                    boolean number="number".equals(req.optString("mode"));
+                    row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
                 }
+                if(approvals==0)row(l,"yes",lang("暂无待审批请求","No pending requests"),null,good,null);
+                navigation();
             }
-            navigation();
+            // Render the legacy, already-authorized approvals immediately.
+            // Optional notices must never hold up this list or its Watch IPC.
+            if(!account.equals(noticeAccount)){
+                noticeAccount=account;noticeText=null;noticeRequest++;noticeLoading=false;
+                if(noticeQueue!=null)noticeQueue.removeAllViews();
+            }
+            reloadNotices(r,target,account);
         },e->{
             busy=false;refreshed(false);inboxText=null;l.removeAllViews();approvals=0;navigation();
+            noticeRequest++;noticeLoading=false;noticeAccount="";noticeText=null;nativeNoticeIds.clear();
+            if(noticeQueue!=null){
+                noticeQueue.removeAllViews();
+                text(noticeQueue,lang("资源通知暂不可用","Resource notices unavailable"),14,sub,false);
+            }
             if(visible)clock.postDelayed(refreshInbox,30000);
             row(l,"refresh",error(e),lang("点按重试","Tap to retry"),red,this::reloadInbox);
         });
+    }
+    private void reloadNotices(Relay r,Page target,String account){
+        if(noticeQueue==null || noticeLoading || !ownerNoticeContext(target,r))return;
+        LinearLayout l=noticeQueue;int request=++noticeRequest;
+        noticeLoading=true;
+        if(l.getChildCount()==0)text(l,lang("正在读取资源通知…","Loading resource notices…"),14,sub,false);
+        run(()->r.notifications(target.epoch),notices->{
+            if(request!=noticeRequest)return;
+            noticeLoading=false;
+            if(!ownerNoticeContext(target,r) || l!=noticeQueue || !account.equals(noticeAccount))return;
+            renderNotices(l,r,target,account,notices);
+        },error->{
+            if(request!=noticeRequest)return;
+            noticeLoading=false;
+            if(!ownerNoticeContext(target,r) || l!=noticeQueue || !account.equals(noticeAccount))return;
+            noticeText=null;l.removeAllViews();
+            row(l,"refresh",lang("资源通知暂不可用","Resource notices unavailable"),lang("点按重试","Tap to retry"),red,
+                    ()->reloadNotices(r,target,account));
+        });
+    }
+    private void renderNotices(LinearLayout l,Relay r,Page target,String account,JSONObject notices){
+        // Byte-identical replies may cross an expiry boundary in background.
+        StringBuilder expiryState=new StringBuilder();
+        JSONArray entries=notices==null?null:notices.optJSONArray("notifications");
+        if(entries!=null)for(int i=0;i<Math.min(entries.length(),100);i++){
+            JSONObject item=entries.optJSONObject(i);
+            expiryState.append(item!=null && item.optLong("expires_at")>Relay.now()?'1':'0');
+        }
+        String signature=account+"\n"+notices+"\n"+new java.util.TreeSet<>(nativeNoticeIds)+"\n"+expiryState;
+        if(signature.equals(noticeText))return;
+        noticeText=signature;l.removeAllViews();
+        if(notices==null){
+            text(l,lang("此中继尚未提供资源通知列表。原有审批仍可使用。","This relay does not yet provide resource notices. Existing approvals remain available."),14,sub,false);
+            return;
+        }
+        if(account.isEmpty() || !account.equals(notices.optString("account")) || entries==null){
+            text(l,lang("资源通知格式不可用","Resource notices unavailable"),14,sub,false);
+            return;
+        }
+        if(notices.has("in_app_enabled") && Boolean.FALSE.equals(notices.opt("in_app_enabled"))){
+            text(l,lang("已在中继关闭应用内资源通知；原有审批保持可用。","In-app resource notices are disabled on this relay. Existing approvals remain available."),14,sub,false);
+            row(l,"web",lang("中继通知设置","Relay notification settings"),null,sub,
+                    ()->openOwnerNotice(target,r,r.origin+"/account/notifications",0));
+            ownGrantLink(l,target,r);
+            return;
+        }
+        int shown=0,duplicates=0;
+        for(int i=0;i<Math.min(entries.length(),100);i++){
+            JSONObject item=entries.optJSONObject(i);
+            if(item==null || !OwnerNotice.valid(item.optString("kind"),item.optString("status"),
+                    item.optString("title"),item.optLong("expires_at")))continue;
+            String status=item.optString("status"),title=item.optString("title"),url=item.optString("review_url","");
+            boolean pending="pending".equals(status) && item.optLong("expires_at")>Relay.now();
+            String id=OwnerNotice.actionId(r.origin,url);
+            // Keep the native human Review when the exact same pending
+            // resource action is also in the notice projection.
+            if(pending && id!=null && nativeNoticeIds.contains(id)){duplicates++;continue;}
+            String detail=pending?lang("等待确认","Pending review"):"expired".equals(status)||"pending".equals(status)
+                    ?lang("已过期","Expired"):lang("已处理","Handled");
+            ++shown;
+            row(l,"shield",title,detail,pending?blue:sub,pending&&id!=null?
+                    ()->openOwnerNotice(target,r,url,item.optLong("expires_at")):null);
+        }
+        if(duplicates>0)text(l,lang("可直接审批的资源请求已列在上方。","Requests available for native approval are listed above."),13,sub,false);
+        if(shown==0 && duplicates==0)text(l,lang("当前没有可显示的资源通知","No resource notices to show"),14,sub,false);
+        if(notices.optBoolean("has_more"))text(l,lang("更多记录可在中继查看","More items on the relay"),13,sub,false);
+        row(l,"web",lang("中继通知页面","Relay notification page"),null,sub,
+                ()->openOwnerNotice(target,r,r.origin+"/account/notifications",0));
+        text(l,lang("此列表显示中继当前可用记录，并非永久历史。","This list shows records currently retained by the relay, not permanent history."),13,sub,false);
+        ownGrantLink(l,target,r);
     }
     private void code(){
         LinearLayout l=line(true);

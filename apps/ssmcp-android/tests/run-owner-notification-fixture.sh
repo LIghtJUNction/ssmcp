@@ -24,8 +24,24 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$work"/{gen,classes,dex}
-sed 's/app.ssmcp.relay.serviceapk/app.ssmcp.relay.noticefixture.serviceapk/;s/usesCleartextTraffic="false"/usesCleartextTraffic="true"/;s/<application /<application android:debuggable="true" /;s@</manifest>@<instrumentation android:name="app.ssmcp.relay.OwnerNotificationFixture" android:targetPackage="app.ssmcp.relay.noticefixture"/></manifest>@' AndroidManifest.xml > "$work/AndroidManifest.xml"
-"$tool/aapt2" compile --dir res -o "$work/res.zip"
+sed 's/app.ssmcp.relay.serviceapk/app.ssmcp.relay.noticefixture.serviceapk/;s/<application /<application android:debuggable="true" android:networkSecurityConfig="@xml\/fixture_notice_trust" /;s@</manifest>@<instrumentation android:name="app.ssmcp.relay.OwnerNotificationFixture" android:targetPackage="app.ssmcp.relay.noticefixture"/></manifest>@' AndroidManifest.xml > "$work/AndroidManifest.xml"
+cp -a res "$work/res"
+mkdir -p "$work/res/raw" "$work/res/xml"
+# Temporary fixture-only trust anchor for loopback HTTPS. Neither the real
+# manifest nor any production trust policy is changed.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=SSMCP Notice Fixture' \
+    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,digitalSignature,keyEncipherment' \
+    -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/tls-key.pem" -out "$work/res/raw/fixture_notice_ca.pem" >/dev/null 2>&1
+chmod 600 "$work/tls-key.pem"
+cat > "$work/res/xml/fixture_notice_trust.xml" <<'XML'
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <trust-anchors><certificates src="@raw/fixture_notice_ca"/></trust-anchors>
+    </domain-config>
+</network-security-config>
+XML
+"$tool/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$tool/aapt2" link -I "$jar" --manifest "$work/AndroidManifest.xml" --rename-manifest-package "$package" --java "$work/gen" -o "$work/base.apk" "$work/res.zip"
 find src "$work/gen" -name '*.java' > "$work/files"
 printf '%s\n' "$PWD/tests/OwnerNotificationFixture.java" >> "$work/files"
@@ -37,7 +53,7 @@ jar cf "$work/classes.jar" -C "$work/classes" .
 keytool -genkeypair -keystore "$work/debug.jks" -alias fixture -keyalg RSA -keysize 2048 -validity 2 -storepass android -keypass android -dname CN=SSMCPNoticeFixture >/dev/null 2>&1
 "$tool/apksigner" sign --ks "$work/debug.jks" --ks-pass pass:android --out "$work/noticefixture.apk" "$work/aligned.apk"
 "$tool/apksigner" verify "$work/noticefixture.apk"
-PYTHONDONTWRITEBYTECODE=1 python3 tests/owner-notification-fixture.py > "$work/fixture.log" 2>&1 & fixture_pid=$!
+PYTHONDONTWRITEBYTECODE=1 python3 tests/owner-notification-fixture.py "$work/res/raw/fixture_notice_ca.pem" "$work/tls-key.pem" > "$work/fixture.log" 2>&1 & fixture_pid=$!
 sleep 1
 kill -0 "$fixture_pid"
 "${adb[@]}" reverse tcp:18777 tcp:18777
