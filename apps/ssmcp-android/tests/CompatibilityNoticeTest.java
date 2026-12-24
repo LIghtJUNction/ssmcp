@@ -24,8 +24,8 @@ final class CompatibilityNoticeTest {
         check(from(info("2026-07-28","ssmcp-filesystem","invalid\nvalue")).nativeVersion.isEmpty());
         check(from(info("2026-07-28","ssmcp-filesystem",15)).nativeVersion.isEmpty());
         check(!CompatibilityNotice.offerLegacyRoot(Mcp.Diagnosis.VERSION,true));
-        check(CompatibilityNotice.offerLegacyRoot(Mcp.Diagnosis.LAYOUT,true));
-        check(!CompatibilityNotice.offerLegacyRoot(Mcp.Diagnosis.LAYOUT,false));
+        check(CompatibilityNotice.offerLegacyRoot(Mcp.Diagnosis.UNAVAILABLE,true));
+        check(!CompatibilityNotice.offerLegacyRoot(Mcp.Diagnosis.UNAVAILABLE,false));
         System.out.println("PASS compatibility display from negotiated protocol, native self-reported version, unknown status and no incompatible fallback");
     }
 }

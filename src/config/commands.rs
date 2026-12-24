@@ -30,9 +30,6 @@ const HELP: &str = r#"Usage: ssmcp config COMMAND [OPTIONS]
   set KEY VALUE                Set or replace one setting
   unset KEY                    Remove one setting; missing keys are a successful no-op
   validate                     Validate the main file and its .d fragments
-  layout-check TARGET           Preview declared mount names in the virtual layout
-  layout-migrate TARGET --dry-run [--prefix PATH] [--expect REV]
-                               Validate migration plan without changing files
   scan [PATH ...]              Discover existing local MCP configuration files
   generate                     Generate TOML importing discovered MCP configuration
   share-files                  Create 24-hour read-only references from JSON stdin
@@ -70,9 +67,6 @@ struct Options {
     target: Option<String>,
     output: Option<PathBuf>,
     force: bool,
-    dry_run: bool,
-    expect: Option<String>,
-    prefix: Option<String>,
     operands: Vec<String>,
 }
 
@@ -111,7 +105,7 @@ fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) ->
         "read" | "save" | "tree" | "mount" | "resource" | "terminal" | "share-files" => {
             return editor::run_at(&OsString::from(action), &path);
         }
-        "list" | "get" | "validate" | "layout-check" | "layout-migrate" => {
+        "list" | "get" | "validate" => {
             let snapshot = if explicit.is_some() {
                 // An explicitly selected file must exist, just as it must for
                 // --check-config and ordinary client startup.
@@ -122,30 +116,8 @@ fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) ->
             } else {
                 Snapshot::read(&path)?
             };
-            let config = if matches!(action, "layout-check" | "layout-migrate") {
-                Config::parse_snapshot(&path, &snapshot)
-                    .map_err(|_| "invalid declared configuration")?
-            } else {
-                Config::parse_snapshot(&path, &snapshot)?
-            };
-            if action == "layout-migrate" {
-                println!(
-                    "{}",
-                    super::layout::migrate(
-                        &path,
-                        &snapshot,
-                        &config,
-                        &options.operands[0],
-                        options.expect.as_deref(),
-                        options.prefix.as_deref()
-                    )?
-                );
-            } else if action == "layout-check" {
-                println!(
-                    "{}",
-                    super::layout::check(&path, &config, &options.operands[0])?
-                );
-            } else if action == "validate" {
+            let config = Config::parse_snapshot(&path, &snapshot)?;
+            if action == "validate" {
                 println!(
                     "{}",
                     json!({"valid": true, "sources": snapshot.paths(&path)})
@@ -238,8 +210,6 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
             | "unset"
             | "remove"
             | "validate"
-            | "layout-check"
-            | "layout-migrate"
             | "scan"
             | "generate"
             | "read"
@@ -271,32 +241,6 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
             "--string" if matches!(action, "add" | "set") => result.string = true,
             "--mount" if action == "generate" => result.mount = true,
             "--force" if action == "generate" => result.force = true,
-            "--dry-run" if action == "layout-migrate" => result.dry_run = true,
-            "--prefix" if action == "layout-migrate" => {
-                let value = args
-                    .get(index)
-                    .and_then(|arg| arg.to_str())
-                    .ok_or("missing display prefix")?;
-                index += 1;
-                if result.prefix.replace(value.to_owned()).is_some() {
-                    return Err("specify --prefix once".into());
-                }
-            }
-            "--expect" if action == "layout-migrate" => {
-                let value = args
-                    .get(index)
-                    .and_then(|arg| arg.to_str())
-                    .ok_or("missing migration revision")?;
-                index += 1;
-                if value.len() != 64
-                    || !value
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                    || result.expect.replace(value.to_owned()).is_some()
-                {
-                    return Err("invalid migration revision".into());
-                }
-            }
             "--fragment" | "--source" | "--output" | "--target" => {
                 let value = args
                     .get(index)
@@ -333,15 +277,12 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
     }
     let expected = match action {
         "add" | "set" => Some(2),
-        "get" | "unset" | "remove" | "layout-check" | "layout-migrate" => Some(1),
+        "get" | "unset" | "remove" => Some(1),
         "scan" => None,
         _ => Some(0),
     };
     if expected.is_some_and(|count| result.operands.len() != count) {
         return Err(format!("{action} expects {} operand(s)", expected.unwrap()).into());
-    }
-    if action == "layout-migrate" && !result.dry_run {
-        return Err("layout-migrate requires --dry-run; no runtime migration is supported".into());
     }
     if result.force && result.output.is_none() {
         return Err("--force requires --output".into());
@@ -806,7 +747,7 @@ fn generate(config_path: &Path, options: &Options) -> Result<()> {
         document.insert("imports", Item::ArrayOfTables(imports));
     }
     let contents = format!(
-        "# Generated local MCP references. Review before publishing.\n# Mount targets start at the device root, e.g. /docs.\n# FHS preview: /mnt/<registered-device>/docs; do not include this prefix in a mount key.\n# Legacy runtime paths remain available.\n# config layout-check TARGET is a read-only virtual-name preview.\n# config layout-migrate TARGET --dry-run validates a versioned plan without writing.\n{document}"
+        "# Generated local MCP references. Review before publishing.\n# Mount targets start at the device root, e.g. /docs.\n{document}"
     );
     if let Some(output) = &options.output {
         let output = absolute(output.clone())?;
@@ -1154,7 +1095,6 @@ mod tests {
         assert!(contents.contains("mount = false"));
         assert!(contents.contains(super::super::HOSTNAME_PUBLISHER));
         assert!(contents.contains("Mount targets start at the device root"));
-        assert!(contents.contains("/mnt/<registered-device>/docs"));
         assert!(!contents.contains("secret-marker"));
         assert!(!contents.contains("never-run"));
         assert!(generate(&fixture.config(), &options).is_err());

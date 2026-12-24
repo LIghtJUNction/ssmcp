@@ -8,5 +8,7 @@ jar=$(realpath "$jar")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 javac -encoding UTF-8 -cp "$jar" -d "$work" \
-    src/app/ssmcp/relay/{Mcp,FhsLayout,AccountIdentity,TerminalOutput}.java tests/McpNegotiationTest.java
-java -ea -cp "$work:$jar" app.ssmcp.relay.McpNegotiationTest
+    src/app/ssmcp/relay/{Mcp,CompatibilityNotice,AccountIdentity,TerminalOutput,Directory}.java tests/{McpNegotiationTest,DirectoryTest,CompatibilityNoticeTest}.java
+for fixture in McpNegotiationTest DirectoryTest CompatibilityNoticeTest; do
+    java -ea -cp "$work:$jar" "app.ssmcp.relay.$fixture"
+done

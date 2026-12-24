@@ -219,11 +219,7 @@ public final class Main extends Surface {
             if(current==null){finish();return;}
             show();return;
         }
-        if(FhsLayout.projected(mode)){
-            int pos=location.lastIndexOf('/');
-            String prev=pos<=0?"/":location.substring(0,pos);
-            if("/".equals(location)||"/".equals(prev))home(0);else browseFhs(prev);
-        }else if("list".equals(mode)||"file".equals(mode)){
+        if("list".equals(mode)||"file".equals(mode)){
             int pos=location.lastIndexOf('/');
             String prev=pos<=0?"/":location.substring(0,pos);
             if(location.equals("/") || (tab==0&&prev.equals("/_hosts")))home(tab);
@@ -443,8 +439,6 @@ public final class Main extends Surface {
     }
     private void home(int index){tab=index;mode="home";location="";show();}
     private void browse(String path){mode="list";location=path;show();}
-    private void browseFhs(String path){tab=0;mode="fhs-list";location=path;show();}
-    private void fileFhs(String path){tab=0;mode="fhs-file";location=path;show();}
 
     private void file(String path){
         if(!ImagePreviewPolicy.mime(path).isEmpty()){desk.previewImage(current,path);return;}
@@ -484,7 +478,7 @@ public final class Main extends Surface {
         header.setMaxLines(3);header.setEllipsize(TextUtils.TruncateAt.END);
         if(!top && !"tools".equals(mode)){
             space(page,8);
-            if(FhsLayout.listMode(mode)||FhsLayout.fileMode(mode))breadcrumbs(page,location);
+            if("list".equals(mode)||"file".equals(mode))breadcrumbs(page,location);
             else {
                 TextView path=text(page,location,13,sub,false);
                 path.setTextIsSelectable(true);path.setMaxLines(4);
@@ -500,11 +494,8 @@ public final class Main extends Surface {
             hit(announcement,0,8,()->RelayPanel.open(this,current));
 
         }
-        if(FhsLayout.projected(mode)){
-            text(page,lang("只读 Linux 目录 · 写入、编辑和执行需切换传统挂载","Read-only Linux layout · use legacy mounts for editing or execution"),13,sub,false);
-            space(page,8);
-        }else if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
-        if(FhsLayout.listMode(mode))directorySearch(page);
+        if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
+        if("list".equals(mode))directorySearch(page);
         content=add(page,line(true));
         activePage=new Page(current,tab,mode,location);
         sync(false);
@@ -518,16 +509,13 @@ public final class Main extends Surface {
         for(int i=0;i<prefixes.size();i++){
             String prefix=prefixes.get(i);
             if(i>0)put(trail,type("›",16,sub,false),wrap,wrap,0);
-            String label=i==0?(FhsLayout.projected(mode)?lang("根目录","Root"):lang("传统根目录","Legacy root")):
-                    FhsLayout.projected(mode)?Directory.basename(prefix):legacyTitle(prefixes.get(i-1),prefix,Directory.basename(prefix));
+            String label=i==0?lang("根目录","Root"):
+                    legacyTitle(prefixes.get(i-1),prefix,Directory.basename(prefix));
             TextView crumb=put(trail,type(label,14,
                     i+1==prefixes.size()?ink:blue,i+1==prefixes.size()),wrap,dp(48),0);
             crumb.setGravity(Gravity.CENTER);pad(crumb,10,0);
             crumb.setContentDescription(prefix);
-            if(i+1<prefixes.size())hit(crumb,0,12,()->{
-                if(FhsLayout.projected(mode)){if("/".equals(prefix))home(0);else browseFhs(prefix);}
-                else browse(prefix);
-            });
+            if(i+1<prefixes.size())hit(crumb,0,12,()->browse(prefix));
         }
         viewport.post(()->viewport.scrollTo(trail.getWidth(),0));
     }
@@ -546,7 +534,7 @@ public final class Main extends Surface {
             @Override public void onTextChanged(CharSequence s,int start,int before,int count){
                 directoryQuery=s.toString();
                 if(displayed!=null && content!=null && activePage!=null && activePage.current()
-                        && FhsLayout.listMode(mode)){
+                        && "list".equals(mode)){
                     content.removeAllViews();entries(content,displayed,false);
                 }
             }
@@ -707,7 +695,7 @@ public final class Main extends Surface {
             space(body,10);
         }
         if(CompatibilityNotice.offerLegacyRoot(diagnosis,
-                e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.manualLegacyRoot(activePage.screen,activePage.slot)))){
+                activePage!=null && "home".equals(activePage.screen) && activePage.slot==0)){
             // Explicit user choice only. A historical root-only relay may lack /_hosts.
             // Never reinterpret a failed projected path or retry an unauthorized action.
             add(body,button(lang("打开传统挂载根目录","Open legacy mount root"),false,()->browse("/")));
@@ -787,37 +775,16 @@ public final class Main extends Surface {
         }else if(version.protocol==CompatibilityNotice.Protocol.UNKNOWN){
             text(l,lang("协议版本未知，请刷新状态后核对。","Protocol version unknown. Refresh to check."),13,sub,false);
         }
-        if(s.fhs){
-            text(l,lang("Linux 目录 · 只读","Linux layout · read-only"),16,ink,true);
-            text(l,lang("仅显示中继已开放的目录，个人目录不自动重复显示设备。共享资源可从网页或传统根目录浏览。","Only relay-provided directories appear; personal directories do not duplicate devices automatically. Browse shares through the web or legacy root."),13,sub,false);
-        }else{
-            text(l,lang("兼容模式 · 此中继未开放完整只读 Linux 目录","Compatibility mode · Full read-only Linux layout unavailable"),14,sub,true);
-            if(version.protocol!=CompatibilityNotice.Protocol.LEGACY)
-                text(l,lang("旧版中继建议尽快升级；已升级的中继请核对能力启用状态。现有授权操作保持可用。",
-                        "For an older relay, upgrade soon; for an updated relay, check feature availability. Existing authorized operations remain available."),13,sub,false);
-        }
         space(l,8);
-        if(s.fhs||!s.single)row(l,"folder",lang("传统挂载根目录","Legacy mount root"),
-                lang("现有文件与权限管理入口","Existing files and access management"),sub,()->browse("/"));
+        if(!s.single)row(l,"folder",lang("挂载根目录","Mount root"),
+                lang("文件与权限管理入口","Files and access management"),sub,()->browse("/"));
         if(managed&&!worker())row(l,"folder",lang("网页目录与共享","Web mounts and shared resources"),
                 lang("打开中继网页导航","Open relay web navigation"),sub,()->openAccess(current.portal(profile,"mounts")));
         space(l,12);
     }
-    private void readOnlyProperties(JSONObject item){
-        LinearLayout l=line(true);
-        text(l,Directory.name(item.optString("name"),item.optString("path")),23,ink,true);
-        space(l,10);
-        text(l,item.optString("path"),14,sub,false).setTextIsSelectable(true);
-        text(l,lang("只读目录布局 · 权限 ","Read-only layout · Mode ")+item.optString("mode","—"),14,sub,false);
-        String url=item.optString("access_url","");
-        if(!url.isEmpty()&&!worker()){
-            space(l,12);add(l,button(lang("查看原资源权限页","Open original resource access page"),false,()->openAccess(url)));
-        }
-        sheet(l);
-    }
     private void entries(LinearLayout l,Snapshot s,boolean home){
-        String parent=home?(s.fhs||s.single?"/":"/_hosts"):location;
-        boolean scoped=!s.fhs&&Directory.scope(parent);
+        String parent=home?(s.single?"/":"/_hosts"):location;
+        boolean scoped=Directory.scope(parent);
         JSONArray items=s.items;
         List<JSONObject> entries=new ArrayList<>();
         for(int i=0;i<items.length();i++){
@@ -825,11 +792,11 @@ public final class Main extends Surface {
             if(entry!=null)entries.add(entry);
         }
         if(!home || scoped)items=new JSONArray(Directory.visible(entries,item->
-                (s.fhs?Directory.name(item.optString("name"),item.optString("path")):legacyTitle(parent,item.optString("path"),Directory.name(item.optString("name"),item.optString("path")))),
+                legacyTitle(parent,item.optString("path"),Directory.name(item.optString("name"),item.optString("path"))),
                 item->"directory".equals(item.optString("kind")),home?"":directoryQuery,scoped));
         int count=items.length();
         if(home)layoutNotice(l,s);
-        if(home&&!s.fhs){
+        if(home){
             LinearLayout summary=add(l,line(false));
             if(!s.single){
                 View dot=put(summary,new View(this),dp(8),dp(8),0);
@@ -841,7 +808,7 @@ public final class Main extends Surface {
             action.setGravity(Gravity.CENTER);pad(action,10,0);hit(action,0,18,this::code);
             space(l,12);
         }
-        if(!s.fhs && !home && !worker() && count>0){
+        if(!home && !worker() && count>0){
             for(int i=0;i<count;i++){
                 JSONObject item=items.optJSONObject(i);
                 if(item!=null&&item.has("access_url")){
@@ -850,21 +817,12 @@ public final class Main extends Surface {
             }
         }
         if(count==0){
-            text(l,home&&!s.single&&!s.fhs?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
+            text(l,home&&!s.single?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
                     lang("此目录为空","Empty folder"):lang("没有匹配的项目","No matching items"),16,sub,false);return;
         }
         paged(l,items,(rows,item)->{
             String path=item.optString("path"),perms=item.optString("mode");
             boolean dir="directory".equals(item.optString("kind"));
-            if(s.fhs){
-                String name=Directory.name(item.optString("name"),path);
-                String detail=dir?lang("目录","Folder"):item.has("size")?
-                        android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
-                LinearLayout row=row(rows,dir?"/mnt".equals(parent)?deviceIcon(name):"folder":"doc",name,
-                        detail,dir?blue:sub,dir?()->browseFhs(path):()->fileFhs(path));
-                row.setOnLongClickListener(v->{readOnlyProperties(item);return true;});
-                return;
-            }
             boolean host=home&&!s.single || "/_hosts".equals(location) || (dir && Directory.device(path));
             String name=Directory.name(item.optString("name"),path);
             boolean executable=!dir && Directory.executable(perms);

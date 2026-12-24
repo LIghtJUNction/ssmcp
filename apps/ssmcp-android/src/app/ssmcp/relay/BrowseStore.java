@@ -25,7 +25,7 @@ final class BrowseStore {
             screen=mode;this.at=at;
             slot="tools".equals(mode)?1:"home".equals(mode)?tab:-1;
             key=owner+"|"+(slot>=0?"home"+slot:mode+"|"+at);
-            boolean preview=FhsLayout.fileMode(mode)||"resource".equals(mode);
+            boolean preview="file".equals(mode)||"resource".equals(mode);
             ttl=preview?10000:slot==1?120000:30000;
             limit=preview?ttl:slot<0?60000:300000;
         }
@@ -37,7 +37,7 @@ final class BrowseStore {
         JSONObject info;
         JSONArray items,tools;
         String preview,wire;
-        boolean single,shell,fhs,layoutChecked;
+        boolean single,shell;
         Snapshot(JSONObject grant) throws JSONException {
             // Only presentation hints are cacheable. Keep credentials in Relay.
             profile=new JSONObject().put("issuer",grant.optString("issuer"))
@@ -47,11 +47,11 @@ final class BrowseStore {
             JSONObject j=new JSONObject(raw);
             profile=j.getJSONObject("profile");info=j.getJSONObject("info");
             tools=j.optJSONArray("tools");items=j.getJSONArray("items");
-            single=j.optBoolean("single");shell=j.optBoolean("shell");fhs=j.optBoolean("fhs");layoutChecked=j.optBoolean("layoutChecked");wire=raw;
+            single=j.optBoolean("single");shell=j.optBoolean("shell");wire=raw;
         }
         void finish() throws JSONException {
             wire=new JSONObject().put("profile",profile).put("info",info).put("items",items)
-                    .put("tools",tools).put("single",single).put("shell",shell).put("fhs",fhs).put("layoutChecked",layoutChecked).put("preview",preview).toString();
+                    .put("tools",tools).put("single",single).put("shell",shell).put("preview",preview).toString();
         }
     }
     Snapshot peek(Page p){return p.current()?memory.get(p.key,now()):null;}
@@ -70,7 +70,6 @@ final class BrowseStore {
             if(age>=0&&age<p.limit){
                 Snapshot s=new Snapshot(sealedPage.substring(split+1));
                 if(p.slot==1 && s.tools==null)throw new JSONException("Missing tools");
-                if(p.slot==0 && !s.layoutChecked)throw new JSONException("Missing layout discovery");
                 remember(p,s,age);
                 return s;
             }
@@ -90,7 +89,7 @@ final class BrowseStore {
             String bearer=grant.getString("access_token");
             // Lists and previews are fetched from the relay even on a warm connection.
             // Only refreshing the catalog needs to rediscover server capabilities.
-            if((force && (p.slot==1||p.slot==0||FhsLayout.projected(p.screen))) || !p.owner.equals(owner) || !bearer.equals(token) || now()-opened>90000)close();
+            if((force && (p.slot==1||p.slot==0)) || !p.owner.equals(owner) || !bearer.equals(token) || now()-opened>90000)close();
             if(session==null){
                 owner=p.owner;token=bearer;opened=now();
                 session=new Mcp(p.relay.endpoint,bearer,grant.optString(AccountIdentity.FIELD,""));
@@ -101,8 +100,6 @@ final class BrowseStore {
                     .put("capabilities",server.getJSONObject("capabilities"));
             switch(p.screen){
                 case "file":s.preview=session.read(p.at);break;
-                case "fhs-file":s.layoutChecked=s.fhs=true;s.preview=session.readFhs(p.at);break;
-                case "fhs-list":s.layoutChecked=s.fhs=true;s.items=session.listFhs(p.at);break;
                 case "resource":s.preview=session.resource(p.at);break;
                 case "list":s.items=session.list(p.at);break;
                 default:
@@ -111,16 +108,14 @@ final class BrowseStore {
                         for(int i=0;i<s.tools.length();i++)
                             if("shell".equals(s.tools.getJSONObject(i).optString("name")))s.shell=true;
                     }else{
-                        s.fhs=session.layout();s.layoutChecked=true;
-                        if(s.fhs)s.items=session.listFhs("/");
-                        else if(session.isRelayFilesystem())s.items=session.list("/_hosts");
+                        if(session.isRelayFilesystem())s.items=session.list("/_hosts");
                         else{s.items=session.list("/");s.single=true;}
                     }
             }
             s.finish();
             if(!p.current())throw new Mcp.Unauthorized();
             remember(p,s,0);
-            if(p.slot==0 && !s.single && !s.fhs)memory.remove(p.owner+"|list|/_hosts");
+            if(p.slot==0 && !s.single)memory.remove(p.owner+"|list|/_hosts");
             if("list".equals(p.screen) && "/_hosts".equals(p.at)){
                 memory.remove(p.owner+"|home0");
                 p.relay.savePage(p.epoch,0,null);

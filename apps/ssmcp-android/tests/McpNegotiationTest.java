@@ -15,7 +15,6 @@ public final class McpNegotiationTest {
     private static final String PREFIX = "io.modelcontextprotocol/";
 
     public static void main(String[] args) throws Exception {
-        assert Mcp.diagnose(new Mcp.FhsUnavailable())==Mcp.Diagnosis.LAYOUT;
         assert Mcp.diagnose(new java.net.UnknownHostException())==Mcp.Diagnosis.NETWORK;
         assert Mcp.diagnose(new java.net.SocketTimeoutException())==Mcp.Diagnosis.NETWORK;
         assert Mcp.diagnose(new javax.net.ssl.SSLException("fixture"))==Mcp.Diagnosis.CERTIFICATE;
