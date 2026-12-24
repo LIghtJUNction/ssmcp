@@ -58,8 +58,8 @@
   "discard": "丢弃",
   "cancel": "继续编辑",
   "mountTree": "挂载管理",
-  "mountLocal": "本机路径",
-  "mountRemote": "接收端路径",
+  "mountLocal": "本机资源",
+  "mountRemote": "已配置挂载",
   "mountNoSources": "暂无已登记的本机资源",
   "mountNew": "新建挂载",
   "mountRename": "编辑挂载",
@@ -116,5 +116,9 @@
   "pluginConfirm.enable": "启用此配置？MCP 服务可能以发布端用户身份运行、继承其环境，且不是沙箱。",
   "pluginConfirm.disable": "禁用此插件并保留配置？",
   "pluginConfirm.update": "使用此内置清单替换已安装片段？如果已经启用，运行中的发布端可能加载新资源。",
-  "pluginConfirm.remove": "移除此托管配置片段？外部程序和数据将保留。"
+  "pluginConfirm.remove": "移除此托管配置片段？外部程序和数据将保留。",
+  "mountReceiver": "接收端",
+  "localResourceAdd": "添加资源",
+  "mountKind.network": "网络资源",
+  "mountKind.unknown": "未知类型"
 }
