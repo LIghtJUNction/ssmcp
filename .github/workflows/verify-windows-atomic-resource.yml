@@ -1,7 +1,7 @@
 name: Config atomic resource fixture
 on:
   push:
-    branches: [main, 'release/v0.30.14-reviewed-20261224', 'release/v0.30.15-reviewed-20261224', 'release/v0.30.16-reviewed-20261224']
+    branches: [main, 'release/v0.30.14-reviewed-20261224', 'release/v0.30.15-reviewed-20261224', 'release/v0.30.16-reviewed-20261224', 'release/v0.30.17-reviewed-20261224']
 permissions:
   contents: read
 jobs:
