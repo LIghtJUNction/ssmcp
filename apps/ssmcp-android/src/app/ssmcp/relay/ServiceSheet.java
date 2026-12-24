@@ -260,8 +260,8 @@ final class ServiceSheet implements ServiceConnection {
         LinearLayout p=a.line(true);
         a.title(p,"config.toml");
         a.space(p,10);
-        hint(p,t("全局一份。目录仅限扩展内的 shared、inbox 和 notes。更改在下次启动时生效。",
-                "Shared across relays. Only shared, inbox and notes inside the extension are available. Changes apply on next start."));
+        hint(p,t("全局一份。${HOSTNAME} 自动解析本机名称；已有自定义名称可保留。挂载目标相对于本设备，目录仅限 shared、inbox 和 notes。更改在下次启动时生效。",
+                "Shared across relays. ${HOSTNAME} resolves the local device name; keep any existing custom name. Mount targets are device-relative, limited to shared, inbox and notes. Changes apply on next start."));
         EditText editor=a.add(p,new EditText(a));
         editor.setTextColor(a.ink);editor.setTextSize(14);editor.setTypeface(Typeface.MONOSPACE);
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);

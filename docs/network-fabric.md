@@ -14,7 +14,7 @@ type = "network"
 enabled = true
 hosts = ["github.com", "*.githubusercontent.com", "example.com"]
 ports = [80, 443]
-devices = ["light", "phk110", "arch-dmit"]
+devices = ["example-device"]
 max_bytes = 67108864
 max_connections = 8
 ttl_secs = 300
@@ -26,7 +26,7 @@ allow_run = false
 "/network" = "resource:/network"
 ```
 
-Replace the names with actual authorized devices and destinations. An explicit `hosts = ["*"]` permits public destinations within the listed ports and other limits. Wildcard suffixes such as `*.example.com` cover subdomains, not the apex. The publisher reloads the fragment automatically. Any mount-policy reload cancels existing network leases on that publisher.
+Replace the example device name with the exact authorized device name and review the destinations. The `devices` list contains literal names, not `${HOSTNAME}` placeholders. An explicit `hosts = ["*"]` permits public destinations within the listed ports and other limits. Wildcard suffixes such as `*.example.com` cover subdomains, not the apex. The publisher reloads the fragment automatically. Any mount-policy reload cancels existing network leases on that publisher.
 
 To allow command execution on the source device while keeping its exit disabled, configure:
 

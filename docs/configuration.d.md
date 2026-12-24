@@ -28,7 +28,10 @@ Every relative path resolves from the main file's directory, including paths dec
 `ssmcp config layout-check TARGET` inspects declared mount keys from the same
 configuration snapshot. It neither opens resource sources nor authorizes
 new mounts. See [virtual layout migration](virtual-layout-migration.md) for
-the distinction between the preview and future runtime support.
+the distinction between the preview and future runtime support. Keep mount keys
+device-relative and leave `publisher_name` untouched on existing installations;
+new configurations use the exact `${HOSTNAME}` placeholder or an explicitly
+chosen device name.
 
 ## Define a module
 
