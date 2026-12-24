@@ -4,7 +4,8 @@ type = "network"
 enabled = false
 hosts = ["example.com", "github.com", "*.githubusercontent.com"]
 ports = [80, 443]
-devices = ["light", "phk110", "arch-dmit"]
+# Replace this literal name with the reviewed device name; no placeholder interpolation.
+devices = ["example-device"]
 max_bytes = 67108864
 max_connections = 8
 ttl_secs = 300

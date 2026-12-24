@@ -1,8 +1,9 @@
 # Load this file, then modular.d/*.toml in filename order.
-# Set your device name and receiving account before publishing.
+# Use the hostname default or choose an explicit device name; set your receiving account before publishing.
 # Validate without connecting: ssmcp -F examples/modular.toml --check-config
 publisher_name = "${HOSTNAME}"
-# Mount targets remain device-relative. Preview virtual names with ssmcp config layout-check USER@SERVER.
+# Mount targets remain device-relative; legacy runtime paths are unchanged.
+# ssmcp config layout-check USER@SERVER is a read-only virtual-name preview.
 
 [background]
 target = "alice@receiver.example"
