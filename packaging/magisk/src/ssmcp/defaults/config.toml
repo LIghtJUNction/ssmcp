@@ -1,7 +1,7 @@
 # Add modules as config.d/10-name.toml beside this file.
 # The main file loads first, then *.toml fragments in filename order.
 # Each setting is defined once; duplicate keys are reported instead of overridden.
-# Relative paths in every fragment resolve from /data/adb/ssmcp.
+# Relative native source paths in every fragment resolve from /data/adb/ssmcp.
 # Rename a fragment to *.toml.disabled to disable it; mounts reload automatically.
 # Restart the service after changing receiver connections or publisher_name.
 
@@ -16,7 +16,9 @@
 
 # Resolve the current machine hostname at publish time; generic hostnames use a private stable alias.
 publisher_name = "${HOSTNAME}"
-# Mount targets remain device-relative; legacy runtime paths are unchanged.
+# Mount targets begin at this device's root. /bash, for example, appears as
+# /mnt/<registered-device>/bash in negotiated read-only FHS (name, not execution).
+# Keep the device name out of the mount key; legacy paths remain available.
 # ssmcp config layout-check USER@SERVER is a read-only virtual-name preview.
 
 # Uncomment and fill in the connection settings before starting the service.

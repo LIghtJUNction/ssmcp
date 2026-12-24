@@ -794,7 +794,7 @@ fn generate(config_path: &Path, options: &Options) -> Result<()> {
         document.insert("imports", Item::ArrayOfTables(imports));
     }
     let contents = format!(
-        "# Generated local MCP references. Review before publishing.\n# Mount targets are device-relative; legacy runtime paths are unchanged.\n# config layout-check TARGET is a read-only virtual-name preview.\n# config layout-migrate TARGET --dry-run validates a versioned plan without writing.\n{document}"
+        "# Generated local MCP references. Review before publishing.\n# Mount targets start at the device root, e.g. /docs.\n# FHS preview: /mnt/<registered-device>/docs; do not include this prefix in a mount key.\n# Legacy runtime paths remain available.\n# config layout-check TARGET is a read-only virtual-name preview.\n# config layout-migrate TARGET --dry-run validates a versioned plan without writing.\n{document}"
     );
     if let Some(output) = &options.output {
         let output = absolute(output.clone())?;
@@ -1141,6 +1141,8 @@ mod tests {
         let contents = fs::read_to_string(&output).unwrap();
         assert!(contents.contains("mount = false"));
         assert!(contents.contains(super::super::HOSTNAME_PUBLISHER));
+        assert!(contents.contains("Mount targets start at the device root"));
+        assert!(contents.contains("/mnt/<registered-device>/docs"));
         assert!(!contents.contains("secret-marker"));
         assert!(!contents.contains("never-run"));
         assert!(generate(&fixture.config(), &options).is_err());

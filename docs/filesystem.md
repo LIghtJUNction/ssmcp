@@ -24,7 +24,7 @@ Replace the sources with existing paths. The last entry requires a running MCP s
 
 `mode` is an octal string that limits the mounted node's permissions without changing the source's operating system permissions. The source and consumer authorization can restrict access further. A directory's mode does not recursively replace its descendants' modes; restrict the underlying files and receiver authorization when limiting an entire tree.
 
-Keep the namespaces separate: `./notes` is a source on the publisher, `/notes` is its local SSMCP mount, and `/_hosts/laptop/notes` addresses it through the relay. Use `ls /_hosts` and `ls /_hosts/laptop` to discover the actual device and mount names.
+Keep the namespaces separate: `./notes` is a native source on the publisher; `/notes` is a key rooted inside that device’s SSMCP tree. The legacy relay path is `/_hosts/laptop/notes`; the negotiated read-only FHS view projects the same authorized resource at `/mnt/laptop/notes`. Configure only the device-local key. Discover the registered device and its mounts using the relay’s actual listing; the read-only projection never adds write or execution permission.
 
 ## 2. Try the local tree
 

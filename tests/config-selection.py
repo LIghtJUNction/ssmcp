@@ -66,6 +66,29 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     result = run("-F", main, "config", "get", "publisher_name")
     assert result.returncode == 0 and json.loads(result.stdout) == "fixture", result
 
+    # Leading-slash mount keys are rooted in the publisher, not the global
+    # consumer namespace or the native filesystem. One shared configuration
+    # can select explicit per-relay names without rewriting its mount keys.
+    device = root / "device-relative.toml"
+    device.write_text(
+        'publisher_name = "phk110"\n'
+        '[mounts]\n"/docs" = { source = "synthetic-readonly.txt", mode = "0444" }\n'
+        '[hosts."alice@example.test"]\nalias = "local-device"\n'
+        '[hosts."alice@other.example"]\nalias = "other-device"\npublisher_name = "other-phone"\n'
+    )
+    before_device = device.read_bytes()
+    assert run("-F", device, "--check-config").returncode == 0
+    for target, name in (("local-device", "phk110"), ("other-device", "other-phone")):
+        result = run("-F", device, "config", "layout-check", target)
+        assert result.returncode == 0 and not result.stderr, result
+        receipt = json.loads(result.stdout)
+        assert receipt["declared_mounts"] == [
+            {"device_target": "/docs", "virtual_target": f"/mnt/{name}/docs"}
+        ], receipt
+        assert receipt["runtime_layout_enabled"] is False
+        assert "synthetic-readonly.txt" not in result.stdout
+        assert device.read_bytes() == before_device
+
     # The virtual layout preview neither resolves identity nor opens resources.
     preview = root / "layout.toml"
     preview.write_text(

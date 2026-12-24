@@ -2,8 +2,10 @@
 # Explicit device names are preserved. Only the exact ${HOSTNAME} placeholder is supported.
 publisher_name = "${HOSTNAME}"
 
-# Mount keys are device-relative targets, not consumer namespace paths.
-# Legacy runtime paths remain active; config layout-check TARGET is a read-only preview.
+# Mount keys begin at this device's own virtual root (e.g. /demo/shared).
+# Consumer view: /mnt/<registered-device>/demo/shared when read-only FHS is negotiated.
+# Do not put the device name or consumer /mnt prefix into the mount key.
+# Legacy paths stay available; config layout-check TARGET previews names offline.
 # Local sources are automatically files or directories. No source means an empty directory.
 [mounts]
 "/demo/hello.txt" = { source = "demo-hello.txt", mode = "0444" }
