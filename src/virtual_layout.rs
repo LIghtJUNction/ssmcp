@@ -244,3 +244,225 @@ mod tests {
         }
     }
 }
+
+// Read-only protocol preparation. Not part of the server dispatch, and never
+// processes a real resource result until the feature-specific ACL review.
+#[cfg(test)]
+mod read_contract {
+    use super::candidate::{Destination, resolve};
+    use serde::Deserialize;
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    #[serde(rename_all = "lowercase")]
+    enum Op {
+        Ls,
+        Stat,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    #[serde(rename_all = "lowercase")]
+    enum View {
+        Fhs,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        schema: u32,
+        view: View,
+        op: Op,
+        path: String,
+    }
+
+    struct Read {
+        op: Op,
+        display: String,
+        canonical: String,
+    }
+
+    /// Only this explicit new verb envelope may request the preview subset.
+    /// Merely adding a tool argument is unsafe on older servers that ignore it.
+    fn parse(command: &str) -> Result<Read, &'static str> {
+        let json = command
+            .strip_prefix("layout read ")
+            .ok_or("read-only layout envelope required")?;
+        if json.len() > 8192 {
+            return Err("layout request too large");
+        }
+        let input: Request =
+            serde_json::from_str(json).map_err(|_| "invalid layout read request")?;
+        if input.schema != 1 || input.view != View::Fhs {
+            return Err("unsupported layout request");
+        }
+        let Destination::Canonical(canonical) =
+            resolve(&input.path).map_err(|_| "invalid projection path")?
+        else {
+            return Err("projection requires an ordinary authorized resource route");
+        };
+        // The first actual read-only adapter should cover own devices and
+        // existing user projections; other namespace contracts stay separate.
+        if !(canonical == "/_hosts"
+            || canonical.starts_with("/_hosts/")
+            || canonical == "/_users"
+            || canonical.starts_with("/_users/"))
+        {
+            return Err("unsupported read-only projection");
+        }
+        Ok(Read {
+            op: input.op,
+            display: input.path,
+            canonical,
+        })
+    }
+
+    fn display_for(canonical: &str) -> Option<String> {
+        let path = if canonical == "/_hosts" {
+            "/mnt".to_owned()
+        } else if let Some(rest) = canonical.strip_prefix("/_hosts/") {
+            format!("/mnt/{rest}")
+        } else if canonical == "/_users" {
+            "/home".to_owned()
+        } else if let Some(rest) = canonical.strip_prefix("/_users/") {
+            let Some((owner, tail)) = rest.split_once('/') else {
+                let path = format!("/home/{rest}");
+                return matches!(resolve(&path), Ok(Destination::Canonical(ref value)) if value == canonical).then_some(path);
+            };
+            let device = tail.strip_prefix('~')?;
+            format!("/home/{owner}/{device}")
+        } else {
+            return None;
+        };
+        matches!(resolve(&path), Ok(Destination::Canonical(ref value)) if value == canonical)
+            .then_some(path)
+    }
+
+    /// Rewrite an already authorized canonical result only if each name/path
+    /// is an exact child and round-trips to the same resource. No metadata,
+    /// mode, grant or native-path data is manufactured by the projector.
+    fn project(read: &Read, mut result: Value) -> Result<Value, &'static str> {
+        if result["path"] != read.canonical {
+            return Err("canonical result path mismatch");
+        }
+        if !matches!(result["kind"].as_str(), Some("file" | "directory")) {
+            return Err("invalid result resource kind");
+        }
+        if read.op == Op::Ls {
+            if result["kind"] != "directory" {
+                return Err("listing result must be a directory");
+            }
+            let entries = result["entries"]
+                .as_array_mut()
+                .ok_or("listing entries required")?;
+            if entries.len() > 4096 {
+                return Err("listing exceeds entry limit");
+            }
+            let mut seen = BTreeSet::new();
+            for entry in entries {
+                let name = entry["name"].as_str().ok_or("entry name required")?;
+                let path = entry["path"].as_str().ok_or("entry path required")?;
+                if !crate::config::native::valid_segment(name)
+                    || path != format!("{}/{name}", read.canonical)
+                {
+                    return Err("entry is not an exact canonical child");
+                }
+                let display = display_for(path).ok_or("entry is not in this projection")?;
+                let rest = display
+                    .strip_prefix(&format!("{}/", read.display))
+                    .filter(|rest| !rest.is_empty() && !rest.contains('/'))
+                    .ok_or("entry is not an exact display child")?;
+                if !seen.insert(rest.to_owned()) {
+                    return Err("duplicate projected entry");
+                }
+                entry["name"] = Value::String(rest.to_owned());
+                entry["path"] = Value::String(display);
+            }
+        }
+        result["path"] = Value::String(read.display.clone());
+        Ok(result)
+    }
+
+    #[test]
+    fn envelope_accepts_only_explicit_readonly_projection() {
+        let req = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/phone"}"#)
+            .unwrap();
+        assert_eq!(req.canonical, "/_hosts/phone");
+        assert_eq!(
+            parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt"}"#)
+                .unwrap()
+                .canonical,
+            "/_hosts"
+        );
+        for cmd in [
+            r#"ls /mnt/phone"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"write","path":"/mnt/phone"}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"stat","path":"/etc/announcement"}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"stat","path":"/_admin/manage"}"#,
+            r#"layout read {"schema":1,"schema":1,"view":"fhs","op":"ls","path":"/mnt"}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt","extra":"x"}"#,
+            r#"layout read {"schema":2,"view":"fhs","op":"ls","path":"/mnt"}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"../mnt"}"#,
+        ] {
+            assert!(parse(cmd).is_err(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn listing_preserves_acl_projection_and_rejects_unrelated_paths() {
+        let req = parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/home/alice"}"#)
+            .unwrap();
+        let authorized = serde_json::json!({"path":"/_users/alice","kind":"directory","entries":[
+            {"name":"~phone","path":"/_users/alice/~phone","kind":"directory","mode":"0500"}
+        ]});
+        let out = project(&req, authorized.clone()).unwrap();
+        assert_eq!(out["path"], "/home/alice");
+        assert_eq!(out["entries"][0]["name"], "phone");
+        assert_eq!(out["entries"][0]["path"], "/home/alice/phone");
+        assert_eq!(out["entries"][0]["mode"], "0500");
+        for path in [
+            "/_users/bob/~phone",
+            "/_users/alice/phone",
+            "/_users/alice/~phone/secret",
+        ] {
+            let mut wrong = authorized.clone();
+            wrong["entries"][0]["path"] = serde_json::json!(path);
+            assert!(project(&req, wrong).is_err(), "{path}");
+        }
+        let mut duplicate = authorized.clone();
+        duplicate["entries"]
+            .as_array_mut()
+            .unwrap()
+            .push(authorized["entries"][0].clone());
+        assert!(project(&req, duplicate).is_err());
+    }
+
+    #[test]
+    fn native_literal_tilde_and_percent_names_are_not_reinterpreted() {
+        let req =
+            parse(r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/home/alice/phone"}"#)
+                .unwrap();
+        let out = project(&req, serde_json::json!({"path":"/_users/alice/~phone","kind":"directory","entries":[
+            {"name":"~literal","path":"/_users/alice/~phone/~literal","kind":"file","mode":"0400"},
+            {"name":"a%2Fb","path":"/_users/alice/~phone/a%2Fb","kind":"file","mode":"0000"}
+        ]})).unwrap();
+        assert_eq!(out["entries"][0]["path"], "/home/alice/phone/~literal");
+        assert_eq!(out["entries"][1]["path"], "/home/alice/phone/a%2Fb");
+        assert_eq!(out["entries"][1]["mode"], "0000");
+    }
+
+    #[test]
+    fn stat_keeps_mode_and_reports_only_exact_expected_path() {
+        let req = parse(
+            r#"layout read {"schema":1,"view":"fhs","op":"stat","path":"/mnt/phone/report"}"#,
+        )
+        .unwrap();
+        let value =
+            serde_json::json!({"path":"/_hosts/phone/report","kind":"file","mode":"0400","size":5});
+        let out = project(&req, value).unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!({"path":"/mnt/phone/report","kind":"file","mode":"0400","size":5})
+        );
+    }
+}
