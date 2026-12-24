@@ -1,4 +1,5 @@
 //! Bounded-memory binary transfer over the existing publisher HTTP tunnel.
+mod http;
 mod lan;
 use super::{Proxy, mcp};
 use crate::config::native::{
@@ -8,10 +9,13 @@ use crate::config::native::{
 use axum::{
     body::{Body, Bytes, to_bytes},
     extract::Request,
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt as _;
+pub(crate) use http::byte_range;
+pub(super) use http::json_response;
+use http::{decimal, failure, valid_hash, valid_id};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -192,45 +196,6 @@ impl Transfers {
         }
         entries.clear();
     }
-}
-
-fn failure(status: StatusCode, message: impl AsRef<str>) -> Response {
-    (
-        status,
-        [(header::CONTENT_TYPE, "application/json")],
-        json!({"error":message.as_ref()}).to_string(),
-    )
-        .into_response()
-}
-pub(super) fn json_response(value: serde_json::Value) -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json")],
-        value.to_string(),
-    )
-        .into_response()
-}
-fn decimal(headers: &HeaderMap, name: &str) -> Result<Option<u64>, ()> {
-    let mut values = headers.get_all(name).iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    let value = value.to_str().map_err(|_| ())?;
-    if values.next().is_some() || value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(());
-    }
-    value.parse().map(Some).map_err(|_| ())
-}
-fn valid_id(id: &str) -> bool {
-    id.len() == 32
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-fn valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 // The export ceiling applies to each node. NativeMount independently validates
@@ -991,32 +956,6 @@ async fn upload(
             )
         }
     }
-}
-
-pub(crate) fn byte_range(value: &str, size: u64) -> Option<(u64, u64)> {
-    let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
-    let parse = |s: &str| -> Option<u64> {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse().ok())
-            .flatten()
-    };
-    if size == 0 {
-        return None;
-    }
-    if start.is_empty() {
-        let count = parse(end)?;
-        if count == 0 {
-            return None;
-        }
-        return Some((size.saturating_sub(count), size - 1));
-    }
-    let start = parse(start)?;
-    let end = if end.is_empty() {
-        size - 1
-    } else {
-        parse(end)?.min(size - 1)
-    };
-    (start <= end && start < size).then_some((start, end))
 }
 
 async fn download(
