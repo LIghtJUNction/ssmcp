@@ -35,4 +35,10 @@ Distinguish saved, validated, applied, connected and completed. Offline preview 
 
 The typed schema-1 manifest and existing config validation are authoritative. Discovery, reviewed installation/update, typed settings, enable/disable and runtime state are distinct. Stale reviews require fresh review; removal preserves unrelated files/services. Runtime companions retain their local manager. No arbitrary health checks, hooks or implicit installation, execution or permission grants. See [plugins](docs/plugins.md).
 
+## Product direction (proposed)
+
+- Separate client/publisher and receiver responsibilities in the spirit of SSH and SSHD, using one consistent existing protocol model. An independent optional `ssmcp-shell` and one main configuration plus one fragment directory per endpoint are design targets; current receiver configuration does not load publisher fragments.
+- Keep Android and web information structure consistent: resources, actual connection status, permissions and owner-approved operations.
+- Give ordinary file transfers an SCP-style source/destination mental model. Independent relays retain independent connection lifecycles. A future cross-relay file-share or nested presentation must preserve the original resource identity, source-owner authorization, recipient and scope; acceptance precedes the recipient's chosen destination. Reject collisions and cycles, preserve revocation and existing legacy access. No generic transitive grant or remote tool orchestration is implied.
+
 **Acceptance:** matching client/receiver, legacy compatibility, canonical authorization and revocation, isolated regressions, signed reviewed release. 0.30.14 passed six native and six installer platform gates. Prior dual-account hosted 0.30.13/Meter 623ab61 synthetic TLS/OIDC/wallet tests established read-only parity and cross-account denial, not universal live compatibility.
