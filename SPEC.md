@@ -29,7 +29,7 @@ Owner, canonical resource, recipient, permissions, expiry and policy revision re
 
 ## 4. Desired state is not active state
 
-Distinguish saved, validated, applied, connected and completed. Offline preview or validation does not activate configuration. Connection health differs from login and individual authorization/results. Report actual structured outcomes, bounded progress and safe errors, preserving unknown states and protecting secrets. Timeout is not a mutation receipt; no blind replay. New remote configuration, cache/offline write or device control is outside this contract. See [configuration](docs/configuration.d.md), [CLI](docs/cli-management.md).
+Distinguish saved, validated, applied, connected and completed. Offline preview or validation does not activate configuration. Current variables are field-specific: the exact publisher-name `${HOSTNAME}` placeholder and literal `${NAME}` / `${NAME:-default}` references in supported resource settings (process environment before adjacent `ssmcp.env`). Missing required values and invalid paths are errors. Proposed plugin-local permitted nonsecret environment and date/time values are not arbitrary expressions; no execution, network lookup or secret rendering in public paths or logs. Connection health differs from login and individual authorization/results. Report actual structured outcomes, bounded progress and safe errors, preserving unknown states and protecting secrets. Timeout is not a mutation receipt; no blind replay. New remote configuration, cache/offline write or device control is outside this contract. See [configuration](docs/configuration.d.md), [CLI](docs/cli-management.md).
 
 ## 5. One plugin lifecycle
 
