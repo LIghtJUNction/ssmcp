@@ -17,6 +17,12 @@
 
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
+**Keep it simple. Convention over configuration.** One main configuration file plus one sibling `.d/` fragment directory, with credentials and runtime state kept separate.
+
+- **User config:** `~/.config/ssmcp/config.toml` + `config.d/` (Windows: `%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`). Nonempty `XDG_CONFIG_HOME` overrides the user config root.
+- **Linux system:** `/etc/ssmcp/config.toml` + `config.d/`; **Android root module:** `/data/adb/ssmcp/config.toml` + `config.d/`. With `-F FILE`, the fragment directory replaces the file extension with `.d`.
+- **Receiver (`ssmcpd`):** `/etc/ssmcpd/tunnel.toml` by default (or its own `-F FILE`), independent of publisher fragments. [Config paths and overrides](docs/configuration.d.md) · [Android ordinary mode](apps/ssmcp-android/README.md)
+
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
 ## SSMCP vs. Desktop Commander
@@ -56,7 +62,7 @@ An installation is disabled by default. Review the exact command, endpoint and m
 
 **Create and publish a plugin:** run `ssmcp plugin init my-plugin` to generate a manifest template, fill in its JSON, then run `ssmcp plugin validate ./ssmcp-plugin.json` and `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` to prepare a validated registry entry (local output only). Distribute the reviewed manifest with your project; users can install it from a local file. Submit a pull request to the [official registry](plugins/registry.json) with its source and manifest for review. The bundled registry tracks reviewed presets as SSMCP is updated; it does not execute installation scripts or silently fetch arbitrary plugins.
 
-[Plugin management, manifest specification and registry submission](docs/plugins.md) · [Registry](plugins/registry.json). These commands require a build that includes the plugin manager.
+[Plugin management, manifest specification and registry submission](docs/plugins.md) · [Registry](plugins/registry.json).
 
 ## Download and install
 
@@ -177,7 +183,7 @@ Windows supports PowerShell and cmd in owner-only foreground sessions on compati
 
 ### Update without stopping the running connection
 
-From v0.29.2 on native Linux, macOS and Windows:
+Native Linux, macOS and Windows CLIs support:
 
 ```sh
 ssmcp update --check
@@ -226,7 +232,7 @@ publisher_name = "${HOSTNAME}"
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` is the path on that device. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
+`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` starts at that publisher’s own virtual root: on a device named `laptop` it is exposed at `/_hosts/laptop/hello.txt` (default view) or `/mnt/laptop/hello.txt` (negotiated read-only FHS view). Keep the device name and consumer prefix out of the configuration key. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
 
 In your terminal, switch to that folder and test it offline.
 

@@ -17,6 +17,12 @@
 
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
+**保持简单，约定优于配置。** 统一采用一个主配置文件加一个同级 `.d/` 片段目录，凭据与运行状态独立保存。
+
+- **用户配置：** `~/.config/ssmcp/config.toml` + `config.d/`（Windows：`%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`）。非空 `XDG_CONFIG_HOME` 可覆盖用户配置根目录。
+- **Linux 系统配置：** `/etc/ssmcp/config.toml` + `config.d/`；**Android Root 模块：** `/data/adb/ssmcp/config.toml` + `config.d/`。使用 `-F FILE` 时，片段目录将主文件扩展名替换为 `.d`。
+- **接收端（`ssmcpd`）：** 默认使用 `/etc/ssmcpd/tunnel.toml`（或自身的 `-F FILE`），独立于发布端片段。[配置路径与覆盖规则](docs/configuration.d.md) · [Android 普通模式](apps/ssmcp-android/README.md)
+
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
 ## SSMCP 与 Desktop Commander 对比
@@ -56,7 +62,7 @@ ssmcp plugin disable desktop-commander
 
 **开发与上传插件：** 运行 `ssmcp plugin init my-plugin` 生成清单模板，编辑 JSON，再用 `ssmcp plugin validate ./ssmcp-plugin.json` 验证，并运行 `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` 输出审核用注册条目（仅生成本地数据）。清单可以随项目发布，用户下载后直接导入；也可向[官方插件注册表](plugins/registry.json)提交包含源码来源与清单的 PR，由维护者审核。内置注册表随 SSMCP 版本更新，不自动执行安装脚本或静默拉取任意插件。
 
-[插件管理、插件规范与注册流程](docs/plugins.zh-CN.md) · [官方注册表](plugins/registry.json)。需要包含插件管理器的新构建。
+[插件管理、插件规范与注册流程](docs/plugins.zh-CN.md) · [官方注册表](plugins/registry.json)。
 
 ## 下载与安装
 
@@ -177,7 +183,7 @@ Windows 可在支持仅限所有者会话的中继上选择 PowerShell 或 cmd�
 
 ### 不停止当前连接地更新
 
-从 v0.29.2 开始，Linux、macOS 和 Windows 原生 CLI 支持：
+Linux、macOS 和 Windows 原生 CLI 支持：
 
 ```sh
 ssmcp update --check
@@ -226,7 +232,7 @@ publisher_name = "${HOSTNAME}"
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`${HOSTNAME}` 在发布时解析当前机器的主机名。通用或无效主机名（如 `localhost`）使用本地持久保存的随机别名；也可显式填写设备名。左边的 `/hello.txt` 是这台设备上的挂载路径，`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
+`${HOSTNAME}` 在发布时解析当前机器的主机名。通用或无效主机名（如 `localhost`）使用本地持久保存的随机别名；也可显式填写设备名。左边的 `/hello.txt` 从本设备的虚拟挂载根目录开始：设备名为 `laptop` 时，默认访问路径是 `/_hosts/laptop/hello.txt`，协商启用只读 FHS 视图后为 `/mnt/laptop/hello.txt`。配置键只写设备内路径，不要写设备名或消费者前缀。`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
 
 在终端里进入这个文件夹，先离线试读。
 
