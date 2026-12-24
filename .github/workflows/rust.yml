@@ -14,6 +14,9 @@ on:
       - 'skills/ssmcp/**'
       - 'src/proxy/skills.rs'
       - 'tests/plugin-cli.py'
+      - 'packaging/omarchy/**'
+      - 'tests/omarchy-plugins.mjs'
+      - 'tests/omarchy-plugin-ui.*'
       - 'src/client/android*'
       - 'tests/magisk-menu.js'
       - 'scripts/ssmcp_upload.py'
@@ -37,6 +40,9 @@ on:
       - 'skills/ssmcp/**'
       - 'src/proxy/skills.rs'
       - 'tests/plugin-cli.py'
+      - 'packaging/omarchy/**'
+      - 'tests/omarchy-plugins.mjs'
+      - 'tests/omarchy-plugin-ui.*'
       - 'src/client/android*'
       - 'tests/magisk-menu.js'
       - 'scripts/ssmcp_upload.py'
@@ -80,6 +86,8 @@ jobs:
         run: python3 tests/config-selection.py target/debug/ssmcp
       - name: Check plugin registry and real local MCP lifecycle
         run: python3 tests/plugin-cli.py target/debug/ssmcp
+      - name: Check Omarchy plugin review and typed configuration lifecycle
+        run: node tests/omarchy-plugins.mjs "$GITHUB_WORKSPACE/target/debug/ssmcp"
       - name: Check Android plugin command bridge
         run: bash apps/ssmcp-android/tests/plugin-bridge.sh "$GITHUB_WORKSPACE/target/debug/ssmcp"
       - name: Check Magisk Action menu
