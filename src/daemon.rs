@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     Result, shutdown,
-    tunnel::{Accounts, Credentials, MeterConfig, Server},
+    tunnel::{Accounts, Credentials, MeterConfig, Server, ToolsConfig},
 };
 
 const DEFAULT_CONFIG: &str = "/etc/ssmcpd/tunnel.toml";
@@ -20,6 +20,8 @@ struct Config {
     meter: Option<MeterConfig>,
     #[serde(default)]
     transfer: TransferPolicy,
+    #[serde(default)]
+    tools: ToolsConfig,
     lan: Option<Lan>,
 }
 
@@ -166,6 +168,7 @@ pub async fn run() -> Result<()> {
         return Err("server.owner_terminal_enabled requires native OAuth and no Meter; metered deployments use meter.owner_terminal_enabled".into());
     }
     config.transfer.validate()?;
+    let enabled_tools = config.tools.validate()?;
     if matches!(command, [flag] if flag == "--check-config") {
         if config.lan.is_some() {
             lan_public_url(config.server.listen, config.server.public_url)?;
@@ -174,13 +177,14 @@ pub async fn run() -> Result<()> {
         }
         let p = config.transfer;
         println!(
-            "Configuration parsed: {} (lan_direct={}, streaming_sha256={}, auto_resume={}, adaptive_segments={}, segment_mib={})",
+            "Configuration parsed: {} (lan_direct={}, streaming_sha256={}, auto_resume={}, adaptive_segments={}, segment_mib={}, tools={})",
             path.display(),
             p.lan_direct,
             p.streaming_sha256,
             p.auto_resume,
             p.adaptive_segments,
-            p.segment_mib
+            p.segment_mib,
+            enabled_tools.join(",")
         );
         return Ok(());
     }
@@ -240,7 +244,8 @@ pub async fn run() -> Result<()> {
         public_url,
         config.transfer,
     )?
-    .with_native_owner_terminal(config.server.owner_terminal_enabled)?;
+    .with_native_owner_terminal(config.server.owner_terminal_enabled)?
+    .with_tools(config.tools)?;
     tokio::select! {
         result = server.run() => result,
         result = shutdown() => result,

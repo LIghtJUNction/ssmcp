@@ -108,19 +108,7 @@ pub(super) fn redact_unreadable_descriptors(node: &mut Value) {
 }
 
 pub(super) fn shell_tools(root: bool) -> Value {
-    let mut tool = crate::shell_program::tool();
-    super::super::transfer::decorate_shell(&mut tool);
-    tool["description"] = json!(format!(
-        "{} {}",
-        cloud::INSTRUCTIONS,
-        tool["description"].as_str().unwrap_or_default()
-    ));
-    let mut tools = vec![tool];
-    if root {
-        tools.push(super::super::transfer::receive_descriptor());
-    }
-    tools.push(super::super::transfer::wait_event_descriptor());
-    json!({"tools":tools})
+    super::super::tools::ToolRegistry::default().list(root, Some(cloud::INSTRUCTIONS))
 }
 
 pub(super) fn directory_entry(name: &str, path: &str) -> Value {

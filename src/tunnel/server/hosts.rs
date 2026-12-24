@@ -78,7 +78,7 @@ pub(super) enum ShellDispatch {
 pub(super) enum Decoration {
     Terminal(mcp::terminal::Format),
     RootListing,
-    Tools { root: bool },
+    Tools { root: bool, tools: Arc<super::tools::ToolRegistry> },
     Help,
     Context,
 }
@@ -99,19 +99,9 @@ impl Decoration {
                         format.apply(result);
                     }
                 }
-                Self::Tools { root } => {
+                Self::Tools { root, tools: registry } => {
                     if let Some(tools) = rpc["result"]["tools"].as_array_mut() {
-                        tools.retain(|tool| tool["name"] == "shell");
-                        for tool in tools.iter_mut() {
-                            // The receiver can translate interpreter to exec for older publishers.
-                            tool["inputSchema"]["properties"]["interpreter"] =
-                                crate::shell_program::tool()["inputSchema"]["properties"]["interpreter"].take();
-                            super::transfer::decorate_shell(tool);
-                        }
-                        if root {
-                            tools.push(super::transfer::receive_descriptor());
-                        }
-                        tools.push(super::transfer::wait_event_descriptor());
+                        registry.decorate_listed(tools, root);
                     }
                 }
                 Self::RootListing if rpc["result"]["structuredContent"]["path"] == "/" => {
@@ -300,10 +290,23 @@ impl Relay {
             return ShellDispatch::Forward(None);
         }
         if rpc["method"] == "tools/list" {
-            return ShellDispatch::Forward(Some(Decoration::Tools { root: !restricted }));
+            return ShellDispatch::Forward(Some(Decoration::Tools {
+                root: !restricted,
+                tools: self.tools.clone(),
+            }));
         }
-        if rpc["method"] != "tools/call" || rpc["params"]["name"] != "shell" {
+        if rpc["method"] != "tools/call"
+            || rpc["params"]["name"]
+                .as_str()
+                .and_then(|name| self.tools.resolve(name))
+                != Some(super::tools::ToolId::Shell)
+        {
             return ShellDispatch::Forward(None);
+        }
+        if rpc["params"]["name"] != "shell" {
+            rpc["params"]["name"] = json!("shell");
+            request.headers_mut().remove(header::CONTENT_LENGTH);
+            *request.body_mut() = Body::from(rpc.to_string());
         }
         let command = match super::transfer::shell_command(&rpc["params"]["arguments"]) {
             Ok(command) => command,
@@ -909,11 +912,15 @@ pub(super) fn device_program(
     headers: &HeaderMap,
     rpc: &Value,
     size: usize,
+    tools: &super::tools::ToolRegistry,
 ) -> Option<crate::shell_program::Program> {
     let args = &rpc["params"]["arguments"];
     if size > SHELL_LIMIT
         || rpc["method"] != "tools/call"
-        || rpc["params"]["name"] != "shell"
+        || rpc["params"]["name"]
+            .as_str()
+            .and_then(|name| tools.resolve(name))
+            != Some(super::tools::ToolId::Shell)
         || (!valid_protocol_header(headers)
             && !headers
                 .get(PROTOCOL_HEADER)
@@ -1028,6 +1035,7 @@ mod tests {
             mailboxes: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
+            tools: std::sync::Arc::new(crate::tunnel::server::tools::ToolRegistry::default()),
         })
     }
 

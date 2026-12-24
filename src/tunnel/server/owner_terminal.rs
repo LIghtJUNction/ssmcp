@@ -159,6 +159,7 @@ mod tests {
             mailboxes: Default::default(),
             transfers: transfer::Transfers::default(),
             networks: network::Networks::default(),
+            tools: std::sync::Arc::new(tools::ToolRegistry::default()),
         }
     }
 

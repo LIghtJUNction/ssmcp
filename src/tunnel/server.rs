@@ -5,7 +5,10 @@ mod keepalive;
 mod network;
 mod owner_terminal;
 mod shares;
+mod tools;
 mod transfer;
+
+pub(crate) use tools::ToolsConfig;
 
 use axum::{
     body::Body,
@@ -222,6 +225,7 @@ pub(super) struct Relay {
     mailboxes: agents::Mailboxes,
     transfers: transfer::Transfers,
     networks: network::Networks,
+    tools: Arc<tools::ToolRegistry>,
 }
 
 pub(crate) struct Server {
@@ -286,6 +290,7 @@ impl Server {
                 mailboxes: Default::default(),
                 transfers: transfer::Transfers::new(transfer_policy),
                 networks: crate::tunnel::server::network::Networks::default(),
+                tools: Arc::new(tools::ToolRegistry::default()),
             }),
         })
     }
@@ -299,6 +304,13 @@ impl Server {
             );
         }
         relay.native_owner_terminal = enabled;
+        Ok(self)
+    }
+
+    pub(crate) fn with_tools(mut self, config: ToolsConfig) -> Result<Self> {
+        let registry = tools::ToolRegistry::from_config(&config)?;
+        let relay = Arc::get_mut(&mut self.relay).ok_or("receiver configuration already active")?;
+        relay.tools = Arc::new(registry);
         Ok(self)
     }
 
@@ -750,9 +762,7 @@ impl Relay {
                     let result = if message["method"] == "server/discover" {
                         mcp::discover()
                     } else {
-                        let mut tool = crate::shell_program::tool();
-                        transfer::decorate_shell(&mut tool);
-                        serde_json::json!({"tools":[tool, transfer::receive_descriptor(), transfer::wait_event_descriptor()]})
+                        self.tools.list(true, None)
                     };
                     return public_response(mcp::success(&message, result), billing).await;
                 }
@@ -763,10 +773,9 @@ impl Relay {
                     Some("initialize" | "ping" | "tools/list" | "notifications/initialized") => {
                         true
                     }
-                    Some("tools/call") => matches!(
-                        message["params"]["name"].as_str(),
-                        Some("shell" | "receive_file" | "wait_event")
-                    ),
+                    Some("tools/call") => message["params"]["name"]
+                        .as_str()
+                        .is_some_and(|name| self.tools.resolve(name).is_some()),
                     _ => false,
                 };
             if !allowed {
@@ -809,7 +818,11 @@ impl Relay {
             }
             // A platform file reference belongs to the receiver. Keep it out
             // of the publisher forwarding path, even for an invalid session.
-            if message["method"] == "tools/call" && message["params"]["name"] == "receive_file" {
+            if message["method"] == "tools/call"
+                && message["params"]["name"]
+                    .as_str()
+                    .is_some_and(|name| self.tools.resolve(name) == Some(tools::ToolId::ReceiveFile))
+            {
                 if original_len > hosts::SHELL_LIMIT {
                     return StatusCode::PAYLOAD_TOO_LARGE.into_response();
                 }
@@ -818,7 +831,7 @@ impl Relay {
                 }
                 file_call = Some(message);
             } else if let Some(program) =
-                hosts::device_program(&parts.headers, &message, original_len)
+                hosts::device_program(&parts.headers, &message, original_len, &self.tools)
             {
                 device_list = Some((message, program));
             }
@@ -1386,6 +1399,7 @@ mod tests {
             mailboxes: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
+            tools: Arc::new(tools::ToolRegistry::default()),
         });
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let permit = Arc::new(permit);

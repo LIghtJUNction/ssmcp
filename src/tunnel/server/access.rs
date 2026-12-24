@@ -672,10 +672,9 @@ impl Relay {
             // are one request. The Meter is invoked only after normal live
             // bearer, session, protocol and input reservation checks above.
             if rpc["method"] == "tools/call"
-                && matches!(
-                    rpc["params"]["name"].as_str(),
-                    Some("shell" | "receive_file" | "wait_event")
-                )
+                && rpc["params"]["name"]
+                    .as_str()
+                    .is_some_and(|name| self.tools.resolve(name).is_some())
                 && let Some((meter, bearer)) = &billing
                 && let Err(status) = meter.record_tool_call(bearer).await
             {
@@ -683,10 +682,9 @@ impl Relay {
             }
             let mut pending = None;
             if rpc["method"] == "tools/call"
-                && matches!(
-                    rpc["params"]["name"].as_str(),
-                    Some("shell" | "receive_file" | "wait_event")
-                )
+                && rpc["params"]["name"]
+                    .as_str()
+                    .is_some_and(|name| self.tools.resolve(name).is_some())
             {
                 let (input, _) = super::agents::Input::extract(&mut rpc, id.as_deref());
                 let shell = session.shell.lock().await;
@@ -705,12 +703,21 @@ impl Relay {
                     result
                 }
                 Some("ping") => json!({}),
-                Some("tools/list") => {
-                    shell_tools(endpoint == "/" && session.shell.lock().await.root == "/")
-                }
-                Some("tools/call") if rpc["params"]["name"] == "receive_file" => {
+                Some("tools/list") => self.tools.list(
+                    endpoint == "/" && session.shell.lock().await.root == "/",
+                    Some(cloud::INSTRUCTIONS),
+                ),
+                Some("tools/call")
+                    if rpc["params"]["name"]
+                        .as_str()
+                        .is_some_and(|name| {
+                            self.tools.resolve(name) == Some(super::tools::ToolId::ReceiveFile)
+                        }) =>
+                {
                     let shell = session.shell.lock().await;
-                    if endpoint != "/" || shell.root != "/" {
+                    if self.tools.is_root_only(super::tools::ToolId::ReceiveFile)
+                        && (endpoint != "/" || shell.root != "/")
+                    {
                         tool_error(
                             "receive_file requires the authenticated account root MCP endpoint",
                         )
@@ -728,7 +735,20 @@ impl Relay {
                         tool_error("Transfer authentication context unavailable")
                     }
                 }
-                Some("tools/call") if rpc["params"]["name"] == "wait_event" => 'wait_call: {
+                Some("tools/call")
+                    if rpc["params"]["name"]
+                        .as_str()
+                        .is_some_and(|name| {
+                            self.tools.resolve(name) == Some(super::tools::ToolId::WaitEvent)
+                        }) =>
+                'wait_call: {
+                    if self.tools.is_root_only(super::tools::ToolId::WaitEvent)
+                        && (endpoint != "/" || session.shell.lock().await.root != "/")
+                    {
+                        break 'wait_call tool_error(
+                            "wait_event requires the authenticated account root MCP endpoint",
+                        );
+                    }
                     let wait_req =
                         match crate::wait_event::Request::parse(&rpc["params"]["arguments"]) {
                             Ok(req) => req,
@@ -755,7 +775,20 @@ impl Relay {
                     })
                     .await
                 }
-                Some("tools/call") if rpc["params"]["name"] == "shell" => 'shell_call: {
+                Some("tools/call")
+                    if rpc["params"]["name"]
+                        .as_str()
+                        .is_some_and(|name| {
+                            self.tools.resolve(name) == Some(super::tools::ToolId::Shell)
+                        }) =>
+                'shell_call: {
+                    if self.tools.is_root_only(super::tools::ToolId::Shell)
+                        && (endpoint != "/" || session.shell.lock().await.root != "/")
+                    {
+                        break 'shell_call tool_error(
+                            "shell requires the authenticated account root MCP endpoint",
+                        );
+                    }
                     let command = match super::transfer::shell_command(&rpc["params"]["arguments"])
                     {
                         Ok(command) => command,
@@ -1465,6 +1498,7 @@ mod tests {
             mailboxes: Default::default(),
             transfers: crate::tunnel::server::transfer::Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
+            tools: std::sync::Arc::new(crate::tunnel::server::tools::ToolRegistry::default()),
         };
         for (owner, root) in [
             ("alice", "/_users/bob/~device/docs"),
