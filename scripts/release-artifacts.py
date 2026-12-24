@@ -20,7 +20,7 @@ import zipfile
 REPOSITORY = "LIghtJUNction/ssmcp"
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
 MANIFEST = "RELEASE-MANIFEST.json"
-RUST_VERSION = "1.100.0"
+RUST_VERSION = "1.101.0"
 TARGETS = (
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin", "aarch64-apple-darwin",

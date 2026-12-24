@@ -59,7 +59,7 @@ jobs:
       # Cache only public crate downloads; release binaries are rebuilt and
       # verified from the frozen source on every run. No prefix fallback.
       - name: Cache public Cargo registry downloads
-        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.ref_name == inputs.release_tag
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
