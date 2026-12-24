@@ -6,7 +6,7 @@ Five invariants govern paths, access, sharing, state and plugins. **Current** me
 
 ## 1. One resource tree
 
-Mount keys are device-root-relative; configured sources are explicit local resources, not an implicit host root. Display paths preserve the authenticated relay, account, device and canonical resource identity.
+Users choose their own device-root-relative mount keys; configured sources are explicit local resources, not an implicit host root. A file-first recipe is optional, not a required directory taxonomy. Display paths preserve the authenticated relay, account, device and canonical resource identity.
 
 | Path | Meaning |
 |---|---|
@@ -15,9 +15,8 @@ Mount keys are device-root-relative; configured sources are explicit local resou
 | `/mnt/<device>/path` | Negotiated FHS read-only preview of the same resource |
 | `/home/<account>` | Privacy-filtered preview; device-qualified references require existing access |
 | Virtual `~/path` | Proposed explicit account alias: owner, resource, revision and collision checks required |
-| `/files`, `/_sys` | Proposed presentation categories only; no global mount/privilege contract |
 
-Other fixed global aliases are not established. Local shell home expansion is distinct from virtual `~/`. Legacy remains until matching clients, relays and permissions have been verified and the owner-approved migration condition is met. Partial/denied/unsupported projection cannot silently fall back. File reads are independently gated; preview does not add mutation, execution or transfer aliases. Worker v0.2.3 remains legacy. See [layout](docs/layout-protocol-contract.md), [migration](docs/virtual-layout-migration.md), [MCPFS](docs/mcpfs.md).
+No predefined content categories or global aliases are required. Preserve only existing reserved security namespaces and reject path traversal, ambiguous routes and collisions; a user-defined label never grants access. Local shell home expansion is distinct from virtual `~/`. Legacy remains until matching clients, relays and permissions have been verified and the owner-approved migration condition is met. Partial/denied/unsupported projection cannot silently fall back. File reads are independently gated; preview does not add mutation, execution or transfer aliases. Worker v0.2.3 remains legacy. See [layout](docs/layout-protocol-contract.md), [migration](docs/virtual-layout-migration.md), [MCPFS](docs/mcpfs.md).
 
 ## 2. One permission check
 
