@@ -7,6 +7,9 @@ on:
     paths:
       - 'plugins/**'
       - 'src/config/plugin.rs'
+      - 'src/config/layout.rs'
+      - 'src/config/commands.rs'
+      - 'tests/config-selection.py'
       - 'tests/plugin-cli.py'
       - 'src/client/android*'
       - 'tests/magisk-menu.js'
@@ -24,6 +27,9 @@ on:
     paths:
       - 'plugins/**'
       - 'src/config/plugin.rs'
+      - 'src/config/layout.rs'
+      - 'src/config/commands.rs'
+      - 'tests/config-selection.py'
       - 'tests/plugin-cli.py'
       - 'src/client/android*'
       - 'tests/magisk-menu.js'
@@ -64,6 +70,8 @@ jobs:
         run: cargo test --locked --all-targets
       - name: Build Linux binaries
         run: cargo build --locked --bins
+      - name: Check offline config selection and virtual mount preview
+        run: python3 tests/config-selection.py target/debug/ssmcp
       - name: Check plugin registry and real local MCP lifecycle
         run: python3 tests/plugin-cli.py target/debug/ssmcp
       - name: Check Android plugin command bridge
