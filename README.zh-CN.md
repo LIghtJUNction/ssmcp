@@ -317,6 +317,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 - [DMIT](https://www.dmit.io/)：作者推荐的自托管中继服务商。DMIT 提供多个地区的 Linux VPS 和网络优化线路，可按设备所在地区选择机房和线路，用来部署 `ssmcpd`。
 - [ClouDNS](https://www.cloudns.net/managed-dns/)：推荐用于自托管 SSMCP 中继域名的托管 DNS 服务，支持主 DNS 和辅助 DNS 等选项。
+- [Jtti](https://www.jtti.cc/)：SSMCP 开源基础设施赞助方。
 - [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs)：面向多智能体并行工作的文件系统。每个智能体共享同一份历史，不用复制底层文件就有自己的可写工作区，并可保存检查点、分支、回退或合并。
 - [p2mcp](https://github.com/LIghtJUNction/p2mcp)：通过 MCP 把外部 AI 接入 Codex、Claude Code 等编程工具。
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list)：按类别整理的 MCP 服务器精选清单。

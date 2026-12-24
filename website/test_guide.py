@@ -42,6 +42,7 @@ class PublicPages(unittest.TestCase):
         filters = site.homepage_filters(*site.install_commands())
         self.assertEqual(filters.count('id="sponsor-title"'), 1)
         self.assertEqual(filters.count('href="https://www.cloudns.net/" rel="sponsored"'), 1)
+        self.assertEqual(filters.count('href="https://www.jtti.cc/" rel="sponsored"'), 1)
         self.assertIn('为 SSMCP 官方赞助商。', filters)
         self.assertIn('is an official sponsor of SSMCP.', filters)
         for language in ("en", "zh-CN"):

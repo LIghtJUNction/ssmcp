@@ -208,7 +208,10 @@ def homepage_filters(unix: str, windows: str) -> str:
         '<section aria-labelledby="sponsor-title"><h2 id="sponsor-title"><span class="copy-zh" lang="zh-CN">项目赞助</span><span class="copy-en" lang="en">Sponsorship</span></h2>'
         '<p><a href="https://www.cloudns.net/" rel="sponsored">ClouDNS</a>'
         '<span class="copy-zh" lang="zh-CN"> 为 SSMCP 官方赞助商。</span>'
-        '<span class="copy-en" lang="en"> is an official sponsor of SSMCP.</span></p></section></main>'
+        '<span class="copy-en" lang="en"> is an official sponsor of SSMCP.</span></p>'
+        '<p><a href="https://www.jtti.cc/" rel="sponsored">Jtti</a>'
+        '<span class="copy-zh" lang="zh-CN"> 为 SSMCP 开源基础设施赞助商。</span>'
+        '<span class="copy-en" lang="en"> sponsors SSMCP open-source infrastructure.</span></p></section></main>'
     )
     filters = [
         ('<meta name="description" content="通过一个 MCP 地址访问发布端挂载的本地服务、命令、技能和文件。">', ''),
