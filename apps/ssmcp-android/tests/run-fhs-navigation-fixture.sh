@@ -10,8 +10,8 @@ mkdir -p "$work/classes"
 # Only the Android Relay.now() helper is stubbed, not the MCP transport or parser.
 printf '%s\n' 'package app.ssmcp.relay; final class Relay { static long now(){return System.currentTimeMillis()/1000L;} }' >"$work/Relay.java"
 javac -encoding UTF-8 -cp "$json_jar" -d "$work/classes" "$work/Relay.java" \
-    src/app/ssmcp/relay/{Mcp,FhsLayout,AccountIdentity,TerminalOutput,Directory}.java \
-    tests/{FhsNavigationTest,McpNegotiationTest,DirectoryTest}.java
-for fixture in FhsNavigationTest McpNegotiationTest DirectoryTest; do
+    src/app/ssmcp/relay/{Mcp,FhsLayout,CompatibilityNotice,AccountIdentity,TerminalOutput,Directory}.java \
+    tests/{FhsNavigationTest,McpNegotiationTest,DirectoryTest,CompatibilityNoticeTest}.java
+for fixture in FhsNavigationTest McpNegotiationTest DirectoryTest CompatibilityNoticeTest; do
     java -ea -cp "$work/classes:$json_jar" "app.ssmcp.relay.$fixture"
 done
