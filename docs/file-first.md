@@ -4,6 +4,8 @@
 
 Start with ordinary files in a directory you select locally. The [file-first example](../examples/file-first.toml) declares only `/files` and no commands, MCP resources, imports, automatic publisher connections or background services. Leave the optional inbox commented out until you want a separate writable destination.
 
+**Read-only boundary:** current publisher configuration does not support a recursive `read_only` switch. The template is a file-oriented directory declaration, not a guaranteed read-only subtree. Explicitly select ordinary non-executable, natively read-only files; use the receiver’s existing read-only authorization or negotiated read-only projection for remote read-only access.
+
 1. Create a **new** local directory, not the directory containing your existing SSMCP configuration. Copy the example there as `config.toml`, create a sibling `shared` directory, and place one harmless test file in it. Keep your existing configuration and fragments unchanged. Do not share your whole home, system directories or credentials. Use ordinary non-executable files; for read-only files, ensure their native permissions allow reading but not writing or execution. The directory mode `0500` controls the directory node, not every descendant's file mode.
 2. With the terminal in that new directory, check the configuration and local file tree:
    ```sh
