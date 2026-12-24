@@ -50,6 +50,30 @@ public final class DirectoryTest {
                 check(Directory.basename(path).equals(name));
             }
         }
+        // Search and sort before pagination, keep exact supplied identity for taps.
+        class Entry {
+            final String name,path;
+            final boolean folder;
+            Entry(String n,String p,boolean d){name=n;path=p;folder=d;}
+        }
+        java.util.List<Entry> entries = new java.util.ArrayList<>();
+        for(int i=40;i>=1;i--)entries.add(new Entry("Report"+i+".pdf","/mount/Report"+i+".pdf",false));
+        Entry folder=new Entry("report archive","/mount/report archive",true);
+        Entry chinese=new Entry("毕业 报告.docx","/mount/毕业 报告.docx",false);
+        Entry pinned=new Entry("AGENTS.md","/mount/AGENTS.md",false);
+        entries.add(folder);entries.add(chinese);entries.add(pinned);
+        java.util.List<Entry> found=Directory.visible(entries,e->e.name,e->e.folder,"  REPORT ",false);
+        check(found.size()==41 && found.get(0)==folder && found.get(0).path.equals("/mount/report archive"));
+        check(found.contains(entries.get(0)) && found.contains(entries.get(39)));
+        check(Directory.visible(entries,e->e.name,e->e.folder,"毕业",false).get(0)==chinese);
+        check(Directory.visible(entries,e->e.name,e->e.folder,"missing",false).isEmpty());
+        check(Directory.visible(entries,e->e.name,e->e.folder,"",true).get(0)==pinned);
+        check(Directory.visible(entries,e->e.name,e->e.folder,"",false).get(0)==folder);
+        check(entries.size()==43 && entries.get(0).name.equals("Report40.pdf"));
+        check(Directory.breadcrumbs("/").equals(java.util.Arrays.asList("/")));
+        check(Directory.breadcrumbs("/_users/light/~pc/项目 文件").equals(java.util.Arrays.asList(
+                "/","/_users","/_users/light","/_users/light/~pc","/_users/light/~pc/项目 文件")));
+        check(Directory.breadcrumbs("/home/light/a").equals(java.util.Arrays.asList("/","/home","/home/light","/home/light/a")));
         System.out.println("DirectoryTest passed");
     }
 }
