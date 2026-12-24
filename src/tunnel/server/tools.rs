@@ -217,11 +217,6 @@ impl ToolRegistry {
         self.entry(id).root_only
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn exposed_name(&self, id: ToolId) -> &str {
-        &self.entry(id).name
-    }
-
     pub(super) fn enabled_names(&self) -> Vec<&str> {
         self.entries
             .iter()
