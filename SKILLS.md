@@ -22,7 +22,13 @@ read /_hosts/DEVICE/docs/plan.txt | exec /_hosts/DEVICE/bash -- grep -i todo | h
 ```
 
 For mounted operations use `&&`, `||`, semicolons or newlines. Pipe successful text with `| exec` to native stdin or a tool accepting a string `stdin` field. A failed stage skips the rest of its pipe. Use JSON for paths containing operators. Each list checks permissions per step and returns stdout, stderr and the final exitCode. Use up to 32 operations with 256 KiB per stream. A list's cd is temporary. Use absolute paths across devices. Keep chroot, net, transfer and human actions separate. Older endpoints support `exec PATH {"args":["-c","SCRIPT"]}`.
-Use `batch {"commands":["stat /_hosts/DEVICE/file","read /_hosts/DEVICE/file"]}` to get indexed per-operation receipts in one call. Supports 1–16 absolute-path file operations (ls/stat/read/write/create/edit/append), 256 KiB input and logical receipt budget, 30-second deadline; first error, approval, timeout or output-limit stops further operations. Prior writes stay committed; inspect state before retrying when a receipt is missing. Run batch from the authenticated root (not a resumed or chroot context). Keep executable calls, shell context changes and cross-account shares separate.
+On a compatible native receiver whose live `help` advertises batch, use `batch {"commands":["stat /_hosts/DEVICE/file","read /_hosts/DEVICE/file"]}` to get indexed per-operation receipts in one call. Supports 1–16 absolute-path file operations (ls/stat/read/write/create/edit/append), 256 KiB input and logical receipt budget, 30-second deadline; first error, approval, timeout or output-limit stops further operations. Prior writes stay committed; inspect state before retrying when a receipt is missing. Run batch from the authenticated root (not a resumed or chroot context). Keep executable calls, shell context changes and cross-account shares separate.
+
+## Relay and namespace compatibility
+
+Native SSMCP releases and the separate [SSMCP Worker](https://github.com/LIghtJUNction/ssmcp-worker) have distinct version numbers. Worker 0.2.2 has verified native 0.30.11 publisher/consumer interoperability but retains its v0.27.0 shared WASM source and single-owner scope; do not assume native batch or Meter-only features. A device-scoped endpoint stays scoped to that device.
+
+The Linux-style FHS layout (`/home`, `/mnt`, `/srv`, `~/`) is an offline configuration migration preview for the MCP shell/runtime, not an implicit replacement for `/_hosts`, `/_users`, `/_teams`, and `/_shared`. An updated account webpage may display an FHS view; this does not change the MCP shell path contract. Do not translate paths in the client or assume public/admin resources exist. Follow the authenticated receiver's advertised paths and permissions. A newly discovered name never implies access.
 
 ## Coordinate agents
 
@@ -181,7 +187,7 @@ A skill is an ordinary directory: read its SKILL.md using the listed path. Other
 
 ## Deliver media to the intended folder
 
-Choose a mounted final path when possible. On Android the native publisher requests a MediaStore scan for supported public media after publication. If a separate shell moves a file later, run `ssmcp --android-media-scan "$final_path" --moved-from "$old_path"` on Android after the move succeeds (Magisk binary: `/data/adb/modules/ssmcp/bin/ssmcp`). Check the final MediaStore path before claiming gallery visibility. Respect `.nomedia` and private directories. On desktop systems verify the destination file without running Android commands. See [media visibility](docs/file-transfer.md#media-visibility-after-a-transfer).
+Choose a mounted final path when possible. On Android the native publisher requests a MediaStore scan for supported public media after publication. If a separate shell moves a file later, run `ssmcp --android-media-scan "$final_path" --moved-from "$old_path"` on Android after the move succeeds (Magisk binary: `/data/adb/modules/ssmcp/bin/ssmcp`). Check the final MediaStore path before claiming gallery visibility. Respect `.nomedia` and private directories. On desktop systems verify the destination file without running Android commands. See [media visibility](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/file-transfer.md#media-visibility-after-a-transfer).
 
 ## Transfer large files
 
@@ -189,9 +195,13 @@ For a ChatGPT conversation or Library file, call `receive_file` at the authentic
 
 Follow the client’s advertised file input. For an absolute path, materialize the file and pass its existing path. For a file picker, select the file. The `openai/fileParams` adapter expands the selection into a file object. The receiver fetches the bytes and forwards them over the authorized device connection.
 
-Never fabricate a `download_url` from a file ID, `sandbox:` path or `sediment:` URI. Optional expected size and SHA-256 must come from actual file metadata. Keep `overwrite` false unless replacement is intended. Use `transfer status ID` until `complete`; `downloading` and `running` are progress states. Use `transfer list` after a lost receipt, and `transfer cancel ID` to stop it. Signed URLs never belong in user-facing output. A stale connector catalog may need tool discovery refreshed; an expired source URL needs a fresh platform reference. Both receiver and destination publisher need v0.17.0 or later for this tool. See [file transfer](docs/file-transfer.md#receive-a-chatgpt-file) for limits and recovery.
+Never fabricate a `download_url` from a file ID, `sandbox:` path or `sediment:` URI. Optional expected size and SHA-256 must come from actual file metadata. Keep `overwrite` false unless replacement is intended. Use `transfer status ID` until `complete`; `downloading` and `running` are progress states. Use `transfer list` after a lost receipt, and `transfer cancel ID` to stop it. Signed URLs never belong in user-facing output. A stale connector catalog may need tool discovery refreshed; an expired source URL needs a fresh platform reference. Both receiver and destination publisher need v0.17.0 or later for this tool. See [file transfer](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/file-transfer.md#receive-a-chatgpt-file) for limits and recovery.
 
 If a client already has a real platform-provided HTTPS reference, the root shell accepts `receive_file JSON` with the same expanded object containing `download_url` and `file_id`. The shell does not expand local paths or file IDs. For an unexpanded-input or invalid-identifier error, reselect the file using the shell tool’s optional file parameter and its advertised input type; preserve a valid source file instead of regenerating it or retrying sandbox HTTP uploads.
+
+### Agent-side file uploader
+
+A network-enabled Python 3 sandbox with an already-authorized consumer token and a checked-out SSMCP release can use `scripts/ssmcp_upload.py` with a regular local source file, a destination inside an existing writable native mount, and `--remote https://RELAY/mcp --token-env TOKEN_VARIABLE`. Supply the token through the existing authorized secret mechanism; do not print it or pass it as a literal argument. The helper uses the existing binary HTTPS upload ticket, verifies the file and receipt and resumes only the acknowledged offset on the same ticket. It refuses redirects and cross-origin tickets and defaults to no overwrite. A sandbox without network access must use a genuine host-provided file input; the helper cannot create a platform file reference or bypass unavailable connectivity. See [agent cloud-sandbox upload helper](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/file-transfer.md#agent-cloud-sandbox-upload-helper).
 
 For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
 
@@ -219,7 +229,7 @@ Use the exact `url` returned in `structuredContent`. Upload raw bytes with HTTP 
 
 For an interrupted upload, HEAD the URL and read `Upload-Offset`, `Upload-Length`, and `Upload-Complete`. If incomplete, PUT the remaining file bytes with the exact `Upload-Offset` and that segment's Content-Length. A mismatched offset or a PUT after completion returns 409 without a second write. Verify the final receipt and SHA-256; do not repeat a whole upload blindly after a lost response. GET supports a single byte range for download resumption. DELETE cancels an unfinished upload.
 
-The destination becomes visible only after length and SHA-256 verification. By default an existing file is never overwritten; `overwrite: true` requires an existing regular file and rejects concurrent destination changes. Relative paths, shared `/_users` paths, and root-context `resume CONTEXT ...` wrappers are unsupported for these commands. A restart invalidates in-memory transfer state, so obtain a fresh URL afterward. See [file transfer](docs/file-transfer.md) for complete requests and recovery examples.
+The destination becomes visible only after length and SHA-256 verification. By default an existing file is never overwritten; `overwrite: true` requires an existing regular file and rejects concurrent destination changes. Relative paths, shared `/_users` paths, and root-context `resume CONTEXT ...` wrappers are unsupported for these commands. A restart invalidates in-memory transfer state, so obtain a fresh URL afterward. See [file transfer](https://github.com/LIghtJUNction/ssmcp/blob/main/docs/file-transfer.md) for complete requests and recovery examples.
 
 ## Keep state and recover
 
@@ -235,6 +245,8 @@ If a device disconnects, locate that same device and recover the intended harnes
 
 Separate deployments retain separate URLs, accounts, consumer tokens, contexts and human-action links.
 
+If the ChatGPT app tool catalog appears older than the live server, verify the server's `help` and compare its capabilities to the exposed tool schema. Use existing supported fields and authorized routes only. Refresh the existing app catalog through its supported workflow if needed; do not fabricate a new tool, file reference, authorization or connection. A plugin package update does not prove that a currently running host has refreshed the server's tools.
+
 ## Control an already connected Android phone
 
 Execute the phone's listed shell file directly, for example exec /_hosts/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
@@ -248,7 +260,6 @@ For Unicode input through an installed Termux API, check whether clipboard write
 Capture the actual harness terminal when a screenshot is requested. Use the available desktop backend and the installed tools' current interface; window-manager syntax varies by version. Capture a readable window or region, check for overlays, and restore temporary focus or display changes. Do not draw a replacement terminal image.
 
 CLI output is limited to 256 KiB per stream. Save a screenshot once in an explicitly mounted directory, request a download URL, and fetch the binary directly over HTTPS. Keep image data out of printed text and return the actual image artifact. On an older deployment without transfer URLs, use bounded native ranged reads; base64 adds about one third to the size, and connector argument limits may be smaller than SSMCP limits. Do not assume that a large CLI base64 string will fit in one tool call.
-
 
 ## Users, access permissions, and human actions
 

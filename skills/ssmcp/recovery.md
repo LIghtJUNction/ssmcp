@@ -11,3 +11,5 @@ Retain the full context returned by cd/chroot, including any device prefix. Use 
 If a device disconnects, locate that same device and recover the intended harness conversation. After a timed-out mutation, inspect its file, process or request before retrying. A failed provider session is discarded; the next explicit operation can reconnect. Safe discovery may be retried, while exec and append must not be blindly repeated.
 
 Separate deployments retain separate URLs, accounts, consumer tokens, contexts and human-action links.
+
+If the ChatGPT app tool catalog appears older than the live server, verify the server's `help` and compare its capabilities to the exposed tool schema. Use existing supported fields and authorized routes only. Refresh the existing app catalog through its supported workflow if needed; do not fabricate a new tool, file reference, authorization or connection. A plugin package update does not prove that a currently running host has refreshed the server's tools.

@@ -759,7 +759,7 @@ fn generate(config_path: &Path, options: &Options) -> Result<()> {
         document.insert("imports", Item::ArrayOfTables(imports));
     }
     let contents = format!(
-        "# Generated local MCP references. Review before publishing.\n# Mount targets are device-relative paths; config layout-check TARGET previews virtual names.\n{document}"
+        "# Generated local MCP references. Review before publishing.\n# Mount targets are device-relative; legacy runtime paths are unchanged.\n# config layout-check TARGET is a read-only virtual-name preview.\n{document}"
     );
     if let Some(output) = &options.output {
         let output = absolute(output.clone())?;

@@ -14,7 +14,7 @@ type = "network"
 enabled = true
 hosts = ["github.com", "*.githubusercontent.com", "example.com"]
 ports = [80, 443]
-devices = ["light", "phk110", "arch-dmit"]
+devices = ["example-device"]
 max_bytes = 67108864
 max_connections = 8
 ttl_secs = 300
@@ -26,7 +26,7 @@ allow_run = false
 "/network" = "resource:/network"
 ```
 
-设备名和目标域名按实际授权填写。`hosts = ["*"]` 表示允许范围内的公网目标，端口、来源设备、地址检查和额度仍然生效。`*.example.com` 仅匹配子域名。配置片段会自动加载，挂载策略重新加载时立即取消该发布端现存的网络授权。
+示例设备名请替换为实际授权的设备名，并核对目标域名。`devices` 列表使用明确的设备名，不展开 `${HOSTNAME}`。`hosts = ["*"]` 表示允许范围内的公网目标，端口、来源设备、地址检查和额度仍然生效。`*.example.com` 仅匹配子域名。配置片段会自动加载，挂载策略重新加载时立即取消该发布端现存的网络授权。
 
 若只需要在来源设备执行代理命令，配置 `enabled=false`、`allow_run=true`；来源设备无需开启出口共享。创建本地适配器要求来源设备显式挂载网络资源，并取得接收端授权；执行子进程还需要来源设备明确允许 `allow_run`，子进程继承发布端的操作系统权限，因而只应向可信的命令执行主体开放。通过挂载 `mode = "0644"` 移除所有者执行位，会拒绝网络操作；单独的写入权限不授权执行。
 

@@ -9,6 +9,7 @@ license = "MIT"
 repository = "https://github.com/LIghtJUNction/ssmcp"
 include = [
     "/src/**",
+    "/website/ssmcp-icon.png",
     "/vendor/mcpfs/**",
     "/tests/https-tunnel.py",
     "/tests/skill-catalog.py",
