@@ -438,11 +438,20 @@ impl Client {
                         failures = 0;
                     }
                     let is_conflict = error_is_publisher_conflict(error.as_ref());
-                    let delay = if is_conflict {
+                    let base = if is_conflict {
                         CONFLICT_RETRY_DELAY
                     } else {
                         retry_delay(failures)
                     };
+                    // Spread concurrent idle-channel reconnects to avoid thundering herds.
+                    let mut jitter = [0u8; 4];
+                    let jitter_ms = ring::rand::SecureRandom::fill(
+                        &ring::rand::SystemRandom::new(),
+                        &mut jitter,
+                    )
+                    .map(|()| u64::from(u32::from_le_bytes(jitter)) % (base.as_millis() / 4).max(1) as u64)
+                    .unwrap_or(0);
+                    let delay = base + Duration::from_millis(jitter_ms);
                     failures = failures.saturating_add(1);
                     if is_conflict {
                         eprintln!(
