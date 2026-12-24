@@ -1,12 +1,12 @@
 # SSMCP contract
 
-[简体中文](SPEC.zh-CN.md) · Reviewed reference: **v0.30.14** (98cf67f7).
+[简体中文](SPEC.zh-CN.md) · Reviewed reference: **v0.30.15** (3accf635).
 
 Five invariants govern paths, access, sharing, state and plugins. **Current** means implemented in the reference version; **preview** requires a confirmed versioned capability; **proposed** means a presentation or design, not an active API.
 
 ## 1. One resource tree
 
-Users choose their own device-root-relative mount keys; configured sources are explicit local resources, not an implicit host root. A file-first recipe is optional, not a required directory taxonomy. Display paths preserve the authenticated relay, account, device and canonical resource identity.
+Users choose their own device-root-relative mount keys; configured sources are explicit local resources, not an implicit host root. A file-first recipe is optional, not a required directory taxonomy. Display paths preserve the authenticated relay, account, device and canonical resource identity. The future model replaces the visible publisher-name configuration with a user-chosen publication prefix; devices remain resource containers with stable internal authenticated identity.
 
 | Path | Meaning |
 |---|---|
@@ -14,9 +14,10 @@ Users choose their own device-root-relative mount keys; configured sources are e
 | `/_hosts/<device>/path`, `/_users/<account>/~<device>/path` | Current canonical access paths |
 | `/mnt/<device>/path` | Negotiated FHS read-only preview of the same resource |
 | `/home/<account>` | Privacy-filtered preview; device-qualified references require existing access |
-| Virtual `~/path` | Proposed explicit account alias: owner, resource, revision and collision checks required |
+| User-chosen publication prefix | Proposed primary display route; no fixed category or device-name prefix required |
+| Virtual `~/path` | Optional proposed account alias, never a mandatory root |
 
-No predefined content categories or global aliases are required. Preserve only existing reserved security namespaces and reject path traversal, ambiguous routes and collisions; a user-defined label never grants access. Local shell home expansion is distinct from virtual `~/`. Legacy remains until matching clients, relays and permissions have been verified and the owner-approved migration condition is met. Partial/denied/unsupported projection cannot silently fall back. File reads are independently gated; preview does not add mutation, execution or transfer aliases. Worker v0.2.3 remains legacy. See [layout](docs/layout-protocol-contract.md), [migration](docs/virtual-layout-migration.md), [MCPFS](docs/mcpfs.md).
+No predefined content categories or global aliases are required. `/home` and `/mnt` above describe the existing negotiated preview, not the future mandatory directory layout. Preserve only existing reserved security namespaces and reject path traversal, ambiguous routes and collisions; a user-defined label never grants access. Local shell home expansion is distinct from virtual `~/`. Legacy remains until matching clients, relays and permissions have been verified and the owner-approved migration condition is met. Partial/denied/unsupported projection cannot silently fall back. File reads are independently gated; preview does not add mutation, execution or transfer aliases. Worker v0.2.3 remains legacy. See [layout](docs/layout-protocol-contract.md), [prefix migration](docs/path-prefix-migration.md), [MCPFS](docs/mcpfs.md).
 
 ## 2. One permission check
 
@@ -24,7 +25,7 @@ Every operation uses the existing canonical dispatcher and satisfies all applica
 
 ## 3. One scoped share
 
-Owner, canonical resource, recipient, permissions, expiry and policy revision remain bound in the actual authorization. Existing typed review and rechecks are required; pending, approved, denied, expired and revoked remain distinct. Unknown or stale decisions fail closed. Revocation limits subsequent access under existing checks; it does not recover delivered bytes or guarantee immediate interruption of in-flight bytes. Existing separately approved link mechanisms retain their scope; this contract adds no anonymous access, token issuance or execution lease. Temporary file references are read-only, identity- and time-bound. See [sharing and access](docs/access.md), [transfer](docs/file-transfer.md).
+Owner, canonical resource, recipient, permissions, expiry and policy revision remain bound in the actual authorization. The proposed recipient-controlled destination alias binds only the already-granted resource and cannot change its scope. Conflicts must be rejected with an explicit alternative; no implicit overwrite or merge. Existing typed review and rechecks are required; pending, approved, denied, expired and revoked remain distinct. Unknown or stale decisions fail closed. Revocation limits subsequent access under existing checks; it does not recover delivered bytes or guarantee immediate interruption of in-flight bytes. Existing separately approved link mechanisms retain their scope; this contract adds no anonymous access, token issuance or execution lease. Temporary file references are read-only, identity- and time-bound. See [sharing and access](docs/access.md), [transfer](docs/file-transfer.md).
 
 ## 4. Desired state is not active state
 
