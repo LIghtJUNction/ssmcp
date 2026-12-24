@@ -114,6 +114,26 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
         assert "synthetic-readonly.txt" not in result.stdout
         assert device.read_bytes() == before_device
 
+    # The existing mount-specific editor checks canonical conflicts before
+    # writing. The same target on distinct host scopes remains valid.
+    scoped = root / "scoped-mounts.toml"
+    scoped.write_text('publisher_name = "fixture"\n'
+                      '[hosts."alice@example.test"]\nalias = "one"\n'
+                      '[hosts."alice@other.example"]\nalias = "two"\n'
+                      '[hosts."alice@example.test".mounts]\n'
+                      '"/notes/" = { source = "", mode = "0500" }\n')
+    before_scoped = scoped.read_bytes()
+    for scope in ((), ("--host", "one")):
+        result = run("-F", scoped, "mount", "add", "/notes", "", "--mode", "0500", *scope)
+        assert result.returncode != 0 and "conflicting scope" in result.stderr, result
+        assert scoped.read_bytes() == before_scoped
+    result = run("-F", scoped, "mount", "add", "/notes", "", "--host", "two", "--mode", "0500")
+    assert result.returncode == 0, result
+    for scope in ("one", "two"):
+        result = run("-F", scoped, "config", "layout-check", scope)
+        assert result.returncode == 0 and json.loads(result.stdout)["declared_mounts"] == [
+            {"device_target":"/notes", "virtual_target":"/mnt/fixture/notes"}], result
+
     # The virtual layout preview neither resolves identity nor opens resources.
     preview = root / "layout.toml"
     preview.write_text(
