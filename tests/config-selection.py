@@ -246,4 +246,77 @@ source='/mnt/${HOSTNAME}/home'
     assert "PRIVATE_ENV_MARKER" not in result.stderr, result
     assert "invalid declared configuration" in result.stderr, result
 
+# On Linux prove the actual CLI observes a complete revision after acquiring
+# the same commit lock as ordinary local configuration tools.
+if sys.platform.startswith("linux"):
+    import fcntl
+    import time
+
+    with tempfile.TemporaryDirectory(prefix="ssmcp-config-commit-") as directory:
+        root = Path(directory)
+        env = dict(os.environ, HOME=directory, XDG_CONFIG_HOME=directory)
+        config = root / "ssmcp/config.toml"
+        config.parent.mkdir()
+        dropins = config.with_suffix(".d")
+        dropins.mkdir()
+        fragment = dropins / "fixture.toml"
+        original = '[mounts]\n"/local-test" = {mode = "0400"}\n'
+        for action, fields in (
+            ("mount", dict(previous="/local-test", path="/renamed-test", source="", mode="0400")),
+            ("resource", dict(path="/local-fixture", transport="http", source="http://127.0.0.1:19777/mcp")),
+            ("resource", dict(path="/local-fixture", transport="http", source="http://127.0.0.1:19777/mcp",
+                              mount=dict(path="/local-fixture-view", mode="0400"))),
+        ):
+            config.write_text(original)
+            fragment.write_text("# revision one\n")
+            tree = subprocess.run(
+                [client, "config", "tree"], env=env, text=True,
+                capture_output=True, check=True, timeout=5,
+            )
+            revision = json.loads(tree.stdout)["revision"]
+            with config.with_suffix(".toml.lock").open("a+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with subprocess.Popen(
+                    [client, "config", action], env=env,
+                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as process:
+                    try:
+                        process.stdin.write(json.dumps(dict(revision=revision, **fields)) + "\n")
+                        process.stdin.flush()
+                        # Wait for the child's commit-lock boundary, not a timed guess.
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            assert process.poll() is None, "config edit exited before commit lock"
+                            wait = Path(f"/proc/{process.pid}/wchan").read_text().strip()
+                            if "lock" in wait:
+                                break
+                            time.sleep(0.02)
+                        else:
+                            raise AssertionError("config edit did not reach the commit lock")
+                        fragment.write_text("# revision two\n")
+                        fcntl.flock(lock, fcntl.LOCK_UN)
+                        stdout, stderr = process.communicate(timeout=5)
+                        assert process.returncode != 0 and "changed" in stderr and not stdout, action
+                        assert config.read_text() == original, "stale edit changed main config"
+                        assert fragment.read_text() == "# revision two\n", "stale edit changed drop-in"
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+                            process.wait(timeout=3)
+            # A fresh complete revision can still be committed normally.
+            tree = subprocess.run(
+                [client, "config", "tree"], env=env, text=True,
+                capture_output=True, check=True, timeout=5,
+            )
+            fresh_revision = json.loads(tree.stdout)["revision"]
+            result = subprocess.run(
+                [client, "config", action], env=env,
+                input=json.dumps(dict(revision=fresh_revision, **fields)) + "\n",
+                text=True, capture_output=True, timeout=5,
+            )
+            assert result.returncode == 0, result.stderr
+            assert config.read_text() != original
+            assert fragment.read_text() == "# revision two\n"
+    print("PASS structured config commit CAS rejects changed drop-in under lock; fresh retry succeeds")
+
 print("PASS explicit config selection, implicit default compatibility and read-only layout preview")
