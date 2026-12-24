@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Real loopback TLS SSMCPD + Meter public resources and administrator entry."""
 import argparse
+import base64
+import errno
+import http.client
+import os
+import shutil
+import subprocess
 from contextlib import ExitStack
 import json
 from pathlib import Path
@@ -9,6 +15,49 @@ import tempfile
 
 f=runpy.run_path(str(Path(__file__).with_name("resource-access-e2e.py")))
 OWNER, GUEST=f["OWNER"], f["GUEST"]
+mf=runpy.run_path(str(Path(__file__).with_name("mcpfs.py")))
+
+
+
+def verify_fuse(root,site,binaries,public):
+    """Real FUSE with only synthetic test mountpoint and fixture credentials."""
+    assert Path("/dev/fuse").exists() and shutil.which("fusermount3")
+    connection=lambda:http.client.HTTPSConnection("localhost",site.tls_port,timeout=20,context=site.tls)
+    with mf["tls_relay"](connection) as endpoint:
+        for actor in (OWNER,GUEST,"303"):
+            mount=root/("fuse-"+actor)
+            env=dict(site.environment,SSMCP_TEST_CONSUMER=site.token(actor))
+            command=[binaries["ssmcp"],"mount",mount,"--remote",endpoint,"--token-env","SSMCP_TEST_CONSUMER"]
+            with runpy.run_path(str(Path(__file__).with_name("https-tunnel.py")))["running"](command,env) as (proc,_):
+                mf["wait_for"](lambda:os.path.ismount(mount),"system FUSE mount",proc)
+                pub=mount/public.lstrip("/")
+                assert {"announcement","health"}==set(os.listdir(pub))
+                assert (pub/"announcement").read_text()=="Public fixture 公告"
+                assert json.loads(os.getxattr(pub/"health","user.mcp.input_schema"))["additionalProperties"] is False
+                out=subprocess.run([pub/"health","{}"],text=True,capture_output=True,timeout=20)
+                assert out.returncode==0 and json.loads(out.stdout)["status"]=="ok",(out.returncode,out.stdout,out.stderr)
+                for path in (pub/"announcement",pub/"new"):
+                    try:
+                        path.write_text("denied")
+                    except OSError as e:
+                        assert e.errno in (errno.EROFS,errno.EACCES,errno.EPERM),e
+                    else:
+                        raise AssertionError("public write was accepted")
+                if actor==OWNER:
+                    manage=mount/"_admin/manage"
+                    assert len(json.loads(os.getxattr(manage,"user.mcp.input_schema"))["oneOf"])==4
+                    out=subprocess.run([manage,"{}"],text=True,capture_output=True,timeout=20)
+                    assert out.returncode==0 and json.loads(out.stdout)["status"]=="management_authorization_required",out
+                else:
+                    assert "_admin" not in os.listdir(mount)
+                    try:
+                        os.stat(mount/"_admin")
+                    except OSError as e:
+                        assert e.errno==errno.EACCES,e
+                    else:
+                        raise AssertionError("unauthorized admin lookup succeeded")
+                mf["stop_mount"](proc,mount)
+    print("PASS actual FUSE public/admin modes, reads, schema tool invocation and write denial")
 
 
 def main(binaries):
@@ -42,7 +91,7 @@ def main(binaries):
                     assert not any(e["path"]=="/_admin" for e in actor.structured("ls /")["entries"])
                     f["denied"](actor.command("ls /_admin"),"ordinary admin listing")
                     f["denied"](actor.command("exec /_admin/manage {}"),"ordinary admin tool")
-                schema=admin.structured("read /_admin/manage")["inputSchema"]
+                schema=json.loads(admin.read("/_admin/manage"))["inputSchema"]
                 assert len(schema["oneOf"])==4
                 preview=admin.structured("exec /_admin/manage "+json.dumps({"action":"ban","subject":GUEST,"banned":True}))
                 assert preview["status"]=="management_authorization_required" and preview["preview"]["subject"]==GUEST
@@ -50,9 +99,26 @@ def main(binaries):
                 f["denied"](admin.command("write "+json.dumps({"path":"/_admin/manage","text":"bad"})),"MCP admin mutation")
                 assert normal.structured("exec "+public+"/health {}")["status"]=="ok"
                 assert site.web("/account/admin/announcement",GUEST,method="POST",fields={"text":"bad"})[0]==403
-                assert site.web("/account/admin/announcement",OWNER,method="POST",fields={"text":"Public fixture announcement"})[0]==303
+                assert site.web("/account/admin/announcement",OWNER,method="POST",fields={"text":"Public fixture 公告"})[0]==303
                 for actor in (admin,normal,other):
-                    assert actor.read(public+"/announcement")=="Public fixture announcement"
+                    assert actor.read(public+"/announcement")=="Public fixture 公告"
+                for actor in (admin,normal,other):
+                    for path in (public+"/announcement",public+"/health"):
+                        meta=actor.structured("stat "+path)
+                        raw=actor.read(path).encode()
+                        assert meta["size"]==len(raw)
+                        partial=actor.structured("read "+json.dumps({"path":path,"encoding":"base64","offset":1,"limit":8}))
+                        assert base64.b64decode(partial["base64"],validate=True)==raw[1:9]
+                        assert partial["offset"]==1 and partial["next_offset"]==9
+                    invalid=actor.command("read "+json.dumps({"path":public+"/health","limit":0}))
+                    assert invalid["isError"] and invalid["structuredContent"]["errno"]==22
+                    missing=actor.command("stat "+public+"/missing")
+                    assert missing["isError"] and missing["structuredContent"]["errno"]==2
+                    mutation=actor.command("write "+json.dumps({"path":public+"/announcement","text":"bad"}))
+                    assert mutation["isError"] and mutation["structuredContent"]["errno"]==30
+                assert normal.command("stat /_admin/manage")["structuredContent"]["errno"]==13
+                if os.environ.get("SSMCP_TEST_SYSTEM_FUSE"):
+                    verify_fuse(root,site,binaries,public)
                 for denied_token in ("invalid-token",site.token("public")):
                     f["raw_denied"](site.request("POST","/mcp",denied_token,{"jsonrpc":"2.0","id":1,
                     "method":"initialize","params":{"protocolVersion":f["PROTOCOL"],"capabilities":{},"clientInfo":{"name":"unauth","version":"1"}}}),

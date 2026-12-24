@@ -220,3 +220,5 @@ ssmcp -F ./candidate.toml shell 'ls /'
 支持此功能的已认证 Meter 中继，`ls /_users` 包含系统所属的 `public` 目录。用 `read /_users/public/announcement` 阅读服务器公告，`exec /_users/public/health {}` 仅返回固定服务、版本、可用性摘要。该命名空间拒绝文件和 ACL 修改、任意命令、网络及发布端访问；历史同名账号保留，虚拟公共资源遇同名冲突明确停止。
 
 配置中明确授权的管理员可发现 `/_admin`，使用 `exec /_admin/manage {}` 获取管理入口，也可提交 announcement、ban、quota_adjust 的类型化 JSON 预览，MCP token 不直接变更账号状态。实际修改走原独立账户管理 token 或浏览器管理员会话，Meter 复核角色和策略。额度仅为本地月度字节（Quota/Prepaid 模式），不涉及 LMM 钱包或模型积分。
+
+使用同一已认证的远程 FUSE 挂载即可读取挂载目录中的 `_users/public/announcement`、执行 `_users/public/health {}`。管理员还可发现 `_admin/manage`，它只返回操作预览和独立授权的管理入口。可执行描述符遵守通用分段读取及脚本协议，FUSE 内核和服务端均检查访问权限及只读模式。

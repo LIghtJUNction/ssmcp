@@ -215,6 +215,14 @@ struct Target {
     projection: bool,
 }
 
+// The FUSE adapter is Linux-only. These are the Linux errno wire values,
+// independent of the OS hosting the relay (including Windows).
+fn system_file_error(message: &str, errno: u32) -> Value {
+    let mut result = tool_error(message);
+    result["structuredContent"] = json!({"errno":errno});
+    result
+}
+
 fn system_virtual_path(path: &str) -> bool {
     path == "/_admin"
         || path.starts_with("/_admin/")
@@ -396,8 +404,9 @@ impl Relay {
         args: Option<Value>,
     ) -> Result<Value, Value> {
         if !matches!(verb, "stat" | "ls" | "read" | "exec" | "cd") {
-            return Err(tool_error(
-                "System resources do not support file mutation or scope changes",
+            return Err(system_file_error(
+                "System resources are read-only; file mutation and scope changes are unavailable",
+                30,
             ));
         }
         let mut args = args.unwrap_or_else(|| json!({}));
@@ -407,17 +416,17 @@ impl Relay {
             }
         }
         if !args.is_object() {
-            return Err(tool_error("Invalid system resource arguments"));
+            return Err(system_file_error("Invalid system resource arguments", 22));
         }
         let op = if verb == "cd" { "stat" } else { verb };
         let data = self.access_query(bearer, json!({"op":"system","path":path,"action":{"verb":op,"args":args}}), client)
-            .await.map_err(|status| tool_error(match status {
-                StatusCode::FORBIDDEN => "System resource permission denied",
-                StatusCode::CONFLICT => "Public account name conflicts with an existing account; contact the administrator",
-                StatusCode::BAD_REQUEST => "Invalid system resource arguments",
-                StatusCode::NOT_FOUND => "System resource unavailable",
-                _ => "System resource service unavailable",
-            }))?;
+            .await.map_err(|status| { let (message, errno) = match status {
+                StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => ("System resource permission denied", 13),
+                StatusCode::CONFLICT => ("Public account name conflicts with an existing account; contact the administrator", 13),
+                StatusCode::BAD_REQUEST => ("Invalid system resource arguments", 22),
+                StatusCode::NOT_FOUND => ("System resource not found", 2),
+                _ => ("System resource service unavailable", 5),
+            }; system_file_error(message, errno) })?;
         if verb == "cd" {
             if data["kind"] != "directory" || data["path"] != path {
                 return Err(tool_error("System directory unavailable"));
