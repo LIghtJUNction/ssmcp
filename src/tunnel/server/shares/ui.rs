@@ -101,9 +101,9 @@ footer{padding:16px;text-align:center;color:var(--muted);font-size:12px}
 </style>
 <header class="topbar">
   <div class="brand"><span class="brand-dot" aria-hidden="true"></span><span>SSMCP</span></div>
-  <label class="search-pill" aria-label="筛选文件">
+  <label class="search-pill" aria-label="筛选资源">
     <span aria-hidden="true">⌕</span>
-    <input id="q" type="search" placeholder="在 SSMCP 中搜索文件或目录…">
+    <input id="q" type="search" placeholder="在 SSMCP 中搜索资源…">
   </label>
 </header>
 <div class="shell">
@@ -111,7 +111,7 @@ footer{padding:16px;text-align:center;color:var(--muted);font-size:12px}
     <button class="nav-btn active" data-tab="home" type="button">首页</button>
     <button class="nav-btn" data-tab="starred" type="button">已加星标</button>
     <button class="nav-btn" data-tab="shared" type="button">与我共享</button>
-    <button class="nav-btn" data-tab="files" type="button">文件</button>
+    <button class="nav-btn" data-tab="resources" type="button">资源</button>
   </nav>
   <main>
     <div class="header">
@@ -128,7 +128,7 @@ footer{padding:16px;text-align:center;color:var(--muted);font-size:12px}
     </div>"#
     );
     if links.is_empty() {
-        body.push_str(r#"<div class="empty">暂无可访问的文件</div>"#);
+        body.push_str(r#"<div class="empty">暂无可访问的资源</div>"#);
     } else {
         body.push_str(r#"<div class="list" id="share-list">"#);
         for (href, name, directory, size) in links {
@@ -172,7 +172,7 @@ footer{padding:16px;text-align:center;color:var(--muted);font-size:12px}
   <button class="nav-btn active" data-tab="home" type="button">首页</button>
   <button class="nav-btn" data-tab="starred" type="button">已加星标</button>
   <button class="nav-btn" data-tab="shared" type="button">与我共享</button>
-  <button class="nav-btn" data-tab="files" type="button">文件</button>
+  <button class="nav-btn" data-tab="resources" type="button">资源</button>
 </nav>
 <footer>Powered by SSMCP</footer>
 <script>(function(){
@@ -236,7 +236,7 @@ mod tests {
         )
         .unwrap();
         assert!(html.contains("Empty &lt;Root&gt;"));
-        assert!(html.contains("暂无可访问的文件"));
+        assert!(html.contains("暂无可访问的资源"));
         assert!(html.contains("已加星标"));
         assert!(html.contains("与我共享"));
 
