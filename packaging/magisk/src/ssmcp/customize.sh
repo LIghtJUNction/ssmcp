@@ -11,6 +11,7 @@ set_perm "$MODPATH/uninstall.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/control.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
+set_perm "$MODPATH/watchdog.sh" 0 0 0755
 
 prepare_ssmcp_state install || abort "$(ssmcp_text prepare_failed)"
 # Carry forward only the previous byte-for-byte default. Serialize with web edits.
