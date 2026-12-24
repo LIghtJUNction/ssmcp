@@ -5,6 +5,8 @@ description: Browse device files and tools, schedule authorized Network Fabric e
 
 # SSMCP skill index
 
+Discover the live relay's feature set with `help` and the host's actual MCP tool schema. Native and Cloudflare Worker releases are independent; use the canonical mounted paths returned by this connection, and retain its permissions and account scope.
+
 - [Shell basics and choosing a device](shell-basics.md) — `read /_skills/ssmcp/shell-basics.md`
 - [Same-account agent messaging](agent-messaging.md) — `read /_skills/ssmcp/agent-messaging.md`
 - [Authorized Network Fabric exits](authorized-network.md) — `read /_skills/ssmcp/authorized-network.md`

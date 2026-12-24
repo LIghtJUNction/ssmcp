@@ -12,6 +12,10 @@ Never fabricate a `download_url` from a file ID, `sandbox:` path or `sediment:` 
 
 If a client already has a real platform-provided HTTPS reference, the root shell accepts `receive_file JSON` with the same expanded object containing `download_url` and `file_id`. The shell does not expand local paths or file IDs. For an unexpanded-input or invalid-identifier error, reselect the file using the shell tool’s optional file parameter and its advertised input type; preserve a valid source file instead of regenerating it or retrying sandbox HTTP uploads.
 
+### Agent-side file uploader
+
+A network-enabled Python 3 sandbox with an already-authorized consumer token and a checked-out SSMCP release can use `scripts/ssmcp_upload.py` with a regular local source file, a destination inside an existing writable native mount, and `--remote https://RELAY/mcp --token-env TOKEN_VARIABLE`. Supply the token through the existing authorized secret mechanism; do not print it or pass it as a literal argument. The helper uses the existing binary HTTPS upload ticket, verifies the file and receipt and resumes only the acknowledged offset on the same ticket. It refuses redirects and cross-origin tickets and defaults to no overwrite. A sandbox without network access must use a genuine host-provided file input; the helper cannot create a platform file reference or bypass unavailable connectivity. See [agent cloud-sandbox upload helper](docs/file-transfer.md#agent-cloud-sandbox-upload-helper).
+
 For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
 
 ```text
