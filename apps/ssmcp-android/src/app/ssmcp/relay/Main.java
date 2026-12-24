@@ -88,6 +88,7 @@ public final class Main extends Surface {
     private Page activePage;
     private Snapshot displayed;
     private TextView hint;
+    private String directoryQuery="";
     private long lastBadge;
     private Symbol refreshIcon;
     private boolean manual,submitting;
@@ -180,7 +181,7 @@ public final class Main extends Surface {
     private void reset(){
         generation++;busy=false;queue=null;
         announcement=null;refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
-        activePage=null;displayed=null;content=null;hint=null;inboxText=null;
+        activePage=null;displayed=null;content=null;hint=null;inboxText=null;directoryQuery="";
         awaitingBrowser=false;retrySignIn=null;
         clock.removeCallbacks(refreshInbox);
         if(login!=null)login.close();login=null;
@@ -446,14 +447,18 @@ public final class Main extends Surface {
         nav=add(root,line(false));
         navigation();
         space(page,16);
-        String heading=top?new String[]{lang("设备","Devices"),lang("资源","Resources"),lang("授权","Approvals")}[tab]:
+        String heading=top?new String[]{lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")}[tab]:
                 "resource".equals(mode)?resourceName:"tools".equals(mode)?lang("可用工具","Tools"):
                 Directory.basename(location);
         TextView header=title(page,heading);
         header.setMaxLines(3);header.setEllipsize(TextUtils.TruncateAt.END);
         if(!top && !"tools".equals(mode)){
-            space(page,8);TextView path=text(page,location,13,sub,false);
-            path.setTextIsSelectable(true);path.setMaxLines(4);
+            space(page,8);
+            if("list".equals(mode)||"file".equals(mode))breadcrumbs(page,location);
+            else {
+                TextView path=text(page,location,13,sub,false);
+                path.setTextIsSelectable(true);path.setMaxLines(4);
+            }
         }
         space(page,16);
         if(top && tab==0){
@@ -463,11 +468,55 @@ public final class Main extends Surface {
             announcement.setPadding(0,0,0,dp(12));
             announcement.setVisibility(View.GONE);
             hit(announcement,0,8,()->RelayPanel.open(this,current));
+            row(page,"folder",lang("浏览全部文件","Browse all files"),
+                    lang("挂载和共享资源","Mounts and shared resources"),blue,()->browse("/"));
+            space(page,8);
         }
         if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
+        if("list".equals(mode))directorySearch(page);
         content=add(page,line(true));
         activePage=new Page(current,tab,mode,location);
         sync(false);
+    }
+    private void breadcrumbs(LinearLayout parent,String path){
+        HorizontalScrollView viewport=add(parent,new HorizontalScrollView(this));
+        viewport.setHorizontalScrollBarEnabled(false);
+        LinearLayout trail=line(false);
+        viewport.addView(trail,new HorizontalScrollView.LayoutParams(wrap,wrap));
+        List<String> prefixes=Directory.breadcrumbs(path);
+        for(int i=0;i<prefixes.size();i++){
+            String prefix=prefixes.get(i);
+            if(i>0)put(trail,type("›",16,sub,false),wrap,wrap,0);
+            TextView crumb=put(trail,type(i==0?lang("根目录","Root"):Directory.basename(prefix),14,
+                    i+1==prefixes.size()?ink:blue,i+1==prefixes.size()),wrap,dp(48),0);
+            crumb.setGravity(Gravity.CENTER);pad(crumb,10,0);
+            crumb.setContentDescription(prefix);
+            if(i+1<prefixes.size())hit(crumb,0,12,()->browse(prefix));
+        }
+        viewport.post(()->viewport.scrollTo(trail.getWidth(),0));
+    }
+    private void directorySearch(LinearLayout parent){
+        EditText search=add(parent,input(lang("搜索此目录","Search this folder")));
+        search.setContentDescription(lang("搜索此目录","Search this folder"));
+        search.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((v,action,event)->{
+            if(action!=EditorInfo.IME_ACTION_SEARCH)return false;
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(v.getWindowToken(),0);
+            return true;
+        });
+        search.addTextChangedListener(new TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count){
+                directoryQuery=s.toString();
+                if(displayed!=null && content!=null && activePage!=null && activePage.current()
+                        && "list".equals(mode)){
+                    content.removeAllViews();entries(content,displayed,false);
+                }
+            }
+            @Override public void afterTextChanged(Editable s){}
+        });
+        space(parent,8);
     }
     private void refresh(){
         if(activePage==null || manual)return;
@@ -595,7 +644,7 @@ public final class Main extends Surface {
     }
     private void navigation(){
         nav.removeAllViews();pad(nav,12,9);
-        String[] names={lang("设备","Devices"),lang("资源","Resources"),lang("授权","Approvals")},icons={"pc","folder","shield"};
+        String[] names={lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")},icons={"folder","grid","shield"};
         for(int i=0;i<3;i++){
             final int n=i;int c=tab==i?blue:sub;
             LinearLayout tile=put(nav,line(true),0,wrap,1);tile.setGravity(Gravity.CENTER);
@@ -651,15 +700,14 @@ public final class Main extends Surface {
         String parent=home?(s.single?"/":"/_hosts"):location;
         boolean scoped=Directory.scope(parent);
         JSONArray items=s.items;
-        if(scoped){
-            List<JSONObject> entries=new ArrayList<>();
-            for(int i=0;i<items.length();i++){
-                JSONObject entry=items.optJSONObject(i);
-                if(entry!=null)entries.add(entry);
-            }
-            items=new JSONArray(Directory.ordered(entries,item->
-                    Directory.name(item.optString("name"),item.optString("path"))));
+        List<JSONObject> entries=new ArrayList<>();
+        for(int i=0;i<items.length();i++){
+            JSONObject entry=items.optJSONObject(i);
+            if(entry!=null)entries.add(entry);
         }
+        if(!home || scoped)items=new JSONArray(Directory.visible(entries,item->
+                Directory.name(item.optString("name"),item.optString("path")),
+                item->"directory".equals(item.optString("kind")),home?"":directoryQuery,scoped));
         int count=items.length();
         if(home){
             LinearLayout summary=add(l,line(false));
@@ -682,7 +730,8 @@ public final class Main extends Surface {
             }
         }
         if(count==0){
-            text(l,home?lang("还没有设备在线","No devices online"):lang("此目录为空","Empty folder"),16,sub,false);return;
+            text(l,home&&!s.single?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
+                    lang("此目录为空","Empty folder"):lang("没有匹配的项目","No matching items"),16,sub,false);return;
         }
         paged(l,items,(rows,item)->{
             String path=item.optString("path"),perms=item.optString("mode");
@@ -713,11 +762,6 @@ public final class Main extends Surface {
                 r.addView(status,r.getChildCount()-1,new LinearLayout.LayoutParams(dp(7),dp(7)));
             }
         });
-        if(home){
-            space(l,24);
-            View divider=put(l,new View(this),full,1,0);divider.setBackgroundColor(hair);space(l,10);
-            row(l,"folder",lang("全部挂载","All mounts"),lang("从根目录浏览","Browse from the root"),sub,()->browse("/"));
-        }
     }
     private void deviceSheet(JSONObject item,String name,String path){
         LinearLayout l=line(true);text(l,name,23,ink,true);space(l,14);Dialog d=sheet(l);
