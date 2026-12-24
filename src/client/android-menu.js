@@ -426,6 +426,26 @@ function render() {
   renderPageVisibility();
 }
 
+function resolvePluginMounts(id, declared, catalog) {
+  const prefixes = Array.isArray(catalog?.mount_prefixes) ? catalog.mount_prefixes : [];
+  const active = Array.isArray(catalog?.active_mounts) ? catalog.active_mounts : [];
+  const rawList = Array.isArray(declared) && declared.length ? declared : ["/" + id];
+  const resolved = [];
+  for (const m of rawList) {
+    const clean = typeof m === "string" && m.startsWith("/") ? m : "/" + id;
+    const direct = active.find(a => a === clean || a.endsWith(clean));
+    if (direct) {
+      resolved.push(direct);
+    } else if (prefixes.length) {
+      const p = prefixes[0].replace(/\/+$/, "");
+      resolved.push(p + clean);
+    } else {
+      resolved.push(clean);
+    }
+  }
+  return { paths: [...new Set(resolved)], prefix: prefixes[0] || "" };
+}
+
 function renderRuntime(runtime) {
   if (!runtime || runtime.kind !== "android-runtime" || runtime.id !== "ssmcp-unix") return;
   const row = element(pluginsRows, "div", "relay runtime-row");
@@ -433,6 +453,22 @@ function renderRuntime(runtime) {
   const heading = element(top, "h2", "", text("runtime_title"));
   element(heading, "span", "plugin-id", text("plugin_kind_runtime") + " · ssmcp-unix");
   top.append(editShell);
+  const ksuMeta = element(row, "div", "ksu-meta");
+  if (runtime.companion_version) {
+    const vc = runtime.companion_version_code ? " (" + runtime.companion_version_code + ")" : "";
+    element(ksuMeta, "span", "ksu-chip version", runtime.companion_version + vc);
+  } else if (runtime.core_version) {
+    element(ksuMeta, "span", "ksu-chip version", runtime.core_version);
+  }
+  if (runtime.author) {
+    element(ksuMeta, "span", "ksu-chip", text("plugin_author") + ": " + runtime.author);
+  }
+  const activeMounts = Array.isArray(pluginCatalog?.active_mounts) ? pluginCatalog.active_mounts : [];
+  const bashMount = activeMounts.find(m => m === "/bash" || m.endsWith("/bash")) || "";
+  element(row, "div", "ksu-mount", text("plugin_mount_path") + ": " + (bashMount || text("plugin_mount_shell_missing")));
+  if (typeof runtime.description === "string" && runtime.description) {
+    element(row, "p", "detail", runtime.description);
+  }
   const active = ["bundled", "companion", "both", "unverified", "missing", "incomplete"].includes(runtime.active)
     ? runtime.active : "unverified";
   element(row, "p", "detail lead", text("runtime_active_" + active));
@@ -515,16 +551,30 @@ function renderPlugins() {
       // confirms and reloads authoritative catalog data after the mutation.
       toggle.onclick = () => managePlugin(id, item.enabled ? "disable" : "enable");
     }
-    const version = (item || preset).version;
-    element(heading, "span", "plugin-id", [text("plugin_kind_mcp"), id,
-      version ? text("plugin_manifest_version").replace("{version}", () => version) : text("plugin_manifest_unknown")].join(" · "));
+    const metadata = item || preset;
+    const version = metadata.version;
+    element(heading, "span", "plugin-id", [text("plugin_kind_mcp"), id].join(" · "));
+    const ksuMeta = element(row, "div", "ksu-meta");
+    element(ksuMeta, "span", "ksu-chip version", version ? "v" + version.replace(/^v/, "") : text("plugin_manifest_unknown"));
+    if (typeof metadata.author === "string" && metadata.author) {
+      element(ksuMeta, "span", "ksu-chip", text("plugin_author") + ": " + metadata.author);
+    }
+    if (typeof metadata.license === "string" && metadata.license) {
+      element(ksuMeta, "span", "ksu-chip", metadata.license);
+    }
+    const mountInfo = resolvePluginMounts(id, metadata.mounts, pluginCatalog);
+    element(row, "div", "ksu-mount", text("plugin_mount_path") + ": " + mountInfo.paths.join(", "));
+    if (mountInfo.prefix) {
+      element(row, "p", "detail", text("plugin_mount_prefix_note").replace("{prefix}", () => mountInfo.prefix));
+    }
     element(row, "p", "detail plugin-state", text(item ? configKnown ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_state_unknown" : "plugin_available")).dataset.enabled = String(item?.enabled === true);
     if (id === "desktop-commander" || id === "p2mcp") {
       element(row, "p", "detail", text(id === "p2mcp" ? "preset_p2mcp" : "preset_desktop"));
+    } else if (typeof metadata.description === "string" && metadata.description) {
+      element(row, "p", "detail", metadata.description);
     }
     const meta = element(row, "details", "inset-note plugin-meta");
     element(meta, "summary", "", text("plugin_details"));
-    const metadata = item || preset;
     const field = (label, value) => element(meta, "p", "detail", text(label) + ": " + value);
     if (typeof metadata.description === "string" && metadata.description) element(meta, "p", "detail", metadata.description);
     let homepage = text("plugin_not_provided");
@@ -535,13 +585,13 @@ function renderPlugins() {
       } catch { /* The catalog may not contain a public URL. */ }
     }
     field("plugin_source", homepage);
-    field("plugin_author", text("plugin_not_provided"));
-    field("plugin_license", text("plugin_not_provided"));
+    field("plugin_author", (typeof metadata.author === "string" && metadata.author) || text("plugin_not_provided"));
+    field("plugin_license", (typeof metadata.license === "string" && metadata.license) || text("plugin_not_provided"));
     field("plugin_code_signature", text("plugin_not_verified"));
     const fingerprint = pluginFingerprints.get(id + (item ? ":installed" : ":registry"));
     field("plugin_reviewed_fingerprint", fingerprint || text("plugin_not_verified"));
-    field("plugin_namespace", "/" + id);
-    field("plugin_declared_mounts", text("plugin_mounts_not_provided"));
+    field("plugin_namespace", mountInfo.paths.join(", "));
+    field("plugin_declared_mounts", Array.isArray(metadata.mounts) && metadata.mounts.length ? metadata.mounts.join(", ") : text("plugin_mounts_not_provided"));
     field("plugin_tools", text("plugin_tools_not_verified"));
     if (item && reviewedPreset) {
       const inspect = element(meta, "button", "flat", text("plugin_inspect"));
@@ -555,6 +605,11 @@ function renderPlugins() {
     }
     if (!item) element(row, "p", "detail", text("plugin_install_hint"));
     const actions = element(row, "div", "choices");
+    if (item) {
+      const editMain = element(actions, "button", "flat", text("plugin_edit_config"));
+      editMain.disabled = unavailable;
+      editMain.onclick = () => editConfig("config");
+    }
     if (item && id === "p2mcp" && item.configurable === true) {
       const configure = element(actions, "button", "flat plugin-gear", text("plugin_configuration"));
       configure.disabled = unavailable;

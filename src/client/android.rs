@@ -763,12 +763,16 @@ mod runtime {
             let runtime = tokio::task::spawn_blocking(move || runtime_plugin::view(&module))
                 .await
                 .unwrap_or(Value::Null);
+            let (mount_prefixes, active_mounts) =
+                read_mount_context(&self.status.state.join("config.toml"));
             let result: Result<Value> = async {
                 let installed = self.plugin_cli(&["list"]).await?;
                 let registry = self.plugin_cli(&["search"]).await?;
                 Ok(json!({
                     "installed": installed["plugins"], "registry": registry["plugins"],
-                    "runtime": runtime
+                    "runtime": runtime,
+                    "mount_prefixes": mount_prefixes,
+                    "active_mounts": active_mounts
                 }))
             }
             .await;
@@ -1170,6 +1174,32 @@ mod runtime {
             });
             StatusCode::ACCEPTED.into_response()
         }
+    }
+
+    fn read_mount_context(path: &Path) -> (Vec<String>, Vec<String>) {
+        let Ok(raw) = read_config(path) else {
+            return (Vec::new(), Vec::new());
+        };
+        let Ok(doc) = toml::from_str::<toml::Table>(&raw) else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut prefixes = Vec::new();
+        if let Some(imports) = doc.get("imports").and_then(toml::Value::as_array) {
+            for item in imports {
+                if let Some(prefix) = item.get("prefix").and_then(toml::Value::as_str) {
+                    let trimmed = prefix.trim();
+                    if !trimmed.is_empty() && !prefixes.iter().any(|p| p == trimmed) {
+                        prefixes.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+        let mounts = doc
+            .get("mounts")
+            .and_then(toml::Value::as_table)
+            .map(|t| t.keys().cloned().collect())
+            .unwrap_or_default();
+        (prefixes, mounts)
     }
 
     // Call while holding control.lock so naming and validation precede startup.

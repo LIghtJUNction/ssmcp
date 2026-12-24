@@ -244,6 +244,11 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
   }
+
+  .ksu-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; align-items: center; }
+  .ksu-chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: rgba(255,255,255,0.06); color: var(--muted, #b8c2cc); border: 1px solid rgba(255,255,255,0.08); }
+  .ksu-chip.version { color: #d6e4ff; border-color: rgba(120,160,255,0.28); background: rgba(90,130,255,0.12); }
+  .ksu-mount { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 6px; padding: 4px 10px; border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(0,0,0,0.26); color: #cbe8d5; border: 1px solid rgba(110,200,150,0.22); word-break: break-all; }
 </style>
 <header id="home" tabindex="-1">
   <div class="identity">

@@ -57,39 +57,65 @@ fn flag(path: &Path) -> bool {
     )
 }
 
-// Read only the two non-secret identity fields. Unknown, duplicate, invalid,
-// overlong or unreadable metadata must not yield a made-up version.
-fn version(module: &Path, id: &str, owner: Owner) -> Option<String> {
-    let file = checked(
-        &module.join("module.prop"),
-        owner,
-        &[0o644, 0o600, 0o755, 0o555],
-        8192,
-    )
-    .ok()?;
-    let mut value = String::new();
-    file.take(8193).read_to_string(&mut value).ok()?;
-    if value.len() > 8192 {
-        return None;
-    }
-    let mut ids = value.lines().filter_map(|line| line.strip_prefix("id="));
-    if ids.next()? != id || ids.next().is_some() {
-        return None;
-    }
-    let mut versions = value
-        .lines()
-        .filter_map(|line| line.strip_prefix("version="));
-    let value = versions.next()?;
-    if versions.next().is_some()
+#[derive(Default)]
+struct ModuleProp {
+    version: Option<String>,
+    version_code: Option<String>,
+    author: Option<String>,
+    description: Option<String>,
+}
+
+fn read_prop_field(text: &str, key: &str, limit: usize) -> Option<String> {
+    let prefix = format!("{key}=");
+    let mut values = text.lines().filter_map(|line| line.strip_prefix(&prefix));
+    let value = values.next()?;
+    if values.next().is_some()
         || value.is_empty()
-        || value.len() > 64
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".-_+".contains(&byte))
+        || value.len() > limit
+        || value.chars().any(char::is_control)
     {
         return None;
     }
     Some(value.to_owned())
+}
+
+// Read only non-secret identity fields. Unknown, duplicate, invalid,
+// overlong or unreadable metadata must not yield made-up values.
+fn module_prop(module: &Path, id: &str, owner: Owner) -> ModuleProp {
+    let Ok(file) = checked(
+        &module.join("module.prop"),
+        owner,
+        &[0o644, 0o600, 0o755, 0o555],
+        8192,
+    ) else {
+        return ModuleProp::default();
+    };
+    let mut value = String::new();
+    if file.take(8193).read_to_string(&mut value).is_err() || value.len() > 8192 {
+        return ModuleProp::default();
+    }
+    let mut ids = value.lines().filter_map(|line| line.strip_prefix("id="));
+    if ids.next() != Some(id) || ids.next().is_some() {
+        return ModuleProp::default();
+    }
+    let version = read_prop_field(&value, "version", 64).filter(|v| {
+        v.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-_+".contains(&byte))
+    });
+    let version_code = read_prop_field(&value, "versionCode", 32)
+        .filter(|v| v.bytes().all(|b| b.is_ascii_digit()));
+    let author = read_prop_field(&value, "author", 128);
+    let description = read_prop_field(&value, "description", 512);
+    ModuleProp {
+        version,
+        version_code,
+        author,
+        description,
+    }
+}
+
+fn version(module: &Path, id: &str, owner: Owner) -> Option<String> {
+    module_prop(module, id, owner).version
 }
 
 fn available_tools(bin: &Path, owner: Owner, modes: &[u32]) -> bool {
@@ -222,6 +248,8 @@ fn view_at(module: &Path, live: &Path, addon: &Path, owner: Owner) -> Value {
             owner,
             &[0o644, 0o755, 0o555],
         );
+    let addon_prop = module_prop(addon, "ssmcp-unix", owner);
+    let core_prop = module_prop(module, "ssmcp", owner);
     json!({
         "id": "ssmcp-unix",
         "kind": "android-runtime",
@@ -229,6 +257,9 @@ fn view_at(module: &Path, live: &Path, addon: &Path, owner: Owner) -> Value {
         "core_helpers": ["sudo", "ssmcp-doctor"],
         "core_version": core_version,
         "companion_version": addon_version,
+        "companion_version_code": addon_prop.version_code,
+        "author": addon_prop.author.or(core_prop.author),
+        "description": addon_prop.description,
         "companion_status": addon_status,
         "active": active,
         "core_helpers_match": helpers_match,

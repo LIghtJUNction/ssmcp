@@ -561,7 +561,8 @@ async function main() {
     assert.ok(install);
     assert.equal(install.className, "primary");
     assert.equal(find(rows.children[0], "span")[0].textContent, locales.en.plugin_kind_runtime+" · ssmcp-unix");
-    assert.equal(find(rows.children[1], "span")[0].textContent, locales.en.plugin_kind_mcp+" · p2mcp · "+locales.en.plugin_manifest_version.replace("{version}", "1.0.0"));
+    assert.equal(find(rows.children[1], "span")[0].textContent, locales.en.plugin_kind_mcp+" · p2mcp");
+    assert.ok(find(rows.children[1], "span").some(n => n.className === "ksu-chip version" && n.textContent === "v1.0.0"));
     assert.equal(find(rows.children[1], "button").filter(b=>b.className==="primary").length, 1);
     ui.consent(false);
     await install.onclick();
@@ -616,7 +617,8 @@ async function main() {
     assert.ok(!find(details,"p").some(n=>n.textContent.includes("[mounts]")));
     const before = ui.calls.filter(([p,o])=>p==="/plugins" && o.method==="POST").length;
     const language=ui.elements.get("#language"); language.value="zh-CN"; language.onchange();
-    assert.equal(find(rows.children[1], "span")[0].textContent, locales["zh-CN"].plugin_kind_mcp+" · p2mcp · "+locales["zh-CN"].plugin_manifest_version.replace("{version}", "1.0.0"));
+    assert.equal(find(rows.children[1], "span")[0].textContent, locales["zh-CN"].plugin_kind_mcp+" · p2mcp");
+    assert.ok(find(rows.children[1], "span").some(n => n.className === "ksu-chip version" && n.textContent === "v1.0.0"));
     assert.equal(ui.calls.filter(([p,o])=>p==="/plugins" && o.method==="POST").length,before);
     ui.consent(false); await find(rows.children[1],"button").find(b=>b.textContent===locales["zh-CN"].plugin_remove).onclick();
     assert.equal(mutationCount("remove"),0);

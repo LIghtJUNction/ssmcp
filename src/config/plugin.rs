@@ -68,6 +68,10 @@ struct Manifest {
     version: String,
     description: String,
     homepage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    license: Option<String>,
     config: String,
 }
 
@@ -391,9 +395,19 @@ fn from_operand(operand: &str, registry: &BTreeMap<String, Manifest>) -> Result<
     manifest_file(Path::new(operand))
 }
 
+fn declared_mounts(manifest: &Manifest) -> Vec<String> {
+    toml::from_str::<toml::Table>(&manifest.config)
+        .ok()
+        .and_then(|t| t.get("mounts").and_then(toml::Value::as_table).cloned())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
 fn summary(manifest: &Manifest) -> Value {
     json!({"id":manifest.id, "name":manifest.name, "version":manifest.version,
         "description":manifest.description,"homepage":manifest.homepage,
+        "author":manifest.author, "license":manifest.license,
+        "mounts":declared_mounts(manifest),
         "kind":"mcp-resource", "runtime_status":"not_checked",
         "configurable":p2mcp_port(manifest).is_some()})
 }
@@ -996,6 +1010,8 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
                 version: "0.1.0".into(),
                 description: "Describe the MCP service and installation requirements".into(),
                 homepage: "https://example.com/".into(),
+                author: None,
+                license: None,
                 config: format!(
                     "[mounts]\n\"/{id}\" = \"resource:/{id}\"\n\n[resources.\"/{id}\"]\ntype = \"stdio\"\ncommand = \"my-mcp-server\"\nargs = []\n"
                 ),
@@ -1216,6 +1232,8 @@ mod tests {
             version: "1.0.0".into(),
             description: "fixture".into(),
             homepage: "https://example.com/".into(),
+            author: None,
+            license: None,
             config: config.into(),
         }
     }
