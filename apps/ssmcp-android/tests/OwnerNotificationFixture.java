@@ -147,9 +147,14 @@ public final class OwnerNotificationFixture extends Instrumentation {
             lockedDialog[0]=delayed(main,field(main,"activePage"),b,GRANTS,0);
             set(main.gate,"inline",true);
             lockedDialog[0].getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-            set(main.gate,"inline",false);
         });
-        Thread.sleep(200);require(seen.get()==null,"delayed fallback rejects app lock");
+        // AlertDialog dispatches its positive listener asynchronously on the
+        // main looper. Hold the simulated lock until the listener has run.
+        // The initial runtime attempt released it before dispatch and failed.
+        waitForIdleSync();Thread.sleep(200);
+        ui(()->require(main.gate.blocked(),"lock held through final confirmation callback"));
+        require(seen.get()==null,"delayed fallback rejects app lock");
+        ui(()->set(main.gate,"inline",false));
         // Return A, then let its unchanged synthetic response expire in background.
         ui(()->{call(main,"choose",new Class[]{Relay.class},a);call(main,"home",new Class[]{int.class},2);});
         waitFor(()->queue(main)!=null && text(queue(main),"A resource authorization")!=null,"A reloaded");
