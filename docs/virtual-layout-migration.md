@@ -95,3 +95,29 @@ including equivalent authorized and denied operations, path collisions,
 public read semantics, ordinary native mount names and all supported
 publisher platforms. This document and its tests alone do not enable
 the protocol or change any deployed configuration.
+
+### Shared projection and transfer boundaries
+
+The common offline preview now formats declared device targets through the
+same projection module reserved for future server integration. Its test-only
+candidate mapping intentionally returns different typed results for ordinary
+canonical paths, synthetic catalogues, public resources and administrative
+resources. It grants no access and is not the runtime resolver.
+
+On future server activation, distinct accounts with the same registered
+device display name must resolve to distinct existing account/device routes.
+A user-level alias first component must be allocated against the same
+authorized account namespace as device names: do not shadow a device and
+do not fall back to an implicit primary device if an alias is missing.
+The current candidate has no account-level alias registry and maps only
+explicit device-directory projections.
+
+Only `/mnt/DEVICE/file` is a candidate for existing own-device file transfer
+operations. Cross-account `/home/OTHER/DEVICE/file`, shared resources,
+synthetic public resources and administrative paths cannot silently enter
+that transfer parser. The existing canonical `/_hosts/DEVICE/file` parser,
+native path validation, authorization, quotas and cancellation behavior
+remain in force. Relative shell paths, FHS chroot behavior, transfer request
+fields, and canonical results all require a single negotiated server view
+before runtime support is advertised. Do not use a client-side rewrite as a
+substitute for that negotiated receiver authority.
