@@ -21,15 +21,14 @@ The main file loads first. SSMCP then reads non-hidden, regular `*.toml` files d
 
 The [plugin manager](plugins.md) uses this same loader. Managed plugins are stored as `plugin-<id>.toml` or `plugin-<id>.toml.disabled`, with a versioned manifest comment. Use `ssmcp plugin inspect/list/enable/disable/update/remove` to manage them; files with these names but without the expected manifest are never overwritten. Ordinary fragments remain independently editable.
 
-Every relative path resolves from the main file's directory, including paths declared in fragments. For example, `cwd = "./tools"` in `config.d/10-tools.toml` refers to the `tools` directory beside `config.toml`.
+Every relative native source path and working directory resolves from the main file's directory, including paths declared in fragments. Mount keys are different: `/docs` starts at the publisher's own virtual root and remains independent of its registered device name or relay. For example, `cwd = "./tools"` in `config.d/10-tools.toml` refers to the `tools` directory beside `config.toml`.
 
 ## Preview virtual mount names
 
 `ssmcp config layout-check TARGET` inspects declared mount keys from the same
 configuration snapshot. It neither opens resource sources nor authorizes
 new mounts. See [virtual layout migration](virtual-layout-migration.md) for
-the distinction between the preview and future runtime support. Keep mount keys
-device-relative and leave `publisher_name` untouched on existing installations;
+the distinction between offline name preview and negotiated read-only runtime support. Keep mount keys device-root-relative: a key `/docs` on device `phk110` appears at `/_hosts/phk110/docs` in legacy and `/mnt/phk110/docs` in negotiated FHS. The latter is a consumer path, not a configuration key; the native source is unaffected. Leave `publisher_name` untouched on existing installations;
 new configurations use the exact `${HOSTNAME}` placeholder or an explicitly
 chosen device name.
 

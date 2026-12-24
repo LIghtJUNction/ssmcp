@@ -1,12 +1,12 @@
-# Virtual Linux-style layout: migration design (not yet available)
+# Virtual Linux-style layout: compatibility and migration design
 
-This is an implementation proposal. It documents an offline preview and future runtime design, not an enabled virtual namespace. Keep existing publisher
-configuration until the versioned client/server layout negotiation is ready.
+The receiver can negotiate an explicit schema-2 read-only subset for `/home` and `/mnt`; it is disabled by default. The full layout and personal alias design below are not yet generally available. Keep existing publisher mount keys. See [the layout protocol contract](layout-protocol-contract.md) for the supported runtime subset.
 
 | New virtual view | Existing resource identity |
 | --- | --- |
 | `/mnt/device/resource` | Existing authorized device mount |
-| `/home/user/device/resource` | Existing authorized account/device projection |
+| `/home/user` | Personal mount namespace (currently empty; explicit owner-bound aliases remain pending) |
+| `/home/user/device/resource` | Explicit compatibility route to an existing authorized device; not an automatically enumerated duplicate |
 | `/srv/groups/group` | Existing team catalogue and ACL |
 | `/srv/shared` | Existing shared catalogue and ACL |
 | `/etc`, `/usr/bin` | Reviewed public server resources only |
@@ -19,8 +19,7 @@ Existing private visibility choices stay intact.
 
 ## Configuration compatibility
 
-The existing publisher TOML uses device-relative absolute targets as keys
-and local resource source paths as values. For example, a published
+The existing publisher TOML uses keys starting at the device’s own virtual root, such as `/documents`, and separate local resource sources as values. The leading slash is relative to this publisher’s root, not the host filesystem or the consumer namespace. For a registered device `phk110`, `/documents` is addressed as `/_hosts/phk110/documents` in legacy and `/mnt/phk110/documents` when read-only FHS is negotiated. Do not prefix mount keys with `/mnt/<device>`. For example, a published
 `/home` remains a real device resource even when the new consumer view has
 a virtual `/home`. Native source `~/Documents` still means the publishing
 device's local home, not the authenticated account's virtual directory.
@@ -57,8 +56,7 @@ Where the user intentionally writes a virtual target,
 identity mechanism. The editor must consume the verified resolved device
 identity; it must not blindly interpolate a process environment variable,
 read device serials, or rewrite existing explicit aliases.
-A virtual `~/documents` declaration is an intent to create a distinct
-account-level mount alias, not an implicit primary-device route.
+A virtual `~/documents` declaration in the schema-2 sidecar is an intent to create a distinct account-level mount alias at `/home/<authenticated-handle>/documents`, not an implicit primary-device route. It is not a supported publisher `[mounts]` key today. Keep the working `/documents` key for the device mount; use the sidecar only to preview the personal alias.
 That declaration must remain unresolved until its server-side owner,
 resource identity, revision, permission checks and a collision-free route
 are established. No pathname inference grants write permission.
@@ -77,7 +75,7 @@ historical release examples and canonical SDK paths compatible.
 
 ## One namespace across clients
 
-A future authenticated protocol will opt in to the layout explicitly.
+The existing authenticated read-only subset opts in explicitly; broader operations remain future work.
 The server maps each display path to the existing typed resource before
 performing the same authorized operation. Meter and CLI must use this
 authority rather than independently defining access rules.

@@ -71,7 +71,7 @@ For selected conversation files, follow the connector's advertised file input an
 
 ## Configuration reference
 
-Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative mount sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
+Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative native sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. A mount key such as `/hello.txt` starts at this publisher’s virtual root; on a device named `phk110` the consumer paths are `/_hosts/phk110/hello.txt` (legacy) and `/mnt/phk110/hello.txt` (negotiated read-only FHS). Do not put those consumer prefixes or device names in the key. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
 
 ```toml
 publisher_name = "${HOSTNAME}"

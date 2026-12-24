@@ -226,7 +226,7 @@ publisher_name = "${HOSTNAME}"
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` is the path on that device. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
+`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` starts at that publisher’s own virtual root: a device named `phk110` exposes it at `/_hosts/phk110/hello.txt` in the legacy view, or `/mnt/phk110/hello.txt` in a negotiated read-only FHS view. Keep the device name and consumer prefix out of the configuration key. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
 
 In your terminal, switch to that folder and test it offline.
 
