@@ -357,7 +357,6 @@ impl Server {
     }
 }
 
-
 fn reap_relay_state(relay: Weak<Relay>) {
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(Duration::from_secs(60));
@@ -849,9 +848,9 @@ impl Relay {
             // A platform file reference belongs to the receiver. Keep it out
             // of the publisher forwarding path, even for an invalid session.
             if message["method"] == "tools/call"
-                && message["params"]["name"]
-                    .as_str()
-                    .is_some_and(|name| self.tools.resolve(name) == Some(tools::ToolId::ReceiveFile))
+                && message["params"]["name"].as_str().is_some_and(|name| {
+                    self.tools.resolve(name) == Some(tools::ToolId::ReceiveFile)
+                })
             {
                 if original_len > hosts::SHELL_LIMIT {
                     return StatusCode::PAYLOAD_TOO_LARGE.into_response();

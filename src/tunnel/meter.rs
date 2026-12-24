@@ -192,7 +192,6 @@ impl Meter {
         self.system_resources_v1
     }
 
-
     pub(super) async fn terminal_publication(
         &self,
         bearer: &HeaderValue,

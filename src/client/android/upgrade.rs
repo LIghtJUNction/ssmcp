@@ -228,18 +228,21 @@ const SHELL_FALLBACKS: &[ShellFallback] = &[
     ShellFallback {
         source: "/system/bin/sh",
         requires_wrapper_replacement: false,
-},
+    },
     ShellFallback {
         source: "/data/adb/ssmcp/shell/bash",
         requires_wrapper_replacement: true,
-},
+    },
 ];
 
-fn match_shell_fallback(source: Option<&str>, replace_wrapper: bool) -> Option<&'static ShellFallback> {
+fn match_shell_fallback(
+    source: Option<&str>,
+    replace_wrapper: bool,
+) -> Option<&'static ShellFallback> {
     let source = source?;
-    SHELL_FALLBACKS
-        .iter()
-        .find(|rule| rule.source == source && (!rule.requires_wrapper_replacement || replace_wrapper))
+    SHELL_FALLBACKS.iter().find(|rule| {
+        rule.source == source && (!rule.requires_wrapper_replacement || replace_wrapper)
+    })
 }
 
 // Resolve aliases across the complete snapshot. Keep the alias in the same

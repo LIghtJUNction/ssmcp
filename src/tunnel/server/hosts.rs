@@ -88,7 +88,10 @@ pub(super) enum ShellDispatch {
 pub(super) enum Decoration {
     Terminal(mcp::terminal::Format),
     RootListing,
-    Tools { root: bool, tools: Arc<super::tools::ToolRegistry> },
+    Tools {
+        root: bool,
+        tools: Arc<super::tools::ToolRegistry>,
+    },
     Help,
     Context,
 }
@@ -109,7 +112,10 @@ impl Decoration {
                         format.apply(result);
                     }
                 }
-                Self::Tools { root, tools: registry } => {
+                Self::Tools {
+                    root,
+                    tools: registry,
+                } => {
                     if let Some(tools) = rpc["result"]["tools"].as_array_mut() {
                         registry.decorate_listed(tools, root);
                     }

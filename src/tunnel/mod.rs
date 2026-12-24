@@ -249,10 +249,15 @@ mod tests {
             let block = &noise[..codec.capacity()];
             for data in [block, block, &noise[..64], &text, block, &[]] {
                 let mut input = data;
-                let (frame, count) =
-                    read_frame(&mut input, &mut buffer, &mut compressed, &mut encoder, codec)
-                        .await
-                        .unwrap();
+                let (frame, count) = read_frame(
+                    &mut input,
+                    &mut buffer,
+                    &mut compressed,
+                    &mut encoder,
+                    codec,
+                )
+                .await
+                .unwrap();
                 assert_eq!(count, data.len());
                 assert_eq!(frame, reference.encode(codec, data).unwrap());
                 if !data.is_empty() && frame.len() >= count {

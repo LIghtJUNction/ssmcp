@@ -883,17 +883,33 @@ impl Config {
     }
 }
 
-
 fn collect_unknown_field_warnings(path: &Path, contents: &str) -> Vec<String> {
     const CONFIG_KEYS: &[&str] = &[
-        "windows_terminal", "background", "transfer", "routing", "mcpfs",
-        "prefix", "publisher_name", "imports", "resources", "mounts", "hosts",
+        "windows_terminal",
+        "background",
+        "transfer",
+        "routing",
+        "mcpfs",
+        "prefix",
+        "publisher_name",
+        "imports",
+        "resources",
+        "mounts",
+        "hosts",
     ];
     const BACKGROUND_KEYS: &[&str] = &["target", "targets"];
     const HOST_KEYS: &[&str] = &[
-        "alias", "token_env", "lan_token_file", "consumer_profile",
-        "publisher", "prefix", "publisher_name", "tunnel_connect", "server_port",
-        "ca_file", "mounts",
+        "alias",
+        "token_env",
+        "lan_token_file",
+        "consumer_profile",
+        "publisher",
+        "prefix",
+        "publisher_name",
+        "tunnel_connect",
+        "server_port",
+        "ca_file",
+        "mounts",
     ];
     let Ok(value) = toml::from_str::<toml::Value>(contents) else {
         return Vec::new();
@@ -904,13 +920,19 @@ fn collect_unknown_field_warnings(path: &Path, contents: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     for key in table.keys() {
         if !CONFIG_KEYS.contains(&key.as_str()) {
-            warnings.push(format!("{}: ignoring unknown config field `{key}`", path.display()));
+            warnings.push(format!(
+                "{}: ignoring unknown config field `{key}`",
+                path.display()
+            ));
         }
     }
     if let Some(bg) = table.get("background").and_then(toml::Value::as_table) {
         for key in bg.keys() {
             if !BACKGROUND_KEYS.contains(&key.as_str()) {
-                warnings.push(format!("{}: ignoring unknown [background] field `{key}`", path.display()));
+                warnings.push(format!(
+                    "{}: ignoring unknown [background] field `{key}`",
+                    path.display()
+                ));
             }
         }
     }
@@ -919,7 +941,10 @@ fn collect_unknown_field_warnings(path: &Path, contents: &str) -> Vec<String> {
             if let Some(host_tbl) = host_val.as_table() {
                 for key in host_tbl.keys() {
                     if !HOST_KEYS.contains(&key.as_str()) {
-                        warnings.push(format!("{}: ignoring unknown [hosts.{host_name:?}] field `{key}`", path.display()));
+                        warnings.push(format!(
+                            "{}: ignoring unknown [hosts.{host_name:?}] field `{key}`",
+                            path.display()
+                        ));
                     }
                 }
             }

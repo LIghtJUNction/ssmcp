@@ -552,7 +552,10 @@ ca_file = "ca.pem"
             "prefix = \"studio-1\"\n[background]\ntarget = \"a@b.example\"\n",
         )
         .unwrap();
-        assert_eq!(cfg2.default_host.publisher_name.as_deref(), Some("studio-1"));
+        assert_eq!(
+            cfg2.default_host.publisher_name.as_deref(),
+            Some("studio-1")
+        );
 
         let cfg3 = Config::parse_with_dropins(
             &fixture.0.join("config.toml"),

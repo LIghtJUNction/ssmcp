@@ -1,9 +1,6 @@
 #[cfg(test)]
 use std::collections::HashMap;
-use std::{
-    sync::Arc,
-    time::Instant,
-};
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     body::{Body, to_bytes},
@@ -708,11 +705,9 @@ impl Relay {
                     Some(cloud::INSTRUCTIONS),
                 ),
                 Some("tools/call")
-                    if rpc["params"]["name"]
-                        .as_str()
-                        .is_some_and(|name| {
-                            self.tools.resolve(name) == Some(super::tools::ToolId::ReceiveFile)
-                        }) =>
+                    if rpc["params"]["name"].as_str().is_some_and(|name| {
+                        self.tools.resolve(name) == Some(super::tools::ToolId::ReceiveFile)
+                    }) =>
                 {
                     let shell = session.shell.lock().await;
                     if self.tools.is_root_only(super::tools::ToolId::ReceiveFile)
@@ -736,11 +731,9 @@ impl Relay {
                     }
                 }
                 Some("tools/call")
-                    if rpc["params"]["name"]
-                        .as_str()
-                        .is_some_and(|name| {
-                            self.tools.resolve(name) == Some(super::tools::ToolId::WaitEvent)
-                        }) =>
+                    if rpc["params"]["name"].as_str().is_some_and(|name| {
+                        self.tools.resolve(name) == Some(super::tools::ToolId::WaitEvent)
+                    }) =>
                 'wait_call: {
                     if self.tools.is_root_only(super::tools::ToolId::WaitEvent)
                         && (endpoint != "/" || session.shell.lock().await.root != "/")
@@ -776,11 +769,9 @@ impl Relay {
                     .await
                 }
                 Some("tools/call")
-                    if rpc["params"]["name"]
-                        .as_str()
-                        .is_some_and(|name| {
-                            self.tools.resolve(name) == Some(super::tools::ToolId::Shell)
-                        }) =>
+                    if rpc["params"]["name"].as_str().is_some_and(|name| {
+                        self.tools.resolve(name) == Some(super::tools::ToolId::Shell)
+                    }) =>
                 'shell_call: {
                     if self.tools.is_root_only(super::tools::ToolId::Shell)
                         && (endpoint != "/" || session.shell.lock().await.root != "/")
@@ -1476,8 +1467,8 @@ impl Relay {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
     use super::*;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn batch_rejects_metered_projection_root_before_access_service() {
