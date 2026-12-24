@@ -32,7 +32,6 @@ use crate::Result;
 use environment::Environment;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     #[serde(skip)]
     origins: BTreeMap<Vec<String>, PathBuf>,
@@ -75,7 +74,6 @@ pub(crate) struct WindowsTerminal {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Background {
     target: Option<String>,
     targets: Option<Vec<String>>,
@@ -89,7 +87,6 @@ struct Mcpfs {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Host {
     #[serde(skip)]
     pub(crate) transfer: Transfer,
@@ -532,8 +529,12 @@ impl Config {
     /// Parse a complete in-memory document. TOML diagnostics normally
     /// include a line of input, which may contain private settings.
     pub(crate) fn parse(path: &Path, contents: &str) -> Result<Self> {
+        let warnings = collect_unknown_field_warnings(path, contents);
         let config: Self =
             toml::from_str(contents).map_err(|e| document_error(path, contents, e.span()))?;
+        for warning in warnings {
+            eprintln!("ssmcp: warning: {warning}");
+        }
         config.finish()
     }
 
@@ -880,6 +881,51 @@ impl Config {
             None => Err(format!("no configured alias {target:?}").into()),
         }
     }
+}
+
+
+fn collect_unknown_field_warnings(path: &Path, contents: &str) -> Vec<String> {
+    const CONFIG_KEYS: &[&str] = &[
+        "windows_terminal", "background", "transfer", "routing", "mcpfs",
+        "prefix", "publisher_name", "imports", "resources", "mounts", "hosts",
+    ];
+    const BACKGROUND_KEYS: &[&str] = &["target", "targets"];
+    const HOST_KEYS: &[&str] = &[
+        "alias", "token_env", "lan_token_file", "consumer_profile",
+        "publisher", "prefix", "publisher_name", "tunnel_connect", "server_port",
+        "ca_file", "mounts",
+    ];
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else {
+        return Vec::new();
+    };
+    let Some(table) = value.as_table() else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for key in table.keys() {
+        if !CONFIG_KEYS.contains(&key.as_str()) {
+            warnings.push(format!("{}: ignoring unknown config field `{key}`", path.display()));
+        }
+    }
+    if let Some(bg) = table.get("background").and_then(toml::Value::as_table) {
+        for key in bg.keys() {
+            if !BACKGROUND_KEYS.contains(&key.as_str()) {
+                warnings.push(format!("{}: ignoring unknown [background] field `{key}`", path.display()));
+            }
+        }
+    }
+    if let Some(hosts) = table.get("hosts").and_then(toml::Value::as_table) {
+        for (host_name, host_val) in hosts {
+            if let Some(host_tbl) = host_val.as_table() {
+                for key in host_tbl.keys() {
+                    if !HOST_KEYS.contains(&key.as_str()) {
+                        warnings.push(format!("{}: ignoring unknown [hosts.{host_name:?}] field `{key}`", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    warnings
 }
 
 pub(crate) fn document_error(

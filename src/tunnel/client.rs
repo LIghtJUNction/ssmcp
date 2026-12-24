@@ -41,9 +41,25 @@ struct Channel {
 }
 const IDLE_CONNECTIONS: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+const CONFLICT_RETRY_DELAY: Duration = Duration::from_secs(120);
 
 fn retry_delay(failures: u32) -> Duration {
     (RETRY_DELAY * (1 << failures.min(4))).min(Duration::from_secs(30))
+}
+
+fn error_is_publisher_conflict(error: &(dyn std::error::Error + 'static)) -> bool {
+    if error.is::<PublisherConflict>() {
+        return true;
+    }
+    let mut source = error.source();
+    while let Some(err) = source {
+        if err.is::<PublisherConflict>() {
+            return true;
+        }
+        source = err.source();
+    }
+    let msg = error.to_string();
+    msg.contains("HTTP 409") || msg.contains("already uses this name") || msg.contains("already connected")
 }
 
 #[derive(Debug)]
@@ -419,13 +435,14 @@ impl Client {
                     if was_connected && connected_at.elapsed() >= PEER_TIMEOUT {
                         failures = 0;
                     }
-                    let delay = retry_delay(failures);
+                    let is_conflict = error_is_publisher_conflict(error.as_ref());
+                    let delay = if is_conflict { CONFLICT_RETRY_DELAY } else { retry_delay(failures) };
                     failures = failures.saturating_add(1);
-                    eprintln!(
-                        "ssmcp tunnel {}: {error}; reconnecting in {} seconds",
-                        self.relay_authority(),
-                        delay.as_secs()
-                    );
+                    if is_conflict {
+                        eprintln!("ssmcp tunnel {}: {error}; backing off conflict retry for {} seconds", self.relay_authority(), delay.as_secs());
+                    } else {
+                        eprintln!("ssmcp tunnel {}: {error}; reconnecting in {} seconds", self.relay_authority(), delay.as_secs());
+                    }
                     sleep(delay).await;
                 }
             }
@@ -511,5 +528,15 @@ mod tests {
             .collect();
         assert_eq!(delays, [2, 4, 8, 16, 30, 30, 30, 30]);
         assert_eq!(retry_delay(u32::MAX), Duration::from_secs(30));
+        assert_eq!(CONFLICT_RETRY_DELAY, Duration::from_secs(120));
+        assert!(error_is_publisher_conflict(&PublisherConflict::NameInUse));
+        assert!(error_is_publisher_conflict(&PublisherConflict::AccountLimit));
+        assert!(error_is_publisher_conflict(&PublisherConflict::Legacy));
+        let wrapped = std::io::Error::new(std::io::ErrorKind::Other, PublisherConflict::NameInUse.to_string());
+        assert!(error_is_publisher_conflict(&wrapped));
+        let plain = std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout");
+        assert!(!error_is_publisher_conflict(&plain));
+        assert!(error_is_publisher_conflict(&PublisherConflict::AccountLimit));
+        assert!(!error_is_publisher_conflict(&std::io::Error::other("timeout")));
     }
 }
