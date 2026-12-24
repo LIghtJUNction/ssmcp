@@ -57,6 +57,7 @@ final class LocalModuleSheet {
             actions.removeAllViews();status.setText(result.label(a));
             row("refresh",t("刷新状态","Refresh status"),()->control("status"));
             if(!result.ready())return;
+            showConnections(result.connections);
             showTraffic(result.traffic);
             if("stopped".equals(result.state)) row("power",t("启动 SSMCP","Start SSMCP"),()->control("start"));
             else{
@@ -70,6 +71,22 @@ final class LocalModuleSheet {
             row("shield",t("校验配置","Validate configuration"),this::validate);
             row("phone",t("一键安装并配置 Android MCP","Install and configure Android MCP"),this::askSetup);
         });
+    }
+    private void showConnections(LocalConnections status){
+        a.space(actions,12);
+        a.text(actions,t("本机连接状态","Local relay connections"),15,a.ink,true);
+        if(status==null){
+            a.text(actions,t("当前状态未提供可靠的逐中继连接信息。","Per-relay connection details are unavailable."),13,a.sub,false);
+        }else{
+            a.text(actions,status.online+"/"+status.rows.size()+" "+t("个中继已连接","relays connected"),17,a.ink,true);
+            for(LocalConnections.Row row:status.rows){
+                a.space(actions,5);
+                a.text(actions,row.target,13,a.ink,true);
+                a.text(actions,row.connected?t("已连接","Connected"):t("暂无连接","No active connection"),13,a.sub,false);
+            }
+        }
+        a.text(actions,t("各中继独立重试。停止或重启本机服务影响全部连接。开机自启状态由模块管理器设置，当前未提供状态读数。",
+            "Relays reconnect independently. Stopping or restarting this local service affects all connections. Startup settings are managed locally; their status is unavailable here."),12,a.sub,false);
     }
     private void showTraffic(JSONObject traffic){
         a.space(actions,12);

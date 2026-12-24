@@ -12,8 +12,9 @@ final class ModuleControl {
     static final class Result {
         final String state,version,pid;
         final JSONObject traffic;
-        private Result(String state,String version,String pid,JSONObject traffic){this.state=state;this.version=version;this.pid=pid;this.traffic=traffic;}
-        private Result(String state,String version,String pid){this(state,version,pid,null);}
+        final LocalConnections connections;
+        private Result(String state,String version,String pid,JSONObject traffic,LocalConnections connections){this.state=state;this.version=version;this.pid=pid;this.traffic=traffic;this.connections=connections;}
+        private Result(String state,String version,String pid){this(state,version,pid,null,null);}
         private Result(String state,String version){this(state,version,"");}
         private Result(String state){this(state,"");}
 
@@ -106,7 +107,7 @@ final class ModuleControl {
                 body=body.substring(line+1);
             }
             JSONObject status=new JSONObject(body);
-            Result result=new Result(status.getString("state"),version,pid,TrafficView.valid(status.optJSONObject("traffic")));
+            Result result=new Result(status.getString("state"),version,pid,TrafficView.valid(status.optJSONObject("traffic")),LocalConnections.read(status));
             if(result.ready())return result;
         }catch(org.json.JSONException ignored){}
         return new Result("invalid");
