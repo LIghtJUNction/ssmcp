@@ -105,6 +105,8 @@ async fn compact_status_skips_log_but_keeps_the_same_relay_state() {
     let log = fixture.menu.status.state.join("service.log");
     let contents = "a".repeat(16 * 1024);
     fs::write(&log, &contents).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(fixture.request("GET", "/status?log=0", "", &[("Authorization", None)]).await.0, 401);
     let (code, full) = fixture.request("GET", "/status", "", &[]).await;
     assert_eq!(code, 200);
@@ -115,6 +117,13 @@ async fn compact_status_skips_log_but_keeps_the_same_relay_state() {
     assert_eq!(view.as_object_mut().unwrap().remove("log"), Some(Value::String(contents)));
     assert_eq!(view["trust"], peer);
     assert_eq!(view, serde_json::from_str::<Value>(&compact).unwrap());
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
+    let (code, denied) = fixture.request("GET", "/status", "", &[]).await;
+    assert_eq!(code, 200);
+    let mut denied = serde_json::from_str::<Value>(&denied).unwrap();
+    assert!(denied.get("log").is_none());
+    assert_eq!(denied.as_object_mut().unwrap().remove("logError"), Some(json!(true)));
+    assert_eq!(denied, view);
 }
 
 #[tokio::test]

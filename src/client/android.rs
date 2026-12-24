@@ -87,7 +87,20 @@ fn latest_log(path: &Path) -> io::Result<String> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    let start = file.metadata()?.len().saturating_sub(LOG_VIEW_BYTES);
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    // Validate the opened file, not the path, before reading any log bytes.
+    // SAFETY: geteuid takes no arguments and has no side effects.
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "service log is unavailable",
+        ));
+    }
+    let start = metadata.len().saturating_sub(LOG_VIEW_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.take(LOG_VIEW_BYTES).read_to_end(&mut bytes)?;
@@ -1820,8 +1833,40 @@ token_env = "SSMCP_TOKEN"
         fs::create_dir(&directory).unwrap();
         let path = directory.join("service.log");
         let body = format!("{}\nconnected\n", "x".repeat(17_000));
-        fs::write(&path, body).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
         assert_eq!(latest_log(&path).unwrap(), "connected\n");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn log_view_rejects_non_private_or_non_regular_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!("ssmcp-log-policy-{}", nonce().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("service.log");
+        assert_eq!(
+            latest_log(&path).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        fs::write(&path, "synthetic diagnostic").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            latest_log(&path).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(latest_log(&path).unwrap(), "synthetic diagnostic");
+        assert_eq!(
+            latest_log(&directory).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
