@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -195,9 +196,12 @@ ca_file = "{cert}"
                 cli_env = {**env, "SSL_CERT_FILE": str(cert),
                     "SSMCP_MCP_TOKEN": oauth(secret, "1", origin + "/mcp", int(time.time()) + 600)}
                 cli = subprocess.run([sys.executable, str(helper),
-                    str(empty), PREFIX + "/files/helper-empty.bin", "--remote", origin + "/mcp"],
+                    str(empty), PREFIX + "/files/helper-empty.bin", "--remote", origin + "/mcp", "--progress"],
                     check=True, capture_output=True, text=True, env=cli_env)
                 assert json.loads(cli.stdout)["status"] == "complete"
+                cli_progress = [json.loads(line) for line in cli.stderr.splitlines()]
+                assert cli_progress[-1] == {"stage": "complete", "total_bytes": 0, "offset": 0}
+                assert not any(secret in cli.stderr for secret in (cli_env["SSMCP_MCP_TOKEN"], origin, str(empty)))
                 assert (files / "helper-empty.bin").read_bytes() == b""
                 for target in (destination, PREFIX + "/readonly/helper.bin"):
                     try:
@@ -229,11 +233,18 @@ ca_file = "{cert}"
                         return super()._request(method, url, body, headers)
 
                 partial = Partial(origin + "/mcp",
-                    oauth(secret, "1", origin + "/mcp", int(time.time()) + 600), context=tls)
-                result = partial.upload_file(source, PREFIX + "/files/helper-resumed.bin")
+                    oauth(secret, "1", origin + "/mcp", int(time.time()) + 600), context=tls, progress=True)
+                captured = io.StringIO()
+                with contextlib.redirect_stderr(captured):
+                    result = partial.upload_file(source, PREFIX + "/files/helper-resumed.bin")
+                events = [json.loads(line) for line in captured.getvalue().splitlines()]
+                assert any(e["stage"] == "retrying_same_ticket" and e["offset"] == 0 for e in events)
+                assert any(e["stage"] == "server_confirmed" and e["offset"] == 4096 for e in events)
+                assert events[-1] == {"stage": "complete", "total_bytes": len(payload), "offset": len(payload)}
+                assert not any(secret in captured.getvalue() for secret in (str(source), origin, partial.token))
                 assert partial.resumed and result["status"] == "complete"
                 assert (files / "helper-resumed.bin").read_bytes() == payload
-                checks.append("cloud helper actual CLI zero-byte and 17 MiB upload; no overwrite/readonly; interrupted PUT resumed via HEAD on same ticket")
+                checks.append("cloud helper actual CLI zero-byte and 17 MiB upload; no overwrite/readonly; interrupted PUT resumed via HEAD on same ticket with redacted progress")
 
                 # An expanded-looking reference still cannot bypass the relay's
                 # SSRF restrictions: exercise the real receive_file branch

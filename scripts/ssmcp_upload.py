@@ -97,10 +97,39 @@ def signature(file):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+class Progress:
+    """Optional, redacted stderr telemetry; never an authorization or receipt."""
+
+    def __init__(self, enabled):
+        self.enabled = enabled
+        self.last_time = None
+        self.last_stage = None
+
+    def emit(self, stage, total, offset, *, attempt=None, periodic=False):
+        if not self.enabled:
+            return
+        now = time.monotonic()
+        if (periodic and self.last_stage == stage and self.last_time is not None
+                and now - self.last_time < 0.5):
+            return
+        event = {"stage": stage, "total_bytes": total, "offset": offset}
+        if attempt is not None:
+            event["attempt"] = attempt
+        try:
+            print(json.dumps(event, separators=(",", ":")), file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            # A closed/failed progress sink must not interrupt a prepared
+            # transfer or turn a verified receipt into an uncertain outcome.
+            self.enabled = False
+            return
+        self.last_stage, self.last_time = stage, now
+
+
 class BoundedReader:
-    def __init__(self, file, remaining):
+    def __init__(self, file, remaining, observe=None):
         self.file = file
         self.remaining = remaining
+        self.observe = observe
 
     def read(self, count=64 * 1024):
         count = min(count if count >= 0 else 64 * 1024, 64 * 1024, self.remaining)
@@ -110,13 +139,15 @@ class BoundedReader:
         if not chunk:
             raise UploadError("source changed during upload")
         self.remaining -= len(chunk)
+        if self.observe is not None:
+            self.observe(self.remaining)
         return chunk
 
 
 class Uploader:
     """Reuse one explicit account endpoint and its issuing consumer credential."""
 
-    def __init__(self, endpoint, token, *, context=None, timeout=30):
+    def __init__(self, endpoint, token, *, context=None, timeout=30, progress=False):
         self.endpoint = clean_url(endpoint)
         if self.endpoint.path != "/mcp" or self.endpoint.query or "?" in endpoint:
             raise UploadError("use an authenticated account root HTTPS /mcp endpoint")
@@ -127,6 +158,9 @@ class Uploader:
         self._require_verified_context()
         self.timeout = timeout
         self.sequence = 0
+        if type(progress) is not bool:
+            raise UploadError("progress must be boolean")
+        self.progress = Progress(progress)
 
     def _require_verified_context(self):
         if self.context.verify_mode != ssl.CERT_REQUIRED or not self.context.check_hostname:
@@ -247,12 +281,14 @@ class Uploader:
             size = initial[2]
             digest = hashlib.sha256()
             remaining = size
+            self.progress.emit("hashing", size, 0)
             while remaining:
                 chunk = file.read(min(256 * 1024, remaining))
                 if not chunk:
                     raise UploadError("source changed while hashing")
                 digest.update(chunk)
                 remaining -= len(chunk)
+                self.progress.emit("hashing", size, size - remaining, periodic=True)
             sha = digest.hexdigest()
             if file.read(1) or signature(file) != initial:
                 raise UploadError("source changed while hashing")
@@ -260,6 +296,7 @@ class Uploader:
                     or (expected_sha is not None and sha != expected_sha)):
                 raise UploadError("local source does not match expected size or digest")
             url, auth, deadline = self._ticket(path, size, sha, overwrite)
+            self.progress.emit("prepared", size, 0)
             offset = confirmed = 0
             need_head = False
             for attempt in range(7):
@@ -277,13 +314,17 @@ class Uploader:
                         if offset < confirmed:
                             raise UploadError("upload status regressed")
                         confirmed = offset
+                        self.progress.emit("server_confirmed", size, confirmed, attempt=attempt + 1)
                         if complete:
                             # HEAD proves that the original prepared, size/hash
                             # bound ticket published its bytes, even if PUT's
                             # successful response was lost.
                             return self._complete(path, size, sha)
                     file.seek(offset)
-                    reader = BoundedReader(file, size - offset)
+                    self.progress.emit("reading_for_send", size, offset, attempt=attempt + 1)
+                    reader = BoundedReader(file, size - offset, lambda remaining:
+                        self.progress.emit("reading_for_send", size, size - remaining,
+                                           attempt=attempt + 1, periodic=True))
                     status, _, body = self._request("PUT", url, reader, {
                         **auth, "Content-Type": "application/octet-stream",
                         "Content-Length": str(size - offset),
@@ -298,6 +339,7 @@ class Uploader:
                                 or receipt.get("status") not in ("partial", "complete")):
                             raise UploadError("invalid upload receipt")
                         confirmed = received
+                        self.progress.emit("server_confirmed", size, confirmed, attempt=attempt + 1)
                         if receipt["status"] == "complete":
                             if received != size:
                                 raise UploadError("inconsistent completion")
@@ -309,19 +351,21 @@ class Uploader:
                 except RECOVERABLE_IO:
                     pass
                 need_head = True
+                self.progress.emit("retrying_same_ticket", size, confirmed, attempt=attempt + 1)
                 if attempt < 6:
                     time.sleep(min(1 << attempt, 8))
             if need_head and time.monotonic() < deadline:
                 try:
                     head = self._head(url, auth, size)
                     if head == (size, True):
+                        self.progress.emit("server_confirmed", size, size)
                         return self._complete(path, size, sha)
                 except RECOVERABLE_IO:
                     pass
             raise UploadError("upload completion unconfirmed; original ticket not replaced")
 
-    @staticmethod
-    def _complete(path, size, sha):
+    def _complete(self, path, size, sha):
+        self.progress.emit("complete", size, size)
         return {"route": "https_put", "status": "complete", "destination": path,
                 "size": size, "offset": size, "sha256": sha}
 
@@ -383,11 +427,13 @@ def main():
     parser.add_argument("--token-env", default="SSMCP_MCP_TOKEN",
                         help="name of environment variable containing consumer token")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--progress", action="store_true",
+                        help="emit redacted progress events to stderr; stdout remains the verified receipt")
     parser.add_argument("--expected-size", type=int)
     parser.add_argument("--expected-sha256")
     args = parser.parse_args()
     try:
-        client = Uploader(args.remote, os.environ.get(args.token_env, ""))
+        client = Uploader(args.remote, os.environ.get(args.token_env, ""), progress=args.progress)
         result = client.upload_file(args.source, args.destination, overwrite=args.overwrite,
                                     expected_size=args.expected_size,
                                     expected_sha256=args.expected_sha256)

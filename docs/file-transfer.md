@@ -231,6 +231,21 @@ completion remains uncertain, the command exits nonzero rather than promising
 delivery. `--overwrite` is an explicit opt-in, and `--expected-size` and
 `--expected-sha256` can independently check the generated file.
 
+For a long local-file upload, add `--progress`. This emits bounded JSON lines
+on stderr only; stdout still contains the final JSON receipt. The SDK accepts
+`Uploader(..., progress=True)` for the same local-file telemetry. `hashing` and
+`reading_for_send` report bytes processed locally, not remote acknowledgement.
+`prepared` marks the one validated ticket; `retrying_same_ticket` reports the last
+acknowledged offset. `server_confirmed` is the offset acknowledged by a valid
+PUT receipt or HEAD on that same ticket, and `complete` is emitted only when the
+original transfer has verified its size and SHA-256. A retry can return the read
+counter to the confirmed offset. There is no extra status polling or network
+request, and progress contains no file path, bearer credential, transfer URL,
+file bytes, or digest. On failure, the command still exits nonzero; a local read
+counter reaching the total alone does not prove publication. Existing clients
+that omit `--progress` are unchanged. This is local-file telemetry; a platform
+`receive_file` job still uses its own `transfer status ID` result.
+
 The helper deliberately requires a certificate-verified HTTPS account-root
 `/mcp` endpoint and the same HTTPS origin for its transfer URL. It refuses
 redirects, URL credentials, fragments and cross-origin tickets rather than
