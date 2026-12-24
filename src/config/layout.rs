@@ -104,11 +104,7 @@ fn preview_legacy(
             if !seen.insert(path.clone()) {
                 return Err("duplicate canonical target");
             }
-            let display = if path == "/" {
-                format!("/mnt/{device}/")
-            } else {
-                format!("/mnt/{device}{path}")
-            };
+            let display = crate::virtual_layout::preview_device(device, &path)?;
             Ok((path, display))
         })
         .collect()
