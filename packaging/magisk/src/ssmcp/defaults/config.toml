@@ -16,7 +16,8 @@
 
 # Resolve the current machine hostname at publish time; generic hostnames use a private stable alias.
 publisher_name = "${HOSTNAME}"
-# Mount targets remain device-relative. Preview virtual names with ssmcp config layout-check USER@SERVER.
+# Mount targets remain device-relative; legacy runtime paths are unchanged.
+# ssmcp config layout-check USER@SERVER is a read-only virtual-name preview.
 
 # Uncomment and fill in the connection settings before starting the service.
 # [background]

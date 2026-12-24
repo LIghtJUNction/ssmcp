@@ -1,6 +1,9 @@
-# Resolve the publishing machine hostname at runtime.
+# Resolve the publishing machine hostname at publish time; generic names use a private stable alias.
+# Explicit device names are preserved. Only the exact ${HOSTNAME} placeholder is supported.
 publisher_name = "${HOSTNAME}"
 
+# Mount keys are device-relative targets, not consumer namespace paths.
+# Legacy runtime paths remain active; config layout-check TARGET is a read-only preview.
 # Local sources are automatically files or directories. No source means an empty directory.
 [mounts]
 "/demo/hello.txt" = { source = "demo-hello.txt", mode = "0444" }

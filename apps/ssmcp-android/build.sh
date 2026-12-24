@@ -49,8 +49,10 @@ javac -encoding UTF-8 -d "$work/device-approval-checks" \
 java -cp "$work/device-approval-checks" app.ssmcp.relay.PinCredentialTest
 java -cp "$work/device-approval-checks" app.ssmcp.relay.AppLockPolicyTest
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
-    src/app/ssmcp/relay/Directory.java tests/DirectoryTest.java
+    src/app/ssmcp/relay/Directory.java tests/DirectoryTest.java \
+    src/app/ssmcp/relay/ImagePreviewPolicy.java tests/ImagePreviewPolicyTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.DirectoryTest
+java -cp "$work/device-approval-checks" app.ssmcp.relay.ImagePreviewPolicyTest
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/PluginCommand.java tests/PluginCommandTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.PluginCommandTest

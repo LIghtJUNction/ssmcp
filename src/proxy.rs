@@ -674,6 +674,25 @@ mod tests {
             init_body["result"]["serverInfo"]["name"],
             "ssmcp-filesystem"
         );
+        assert_eq!(init_body["result"]["serverInfo"], mcp::server_info(true));
+        for version in ["2025-06-18", "2025-03-26"] {
+            let response = forward(
+                &proxy,
+                publisher_rpc_request(
+                    INTERNAL_FILESYSTEM_ENDPOINT,
+                    None,
+                    "initialize",
+                    serde_json::json!({"protocolVersion": version}),
+                ),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let value: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                    .unwrap();
+            assert_eq!(value["result"]["protocolVersion"], version);
+            assert_eq!(value["result"]["serverInfo"], mcp::server_info(false));
+        }
         for command in ["ls /", "read /docs/note.txt"] {
             let response = forward(
                 &proxy,

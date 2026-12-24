@@ -1190,7 +1190,7 @@ impl Relay {
                 sessions.insert(id.clone(), new_session());
                 return rpc_result(
                     &rpc,
-                    json!({"protocolVersion":version,"instructions":cloud::INSTRUCTIONS,"capabilities":{"tools":{}},"serverInfo":{"name":"ssmcp-filesystem","version":env!("CARGO_PKG_VERSION")}}),
+                    json!({"protocolVersion":version,"instructions":cloud::INSTRUCTIONS,"capabilities":{"tools":{}},"serverInfo":mcp::server_info(version == "2025-11-25")}),
                     Some(id),
                 );
             }
