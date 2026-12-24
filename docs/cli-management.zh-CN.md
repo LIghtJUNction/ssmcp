@@ -148,6 +148,8 @@ ssmcp config unset /mounts/~1notes
 
 ## 管理挂载和资源
 
+中继内置技能目录保留 `/_skills` 规范路径，兼容旧客户端。Android Manager 根目录将其展示为 `skills`，次要信息标注中继技能；发布端的普通 `/skills` 挂载仍保持独立。展示名称不是路径别名。
+
 ```sh
 ssmcp mount list
 ssmcp mount add /notes /srv/notes --mode 0500 --fragment 20-notes.toml

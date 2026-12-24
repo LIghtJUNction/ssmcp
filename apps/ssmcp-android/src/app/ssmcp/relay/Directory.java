@@ -89,6 +89,12 @@ final class Directory {
         return path.equals("/") ? path : path.substring(path.lastIndexOf('/') + 1);
     }
 
+    // Presentation only; the exact canonical catalog path remains /_skills.
+    // The separately published ordinary /skills directory must keep its label.
+    static String skillsTitle(String path, String name) {
+        return "/_skills".equals(path) ? "skills" : name;
+    }
+
     static String name(String reported, String path) {
         return reported.isEmpty() ? basename(path) : reported;
     }

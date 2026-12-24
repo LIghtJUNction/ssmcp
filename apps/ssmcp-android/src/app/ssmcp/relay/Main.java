@@ -763,7 +763,7 @@ public final class Main extends Surface {
             case "/_users":return lang("用户","Users");
             case "/_teams":return lang("用户组","Groups");
             case "/_shared":return lang("共享资源","Shared resources");
-            case "/_skills":return lang("中继技能","Relay skills");
+            case "/_skills":return Directory.skillsTitle(path,name);
             case "/_admin":return lang("管理资源","Administration");
             default:return name;
         }

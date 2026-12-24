@@ -150,6 +150,8 @@ Changes are validated as a combined configuration before being saved. Mount edit
 
 ## Manage mounts and resources
 
+The built-in relay skills catalog retains its canonical `/_skills` path for older clients. The Android Manager root labels it `skills` with a relay skills detail; an ordinary publisher mount named `/skills` remains separate and unchanged. The label is not a path alias.
+
 ```sh
 ssmcp mount list
 ssmcp mount add /notes /srv/notes --mode 0500 --fragment 20-notes.toml

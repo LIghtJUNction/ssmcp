@@ -40,6 +40,11 @@ public final class DirectoryTest {
         check(!Directory.device("/_users/light/~light/project"));
         check(!Directory.device("/_users/light/bash"));
         check(Directory.name("original", "/_hosts/light/alias").equals("original"));
+        check(Directory.skillsTitle("/_skills", "_skills").equals("skills"));
+        check(Directory.skillsTitle("/skills", "skills").equals("skills"));
+        check(Directory.skillsTitle("/_hosts/phone/skills", "skills").equals("skills"));
+        check(Directory.skillsTitle("/_hosts/phone/_skills", "_skills").equals("_skills"));
+        check(Directory.skillsTitle("/_skills/ssmcp", "ssmcp").equals("ssmcp"));
         for (String name : new String[]{"_skills", "$$skills", "skills", "SKILLS.md", "AGENTS.md",
                 "_hosts", "_host", "_users", "_teams", "_shared", "me", "~light", "项目 文件"}) {
             for (String parent : new String[]{"", "/_users", "/_users/me", "/_hosts/light",
