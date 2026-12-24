@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::hosts::{output, send_shell, send_shell_in, tool_error};
+mod path;
+use path::{arguments, child, normalized, path_within, public_target_path, split, system_virtual_path};
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
 use crate::proxy::mcp::{self, protocol_version, reply, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
@@ -148,14 +150,6 @@ struct Shell {
     home: Option<String>,
 }
 
-fn path_within(root: &str, path: &str) -> bool {
-    root == "/"
-        || path == root
-        || path
-            .strip_prefix(root)
-            .is_some_and(|tail| tail.starts_with('/'))
-}
-
 fn valid_location(shell: &Shell) -> bool {
     normalized("/", "/", &shell.root).as_deref() == Ok(shell.root.as_str())
         && normalized("/", "/", &shell.cwd).as_deref() == Ok(shell.cwd.as_str())
@@ -223,23 +217,6 @@ fn system_file_error(message: &str, errno: u32) -> Value {
     result
 }
 
-fn system_virtual_path(path: &str) -> bool {
-    path == "/_admin"
-        || path.starts_with("/_admin/")
-        || path
-            .strip_prefix("/_users/")
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|name| name.eq_ignore_ascii_case("public"))
-}
-
-fn public_target_path(path: &str) -> Result<String, &'static str> {
-    let path = normalized("/", "/", path)?;
-    if path == "/_" || path.starts_with("/_/") {
-        return Err("reserved resource namespace");
-    }
-    Ok(path)
-}
-
 fn random_id(prefix: &str) -> Result<String, StatusCode> {
     let mut bytes = [0; 24];
     SystemRandom::new()
@@ -249,49 +226,6 @@ fn random_id(prefix: &str) -> Result<String, StatusCode> {
         "{prefix}{}",
         data_encoding::HEXLOWER.encode(&bytes)
     ))
-}
-
-fn split(value: &str) -> (&str, &str) {
-    value
-        .split_once(char::is_whitespace)
-        .map_or((value, ""), |(head, tail)| (head, tail.trim_start()))
-}
-
-fn child(path: &str, name: &str) -> String {
-    format!("{}/{name}", path.trim_end_matches('/'))
-}
-
-fn normalized(root: &str, cwd: &str, input: &str) -> Result<String, &'static str> {
-    // This is a JSON shell path, not a URI. Percent escapes are literal filename
-    // bytes and are never decoded; provider names such as "a%2Fb" stay one entry.
-    if input.len() > 4096 || input.chars().any(|c| c.is_control() || c == '\\') {
-        return Err("invalid resource path");
-    }
-    let absolute = input.starts_with('/');
-    let base = if absolute { root } else { cwd };
-    let mut parts: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
-    let floor = root.split('/').filter(|s| !s.is_empty()).count();
-    for part in input.split('/') {
-        match part {
-            "" | "." => {}
-            ".." if parts.len() > floor => {
-                parts.pop();
-            }
-            ".." => {}
-            value => parts.push(value),
-        }
-    }
-    Ok(format!("/{}", parts.join("/")))
-}
-
-fn arguments(input: &str) -> Result<(String, Option<Value>), &'static str> {
-    if input.starts_with('{') {
-        let object: Value = serde_json::from_str(input).map_err(|_| "invalid JSON arguments")?;
-        let path = object["path"].as_str().ok_or("provide a path")?.to_owned();
-        Ok((path, Some(object)))
-    } else {
-        Ok((input.to_owned(), None))
-    }
 }
 
 fn node_mode(node: &Value) -> Option<u16> {
@@ -430,10 +364,10 @@ impl Relay {
             ));
         }
         let mut args = args.unwrap_or_else(|| json!({}));
-        if verb != "exec" {
-            if let Some(obj) = args.as_object_mut() {
-                obj.remove("path");
-            }
+        if verb != "exec"
+            && let Some(obj) = args.as_object_mut()
+        {
+            obj.remove("path");
         }
         if !args.is_object() {
             return Err(system_file_error("Invalid system resource arguments", 22));

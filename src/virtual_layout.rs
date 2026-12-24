@@ -479,15 +479,14 @@ pub(crate) mod read_contract {
             format!("/mnt/{rest}")
         } else if canonical == "/_users" {
             "/home".to_owned()
-        } else if let Some(rest) = canonical.strip_prefix("/_users/") {
+        } else {
+            let rest = canonical.strip_prefix("/_users/")?;
             let Some((owner, tail)) = rest.split_once('/') else {
                 let path = format!("/home/{rest}");
                 return matches!(resolve(&path), Ok(Destination::PersonalHome(ref owner)) if owner == rest).then_some(path);
             };
             let device = tail.strip_prefix('~')?;
             format!("/home/{owner}/{device}")
-        } else {
-            return None;
         };
         matches!(resolve(&path), Ok(Destination::Canonical(ref value) | Destination::LegacyDeviceAlias(ref value)) if value == canonical)
             .then_some(path)

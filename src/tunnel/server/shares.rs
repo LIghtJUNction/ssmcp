@@ -1,6 +1,8 @@
 //! Public native downloads and authenticated relay-to-relay requests.
 //! Only the receiver builds control messages and selects a publisher.
 mod snapshot;
+mod ui;
+use ui::page;
 use super::{Meter, Publisher, Relay, hosts::output, send_to_publisher};
 use axum::{
     body::{Body, to_bytes},
@@ -21,13 +23,6 @@ fn string<'a>(v: &'a Value, key: &str) -> Http<&'a str> {
     v[key].as_str().ok_or(MISS)
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
 fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -63,31 +58,6 @@ fn decode(s: &str) -> Http<String> {
         return Err(MISS);
     }
     Ok(value)
-}
-fn page(title: &str, links: Vec<(String, String, bool, Option<u64>)>) -> Response {
-    let mut body = String::from(
-        r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SSMCP · 文件分享</title>
-<style>:root{color-scheme:light dark;font:16px/1.6 system-ui,sans-serif}body{max-width:44rem;margin:clamp(2rem,10vh,7rem) auto;padding:0 1.4rem}small,span{opacity:.65;font: .85rem ui-monospace,monospace;white-space:nowrap}h1{font-size:1.75rem;line-height:1.3;font-weight:520;margin:.5rem 0 2rem;overflow-wrap:anywhere}a{display:flex;align-items:center;justify-content:space-between;gap:1rem;text-decoration:none;color:inherit;padding:1rem .25rem;border-bottom:1px solid #8883}a:hover,a:focus-visible{color:light-dark(#1553b4,#96bfff)}b{font-weight:450;overflow-wrap:anywhere}</style><main><small>SSMCP</small>"#,
-    );
-    let _ = write!(body, "<h1>{}</h1>", escape(title));
-    if links.is_empty() {
-        body.push_str("<p>暂无可访问的文件</p>");
-    }
-    for (href, name, directory, size) in links {
-        let tag = if directory {
-            "目录 →".into()
-        } else {
-            size.map_or_else(|| "下载 ↓".into(), |n| format!("{n} B ↓"))
-        };
-        let _ = write!(
-            body,
-            r#"<a href="{}"><b>{}</b><span>{tag}</span></a>"#,
-            escape(&href),
-            escape(&name)
-        );
-    }
-    body.push_str("</main></html>");
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 async fn native(peer: &Publisher, query: &Value, range: Option<&HeaderValue>) -> Http<Response> {
     publisher_request(peer, "/_/export", query, range).await

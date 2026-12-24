@@ -320,11 +320,8 @@ function render() {
 
   if (logs.open && requestedLog) {
     const content = view?.log || text(view?.logError ? "log_unreadable" : "no_log");
-    if (log.textContent !== content) {
-      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 32;
-      log.textContent = content;
-      if (atEnd) log.scrollTop = log.scrollHeight;
-    }
+    rawLogText = content;
+    renderFilteredLog();
   }
 
   const disabled = !view || disconnected || busy;
@@ -856,12 +853,59 @@ editShell.onclick = () => editConfig("shell");
 app.onclick = installOrCheckApp;
 start.onclick = startPublisher;
 stop.onclick = () => control("stop");
-reload.onclick = refresh;
+reload.onclick = async () => { reload.dataset.busy = "true"; try { await refresh(); } finally { delete reload.dataset.busy; } };
 approve.onclick = () => decideTrust(true);
 reject.onclick = () => decideTrust(false);
 reset.onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };
+
+let rawLogText = "";
+const logFilter = document.getElementById("log-filter");
+const logCopy = document.getElementById("log-copy");
+
+function renderFilteredLog() {
+  const query = (logFilter?.value || "").trim().toLowerCase();
+  const content = query
+    ? rawLogText.split("\n").filter(line => line.toLowerCase().includes(query)).join("\n")
+    : rawLogText;
+  if (log.textContent !== content) {
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 32;
+    log.textContent = content;
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+}
+
+if (logFilter) {
+  logFilter.oninput = renderFilteredLog;
+}
+if (logCopy) {
+  logCopy.onclick = async () => {
+    const payload = log.textContent || "";
+    if (!payload) return;
+    try {
+      await navigator.clipboard.writeText(payload);
+      const prev = logCopy.textContent;
+      logCopy.textContent = "Copied";
+      setTimeout(() => { logCopy.textContent = prev; }, 1200);
+    } catch {}
+  };
+}
+document.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !config.hidden && !save.disabled) {
+    event.preventDefault();
+    saveConfig();
+    return;
+  }
+  const tag = document.activeElement?.tagName;
+  if (event.key === "r" && !event.ctrlKey && !event.metaKey && !event.altKey && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+    if (!reload.disabled) {
+      event.preventDefault();
+      refresh();
+    }
+  }
+});
+
 applyTheme();
 translate();
 if (!document.hidden) refresh();

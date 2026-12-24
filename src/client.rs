@@ -29,6 +29,7 @@ Use config --help for atomic configuration edits, local discovery and generation
 Use mount list/add/set/remove and resource list/add/set/remove for persistent declarations.
 Use plugin search/list/inspect/install/enable/disable/update/remove for managed .d fragments.
 Use --check-config to validate the effective configuration without connecting.
+Use doctor [--json] to inspect version, active config, mount count and local environment health.
 --windows-shell cmd|powershell enables owner-only terminal on compatible native OAuth relays.
 --windows-config-shell cmd|powershell selects a reviewed shell still enabled in persistent config.
 --windows-shells-capabilities prints available Windows shell capabilities without connecting.
@@ -231,6 +232,9 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     if let [command, rest @ ..] = args {
+        if command == "doctor" {
+            return run_doctor(rest, launch);
+        }
         if command == "plugin" {
             return config::plugin::command(rest, launch.persistent()?);
         }
@@ -758,4 +762,82 @@ async fn watch_local_files(
             Err(error) => eprintln!("ssmcp: configuration reload: {error}"),
         }
     }
+}
+
+
+fn run_doctor(rest: &[std::ffi::OsString], launch: launch::Launch) -> Result<ExitCode> {
+    let mut json_output = false;
+    for arg in rest {
+        if arg == "--json" {
+            json_output = true;
+        } else if arg == "-h" || arg == "--help" {
+            println!("Usage: ssmcp [-F FILE] doctor [--json]\n\nCheck local SSMCP version, platform, configuration validity and mount summary.");
+            return Ok(ExitCode::SUCCESS);
+        } else {
+            return Err("usage: ssmcp [-F FILE] doctor [--json]".into());
+        }
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let config_path = match launch.persistent().ok().flatten() {
+        Some(path) => path.to_path_buf(),
+        None => config::default_path()?,
+    };
+    let config_exists = config_path.exists();
+    let (config_ok, mounts_count, conflicts_count, background_targets, config_error) =
+        match launch.load(true) {
+            Ok((cfg, _)) => {
+                let targets: Vec<String> = cfg
+                    .background_targets()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                let (mounts_count, conflicts_count) = cfg
+                    .local_mounts(None)
+                    .map(|plan| (plan.routes.len(), plan.conflicts.len()))
+                    .unwrap_or((0, 0));
+                (true, mounts_count, conflicts_count, targets, None)
+            }
+            Err(err) => (false, 0, 0, Vec::new(), Some(err.to_string())),
+        };
+    if json_output {
+        let report = serde_json::json!({
+            "version": version,
+            "platform": platform,
+            "config_path": config_path.display().to_string(),
+            "config_exists": config_exists,
+            "config_valid": config_ok,
+            "mounts_count": mounts_count,
+            "conflicts_count": conflicts_count,
+            "background_targets": background_targets,
+            "config_error": config_error,
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("ssmcp doctor");
+        println!("  version:      {version}");
+        println!("  platform:     {platform}");
+        println!(
+            "  config:       {} ({})",
+            config_path.display(),
+            if config_exists { "found" } else { "not found" }
+        );
+        if config_ok {
+            println!("  config_check: OK ({mounts_count} mount(s), {conflicts_count} conflict(s))");
+            if !background_targets.is_empty() {
+                println!("  targets:      {}", background_targets.join(", "));
+            }
+        } else {
+            println!(
+                "  config_check: ERROR ({})",
+                config_error.as_deref().unwrap_or("unknown error")
+            );
+            println!("  hint:         run `ssmcp setup` or `ssmcp config validate`");
+        }
+    }
+    Ok(if config_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
