@@ -348,7 +348,7 @@ async function main() {
     assert.equal(app.elements.get("#message").textContent, "");
     assert.equal(list.children.length, 4);
     assert.equal(find(list.children[0], "p")[0].textContent, first.detail);
-    assert.equal(find(list.children[1], "span")[1].textContent, locales.en.relay_connected);
+    assert.equal(find(list.children[1], "span").find(item=>item.className==="relay-state").textContent, locales.en.relay_connected);
     assert.deepEqual(find(list, "code").map(node => node.textContent), ["AAAA-BBBB", "CCCC-DDDD"]);
     assert.deepEqual(find(list, "a").map(node => node.href), [third.prompt.url, fourth.prompt.url]);
     assert.ok(find(list, "a").every(link => link.target === "_blank" && link.rel === "noopener noreferrer"));
@@ -540,8 +540,24 @@ async function main() {
     const ui = await fixture();
     const rows = ui.elements.get("#plugins-rows");
     await ui.elements.get("#plugins-refresh").onclick();
+    const search = ui.elements.get("#plugins-search");
+    const empty = ui.elements.get("#plugins-search-empty");
+    const requestsBeforeSearch = ui.calls.length;
+    search.value = "not-a-preset"; search.oninput();
+    assert.equal(rows.children.length, 1); // runtime still visible
+    assert.equal(empty.hidden, false);
+    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_active_bundled));
+    search.value = " P2MCP "; search.oninput();
+    assert.equal(rows.children.length, 2);
+    assert.equal(empty.hidden, true);
+    assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugins_group_available));
+    assert.equal(ui.calls.length, requestsBeforeSearch);
     const install = find(rows, "button").find(b => b.textContent === locales.en.plugin_install);
     assert.ok(install);
+    assert.equal(install.className, "primary");
+    assert.equal(find(rows.children[0], "span")[0].textContent, locales.en.plugin_kind_runtime+" · ssmcp-unix");
+    assert.equal(find(rows.children[1], "span")[0].textContent, locales.en.plugin_kind_mcp+" · p2mcp · "+locales.en.plugin_manifest_version.replace("{version}", "1.0.0"));
+    assert.equal(find(rows.children[1], "button").filter(b=>b.className==="primary").length, 1);
     ui.consent(false);
     await install.onclick();
     assert.ok(ui.confirms.at(-1).includes("p2mcp"));
@@ -550,6 +566,14 @@ async function main() {
     ui.consent(true);
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_install).onclick();
     assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_disabled));
+    const installedBeforeFilter = ui.calls.length;
+    search.value = "another"; search.oninput();
+    assert.equal(rows.children.length, 2); // installed and runtime are never hidden
+    assert.equal(empty.hidden, false);
+    assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_disabled));
+    assert.equal(ui.calls.length, installedBeforeFilter);
+    search.value = ""; search.oninput();
+    assert.equal(empty.hidden, true);
     await find(rows.children[1],"button").find(b=>b.textContent===locales.en.plugin_configuration).onclick();
     const port = find(rows.children[1],"input")[0];
     assert.equal(port.value,"7330");
@@ -564,13 +588,19 @@ async function main() {
     await find(rows,"button").find(b=>b.textContent===locales.en.plugin_enable).onclick();
     assert.ok(rows.children[1].children.some(n=>n.textContent===locales.en.plugin_enabled));
     assert.ok(ui.confirms.at(-1).includes(locales.en.plugins_warning));
+    assert.equal(find(rows.children[1], "button").filter(b=>b.className==="primary").length, 1);
+    assert.equal(find(rows.children[1], "button").find(b=>b.className==="primary").textContent, locales.en.plugin_disable);
+    const before = ui.calls.filter(([p,o])=>p==="/plugins" && o.method==="POST").length;
+    const language=ui.elements.get("#language"); language.value="zh-CN"; language.onchange();
+    assert.equal(find(rows.children[1], "span")[0].textContent, locales["zh-CN"].plugin_kind_mcp+" · p2mcp · "+locales["zh-CN"].plugin_manifest_version.replace("{version}", "1.0.0"));
+    assert.equal(ui.calls.filter(([p,o])=>p==="/plugins" && o.method==="POST").length,before);
   }
   {
     const ui = await fixture();
     const rows = ui.elements.get("#plugins-rows");
     await ui.elements.get("#plugins-refresh").onclick();
     assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_active_bundled));
-    assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_addon_not_installed));
+    assert.ok(find(rows.children[0],"p").some(n=>n.textContent===locales.en.runtime_addon_not_installed));
     assert.ok(rows.children[0].children.includes(ui.elements.get("#runtime-controls")));
     assert.equal(find(rows.children[0],"a")[0].href,"https://github.com/LIghtJUNction/ssmcp-android-unix/releases/latest");
     ui.runtime({id:"ssmcp-unix",kind:"android-runtime",active:"unverified",companion_status:"ready",
@@ -580,7 +610,7 @@ async function main() {
     assert.equal(rows.children.length,1);
     assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_active_unverified));
     assert.ok(rows.children[0].children.some(n=>n.textContent===locales.en.runtime_addon_ready));
-    assert.ok(rows.children[0].children.some(n=>n.textContent.includes("v1.1.0")));
+    assert.ok(find(rows.children[0],"p").some(n=>n.textContent.includes("v1.1.0")));
     assert.equal(ui.elements.get("#plugins-message").textContent,locales.en.plugin_failure);
     const language = ui.elements.get("#language"); language.value="zh-CN"; language.onchange();
     assert.ok(rows.children[0].children.some(n=>n.textContent===locales["zh-CN"].runtime_active_unverified));
@@ -610,21 +640,43 @@ async function main() {
   }
   {
     const ui = await fixture();
-    const previousCalls = ui.calls.length;
     const previousRequests = ui.requests.length;
-    for (const [shortcut, target, expands] of [
-      ["home", "home", false], ["relays", "relay-section", false],
-      ["plugins", "plugins", true], ["settings", "preferences", true],
-    ]) {
-      ui.elements.get("#nav-" + shortcut).onclick();
-      const section = ui.elements.get("#" + target);
-      assert.ok(section.scrolled && section.focused);
-      if (expands) assert.equal(section.open, true);
+    const initialMutations = ui.calls.filter(([,o])=>["POST","PUT","DELETE"].includes(o.method)).length;
+    for (const [page, title] of [["home","SSMCP"], ["relays",locales.en.menu_connections], ["plugins",locales.en.plugins_title], ["settings",locales.en.menu_settings]]) {
+      await ui.elements.get("#nav-"+page).onclick();
+      assert.equal(ui.elements.get("#page-title").textContent,title);
+      assert.equal(ui.elements.get("#connections-page").hidden,page!=="relays");
+      assert.equal(ui.elements.get("#plugins").hidden,page!=="plugins");
+      assert.equal(ui.elements.get("#settings-page").hidden,page!=="settings");
+      assert.equal(ui.elements.get("#nav-"+page)["aria-current"],"page");
+      assert.equal(ui.elements.get("#trust").hidden,false);
+      if (page!=="home") assert.ok(ui.elements.get("#page-title").focused);
     }
-    assert.equal(ui.calls.length, previousCalls);
+    assert.equal(ui.calls.filter(([,o])=>["POST","PUT","DELETE"].includes(o.method)).length,initialMutations);
     assert.equal(ui.requests.length, previousRequests);
-    assert.equal(ui.elements.get("#trust").hidden, false);
     assert.deepEqual(ui.confirms, []);
+    await ui.elements.get("#edit").onclick();
+    const editor=ui.elements.get("#config-text"); editor.value+="\n# local unsaved fixture"; editor.oninput();
+    await ui.elements.get("#nav-home").onclick();
+    assert.equal(ui.elements.get("#settings-page").hidden,false);
+    assert.equal(ui.elements.get("#config").hidden,false);
+    assert.equal(ui.elements.get("#navigation-message").hidden,false);
+    assert.ok(editor.value.includes("local unsaved fixture"));
+    ui.consent(true); ui.elements.get("#cancel").onclick();
+    await ui.elements.get("#nav-home").onclick();
+    assert.equal(ui.elements.get("#settings-page").hidden,true);
+    assert.equal(ui.elements.get("#navigation-message").hidden,true);
+    const beforeShortcut = ui.calls.filter(([,o])=>["POST","PUT","DELETE"].includes(o.method)).length;
+    await ui.elements.get("#home-config").onclick();
+    assert.equal(ui.elements.get("#settings-page").hidden,false);
+    assert.equal(ui.elements.get("#config").hidden,false);
+    assert.equal(ui.calls.filter(([,o])=>["POST","PUT","DELETE"].includes(o.method)).length,beforeShortcut);
+    ui.elements.get("#cancel").onclick();
+    await ui.elements.get("#nav-home").onclick();
+    ui.elements.get("#home-logs").onclick();
+    assert.equal(ui.elements.get("#settings-page").hidden,false);
+    assert.equal(ui.elements.get("#logs").open,true);
+    assert.equal(ui.calls.filter(([,o])=>["POST","PUT","DELETE"].includes(o.method)).length,beforeShortcut);
   }
   {
     // The server copy works across a newly opened menu on another origin.

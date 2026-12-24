@@ -4,6 +4,12 @@
 
 A plugin is a named, versioned SSMCP configuration fragment. It contributes its own mounts and local MCP resources to the existing publisher filesystem. Plugins use the same resource model and permissions as ordinary SSMCP configuration; there is no separate plugin process protocol.
 
+## Plugin manager vocabulary
+
+The manager distinguishes **MCP resources** (schema-1 managed fragments) from **local runtimes** (platform-specific companion packages, such as Android UNIX tools). Show the ID and manifest revision separately from the executable or companion version; use unknown when it cannot be verified. Configuration enabled means the reviewed fragment is enabled, not that its upstream service is running or the consumer has access.
+
+Use one main lifecycle action per state: Install disabled configuration → Review and enable → Disable configuration. Review update and Remove configuration remain secondary; removal affects only the managed fragment. The UNIX runtime retains its existing package verification and separate settings, not the MCP manifest lifecycle. A displayed plugin or an enabled fragment does not grant a resource permission. Existing user authorization and revocation remain separate.
+
 ## Discover and install
 
 ```sh
