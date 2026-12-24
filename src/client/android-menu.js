@@ -67,6 +67,7 @@ const presetIds = new Set(["p2mcp", "desktop-commander"]);
 let pluginCatalog;
 let pluginBusy = false;
 let pluginFeedback = "";
+const pluginFingerprints = new Map();
 let pluginEditor;
 let pluginPortDraft = "";
 const headers = { Authorization: "Bearer " + token };
@@ -480,7 +481,7 @@ function renderPlugins() {
   for (const id of new Set([...installed.keys(), ...registry.keys()])) {
     const item = installed.get(id), preset = registry.get(id);
     if (!item) {
-      const matches = [id, preset?.name].some(value => typeof value === "string" && value.toLowerCase().includes(query));
+      const matches = [id, preset?.name, preset?.description].some(value => typeof value === "string" && value.toLowerCase().includes(query));
       if (!matches) continue;
       availableMatches++;
     }
@@ -496,31 +497,68 @@ function renderPlugins() {
     previousGroup = group;
     const top = element(row, "div", "line plugin-heading");
     const heading = element(top, "h2", "", (item || preset).name);
-    if (item) {
-      const configure = element(top, "button", "flat", text("plugin_configuration"));
-      configure.disabled = unavailable;
-      configure.onclick = () => openPluginConfig(id);
+    const reviewedPreset = presetIds.has(id) && !!preset;
+    const configKnown = typeof item?.enabled === "boolean";
+    if (item && reviewedPreset && configKnown) {
+      const toggle = element(top, "button", "plugin-switch");
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", String(item.enabled));
+      toggle.setAttribute("aria-label", text("plugin_config_switch") + ": " + item.name);
+      toggle.title = text(item.enabled ? "plugin_disable" : "plugin_enable");
+      toggle.disabled = unavailable;
+      // Never change the switch optimistically. The existing handler reviews,
+      // confirms and reloads authoritative catalog data after the mutation.
+      toggle.onclick = () => managePlugin(id, item.enabled ? "disable" : "enable");
     }
     const version = (item || preset).version;
     element(heading, "span", "plugin-id", [text("plugin_kind_mcp"), id,
       version ? text("plugin_manifest_version").replace("{version}", () => version) : text("plugin_manifest_unknown")].join(" · "));
-    element(row, "p", "detail plugin-state", text(item ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_available")).dataset.enabled = String(item?.enabled === true);
+    element(row, "p", "detail plugin-state", text(item ? configKnown ? item.enabled ? "plugin_enabled" : "plugin_disabled" : "plugin_state_unknown" : "plugin_available")).dataset.enabled = String(item?.enabled === true);
     if (id === "desktop-commander" || id === "p2mcp") {
       element(row, "p", "detail", text(id === "p2mcp" ? "preset_p2mcp" : "preset_desktop"));
-    } else if (preset?.description) {
-      const details = element(row, "details", "inset-note");
-      element(details, "summary", "", text("plugins_read_more"));
-      element(details, "p", "detail", preset.description);
+    }
+    const meta = element(row, "details", "inset-note plugin-meta");
+    element(meta, "summary", "", text("plugin_details"));
+    const metadata = item || preset;
+    const field = (label, value) => element(meta, "p", "detail", text(label) + ": " + value);
+    if (typeof metadata.description === "string" && metadata.description) element(meta, "p", "detail", metadata.description);
+    let homepage = text("plugin_not_provided");
+    if (typeof metadata.homepage === "string" && metadata.homepage) {
+      try {
+        const url = new URL(metadata.homepage);
+        if (url.protocol === "https:") homepage = url.username || url.password || url.search || url.hash ? url.origin : url.origin + url.pathname;
+      } catch { /* The catalog may not contain a public URL. */ }
+    }
+    field("plugin_source", homepage);
+    field("plugin_author", text("plugin_not_provided"));
+    field("plugin_license", text("plugin_not_provided"));
+    field("plugin_code_signature", text("plugin_not_verified"));
+    const fingerprint = pluginFingerprints.get(id + (item ? ":installed" : ":registry"));
+    field("plugin_reviewed_fingerprint", fingerprint || text("plugin_not_verified"));
+    field("plugin_namespace", "/" + id);
+    field("plugin_declared_mounts", text("plugin_mounts_not_provided"));
+    field("plugin_tools", text("plugin_tools_not_verified"));
+    if (item && reviewedPreset) {
+      const inspect = element(meta, "button", "flat", text("plugin_inspect"));
+      inspect.disabled = unavailable;
+      inspect.onclick = () => managePlugin(id, "inspect");
     }
     if (pluginEditor?.id === id) renderPluginConfig(row, item, unavailable);
     if (!presetIds.has(id) || !preset) {
       element(row, "p", "detail", text("plugin_cli_only"));
       continue;
     }
+    if (!item) element(row, "p", "detail", text("plugin_install_hint"));
     const actions = element(row, "div", "choices");
-    for (const action of item ? [item.enabled ? "disable" : "enable", "update", "remove"]
-      : ["inspect_registry", "install"]) {
-      const primary = action === "install" || action === "enable" || action === "disable";
+    if (item && id === "p2mcp" && item.configurable === true) {
+      const configure = element(actions, "button", "flat plugin-gear", text("plugin_configuration"));
+      configure.disabled = unavailable;
+      configure.onclick = () => openPluginConfig(id);
+    } else if (item) {
+      element(row, "p", "detail", text("plugin_settings_unavailable"));
+    }
+    for (const action of item ? ["update", "remove"] : ["inspect_registry", "install"]) {
+      const primary = action === "install";
       const button = element(actions, "button", primary ? "primary" : "secondary", text("plugin_" + action));
       button.disabled = unavailable;
       button.onclick = () => managePlugin(id, action);
@@ -614,6 +652,7 @@ async function savePluginPort(id, reviewed, port) {
   renderPlugins();
   try {
     await pluginRequest(id, "configure_port", reviewed, port);
+    pluginFingerprints.delete(id + ":installed");
     const next = await pluginRequest(id, "inspect");
     if (!validPluginReview(next, id)) throw new Error("plugin_failure");
     const schema = await pluginRequest(id, "config");
@@ -662,11 +701,15 @@ async function managePlugin(id, action) {
       if (!validPluginReview(reviewed, id)) throw new Error("plugin_failure");
       pluginReview.textContent = reviewed.manifest.name + " · " + reviewed.manifest.version + "\n\n" + reviewed.manifest.config;
       pluginReview.hidden = false;
+      if (inspection) pluginFingerprints.set(id + (action === "inspect" ? ":installed" : ":registry"), reviewed.fingerprint);
     }
     if (!inspection) {
       const reviewText = reviewed ? "\n\n" + pluginReview.textContent : "";
-      if (!window.confirm(text("plugin_" + action) + " " + id + "?\n" + text("plugins_warning") + reviewText)) return;
+      const removalScope = action === "remove" ? "\n" + text("plugin_remove_hint") : "";
+      if (!window.confirm(text("plugin_" + action) + " " + id + "?\n" + text("plugins_warning") + removalScope + reviewText)) return;
       await pluginRequest(id, action, reviewed);
+      pluginFingerprints.delete(id + ":installed");
+      pluginFingerprints.delete(id + ":registry");
       pluginEditor = undefined;
       pluginFeedback = "plugin_config_changed";
       await readPluginCatalog();

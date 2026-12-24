@@ -155,6 +155,14 @@
   .plugin-state { color: var(--muted); font-size: .8rem; font-weight: 600; margin-top: .3rem; }
   .plugin-heading { align-items: flex-start; }
   #plugins-rows .choices button { font-size: .83rem; }
+  .plugin-switch { position:relative; flex:0 0 60px; width:60px; min-width:60px; min-height:48px; padding:0; border-radius:24px; }
+  .plugin-switch::before { content:""; position:absolute; width:52px; height:31px; left:4px; border:2px solid var(--muted); border-radius:20px; background:var(--soft); }
+  .plugin-switch::after { content:""; position:absolute; width:19px; height:19px; left:11px; border-radius:50%; background:var(--muted); }
+  .plugin-switch[aria-checked="true"]::before { border-color:var(--accent); background:var(--accent); }
+  .plugin-switch[aria-checked="true"]::after { width:23px; height:23px; left:29px; background:var(--on-accent); }
+  .plugin-switch:disabled { opacity:.55; }
+  .plugin-gear::before { content:"⚙︎"; font-size:19px; }
+  .plugin-meta .detail { margin:.2rem 0; overflow-wrap:anywhere; }
   #plugins-rows .secondary { color: var(--accent); }
   .plugin-config { margin-block: .6rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--line); }
   .plugin-config input { color: var(--ink); background: var(--code-bg); font: inherit; width: 7rem; padding: .5rem; border: 1px solid var(--line); border-radius: 10px; }
@@ -301,9 +309,11 @@
     <details class="inset-note">
       <summary data-i18n="plugins_read_more"></summary>
       <p class="detail" data-i18n="plugins_warning"></p>
+      <p class="detail" data-i18n="plugins_git_publish"></p>
       <a class="external-link" href="https://github.com/LIghtJUNction/ssmcp/blob/main/docs/plugins.md" target="_blank" rel="noopener noreferrer" data-i18n="plugin_guide"></a>
     </details>
     <p class="detail" data-i18n="plugins_android_mcp_unavailable"></p>
+    <p class="detail" data-i18n="plugins_create_unavailable"></p>
     <pre id="plugin-review" tabindex="0" hidden></pre>
   </section>
   <section id="settings-page" class="page-panel" hidden>
