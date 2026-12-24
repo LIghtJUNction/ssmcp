@@ -50,7 +50,7 @@ $f = "$env:TEMP\ssmcp-$([guid]::NewGuid()).ps1"; try { irm 'https://github.com/L
 
 使用 `-Version v0.20.0` 指定版本，使用 `-InstallDir 'C:\Tools\ssmcp'` 指定其他目录。`-NoModifyPath` 会保留现有 `PATH`。如需同时固定安装脚本版本，把下载地址改为 `releases/download/v0.20.0/install.ps1`。
 
-Arch 用户可选 AUR 源码包 `ssmcp` 或预编译包 `ssmcp-bin`。Android 请先看[管理应用指南](../apps/ssmcp-android/README.md)：普通模式安装 CLI 服务扩展（不会写入 Termux），Root 模式授权并识别事先刷入的 [Magisk / KernelSU 模块](../packaging/magisk/README.md)。在源码目录运行 `cargo install --path . --locked` 会安装两个 Rust 程序，不会安装服务单元。
+Arch 用户可选 AUR 源码包 `ssmcp` 或预编译包 `ssmcp-bin`。Android 请先看[管理应用指南](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md)：普通模式安装 CLI 服务扩展（不会写入 Termux），Root 模式授权并识别事先刷入的 [Magisk / KernelSU 模块](../packaging/magisk/README.md)。在源码目录运行 `cargo install --path . --locked` 会安装两个 Rust 程序，不会安装服务单元。
 
 ### 从源码构建
 

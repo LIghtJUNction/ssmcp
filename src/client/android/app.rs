@@ -18,8 +18,8 @@ const PM: &str = "/system/bin/pm";
 const FIRST_VERIFIER: u32 = 19; // SSMCP Android 0.2.7
 const MAX_APK: usize = 16 * 1024 * 1024;
 const FEEDS: [&str; 2] = [
-    "https://raw.githubusercontent.com/LIghtJUNction/ssmcp/main/apps/ssmcp-android/update.json",
-    "https://api.github.com/repos/LIghtJUNction/ssmcp/contents/apps/ssmcp-android/update.json?ref=main",
+    "https://raw.githubusercontent.com/LIghtJUNction/ssmcp-android/main/update.json",
+    "https://api.github.com/repos/LIghtJUNction/ssmcp-android/contents/update.json?ref=main",
 ];
 
 #[derive(Deserialize)]
@@ -59,7 +59,7 @@ impl Release {
 
     fn asset(&self) -> Result<Url> {
         Ok(Url::parse(&format!(
-            "https://github.com/LIghtJUNction/ssmcp/releases/download/{}/ssmcp-android.apk",
+            "https://github.com/LIghtJUNction/ssmcp-android/releases/download/{}/ssmcp-android.apk",
             self.tag
         ))?)
     }

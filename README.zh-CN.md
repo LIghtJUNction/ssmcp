@@ -21,7 +21,7 @@
 
 - **用户配置：** `~/.config/ssmcp/config.toml` + `config.d/`（Windows：`%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`）。非空 `XDG_CONFIG_HOME` 可覆盖用户配置根目录。
 - **Linux 系统配置：** `/etc/ssmcp/config.toml` + `config.d/`；**Android Root 模块：** `/data/adb/ssmcp/config.toml` + `config.d/`。使用 `-F FILE` 时，片段目录将主文件扩展名替换为 `.d`。
-- **接收端（`ssmcpd`）：** 默认使用 `/etc/ssmcpd/tunnel.toml`（或自身的 `-F FILE`），独立于发布端片段。[配置路径与覆盖规则](docs/configuration.d.md) · [Android 普通模式](apps/ssmcp-android/README.md)
+- **接收端（`ssmcpd`）：** 默认使用 `/etc/ssmcpd/tunnel.toml`（或自身的 `-F FILE`），独立于发布端片段。[配置路径与覆盖规则](docs/configuration.d.md) · [Android 普通模式](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md)
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
 
@@ -91,12 +91,12 @@ Windows 图形版与独立 CLI / 原生中继各自发版，图形版内置的�
 
 | 安装包 | 下载地址 | 安装方式 |
 | --- | --- | --- |
-| Android 9+ 管理应用（普通模式无需 Root） | [Android 发布列表](https://github.com/LIghtJUNction/ssmcp/releases?q=android) → `ssmcp-android.apk` | 安装 APK，首次登录前选择普通或 Root 模式。 |
-| Android Publisher / CLI 服务扩展 | [Android 发布列表](https://github.com/LIghtJUNction/ssmcp/releases?q=android) → `ssmcp-service.apk` | 普通模式通常由管理应用引导安装；ARM64 / x86-64。 |
+| Android 9+ 管理应用（普通模式无需 Root） | [Android 发布列表](https://github.com/LIghtJUNction/ssmcp-android/releases) → `ssmcp-android.apk` | 安装 APK，首次登录前选择普通或 Root 模式。 |
+| Android Publisher / CLI 服务扩展 | [Android 发布列表](https://github.com/LIghtJUNction/ssmcp-android/releases) → `ssmcp-service.apk` | 普通模式通常由管理应用引导安装；ARM64 / x86-64。 |
 | Magisk / KernelSU · 仅核心（ARM64、Android 8+） | [最新模块 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64.zip) | 在 Root 管理器里刷入，重启。 |
 | Magisk / KernelSU · 核心 + 管理应用（ARM64、Android 9+） | [最新模块 + APK ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64-with-app.zip) | 刷入完整离线包，重启。 |
 
-[Android 配置指南](apps/ssmcp-android/README.md) · [Android 应用更新源](apps/ssmcp-android/update.json) · [Root 模块指南](packaging/magisk/README.md)
+[Android 配置指南](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [Android 应用更新源](https://github.com/LIghtJUNction/ssmcp-android/blob/main/update.json) · [Root 模块指南](packaging/magisk/README.md)
 
 Android 应用独立发版并支持应用内更新。请先查看上方官方 Android 应用更新源中的 `tag`，在 Android 发布列表打开该标签对应的正式版，再从 Assets 下载所需 APK 及匹配的 `.sha256` 文件。不要把最新核心发布中的 APK 当作最新管理应用。
 
@@ -311,7 +311,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 `login` 只保存授权，随后退出，不开始共享。`--background` 复用已保存的服务器信任和授权，不再交互询问，进程仍占用当前终端。要自动启动，按下方服务说明配置，并使用相同的配置文件、操作系统账号和状态目录。
 
-[后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](apps/ssmcp-android/README.md) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+[后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
 
 ## 作者推荐
 

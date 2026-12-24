@@ -5,7 +5,7 @@ Choose one ZIP for your arm64 phone. Both use the module ID `ssmcp` and keep the
 | ZIP | Android | What happens when you flash it |
 | --- | --- | --- |
 | `ssmcp-magisk-arm64.zip` (default) | 8+ | Installs the core only. No APK is included. |
-| `ssmcp-magisk-arm64-with-app.zip` | 9+ | Also installs the [SSMCP app](../../apps/ssmcp-android/README.md) for the device owner. No network is needed. |
+| `ssmcp-magisk-arm64-with-app.zip` | 9+ | Also installs the [SSMCP app](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) for the device owner. No network is needed. |
 
 The companion ZIP asks Android to install the APK while flashing. If Android is offline in recovery, installation waits for the next boot. An equal or newer app stays in place. Android rejects incompatible signatures. The installer never uninstalls an app to resolve a conflict. A failed app install leaves the core usable.
 
@@ -15,7 +15,7 @@ Each variant has its own module update feed. Flash the other ZIP to switch. Swit
 
 Open **Action → Install or check app** in Magisk or KernelSU. The interactive terminal menu offers the same action as option 7. Opening the menu does not check for updates.
 
-- If `app.ssmcp.relay` is installed for the device owner, the button reads the [published release metadata](../../apps/ssmcp-android/update.json) and compares Android version codes. It skips the APK even when an update is available. To install an update, open **App updates** in SSMCP.
+- If `app.ssmcp.relay` is installed for the device owner, the button reads the [published release metadata](https://github.com/LIghtJUNction/ssmcp-android/blob/main/update.json) and compares Android version codes. It skips the APK even when an update is available. To install an update, open **App updates** in SSMCP.
 - If the app is missing, the button downloads the listed GitHub release, verifies its size and SHA-256, then asks Android to install it for user 0. The action checks the installed version before reporting success. It never replaces an existing app or stores an APK on disk.
 - If Android cannot confirm the package state or the release check fails, retry after the problem is resolved. The publisher keeps running.
 

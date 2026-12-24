@@ -21,7 +21,7 @@
 
 - **User config:** `~/.config/ssmcp/config.toml` + `config.d/` (Windows: `%USERPROFILE%\.config\ssmcp\config.toml` + `config.d\`). Nonempty `XDG_CONFIG_HOME` overrides the user config root.
 - **Linux system:** `/etc/ssmcp/config.toml` + `config.d/`; **Android root module:** `/data/adb/ssmcp/config.toml` + `config.d/`. With `-F FILE`, the fragment directory replaces the file extension with `.d`.
-- **Receiver (`ssmcpd`):** `/etc/ssmcpd/tunnel.toml` by default (or its own `-F FILE`), independent of publisher fragments. [Config paths and overrides](docs/configuration.d.md) · [Android ordinary mode](apps/ssmcp-android/README.md)
+- **Receiver (`ssmcpd`):** `/etc/ssmcpd/tunnel.toml` by default (or its own `-F FILE`), independent of publisher fragments. [Config paths and overrides](docs/configuration.d.md) · [Android ordinary mode](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md)
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
 
@@ -91,12 +91,12 @@ The desktop app and standalone CLI/relay are independently released. The desktop
 
 | Package | Download | Installation |
 | --- | --- | --- |
-| Android 9+ manager (no root required) | [Android releases](https://github.com/LIghtJUNction/ssmcp/releases?q=android) → `ssmcp-android.apk` | Install the APK, choose Ordinary or Root mode before signing in. |
-| Android Publisher / CLI service extension | [Android releases](https://github.com/LIghtJUNction/ssmcp/releases?q=android) → `ssmcp-service.apk` | Normally installed from the manager's Ordinary-mode setup; ARM64 / x86-64. |
+| Android 9+ manager (no root required) | [Android releases](https://github.com/LIghtJUNction/ssmcp-android/releases) → `ssmcp-android.apk` | Install the APK, choose Ordinary or Root mode before signing in. |
+| Android Publisher / CLI service extension | [Android releases](https://github.com/LIghtJUNction/ssmcp-android/releases) → `ssmcp-service.apk` | Normally installed from the manager's Ordinary-mode setup; ARM64 / x86-64. |
 | Magisk / KernelSU · Core only (ARM64, Android 8+) | [Latest module ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64.zip) | Flash in the root manager and reboot. |
 | Magisk / KernelSU · Core + manager (ARM64, Android 9+) | [Latest module + APK ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64-with-app.zip) | Flash the combined offline package and reboot. |
 
-[Android setup guide](apps/ssmcp-android/README.md) · [Android update feed](apps/ssmcp-android/update.json) · [Root module guide](packaging/magisk/README.md)
+[Android setup guide](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [Android update feed](https://github.com/LIghtJUNction/ssmcp-android/blob/main/update.json) · [Root module guide](packaging/magisk/README.md)
 
 The Android app is released independently and has an in-app updater. Check the `tag` in the official Android update feed above, select that release in the Android releases list, then download the appropriate APK and its matching `.sha256` file from Assets. Do not assume the newest core tag has the newest manager.
 
@@ -312,7 +312,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 `login` saves authorization and exits without publishing. `--background` reuses saved trust and authorization without prompting. It keeps running in this terminal. For automatic startup, use the service instructions below with the same configuration, OS account and state directory.
 
-[Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](apps/ssmcp-android/README.md) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+[Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
 
 ## Author recommendations
 

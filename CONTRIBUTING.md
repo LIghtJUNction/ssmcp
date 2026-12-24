@@ -86,7 +86,7 @@ The CI/workflow and platform matrix are not interchangeable: Linux-only tests an
 - `src/client/`, `src/proxy/`, `src/network/`, `src/tunnel/`: client, relay, routing and transport.
 - `scripts/`, `tests/`: installer, cloud uploader, release helpers and integration fixtures.
 - `plugins/` and [docs/plugins.md](docs/plugins.md): reviewed plugin registry and manifest schema.
-- `website/`, `packaging/omarchy/`, `apps/ssmcp-android/`, `packaging/magisk/`: UI and platform integrations. The core source build does not require these platforms.
+- `website/`, `packaging/omarchy/`, `packaging/magisk/`: UI and platform integrations. The core source build does not require these platforms.
 
 Prefer minimal changes and a regression test. Preserve permission boundaries, explicit approvals, TLS verification, backwards-compatible configuration and rollback behavior. Use temporary directories and synthetic fixtures. Do not add real credentials, account tokens, device identifiers, private screenshots, compiled binaries, or generated media to Git. Report security-sensitive issues privately through the maintainer's GitHub contact rather than posting exploit details.
 

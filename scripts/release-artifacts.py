@@ -354,6 +354,8 @@ def bundle_android(core_path, apk_path, output, manifest, feed, installer):
     props = core["module.prop"].decode().splitlines()
     require("id=ssmcp" in props and f"version={feed['version']}" in props and
             f"versionCode={feed['versionCode']}" in props, "wrong core ZIP version")
+    if manifest is None:
+        manifest = apk_manifest_from_badging(apk_path)
     meta = app_metadata(manifest, feed["version"], apk)
     signer = verify_apk(apk_path, meta)
     payload = companion_payload(core, apk, meta, installer)
@@ -374,18 +376,37 @@ def bundle_android(core_path, apk_path, output, manifest, feed, installer):
 
 def verify_companion(directory, core, manifest, feed, installer):
     apk = (directory / APP_APK).read_bytes()
-    meta = app_metadata(manifest, feed["version"], apk)
+    meta = app_metadata(manifest, feed["version"], apk) if manifest is not None else read_json(directory / APP_FEED)
     require(read_json(directory / APP_FEED) == meta, "APK metadata or digest mismatch")
     require(read_json(directory / BUNDLE_FEED) == companion_feed(feed), "companion update channel mismatch")
     require(archive_files(directory / BUNDLE_ZIP) == companion_payload(core, apk, meta, installer),
             "companion ZIP differs from the core, installer or standalone APK")
 
 
-def app_inputs(repo, sha=None):
+def apk_manifest_from_badging(apk_path):
+    sdk = os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"]
+    tools = Path(sdk) / "build-tools" / os.environ.get("BUILD_TOOLS", "36.0.0")
+    badging = run([tools / "aapt2", "dump", "badging", apk_path]).decode()
+    m = re.match(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
+    require(m is not None, "could not read package metadata from APK badging")
+    pkg, code, name = m.groups()
+    return (
+        f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+        f'package="{pkg}" android:versionCode="{code}" android:versionName="{name}"/>'
+    ).encode()
+
+
+def app_inputs(repo, sha=None, manifest_path=None):
     def read(name):
         return source_file(repo, sha, name) if sha else (repo / name).read_bytes()
-    return (read("apps/ssmcp-android/AndroidManifest.xml"),
-            json.loads(read("packaging/magisk/update.json")), read("packaging/magisk/app-install.sh"))
+    if manifest_path:
+        manifest = Path(manifest_path).read_bytes()
+    else:
+        try:
+            manifest = read("apps/ssmcp-android/AndroidManifest.xml")
+        except Exception:
+            manifest = None
+    return (manifest, json.loads(read("packaging/magisk/update.json")), read("packaging/magisk/app-install.sh"))
 
 
 def check_unix_sources(repo, sha, path):

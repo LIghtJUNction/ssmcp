@@ -48,7 +48,7 @@ Run this in your current PowerShell as a regular user. The script installs only 
 
 Use `-Version v0.20.0` for a specific release and `-InstallDir 'C:\Tools\ssmcp'` for another directory. `-NoModifyPath` leaves `PATH` unchanged. To pin the installer too, use `releases/download/v0.20.0/install.ps1` in its URL.
 
-Arch users can choose the AUR source package `ssmcp` or binary package `ssmcp-bin`. On Android, start with the [manager guide](../apps/ssmcp-android/README.md): ordinary mode installs its CLI service extension, not a Termux command; root mode authorizes an already installed [Magisk or KernelSU module](../packaging/magisk/README.md). From a source checkout, `cargo install --path . --locked` installs both Rust executables but not service units.
+Arch users can choose the AUR source package `ssmcp` or binary package `ssmcp-bin`. On Android, start with the [manager guide](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md): ordinary mode installs its CLI service extension, not a Termux command; root mode authorizes an already installed [Magisk or KernelSU module](../packaging/magisk/README.md). From a source checkout, `cargo install --path . --locked` installs both Rust executables but not service units.
 
 ### Build from source
 

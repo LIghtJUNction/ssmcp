@@ -86,7 +86,7 @@ python3 tests/filesystem-help.py --binary target/debug/ssmcp
 - `src/client/`、`src/proxy/`、`src/network/`、`src/tunnel/`：客户端、代理、路由与传输。
 - `scripts/`、`tests/`：安装器、文件上传、发布辅助工具及集成测试夹具。
 - `plugins/` 与 [插件文档](docs/plugins.zh-CN.md)：审核后的插件注册表与 manifest 规范。
-- `website/`、`packaging/omarchy/`、`apps/ssmcp-android/`、`packaging/magisk/`：界面与平台集成。核心编译独立于这些平台。
+- `website/`、`packaging/omarchy/`、`packaging/magisk/`：界面与平台集成。核心编译独立于这些平台。
 
 优先最小改动，附回归测试。保持权限边界、明确审批、TLS 验证、配置兼容和回滚能力。使用临时目录与合成测试数据。Git 仓库只提交源码和必要测试输入，真实凭证、设备标识、私人截图、二进制与生成媒体应留在私有或适当的产物渠道。安全敏感问题请通过维护者的 GitHub 联系方式私下报告。
 

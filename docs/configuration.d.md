@@ -15,7 +15,7 @@ The directory name replaces the main file's extension with `.d`; it is not appen
 
 On Windows, the default is `%USERPROFILE%\.config\ssmcp\config.toml`; a nonempty `XDG_CONFIG_HOME` overrides the user configuration root. Use `ssmcp config path`, `ssmcp -F FILE config path`, or `ssmcp config path --system` to print the selected path. A running service can use another file; check its launch arguments.
 
-The table is for the **publisher**. The native **receiver** (`ssmcpd`) uses `/etc/ssmcpd/tunnel.toml` by default or the file selected by its own `-F`; it does not load publisher fragments. The Android manager’s non-root service extension does not use the root-only `/data/adb/ssmcp/` tree. See the [Android manager](../apps/ssmcp-android/README.md) and the [Magisk module](../packaging/magisk/README.md).
+The table is for the **publisher**. The native **receiver** (`ssmcpd`) uses `/etc/ssmcpd/tunnel.toml` by default or the file selected by its own `-F`; it does not load publisher fragments. The Android manager’s non-root service extension does not use the root-only `/data/adb/ssmcp/` tree. See the [Android manager](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) and the [Magisk module](../packaging/magisk/README.md).
 
 The main file loads first. SSMCP then reads non-hidden, regular `*.toml` files directly inside the directory, sorted by filename. Subdirectories, symbolic-link entries, hidden files, and other suffixes are ignored. Numbered names such as `10-tools.toml` and `20-files.toml` make the order explicit. Rename `10-tools.toml` to `10-tools.toml.disabled` to disable it.
 

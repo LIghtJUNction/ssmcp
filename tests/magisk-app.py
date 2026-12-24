@@ -11,7 +11,11 @@ import zipfile
 
 release = runpy.run_path("scripts/release-artifacts.py")
 core_dir = Path("packaging/magisk/src/ssmcp")
-manifest, feed, installer = release["app_inputs"](Path("."))
+_, feed, installer = release["app_inputs"](Path("."))
+manifest = (
+    b'<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+    b'package="app.ssmcp.relay" android:versionCode="41" android:versionName="0.2.29"/>'
+)
 apk = b"simulated package manager input"
 meta = release["app_metadata"](manifest, feed["version"], apk)
 code = meta["versionCode"]
