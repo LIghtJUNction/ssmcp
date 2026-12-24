@@ -927,6 +927,15 @@ public final class Main extends Surface {
                 ()->{tab=0;browse("/_hosts");});
         if(managed)row(l,"bell",lang("审批通知","Approval alerts"),notificationState(),sub,this::notifySheet);
     }
+    private boolean ownerNoticeContext(Page target,Relay relay){
+        return visible && !gate.blocked() && activePage==target && current!=null
+                && current.id.equals(relay.id) && target.current() && relay.current(target.epoch)
+                && !isFinishing() && !isDestroyed();
+    }
+    private void ownGrantLink(LinearLayout l,Page target,Relay relay){
+        row(l,"lock",lang("我的授权与撤销","My grants and revocation"),lang("在中继核对并确认撤销","Review and confirm revocation on the relay"),sub,
+                ()->{if(ownerNoticeContext(target,relay))openAccess(relay.origin+"/account/grants");});
+    }
     private void reloadInbox(){
         if(queue==null||busy||!managed)return;
         clock.removeCallbacks(refreshInbox);
@@ -951,7 +960,16 @@ public final class Main extends Surface {
             if(raw!=null)for(int i=0;i<raw.length();i++)
                 if(Review.valid(raw.optJSONObject(i)))items.put(raw.optJSONObject(i));
             String account=box.optString("account");
-            String signature=account+"\n"+items+"\n"+notices+"\n"+noticeError;
+            // An unchanged response can cross an expiry boundary while the
+            // app is in the background. Include only the expiry state, not
+            // wall-clock seconds, in the render identity.
+            StringBuilder expiryState=new StringBuilder();
+            JSONArray noticeItems=notices==null?null:notices.optJSONArray("notifications");
+            if(noticeItems!=null)for(int i=0;i<Math.min(noticeItems.length(),100);i++){
+                JSONObject item=noticeItems.optJSONObject(i);
+                expiryState.append(item!=null && item.optLong("expires_at")>Relay.now()?'1':'0');
+            }
+            String signature=account+"\n"+items+"\n"+notices+"\n"+noticeError+"\n"+expiryState;
             if(visible)clock.postDelayed(refreshInbox,20000);
             if(signature.equals(inboxText))return;
             inboxText=signature;
@@ -976,7 +994,8 @@ public final class Main extends Surface {
             }else if(!account.isEmpty() && account.equals(notices.optString("account")) && notices.has("in_app_enabled") && Boolean.FALSE.equals(notices.opt("in_app_enabled"))){
                 text(l,lang("已在中继关闭应用内资源通知；现有设备审批保持可用。","In-app resource notices are disabled on this relay. Device approvals remain available."),14,sub,false);
                 row(l,"web",lang("中继通知设置","Relay notification settings"),null,sub,
-                        ()->{if(visible && target.current() && r.current(target.epoch))openAccess(r.origin+"/account/notifications");});
+                        ()->{if(ownerNoticeContext(target,r))openAccess(r.origin+"/account/notifications");});
+                ownGrantLink(l,target,r);
             }else{
                 JSONArray entries=notices.optJSONArray("notifications");
                 int shown=0;
@@ -994,7 +1013,7 @@ public final class Main extends Surface {
                         boolean link=pending && OwnerNotice.reviewLink(r.origin,url);
                         ++shown;
                         row(l,"shield",title,detail,pending?blue:sub,link?()->{
-                            if(visible && target.current() && r.current(target.epoch) && item.optLong("expires_at")>Relay.now()){
+                            if(ownerNoticeContext(target,r) && item.optLong("expires_at")>Relay.now()){
                                 openAccess(url);
                             }else note(lang("请求状态已变更，请刷新","Request changed. Refresh."));
                         }:null);
@@ -1002,10 +1021,9 @@ public final class Main extends Surface {
                     if(shown==0)text(l,lang("当前没有可显示的资源通知","No resource notices to show"),14,sub,false);
                     if(notices.optBoolean("has_more"))text(l,lang("更多记录可在中继查看","More items on the relay"),13,sub,false);
                     row(l,"web",lang("中继通知页面","Relay notification page"),null,sub,
-                            ()->{if(visible && target.current() && r.current(target.epoch))openAccess(r.origin+"/account/notifications");});
+                            ()->{if(ownerNoticeContext(target,r))openAccess(r.origin+"/account/notifications");});
                     text(l,lang("此列表显示中继当前可用记录，并非永久历史。","This list shows records currently retained by the relay, not permanent history."),13,sub,false);
-                    row(l,"lock",lang("我的授权与撤销","My grants and revocation"),lang("在中继核对并确认撤销","Review and confirm revocation on the relay"),sub,
-                            ()->{if(visible && target.current() && r.current(target.epoch))openAccess(r.origin+"/account/grants");});
+                    ownGrantLink(l,target,r);
                 }
             }
             navigation();
