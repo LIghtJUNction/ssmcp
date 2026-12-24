@@ -75,7 +75,10 @@ mod tests {
 
     #[test]
     fn normalized_enforces_chroot_floor_and_rejects_control_chars() {
-        assert_eq!(normalized("/_hosts/box", "/_hosts/box/sub", "../../..").unwrap(), "/_hosts/box");
+        assert_eq!(
+            normalized("/_hosts/box", "/_hosts/box/sub", "../../..").unwrap(),
+            "/_hosts/box"
+        );
         assert_eq!(normalized("/", "/a/b", "../c/./d").unwrap(), "/a/c/d");
         assert_eq!(normalized("/", "/", "/a%2Fb").unwrap(), "/a%2Fb");
         assert!(normalized("/", "/", "bad\\path").is_err());

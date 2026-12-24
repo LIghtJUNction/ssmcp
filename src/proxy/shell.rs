@@ -219,7 +219,9 @@ impl Sessions {
         let result = match method {
             "server/discover" if modern => mcp::discover(),
             "ping" => json!({}),
-            "tools/list" => json!({"tools": [crate::shell_program::tool(), crate::wait_event::tool()]}),
+            "tools/list" => {
+                json!({"tools": [crate::shell_program::tool(), crate::wait_event::tool()]})
+            }
             "tools/call" => {
                 let params = &message["params"];
                 let tool_name = params["name"].as_str().unwrap_or_default();

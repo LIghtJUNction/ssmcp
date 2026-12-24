@@ -20,10 +20,12 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::hosts::{output, send_shell, send_shell_in, tool_error};
 mod path;
-use path::{arguments, child, normalized, path_within, public_target_path, split, system_virtual_path};
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
 use crate::proxy::mcp::{self, protocol_version, reply, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
+use path::{
+    arguments, child, normalized, path_within, public_target_path, split, system_virtual_path,
+};
 
 #[path = "cloud.rs"]
 mod cloud;
@@ -992,11 +994,11 @@ impl Relay {
                         let session = session.clone();
                         let client = client.clone();
                         async move {
-                            let (_current, mut shell) = match guarded_shell(&session, &session).await
-                            {
-                                Ok(guards) => guards,
-                                Err(error) => return Ok(error),
-                            };
+                            let (_current, mut shell) =
+                                match guarded_shell(&session, &session).await {
+                                    Ok(guards) => guards,
+                                    Err(error) => return Ok(error),
+                                };
                             match self
                                 .access_program(key, bearer, &client, &mut shell, &cmd, check)
                                 .await

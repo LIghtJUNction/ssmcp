@@ -12,14 +12,18 @@ CHECK_CFG=""
 HEALTH_URL=""
 EXPECTED_VERSION=""
 
+require_arg() {
+  [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --binary) NEW_BIN="$2"; shift 2 ;;
-    --target) TARGET_BIN="$2"; shift 2 ;;
-    --service) SERVICE="$2"; shift 2 ;;
-    --check-config) CHECK_CFG="$2"; shift 2 ;;
-    --health-url) HEALTH_URL="$2"; shift 2 ;;
-    --expected-version) EXPECTED_VERSION="$2"; shift 2 ;;
+    --binary) require_arg "$@"; NEW_BIN="$2"; shift 2 ;;
+    --target) require_arg "$@"; TARGET_BIN="$2"; shift 2 ;;
+    --service) require_arg "$@"; SERVICE="$2"; shift 2 ;;
+    --check-config) require_arg "$@"; CHECK_CFG="$2"; shift 2 ;;
+    --health-url) require_arg "$@"; HEALTH_URL="$2"; shift 2 ;;
+    --expected-version) require_arg "$@"; EXPECTED_VERSION="$2"; shift 2 ;;
     -h|--help)
       sed -n '3,7p' "$0"
       exit 0

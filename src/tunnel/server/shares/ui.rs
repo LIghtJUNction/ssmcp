@@ -5,12 +5,25 @@ use axum::{
 };
 use std::fmt::Write as _;
 
-pub(super) fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+fn write_escaped(out: &mut String, s: &str) {
+    out.reserve(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+#[cfg(test)]
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    write_escaped(&mut out, s);
+    out
 }
 
 pub(super) fn human_size(bytes: u64) -> String {
@@ -35,8 +48,13 @@ pub(super) fn page(title: &str, links: Vec<(String, String, bool, Option<u64>)>)
     let dir_count = links.iter().filter(|(_, _, dir, _)| *dir).count();
     let file_count = links.len().saturating_sub(dir_count);
     let show_filter = links.len() > 5;
-    let mut body = String::from(
-        r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SSMCP · 文件分享</title>
+    let mut body = String::with_capacity(4096 + links.len().saturating_mul(160));
+    body.push_str(
+        r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>"#,
+    );
+    write_escaped(&mut body, title);
+    body.push_str(
+        r#" · SSMCP</title>
 <style>
 :root{color-scheme:light dark;font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#faf8f4;--ink:#28231d;--body:#4c443a;--muted:#74685a;--soft:#f2eee7;--hover:#eae4da;--line:#ded6ca;--accent:#91431f;--accent-hover:#6e2d12;--accent-soft:#f1e2d3;--mono:ui-monospace,"Roboto Mono","Cascadia Mono",monospace;--serif:Georgia,"Songti SC","Noto Serif CJK SC",serif}
 @media (prefers-color-scheme:dark){:root{--bg:#141210;--ink:#e8e1d8;--body:#c8c0b5;--muted:#9a9083;--soft:#1b1815;--hover:#24201b;--line:#302a23;--accent:#dba779;--accent-hover:#f1c49c;--accent-soft:#2b2119}}
@@ -65,7 +83,9 @@ footer{margin-top:1.5rem;color:var(--muted);font-size:.78rem;text-align:center}
 @media (max-width:30rem){.item{padding:.8rem .85rem}.tag{font-size:.76rem}}
 </style><main><header><div class="brand">&gt;_ SSMCP · 文件分享</div>"#,
     );
-    let _ = write!(body, "<h1>{}</h1>", escape(title));
+    body.push_str("<h1>");
+    write_escaped(&mut body, title);
+    body.push_str("</h1>");
     let _ = write!(
         body,
         r#"<div class="meta"><span class="badge">目录 {dir_count}</span><span class="badge">文件 {file_count}</span></div></header>"#
@@ -85,19 +105,23 @@ footer{margin-top:1.5rem;color:var(--muted);font-size:.78rem;text-align:center}
                 ("目录 →".to_owned(), String::new())
             } else {
                 match size {
-                    Some(n) => (
-                        format!("{} ↓", human_size(n)),
-                        format!(r#" title="{n} B""#),
-                    ),
+                    Some(n) => (format!("{} ↓", human_size(n)), format!(r#" title="{n} B""#)),
                     None => ("下载 ↓".to_owned(), String::new()),
                 }
             };
+            body.push_str(r#"<a class="item" href=""#);
+            write_escaped(&mut body, &href);
+            body.push_str(r#"" data-name=""#);
+            let lower = name.to_lowercase();
+            write_escaped(&mut body, &lower);
             let _ = write!(
                 body,
-                r#"<a class="item" href="{}" data-name="{}"><span class="name"><span class="icon" aria-hidden="true">{icon}</span><b>{}</b></span><span class="tag"{title_attr}>{tag}</span></a>"#,
-                escape(&href),
-                escape(&name.to_lowercase()),
-                escape(&name)
+                r#""><span class="name"><span class="icon" aria-hidden="true">{icon}</span><b>"#
+            );
+            write_escaped(&mut body, &name);
+            let _ = write!(
+                body,
+                r#"</b></span><span class="tag"{title_attr}>{tag}</span></a>"#
             );
         }
         body.push_str("</div>");
@@ -156,7 +180,11 @@ mod tests {
                     format!("/mcp/_shares/f{i}"),
                     format!("file-{i}.txt"),
                     i == 0,
-                    if i == 0 { None } else { Some(2048 * (i as u64)) },
+                    if i == 0 {
+                        None
+                    } else {
+                        Some(2048 * (i as u64))
+                    },
                 )
             })
             .collect();

@@ -2,7 +2,6 @@
 //! Only the receiver builds control messages and selects a publisher.
 mod snapshot;
 mod ui;
-use ui::page;
 use super::{Meter, Publisher, Relay, hosts::output, send_to_publisher};
 use axum::{
     body::{Body, to_bytes},
@@ -14,6 +13,7 @@ use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{fmt::Write as _, io, time::Duration};
 use tokio::time::timeout;
+use ui::page;
 pub(super) const PREFIX: &str = "/mcp/_shares/";
 const MISS: StatusCode = StatusCode::NOT_FOUND;
 const BAD: StatusCode = StatusCode::BAD_REQUEST;

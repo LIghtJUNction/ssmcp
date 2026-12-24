@@ -186,8 +186,8 @@ impl Request {
                 }
                 shell_args["interpreter"] = json!(interpreter);
             }
-            let expanded = crate::shell_program::tool_command(&shell_args)
-                .map_err(|err| err.to_owned())?;
+            let expanded =
+                crate::shell_program::tool_command(&shell_args).map_err(|err| err.to_owned())?;
             Some(expanded.into_owned())
         } else {
             None

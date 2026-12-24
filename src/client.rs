@@ -764,14 +764,15 @@ async fn watch_local_files(
     }
 }
 
-
 fn run_doctor(rest: &[std::ffi::OsString], launch: launch::Launch) -> Result<ExitCode> {
     let mut json_output = false;
     for arg in rest {
         if arg == "--json" {
             json_output = true;
         } else if arg == "-h" || arg == "--help" {
-            println!("Usage: ssmcp [-F FILE] doctor [--json]\n\nCheck local SSMCP version, platform, configuration validity and mount summary.");
+            println!(
+                "Usage: ssmcp [-F FILE] doctor [--json]\n\nCheck local SSMCP version, platform, configuration validity and mount summary."
+            );
             return Ok(ExitCode::SUCCESS);
         } else {
             return Err("usage: ssmcp [-F FILE] doctor [--json]".into());
@@ -824,6 +825,9 @@ fn run_doctor(rest: &[std::ffi::OsString], launch: launch::Launch) -> Result<Exi
         );
         if config_ok {
             println!("  config_check: OK ({mounts_count} mount(s), {conflicts_count} conflict(s))");
+            if conflicts_count > 0 {
+                println!("  hint:         resolve mount conflicts via `ssmcp config validate`");
+            }
             if !background_targets.is_empty() {
                 println!("  targets:      {}", background_targets.join(", "));
             }

@@ -47,6 +47,7 @@ let pluginBusy = false;
 let pluginFeedback = "";
 let pluginEditor;
 let pluginPortDraft = "";
+let rawLogText = "";
 const headers = { Authorization: "Bearer " + token };
 const preferenceKey = "ssmcp-menu-ui-v1";
 const languageOptions = ["auto", "zh-CN", "en"];
@@ -853,16 +854,24 @@ editShell.onclick = () => editConfig("shell");
 app.onclick = installOrCheckApp;
 start.onclick = startPublisher;
 stop.onclick = () => control("stop");
-reload.onclick = async () => { reload.dataset.busy = "true"; try { await refresh(); } finally { delete reload.dataset.busy; } };
+async function runRefresh() {
+  if (reload.dataset.busy === "true") return;
+  reload.dataset.busy = "true";
+  try {
+    await refresh();
+  } finally {
+    delete reload.dataset.busy;
+  }
+}
+reload.onclick = runRefresh;
 approve.onclick = () => decideTrust(true);
 reject.onclick = () => decideTrust(false);
 reset.onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };
 
-let rawLogText = "";
-const logFilter = document.getElementById("log-filter");
-const logCopy = document.getElementById("log-copy");
+const logFilter = document.querySelector("#log-filter");
+const logCopy = document.querySelector("#log-copy");
 
 function renderFilteredLog() {
   const query = (logFilter?.value || "").trim().toLowerCase();
@@ -883,15 +892,16 @@ if (logCopy) {
   logCopy.onclick = async () => {
     const payload = log.textContent || "";
     if (!payload) return;
+    if (!navigator?.clipboard?.writeText) return;
     try {
       await navigator.clipboard.writeText(payload);
       const prev = logCopy.textContent;
       logCopy.textContent = "Copied";
       setTimeout(() => { logCopy.textContent = prev; }, 1200);
-    } catch {}
+    } catch { /* Clipboard permission denied or unavailable. */ }
   };
 }
-document.addEventListener("keydown", event => {
+document.addEventListener?.("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !config.hidden && !save.disabled) {
     event.preventDefault();
     saveConfig();
@@ -901,7 +911,7 @@ document.addEventListener("keydown", event => {
   if (event.key === "r" && !event.ctrlKey && !event.metaKey && !event.altKey && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
     if (!reload.disabled) {
       event.preventDefault();
-      refresh();
+      runRefresh();
     }
   }
 });
