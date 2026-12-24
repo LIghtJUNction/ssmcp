@@ -336,3 +336,8 @@ systemd-cgls --no-pager --user-unit=ssmcp.service
 ```
 
 先保存打开的文件，等正在执行的任务完成后再重启。需要跨重启运行的任务，建议单独建服务或从独立的本地会话启动。保留另一种访问设备的方式，确认当前连接恢复后再重启下一个中继。
+
+## 网页账号、邮箱登录与 Passkey 绑定
+
+- 网页端 `/account/admin` 支持邮箱一次性登录链接（无需复制验证码），并可管理已绑定的邮箱、OAuth 登录与 Passkey（至少保留一种登录方式）。
+- 邮箱回调采用二次确认消费（`GET /auth/email/callback` -> `POST /auth/email/consume`），避免邮件客户端预取提前失效。

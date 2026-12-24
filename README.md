@@ -325,3 +325,8 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 - [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win): A Windows desktop client for sharing local resources through SSMCP.
 - [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker): A self-hosted private SSMCP relay on Cloudflare Workers.
 - [Android MCP](https://github.com/LIghtJUNction/android-mcp): Exposes Android phone actions as MCP tools through opt-in plugins and supports controlling authorized apps on a secondary display.
+
+
+## Web Account & Passkeys
+
+Relay web admin (`/account/admin`) supports one-click email Magic Link sign-in (with anti-prefetch confirmation via `GET /auth/email/callback` -> `POST /auth/email/consume`) alongside OAuth and Passkey bindings.
