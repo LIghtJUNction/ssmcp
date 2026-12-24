@@ -68,11 +68,12 @@ public final class Main extends Surface {
         desk.result(request,result,data);
     }
     private ScrollView scroll;
-    private Relay current;
+    private volatile Relay current;
     private Login login;
     private TextView retrySignIn;
     private boolean awaitingBrowser;
-    private int generation,tab;
+    private volatile int generation;
+    private int tab;
     private String location="",resourceName="";
     private boolean adding,busy,visible;
     private String mode="home";
@@ -150,6 +151,15 @@ public final class Main extends Surface {
         state.putString("name",resourceName);state.putInt("tab",tab);
     }
     boolean isResumedForSetup(){return visible;}
+    int previewGeneration(){return generation;}
+    boolean selectedPreview(Relay relay,String epoch,int context){
+        Relay selected=current;
+        return context==generation && selected!=null && selected.id.equals(relay.id)
+                && selected.current(epoch) && relay.current(epoch);
+    }
+    boolean canShowPreview(Relay relay,String epoch,int context){
+        return visible&&!gate.blocked()&&!isFinishing()&&!isDestroyed()&&selectedPreview(relay,epoch,context);
+    }
     @Override protected void onResume(){
         super.onResume();
         visible=true;
@@ -179,7 +189,7 @@ public final class Main extends Surface {
         desk.close();reset();releaseConnection.run();super.onDestroy();
     }
     private void reset(){
-        generation++;busy=false;queue=null;
+        generation++;desk.resetPreviewContext();busy=false;queue=null;
         announcement=null;refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
         activePage=null;displayed=null;content=null;hint=null;inboxText=null;directoryQuery="";
         awaitingBrowser=false;retrySignIn=null;
@@ -415,6 +425,7 @@ public final class Main extends Surface {
         reason.announceForAccessibility(reason.getText());
     }
     private void choose(Relay r){
+        desk.resetPreviewContext();
         username="";current=r;approvals=0;lastBadge=0;managed=false;profile=new JSONObject();
         if(r==null)connect("",false);
         else{
