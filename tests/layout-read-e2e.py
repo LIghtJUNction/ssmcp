@@ -4,6 +4,7 @@
 This fixture never enables production configuration or touches a user file.
 """
 import argparse
+import base64
 import json
 from pathlib import Path
 import runpy
@@ -78,13 +79,15 @@ def run(binaries):
         root = Path(temp)
         processes = f["Processes"](root)
         try:
-            for label, enable, system_meter, system_relay in (
-                    ("disabled", False, False, False),
-                    ("enabled", True, False, False),
-                    ("meter-only", True, True, False),
-                    ("conflict", True, True, True)):
+            for label, enable, file_read, system_meter, system_relay in (
+                    ("disabled", False, True, False, False),
+                    ("enabled", True, False, False, False),
+                    ("meter-only", True, False, True, False),
+                    ("conflict", True, True, True, True),
+                    ("content-enabled", True, True, False, False)):
                 site = f["Site"](label, root / label, processes, binaries,
                                  filesystem_layout_read=enable,
+                                 filesystem_layout_file_read=file_read,
                                  system_meter=system_meter, system_relay=system_relay)
                 with ExitStack() as stack:
                     owner = f["Mcp"](site, f["OWNER"])
@@ -102,7 +105,8 @@ def run(binaries):
                         if system_relay and system_meter:
                             assert owner.structured("ls /_users/public")["kind"] == "directory"
                         continue
-                    assert cap["read_only_projection"]["operations"] == ["ls", "stat"], cap
+                    assert cap["read_only_projection"]["operations"] == (
+                        ["ls", "stat", "read"] if file_read else ["ls", "stat"]), cap
                     start_same_named_guest_publisher(site, guest)
                     own = equivalent_listing(owner, "/mnt", "/_hosts")
                     assert "light" in {e["name"] for e in own["entries"]}
@@ -136,6 +140,33 @@ def run(binaries):
                     equivalent_listing(guest, "/home/" + guest_name + "/light/docs",
                                        "/_users/" + guest_name + "/~light/docs")
                     assert command(owner, "ls", "/home/" + guest_name + "/light/docs")["isError"]
+                    # Independently gated bounded file bytes. This source is
+                    # created in the disposable publisher fixture, never the host's data.
+                    binary = site.root / "docs" / "shared" / "fixture.bin"
+                    binary.write_bytes(bytes([0, 255, 128, 65, 66]))
+                    def ranged(actor, path, offset=1, limit=2):
+                        return actor.command("layout read " + json.dumps({
+                            "schema":1,"view":"fhs","op":"read","path":path,
+                            "encoding":"base64","offset":offset,"limit":limit}))
+                    if file_read:
+                        old = owner.structured("read " + json.dumps({
+                            "path":"/_hosts/light/docs/shared/fixture.bin",
+                            "encoding":"base64","offset":1,"limit":2}))
+                        new = structured(ranged(owner, "/mnt/light/docs/shared/fixture.bin"))
+                        assert new["base64"] == base64.b64encode(bytes([255,128])).decode()
+                        assert new["path"] == "/mnt/light/docs/shared/fixture.bin"
+                        assert {k:v for k,v in old.items() if k != "path"} == {k:v for k,v in new.items() if k != "path"}
+                        own_home = structured(ranged(owner, "/home/" + owner_name + "/light/docs/shared/fixture.bin"))
+                        assert own_home["base64"] == new["base64"]
+                        assert ranged(guest, "/home/" + owner_name + "/light/docs/shared/fixture.bin")["isError"]
+                        assert ranged(owner, "/mnt/light/docs/shared/fixture.bin", offset=6)["isError"]
+                        assert ranged(owner, "/mnt/light/docs/shared/fixture.bin", limit=0)["isError"]
+                        assert ranged(owner, "/mnt/light/docs/shared/fixture.bin", limit=262145)["isError"]
+                        assert ranged(owner, "/mnt/light/docs")["isError"]
+                        eof = structured(ranged(owner, "/mnt/light/docs/shared/fixture.bin", offset=5))
+                        assert eof["base64"] == "" and eof["offset"] == eof["next_offset"] == 5 and eof["eof"] is True
+                    else:
+                        assert ranged(owner, "/mnt/light/docs/shared/fixture.bin")["isError"]
                     # No public/admin/transfer/mutation fallback or FHS session.
                     for op,path in (("ls","/etc"),("stat","/_admin/manage"),("write","/mnt/light/docs"),
                                     ("read","/mnt/light/docs/shared/report.txt"),("ls","/proc"),("ls","/home/public")):
@@ -146,7 +177,7 @@ def run(binaries):
                     stack.callback(scoped.close)
                     scoped.structured("chroot /_hosts/light")
                     assert command(scoped, "ls", "/mnt")["isError"]
-            print("PASS real TLS gated read-only FHS: disabled, enabled, Meter-only, incompatible flags; canonical ACL/privacy/session preserved")
+            print("PASS real TLS gated FHS ls/stat and bounded bytes: disabled, projection-only, Meter-only, incompatible flags, content-enabled; canonical ACL/privacy/session preserved")
         except Exception:
             processes.diagnostics()
             raise

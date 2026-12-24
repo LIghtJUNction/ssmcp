@@ -1266,26 +1266,45 @@ impl Relay {
             let enabled = self.meter.as_ref().is_some_and(|meter| {
                 meter.filesystem_layout_read_v1() && !meter.system_resources_v1()
             });
+            let file_read_enabled = enabled
+                && self
+                    .meter
+                    .as_ref()
+                    .is_some_and(|meter| meter.filesystem_layout_file_read_v1());
             if arg.starts_with("read ") {
                 if !enabled {
                     return Err(tool_error("read-only virtual layout is not enabled"));
                 }
                 let read = crate::virtual_layout::read_contract::parse(command.trim())
                     .map_err(tool_error)?;
+                if read.is_content() && !file_read_enabled {
+                    return Err(tool_error("virtual layout file reads are not enabled"));
+                }
                 // The wrapper accepts only explicit ls/stat targets and calls
                 // the same canonical authorized dispatcher. Never mutate the
                 // original session location or forward an unknown layout path.
                 let canonical = read.canonical_command();
                 let mut scoped = shell.clone();
-                let result = Box::pin(self.access_command(
+                let operation = Box::pin(self.access_command(
                     key,
                     bearer,
                     client,
                     &mut scoped,
                     &canonical,
                     check,
-                ))
-                .await?;
+                ));
+                let result = if read.is_content() {
+                    // No detached retries; timeout drops the delegated future
+                    // rather than impersonating a completed byte range.
+                    crate::virtual_layout::read_contract::bounded_operation(
+                        operation,
+                        Duration::from_secs(30),
+                    )
+                    .await
+                    .map_err(tool_error)??
+                } else {
+                    operation.await?
+                };
                 if result["isError"] == true {
                     return Ok(result);
                 }
@@ -1294,6 +1313,12 @@ impl Relay {
                     result["structuredContent"].clone(),
                 )
                 .map_err(tool_error)?;
+                if read.is_content() {
+                    return Ok(json!({
+                        "content":[{"type":"text","text":projected["base64"]}],
+                        "structuredContent":projected
+                    }));
+                }
                 return Ok(output(projected));
             }
             let contract = super::layout::check(arg).map_err(tool_error)?;
@@ -1301,7 +1326,8 @@ impl Relay {
                 .map_err(|_| tool_error("layout capability is unavailable"))?;
             if enabled {
                 value["read_only_projection"] = json!({
-                    "schema":1,"envelope":"layout read","views":["fhs"],"operations":["ls","stat"],
+                    "schema":1,"envelope":"layout read","views":["fhs"],
+                    "operations": if file_read_enabled { vec!["ls","stat","read"] } else { vec!["ls","stat"] },
                 });
             }
             return Ok(output(value));

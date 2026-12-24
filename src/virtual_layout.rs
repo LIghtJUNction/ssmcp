@@ -12,8 +12,8 @@ pub(crate) fn preview_device(device: &str, path: &str) -> Result<String, &'stati
     Ok(format!("/mnt/{device}{path}"))
 }
 
-// Runtime projection is deliberately not enabled yet. This contract defines
-// exact typed routes for the future authenticated negotiation implementation.
+// Exact typed routes for the gated authenticated read-only projection.
+// The full session layout remains unimplemented.
 mod candidate {
     const LIMIT: usize = 4096;
 
@@ -245,8 +245,8 @@ mod tests {
     }
 }
 
-// Read-only protocol preparation. Not part of the server dispatch, and never
-// processes a real resource result until the feature-specific ACL review.
+// Gated read-only protocol projection. The receiver's canonical dispatcher
+// must authorize every operation before handing its result to this module.
 pub(crate) mod read_contract {
     use super::candidate::{Destination, resolve};
     use serde::Deserialize;
@@ -258,6 +258,7 @@ pub(crate) mod read_contract {
     enum Op {
         Ls,
         Stat,
+        Read,
     }
 
     #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -273,21 +274,51 @@ pub(crate) mod read_contract {
         view: View,
         op: Op,
         path: String,
+        encoding: Option<String>,
+        offset: Option<u64>,
+        limit: Option<usize>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Range {
+        offset: u64,
+        limit: usize,
+    }
+
+    pub(crate) async fn bounded_operation<F: std::future::Future>(
+        operation: F,
+        budget: std::time::Duration,
+    ) -> Result<F::Output, &'static str> {
+        tokio::time::timeout(budget, operation)
+            .await
+            .map_err(|_| "virtual layout file read timed out")
     }
 
     pub(crate) struct Read {
         op: Op,
         display: String,
         canonical: String,
+        range: Option<Range>,
     }
 
     impl Read {
+        pub(crate) fn is_content(&self) -> bool {
+            self.op == Op::Read
+        }
+
         pub(crate) fn canonical_command(&self) -> String {
             let op = match self.op {
                 Op::Ls => "ls",
                 Op::Stat => "stat",
+                Op::Read => "read",
             };
-            format!("{op} {}", serde_json::json!({"path":self.canonical}))
+            let mut args = serde_json::json!({"path":self.canonical});
+            if let Some(range) = self.range {
+                args["encoding"] = serde_json::json!("base64");
+                args["offset"] = serde_json::json!(range.offset);
+                args["limit"] = serde_json::json!(range.limit);
+            }
+            format!("{op} {args}")
         }
     }
 
@@ -319,10 +350,42 @@ pub(crate) mod read_contract {
         {
             return Err("unsupported read-only projection");
         }
+        let range = match input.op {
+            Op::Read => {
+                let tail = canonical
+                    .strip_prefix("/_hosts/")
+                    .and_then(|p| p.split_once('/').map(|(_, tail)| tail))
+                    .or_else(|| {
+                        canonical
+                            .strip_prefix("/_users/")
+                            .and_then(|p| p.split_once('/').map(|(_, rest)| rest))
+                            .and_then(|rest| rest.strip_prefix('~'))
+                            .and_then(|rest| rest.split_once('/').map(|(_, tail)| tail))
+                    })
+                    .filter(|tail| !tail.is_empty() && !tail.starts_with('_'))
+                    .ok_or("file read requires an explicit ordinary device resource")?;
+                let _ = tail;
+                let (Some(offset), Some(limit)) = (input.offset, input.limit) else {
+                    return Err("provide explicit offset and limit for layout file read");
+                };
+                if input.encoding.as_deref() != Some("base64")
+                    || !(1..=crate::config::native::FILE_LIMIT).contains(&limit)
+                    || offset.checked_add(limit as u64).is_none()
+                {
+                    return Err("invalid bounded layout file read");
+                }
+                Some(Range { offset, limit })
+            }
+            _ if input.encoding.is_some() || input.offset.is_some() || input.limit.is_some() => {
+                return Err("range arguments require file read");
+            }
+            _ => None,
+        };
         Ok(Read {
             op: input.op,
             display: input.path,
             canonical,
+            range,
         })
     }
 
@@ -353,6 +416,39 @@ pub(crate) mod read_contract {
     pub(crate) fn project(read: &Read, mut result: Value) -> Result<Value, &'static str> {
         if result["path"] != read.canonical {
             return Err("canonical result path mismatch");
+        }
+        if let Some(range) = read.range {
+            let encoded = result["base64"]
+                .as_str()
+                .ok_or("binary read result required")?;
+            if encoded.len() > range.limit.div_ceil(3) * 4 {
+                return Err("binary read exceeds requested bound");
+            }
+            let bytes = data_encoding::BASE64
+                .decode(encoded.as_bytes())
+                .map_err(|_| "invalid binary read result")?;
+            let offset = result["offset"].as_u64().ok_or("read offset missing")?;
+            let next = result["next_offset"]
+                .as_u64()
+                .ok_or("next offset missing")?;
+            let size = result["size"].as_u64().ok_or("read size missing")?;
+            let eof = result["eof"].as_bool().ok_or("read eof missing")?;
+            if offset != range.offset
+                || offset > size
+                || bytes.len() > range.limit
+                || offset.checked_add(bytes.len() as u64) != Some(next)
+                || next > size
+                || eof != (next == size)
+                || bytes.len() as u64 != (size - offset).min(range.limit as u64)
+            {
+                return Err("invalid binary read receipt");
+            }
+            // Preserve the validated bytes and receipt; only the requested
+            // display path changes. No unrelated response fields are copied.
+            return Ok(serde_json::json!({
+                "path":read.display,"base64":encoded,"offset":offset,
+                "next_offset":next,"size":size,"eof":eof
+            }));
         }
         if !matches!(result["kind"].as_str(), Some("file" | "directory")) {
             return Err("invalid result resource kind");
@@ -473,5 +569,85 @@ pub(crate) mod read_contract {
             out,
             serde_json::json!({"path":"/mnt/phone/report","kind":"file","mode":"0400","size":5})
         );
+    }
+
+    #[test]
+    fn bounded_binary_read_maps_only_an_explicit_file_route() {
+        let request = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a%2Fb","encoding":"base64","offset":1,"limit":2}"#).unwrap();
+        assert!(request.is_content());
+        assert_eq!(
+            request.canonical_command(),
+            r#"read {"encoding":"base64","limit":2,"offset":1,"path":"/_hosts/phone/docs/a%2Fb"}"#
+        );
+        for command in [
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"text","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":0}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":262145}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":18446744073709551615,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/home/alice/phone","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/_/secret","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/etc/announcement","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/_admin/manage","encoding":"base64","offset":0,"limit":1}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/docs/a","encoding":"base64","offset":0,"limit":1,"limit":2}"#,
+            r#"layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/phone/docs","limit":2}"#,
+        ] {
+            assert!(parse(command).is_err(), "{command}");
+        }
+    }
+
+    #[test]
+    fn binary_read_receipt_is_bounded_and_exact() {
+        let read = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/file","encoding":"base64","offset":1,"limit":2}"#).unwrap();
+        let receipt = serde_json::json!({
+            "path":"/_hosts/phone/file","base64":"/4A=","offset":1,
+            "next_offset":3,"size":5,"eof":false
+        });
+        let out = project(&read, receipt.clone()).unwrap();
+        assert_eq!(out["path"], "/mnt/phone/file");
+        assert_eq!(out["base64"], "/4A=");
+        assert_eq!(out["next_offset"], 3);
+        for (field, wrong) in [
+            ("path", serde_json::json!("/_hosts/other/file")),
+            ("base64", serde_json::json!("AAAAAA==")),
+            ("base64", serde_json::json!("not b64")),
+            ("offset", serde_json::json!(0)),
+            ("next_offset", serde_json::json!(4)),
+            ("size", serde_json::json!(2)),
+            ("eof", serde_json::json!(true)),
+        ] {
+            let mut invalid = receipt.clone();
+            invalid[field] = wrong;
+            assert!(project(&read, invalid).is_err(), "{field}");
+        }
+        let empty = parse(r#"layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/phone/file","encoding":"base64","offset":0,"limit":1}"#).unwrap();
+        assert!(project(&empty, serde_json::json!({"path":"/_hosts/phone/file","base64":"","offset":0,"next_offset":0,"size":0,"eof":true})).is_ok());
+    }
+
+    #[tokio::test]
+    async fn timeout_drops_the_delegated_future_without_replay() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = Guard(dropped.clone());
+        let result = bounded_operation(
+            async move {
+                let _guard = guard;
+                std::future::pending::<()>().await
+            },
+            std::time::Duration::from_millis(5),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(dropped.load(Ordering::SeqCst));
     }
 }

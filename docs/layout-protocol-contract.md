@@ -47,9 +47,37 @@ The receiver invokes its exact existing canonical authorized dispatcher
 with the original account and bearer. A cloned shell location isolates the
 read-only operation from the caller's root and cwd; any result must
 round-trip to the authorized canonical identity before names/paths change.
-No read of contents, transfer, mutation, execution, synthetic public or
-admin path, account alias, or FHS session activation is supported by this
-subset. Disabled or older receivers reject the explicit envelope without
+No transfer, mutation, execution, synthetic public or admin path,
+account alias, or FHS session activation is supported by this subset.
+A second receiver setting, `[meter].filesystem_layout_file_read_v1`,
+also defaults to false. It requires the first projection flag and the
+system-resources flag off. Only when both read flags are enabled does the
+`read_only_projection` descriptor include a bounded content `read`
+operation. Enabling list/stat alone will not silently opt users into
+content reads.
+
+The explicit binary range form is:
+
+```text
+layout read {"schema":1,"view":"fhs","op":"read","path":"/mnt/device/file","encoding":"base64","offset":0,"limit":262144}
+```
+
+The request must specify a concrete ordinary device resource, encoding
+`base64`, offset and a limit between 1 and 262144 bytes. The receiver
+delegates to the same canonical read authorization/lock check. A
+30-second deadline drops the delegated future rather than issuing a
+retry or fabricating a receipt; it does not promise remote cancellation
+of work already started. A result must match canonical path, requested
+offset, bounded decoded bytes and a consistent next offset, size and EOF.
+Only the display path changes; validated bytes remain exact.
+
+A future MCPFS opt-in needs a separately reviewed read-only and noexec
+mount setting, a synthetic root with authorized directory listing,
+explicit server capability checks, and a shared command envelope for
+stat/list/read. Unsupported mutation or execution must fail without
+fallback to legacy routing. The current candidate does not mount FHS,
+even when the isolated receiver flags are tested, and does not extend
+the transfer or invocation interface. Disabled or older receivers reject the explicit envelope without
 fallback. Keep the flag off on deployed receivers until independently
 reviewed and verified with the compatible full stack.
 
