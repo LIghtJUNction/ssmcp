@@ -121,6 +121,10 @@ source='/mnt/${HOSTNAME}/home'
     assert migration["dry_run"] and migration["writes"] == 0 and migration["proposed_schema"] == 2
     assert run("-F", preview, "config", "layout-migrate", "fixture", "--dry-run", "--expect", migration["revision"]).returncode == 0
     assert run("-F", preview, "config", "layout-migrate", "fixture").returncode != 0
+    # The same config snapshot cannot authorize a plan for a different account/relay.
+    assert run("-F", preview, "config", "layout-migrate", "alice@example.test", "--dry-run", "--expect", migration["revision"]).returncode == 0
+    different = run("-F", preview, "config", "layout-migrate", "bob@example.test", "--dry-run", "--expect", migration["revision"])
+    assert different.returncode != 0 and "changed" in different.stderr and not different.stdout, different
     # CAS detects even changes to source snapshots or the sidecar; no writes.
     preview.write_bytes(before + b"\n# changed\n")
     result = run("-F", preview, "config", "layout-migrate", "fixture", "--dry-run", "--expect", migration["revision"])

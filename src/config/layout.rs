@@ -276,7 +276,10 @@ pub(super) fn migrate(
     expect: Option<&str>,
 ) -> crate::Result<serde_json::Value> {
     let (mut receipt, sidecar) = plan(path, config, target)?;
-    let bytes = serde_json::to_vec(&(snapshot, sidecar))?;
+    let (destination, _) = config
+        .host(target)
+        .map_err(|_| "unknown configured target")?;
+    let bytes = serde_json::to_vec(&("ssmcp-layout-migrate-v2", destination, snapshot, sidecar))?;
     let revision = data_encoding::HEXLOWER
         .encode(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
     if expect.is_some_and(|value| value != revision) {

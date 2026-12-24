@@ -149,7 +149,7 @@ ssmcp config layout-migrate TARGET --dry-run
 ssmcp config layout-migrate TARGET --dry-run --expect REV
 ~~~
 
-The second command emits a revision of the exact configuration snapshot and
+The second command emits a revision of the exact selected account/relay, configuration snapshot and
 sidecar; the third fails on a changed snapshot. Both are read-only. They
 preserve all native sources, existing mount keys and authorization settings,
 and neither imports external files nor contacts a server. An explicit
