@@ -6,7 +6,7 @@ namespace. Do not infer support from a website option, a client configuration
 preference, or a server software version. This document describes the
 existing opt-in read-only subset and compatibility requirements for later
 migration. The former fixed directory taxonomy is superseded by the
-[user-chosen prefix proposal](path-prefix-migration.md).
+[compatibility and deprecation policy](deprecation-and-compatibility.md).
 Check the authenticated receiver capability for actual availability; a
 released binary alone is not evidence that a particular relay has enabled it.
 

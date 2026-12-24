@@ -1,5 +1,6 @@
 //! Core implementation shared by the SSMCP forwarding commands.
 
+mod compat;
 mod config;
 mod network;
 mod proxy;

@@ -28,9 +28,8 @@ Every relative native source path and working directory resolves from the main f
 `ssmcp config layout-check TARGET` inspects declared mount keys from the same
 configuration snapshot. It neither opens resource sources nor authorizes
 new mounts. See the [current layout contract](layout-protocol-contract.md)
-for the negotiated read-only runtime and the [publication prefix migration](path-prefix-migration.md)
-for the proposed user-chosen presentation model. The [historical layout design](virtual-layout-migration.md)
-retains prior compatibility notes. Keep mount keys device-root-relative: a key `/docs` on device `phk110` appears at `/_hosts/phk110/docs` in legacy and `/mnt/phk110/docs` in negotiated FHS. The latter is a consumer path, not a configuration key; the native source is unaffected. Leave `publisher_name` untouched on existing installations;
+for the negotiated read-only runtime and the [compatibility and deprecation policy](deprecation-and-compatibility.md)
+for active deprecations and migration deadlines. Keep mount keys device-root-relative: a key `/docs` on device `phk110` appears at `/_hosts/phk110/docs` in legacy and `/mnt/phk110/docs` in negotiated FHS. The latter is a consumer path, not a configuration key; the native source is unaffected. Leave `publisher_name` untouched on existing installations;
 new configurations use the exact `${HOSTNAME}` placeholder or an explicitly
 chosen device name.
 

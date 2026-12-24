@@ -168,6 +168,25 @@ impl Launch {
         for source in snapshot.paths(&path) {
             println!("  {}", source.display());
         }
+        let mut dedup = crate::compat::SessionDedup::default();
+        for warning in crate::compat::check_config_deprecations(
+            &path.display().to_string(),
+            &snapshot.contents,
+        ) {
+            if dedup.should_emit(&warning) {
+                eprintln!("{}", warning.format_line());
+            }
+        }
+        for (frag_path, frag_contents) in &snapshot.fragments {
+            for warning in crate::compat::check_config_deprecations(
+                &frag_path.display().to_string(),
+                frag_contents,
+            ) {
+                if dedup.should_emit(&warning) {
+                    eprintln!("{}", warning.format_line());
+                }
+            }
+        }
         Ok(())
     }
 

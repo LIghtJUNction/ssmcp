@@ -8,6 +8,7 @@ pub(crate) mod sources;
 #[cfg(target_os = "linux")]
 pub(crate) mod system;
 mod validation;
+#[allow(unused_imports)]
 pub(crate) use validation::normalize_prefix;
 
 pub(crate) use validation::{
