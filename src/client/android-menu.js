@@ -9,6 +9,8 @@ const preferencesMessage = document.querySelector("#preferences-message");
 const status = document.querySelector("#status");
 const logs = document.querySelector("#logs");
 const log = document.querySelector("#log");
+const logFilter = document.querySelector("#log-filter");
+const logCopy = document.querySelector("#log-copy");
 const message = document.querySelector("#message");
 const app = document.querySelector("#app");
 const verifierMessage = document.querySelector("#verifier-message");
@@ -282,6 +284,11 @@ function translate() {
   document.documentElement.lang = locale();
   for (const item of document.querySelectorAll("[data-i18n]")) {
     item.textContent = text(item.dataset.i18n);
+  }
+  if (logFilter) {
+    const label = text("log_filter_placeholder");
+    logFilter.placeholder = label;
+    logFilter.setAttribute("aria-label", label);
   }
   sync(preferencesMessage, "textContent", prefsError ? text("preferences_not_saved") : "");
   render();
@@ -870,8 +877,6 @@ reset.onclick = () => {
   if (window.confirm(text("reset_confirm"))) return control("reset");
 };
 
-const logFilter = document.querySelector("#log-filter");
-const logCopy = document.querySelector("#log-copy");
 
 function renderFilteredLog() {
   const query = (logFilter?.value || "").trim().toLowerCase();
@@ -895,9 +900,8 @@ if (logCopy) {
     if (!navigator?.clipboard?.writeText) return;
     try {
       await navigator.clipboard.writeText(payload);
-      const prev = logCopy.textContent;
-      logCopy.textContent = "Copied";
-      setTimeout(() => { logCopy.textContent = prev; }, 1200);
+      logCopy.textContent = text("log_copied");
+      setTimeout(() => { logCopy.textContent = text("log_copy"); }, 1200);
     } catch { /* Clipboard permission denied or unavailable. */ }
   };
 }

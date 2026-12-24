@@ -173,7 +173,7 @@ ssmcp setup --lang zh-CN
 
 重复运行会复用有效授权、设备名和已有 Shell。配置相同时不重写文件，保留其他中继和配置片段。没有后台目标时会记下第一个中继，向导不会安装系统服务。可用 `ssmcp -F ./work.toml setup` 指定配置文件，或用 `ssmcp --interactive` 启动相同向导。
 
-Windows 可在支持仅限所有者会话的中继上选择 PowerShell 或 cmd，下次需要使用提示中的命令明确启动前台终端。macOS 支持登录和发布文件、MCP 服务，原生可执行文件挂载仅支持 Linux 和 Android。[手动配置](#只读分享一个文件) · [后台运行](docs/getting-started.zh-CN.md)
+Windows 可在支持仅限所有者会话的中继上选择 PowerShell 或 cmd，下次需要使用提示中的命令明确启动前台终端。macOS 支持登录和发布文件、MCP 服务，原生可执行文件挂载仅支持 Linux 和 Android。[手动配置](#只读分享一个文件) · [后台运行](docs/getting-started.zh-CN.md#后台运行)
 
 ### 不停止当前连接地更新
 

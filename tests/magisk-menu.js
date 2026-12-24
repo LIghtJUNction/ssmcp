@@ -625,6 +625,31 @@ async function main() {
     ui.browserLanguage([], "en-US");
     assert.equal(ui.documentElement.lang,"en");
   }
+  {
+    const ui = await fixture(true);
+    const logs = ui.elements.get("#logs");
+    const logEl = ui.elements.get("#log");
+    const logFilter = ui.elements.get("#log-filter");
+    const logCopy = ui.elements.get("#log-copy");
+    assert.equal(logFilter.placeholder, locales.en.log_filter_placeholder);
+    assert.equal(logFilter["aria-label"], locales.en.log_filter_placeholder);
+    logs.open = true;
+    await logs.ontoggle();
+    await ui.update({ state: "stopped", start: { key: "start_pending" }, log: "INFO ready\nWARN timeout\nINFO done" });
+    assert.equal(logEl.textContent, "INFO ready\nWARN timeout\nINFO done");
+    logFilter.value = "warn";
+    logFilter.oninput();
+    assert.equal(logEl.textContent, "WARN timeout");
+    await logCopy.onclick();
+    assert.equal(ui.copies.at(-1), "WARN timeout");
+    assert.equal(logCopy.textContent, locales.en.log_copied);
+    const language = ui.elements.get("#language");
+    language.value = "zh-CN";
+    await language.onchange();
+    assert.equal(logFilter.placeholder, locales["zh-CN"].log_filter_placeholder);
+    await logCopy.onclick();
+    assert.equal(logCopy.textContent, locales["zh-CN"].log_copied);
+  }
   console.log("PASS Android menu Bash and sudo settings, app install/check, trust, relay status, isolated sign-in, code expiry, retry, draft recovery, lazy logs, plugin runtime, localized system language/theme and background polling");
 }
 

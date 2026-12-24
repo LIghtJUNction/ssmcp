@@ -172,3 +172,6 @@ plugin_disable_before_config=Disable this preset before changing its port; revie
 plugin_port=Local p2mcp port
 plugin_port_confirm=Save the disabled preset with loopback port {port}? This does not start or enable the service.
 menu_kicker=Local workbench
+log_filter_placeholder=Filter logs…
+log_copy=Copy
+log_copied=Copied

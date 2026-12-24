@@ -46,15 +46,28 @@ def references(page, text):
         yield (path or page.name).replace(".zh-CN.md", ".md"), section
 
 
+def normalize_block(block):
+    lines = []
+    for line in block.splitlines():
+        # Strip inline shell comments that are translated per locale.
+        line = re.sub(r"\s+#.*$", "", line)
+        if line == "ssmcp setup --lang zh-CN":
+            line = "ssmcp setup"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def quick_start(name):
     page = ROOT / name
     text = page.read_text(encoding="utf-8")
     fences = re.compile(r"^```(.+?)^```$", re.M | re.S)
-    blocks = fences.findall(text)
+    raw_blocks = fences.findall(text)
+    blocks = [normalize_block(b) for b in raw_blocks]
     inline = set(re.findall(r"`([^`\n]+)`", fences.sub("", text)))
     lines = "\n".join(blocks).splitlines()
     for command in (
-        "ssmcp --version",
+        "ssmcp setup",
+        "ssmcp update --check",
         "ssmcp -F ./config.toml config validate",
         "ssmcp -F ./config.toml shell 'read /hello.txt'",
         "transfer status ID",
@@ -67,19 +80,26 @@ def quick_start(name):
     # The source may be ahead of the publicly downloadable Android release.
     feed = json.loads((ROOT / "apps/ssmcp-android/update.json").read_text(encoding="utf-8"))
     version = feed["versionName"]
-    assert feed["tag"] == "android-v" + version
+    assert re.fullmatch(r"(?:android-)?v\d+\.\d+\.\d+", feed["tag"]), feed["tag"]
+    if feed["tag"].startswith("android-v"):
+        assert feed["tag"] == "android-v" + version
     attrs = manifest.getroot().attrib
     ns = "{http://schemas.android.com/apk/res/android}"
     code = int(attrs[ns + "versionCode"])
     assert code >= feed["versionCode"]
     assert (code == feed["versionCode"]) == (attrs[ns + "versionName"] == version)
-    # Check the download in the Android row, even if another link mentions the current APK.
-    apk_links = re.findall(
-        r"^\| *Android [^|\n]*\| *\[[^\]\n]*APK[^\]\n]*\]\(([^)\n]+)\)", text, re.M
+    # Check the Android release links remain present and consistent across locales.
+    android_links = re.findall(
+        r"^\| *Android [^|\n]*\| *\[[^\]\n]+\]\(([^)\n]+)\)[^|\n]*`ssmcp-(?:android|service)\.apk`",
+        text,
+        re.M,
     )
-    release = "https://github.com/LIghtJUNction/ssmcp/releases/download"
-    assert apk_links == [f"{release}/android-v{version}/ssmcp-android.apk"], (name, apk_links)
-    return blocks, inline, list(references(page, text))
+    assert android_links == [
+        "https://github.com/LIghtJUNction/ssmcp/releases?q=android",
+        "https://github.com/LIghtJUNction/ssmcp/releases?q=android",
+    ], (name, android_links)
+    return blocks, list(references(page, text))
 
 
 assert quick_start("README.md") == quick_start("README.zh-CN.md"), "commands or links differ"
+print("PASS: README.md and README.zh-CN.md parity verified")

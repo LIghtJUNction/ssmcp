@@ -1,7 +1,8 @@
+#[cfg(test)]
+use std::collections::HashMap;
 use std::{
-    collections::HashMap,
     io::Read,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -20,12 +21,17 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::hosts::{output, send_shell, send_shell_in, tool_error};
 mod path;
+mod session;
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
 use crate::proxy::mcp::{self, protocol_version, reply, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
-use path::{
-    arguments, child, normalized, path_within, public_target_path, split, system_virtual_path,
+use path::{arguments, child, normalized, public_target_path, split, system_virtual_path};
+pub(super) use session::AccessSessions;
+use session::{
+    CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location, make_session_room,
 };
+#[cfg(test)]
+use session::{OWNER_SESSION_LIMIT, resumable};
 
 #[path = "cloud.rs"]
 mod cloud;
@@ -91,115 +97,7 @@ fn site_guide() -> std::io::Result<String> {
 }
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const MAX_SESSIONS: usize = 16_384;
-const OWNER_SESSION_LIMIT: usize = 128;
-const IDLE: Duration = Duration::from_secs(3600);
-const CONTEXT_IDLE: Duration = Duration::from_secs(300);
 const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nlayout [JSON]                Read supported namespace layouts without changing session\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
-
-#[derive(Default)]
-pub(super) struct AccessSessions {
-    sessions: Mutex<HashMap<String, Session>>,
-    contexts: Mutex<HashMap<String, Session>>,
-}
-
-#[derive(Clone)]
-struct Session {
-    owner: String,
-    client: String,
-    endpoint: String,
-    activity: Instant,
-    shell: Arc<AsyncMutex<Shell>>,
-}
-
-fn make_session_room(sessions: &mut HashMap<String, Session>, owner: &str) -> bool {
-    if sessions.len() >= MAX_SESSIONS {
-        return false;
-    }
-    if sessions
-        .values()
-        .filter(|entry| entry.owner == owner)
-        .count()
-        < OWNER_SESSION_LIMIT
-    {
-        return true;
-    }
-    let oldest = sessions
-        .iter()
-        .filter(|(_, entry)| entry.owner == owner)
-        .filter_map(|(id, entry)| {
-            entry
-                .shell
-                .clone()
-                .try_lock_owned()
-                .ok()
-                .map(|guard| (id.clone(), entry.activity, guard))
-        })
-        .min_by_key(|(_, activity, _)| *activity);
-    let Some((id, _, _guard)) = oldest else {
-        return false;
-    };
-    // Keep the selected shell locked until its registry entry is removed.
-    // Saved contexts retain their Arc and their original identity bindings.
-    sessions.remove(&id);
-    true
-}
-
-#[derive(Clone)]
-struct Shell {
-    root: String,
-    cwd: String,
-    home: Option<String>,
-}
-
-fn valid_location(shell: &Shell) -> bool {
-    normalized("/", "/", &shell.root).as_deref() == Ok(shell.root.as_str())
-        && normalized("/", "/", &shell.cwd).as_deref() == Ok(shell.cwd.as_str())
-        && path_within(&shell.root, &shell.cwd)
-}
-
-fn resumable(current: &Shell, saved: &Shell) -> bool {
-    valid_location(current) && valid_location(saved) && path_within(&current.root, &saved.root)
-}
-
-/// Borrow the saved shell for this command without rebinding the MCP session.
-/// Keep both roots stable during execution and order locks to avoid mutual-resume deadlocks.
-async fn guarded_shell(
-    current: &Session,
-    active: &Session,
-) -> Result<
-    (
-        Option<tokio::sync::OwnedMutexGuard<Shell>>,
-        tokio::sync::OwnedMutexGuard<Shell>,
-    ),
-    Value,
-> {
-    if Arc::ptr_eq(&current.shell, &active.shell) {
-        let shell = active.shell.clone().lock_owned().await;
-        return if valid_location(&shell) {
-            Ok((None, shell))
-        } else {
-            Err(tool_error(
-                "Directory context contains an invalid root or working directory",
-            ))
-        };
-    }
-    let (current, saved) = if Arc::as_ptr(&current.shell) < Arc::as_ptr(&active.shell) {
-        let current = current.shell.clone().lock_owned().await;
-        let saved = active.shell.clone().lock_owned().await;
-        (current, saved)
-    } else {
-        let saved = active.shell.clone().lock_owned().await;
-        let current = current.shell.clone().lock_owned().await;
-        (current, saved)
-    };
-    if !resumable(&current, &saved) {
-        return Err(tool_error(
-            "Saved directory context is outside the current filesystem root",
-        ));
-    }
-    Ok((Some(current), saved))
-}
 
 #[derive(Clone)]
 struct Target {
@@ -1800,19 +1698,6 @@ impl Relay {
         }
         Ok(result)
     }
-}
-
-fn location(shell: &Shell) -> Value {
-    let cwd = if shell.root == "/" {
-        shell.cwd.as_str()
-    } else {
-        shell
-            .cwd
-            .strip_prefix(&shell.root)
-            .filter(|tail| tail.starts_with('/'))
-            .unwrap_or("/")
-    };
-    json!({"root":shell.root,"cwd":cwd})
 }
 
 #[cfg(test)]
