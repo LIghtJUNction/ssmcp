@@ -84,6 +84,35 @@ impl Encoder {
         Ok(None)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn compress_bytes(
+        &mut self,
+        bytes: &[u8],
+        out: &mut tokio_util::bytes::BytesMut,
+    ) -> Result<Option<tokio_util::bytes::Bytes>> {
+        debug_assert!(bytes.len() <= MAX_BLOCK);
+        if bytes.len() < MIN_BLOCK {
+            self.skip = 0;
+        } else if self.skip == 0 {
+            let needed = block::get_maximum_output_size(bytes.len()) + 3;
+            out.clear();
+            out.resize(needed, 0);
+            let size = block::compress_into(bytes, &mut out[3..])? + 3;
+            // Require at least 5% savings including the compressed header.
+            if size * 100 <= bytes.len() * 95 {
+                out[0] = 1;
+                out[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
+                out.truncate(size);
+                return Ok(Some(out.split().freeze()));
+            }
+            // Already compressed media needs only an occasional probe.
+            self.skip = 7;
+        } else {
+            self.skip -= 1;
+        }
+        Ok(None)
+    }
+
     // The Worker receiver shares this file and needs an owned, contiguous block.
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn encode(&mut self, codec: Codec, bytes: &[u8]) -> Result<Vec<u8>> {

@@ -100,6 +100,7 @@ where
 async fn read_frame<R: AsyncRead + Unpin>(
     read: &mut R,
     buffer: &mut BytesMut,
+    compressed: &mut BytesMut,
     encoder: &mut Encoder,
     codec: Codec,
 ) -> Result<(Bytes, usize)> {
@@ -113,9 +114,9 @@ async fn read_frame<R: AsyncRead + Unpin>(
         return Ok((Bytes::new(), 0));
     }
     if codec == Codec::Lz4
-        && let Some(frame) = encoder.compress(&buffer[1..])?
+        && let Some(frame) = encoder.compress_bytes(&buffer[1..], compressed)?
     {
-        return Ok((Bytes::copy_from_slice(frame), count));
+        return Ok((frame, count));
     }
     Ok((buffer.split().freeze(), count))
 }
@@ -155,10 +156,11 @@ where
         let mut sent_fin = Some(sent_fin);
         let mut encoder = Encoder::default();
         let mut buffer = BytesMut::with_capacity(CHUNK_SIZE);
+        let mut compressed = BytesMut::new();
         let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
         loop {
             tokio::select! {
-                frame = read_frame(&mut read, &mut buffer, &mut encoder, codec), if sent_fin.is_some() => {
+                frame = read_frame(&mut read, &mut buffer, &mut compressed, &mut encoder, codec), if sent_fin.is_some() => {
                     // An empty frame half-closes TCP while allowing the reply to finish.
                     let (frame, count) = frame?;
                     // Keep the current request's counter across a pending flush.
@@ -239,6 +241,7 @@ mod tests {
             .collect();
         for codec in [Codec::Raw, Codec::Lz4] {
             let mut buffer = BytesMut::with_capacity(CHUNK_SIZE);
+            let mut compressed = BytesMut::new();
             let start = buffer.as_ptr();
             let mut encoder = Encoder::default();
             let mut reference = Encoder::default();
@@ -246,9 +249,10 @@ mod tests {
             let block = &noise[..codec.capacity()];
             for data in [block, block, &noise[..64], &text, block, &[]] {
                 let mut input = data;
-                let (frame, count) = read_frame(&mut input, &mut buffer, &mut encoder, codec)
-                    .await
-                    .unwrap();
+                let (frame, count) =
+                    read_frame(&mut input, &mut buffer, &mut compressed, &mut encoder, codec)
+                        .await
+                        .unwrap();
                 assert_eq!(count, data.len());
                 assert_eq!(frame, reference.encode(codec, data).unwrap());
                 if !data.is_empty() && frame.len() >= count {
