@@ -215,6 +215,15 @@ struct Target {
     projection: bool,
 }
 
+fn system_virtual_path(path: &str) -> bool {
+    path == "/_admin"
+        || path.starts_with("/_admin/")
+        || path
+            .strip_prefix("/_users/")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|name| name.eq_ignore_ascii_case("public"))
+}
+
 fn public_target_path(path: &str) -> Result<String, &'static str> {
     let path = normalized("/", "/", path)?;
     if path == "/_" || path.starts_with("/_/") {
@@ -377,6 +386,64 @@ impl Relay {
             .await
     }
 
+    async fn system_command(
+        &self,
+        bearer: &HeaderValue,
+        client: &str,
+        shell: &mut Shell,
+        verb: &str,
+        path: &str,
+        args: Option<Value>,
+    ) -> Result<Value, Value> {
+        if !matches!(verb, "stat" | "ls" | "read" | "exec" | "cd") {
+            return Err(tool_error(
+                "System resources do not support file mutation or scope changes",
+            ));
+        }
+        let mut args = args.unwrap_or_else(|| json!({}));
+        if verb != "exec" {
+            if let Some(obj) = args.as_object_mut() {
+                obj.remove("path");
+            }
+        }
+        if !args.is_object() {
+            return Err(tool_error("Invalid system resource arguments"));
+        }
+        let op = if verb == "cd" { "stat" } else { verb };
+        let data = self.access_query(bearer, json!({"op":"system","path":path,"action":{"verb":op,"args":args}}), client)
+            .await.map_err(|status| tool_error(match status {
+                StatusCode::FORBIDDEN => "System resource permission denied",
+                StatusCode::CONFLICT => "Public account name conflicts with an existing account; contact the administrator",
+                StatusCode::BAD_REQUEST => "Invalid system resource arguments",
+                StatusCode::NOT_FOUND => "System resource unavailable",
+                _ => "System resource service unavailable",
+            }))?;
+        if verb == "cd" {
+            if data["kind"] != "directory" || data["path"] != path {
+                return Err(tool_error("System directory unavailable"));
+            }
+            shell.cwd = path.into();
+            return Ok(output(location(shell)));
+        }
+        Ok(output(data))
+    }
+
+    async fn admin_listing(&self, bearer: &HeaderValue, client: &str, entries: &mut Vec<Value>) {
+        entries.retain(|entry| entry["path"] != "/_admin" && entry["name"] != "_admin");
+        if let Ok(data) = self
+            .access_query(
+                bearer,
+                json!({"op":"system","path":"/_admin","action":{"verb":"stat"}}),
+                client,
+            )
+            .await
+            && data["path"] == "/_admin"
+            && data["kind"] == "directory"
+        {
+            entries.push(directory_entry("_admin", "/_admin"));
+        }
+    }
+
     async fn access_target(
         &self,
         key: &str,
@@ -400,6 +467,11 @@ impl Relay {
     ) -> Result<Target, AccessError> {
         let canonical = normalized("/", "/", display).map_err(tool_error)?;
         let display = canonical.as_str();
+        if system_virtual_path(display) {
+            return Err(
+                tool_error("System resources use their dedicated read-only interface").into(),
+            );
+        }
         let (owner, device, path, projection) = if let Some(rest) = display.strip_prefix("/_users/")
         {
             let (name, tail) = rest.split_once('/').unwrap_or((rest, ""));
@@ -752,6 +824,7 @@ impl Relay {
                 directory_entry("_teams", "/_teams"),
                 directory_entry("_shared", "/_shared"),
             ]);
+            self.admin_listing(bearer, client, &mut entries).await;
         }
         node["entries"] = json!(entries);
         output(node)
@@ -1376,6 +1449,11 @@ impl Relay {
             shell.cwd = path;
             return Ok(output(location(shell)));
         }
+        if system_virtual_path(&path) {
+            return self
+                .system_command(bearer, client, shell, verb, &path, json_args)
+                .await;
+        }
         if cloud::virtual_path(&path) {
             return self
                 .context_command(
@@ -1412,6 +1490,7 @@ impl Relay {
             ];
             self.context_listing(bearer, client, "/", None, &mut entries)
                 .await;
+            self.admin_listing(bearer, client, &mut entries).await;
             return Ok(output(
                 json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
             ));

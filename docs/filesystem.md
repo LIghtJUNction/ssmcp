@@ -222,3 +222,9 @@ This version adopts the new model directly. The normal configuration parser does
 | `read_only` | Set the required file and directory permissions deliberately; do not substitute a recursive permission rule. |
 
 For example, mode `0555` on a directory restricts creation and replacement of entries, but does not make every file beneath it unappendable. During migration, inspect the source files' permissions and receiver grants, then run `config validate`.
+
+## Meter-owned public and administrator resources
+
+On a compatible authenticated Meter relay, `ls /_users` includes the system-owned `public` directory. `read /_users/public/announcement` reads the current server notice and `exec /_users/public/health {}` returns only a fixed service/version/availability summary. File and ACL mutation, arbitrary commands, network and publisher access through this namespace are refused. A historical account with the same name prevents the virtual public resource from being enabled; it is never reassigned.
+
+An explicitly configured administrator may discover `/_admin` and use `exec /_admin/manage {}` to open the authorized management entry. The same command can preview an announcement, ban or quota_adjust request with typed JSON (no mutation is performed by the MCP bearer). Actual changes use the existing independently authorized account-management token or browser administrator session; the Meter rechecks role and policy. Quota is local monthly bytes only (Quota/Prepaid mode); no LMM wallet or model credits are involved.

@@ -214,3 +214,9 @@ ssmcp -F ./candidate.toml shell 'ls /'
 | `read_only` | 按目标文件和目录分别设置实际需要的权限，不机械替换成递归权限。 |
 
 例如把目录节点设为 `0555` 会限制目录项创建和替换，但不能据此推断其中每个文件都不可追加。迁移时检查来源文件的实际权限与接收端分享范围，再执行 `config validate`。
+
+## Meter 公共资源与管理员入口
+
+支持此功能的已认证 Meter 中继，`ls /_users` 包含系统所属的 `public` 目录。用 `read /_users/public/announcement` 阅读服务器公告，`exec /_users/public/health {}` 仅返回固定服务、版本、可用性摘要。该命名空间拒绝文件和 ACL 修改、任意命令、网络及发布端访问；历史同名账号保留，虚拟公共资源遇同名冲突明确停止。
+
+配置中明确授权的管理员可发现 `/_admin`，使用 `exec /_admin/manage {}` 获取管理入口，也可提交 announcement、ban、quota_adjust 的类型化 JSON 预览，MCP token 不直接变更账号状态。实际修改走原独立账户管理 token 或浏览器管理员会话，Meter 复核角色和策略。额度仅为本地月度字节（Quota/Prepaid 模式），不涉及 LMM 钱包或模型积分。
