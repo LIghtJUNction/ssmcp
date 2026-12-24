@@ -59,6 +59,9 @@ java -cp "$work/device-approval-checks" app.ssmcp.relay.PluginCommandTest
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/AccountIdentity.java tests/AccountIdentityTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.AccountIdentityTest
+javac -encoding UTF-8 -d "$work/device-approval-checks" \
+    src/app/ssmcp/relay/PhoneTraffic.java tests/PhoneTrafficTest.java
+java -cp "$work/device-approval-checks" app.ssmcp.relay.PhoneTrafficTest
 
 # Package a separately signed companion, installed only after the user chooses it.
 service=build/ssmcp-service.apk

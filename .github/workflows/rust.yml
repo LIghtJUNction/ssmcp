@@ -88,6 +88,11 @@ jobs:
         run: python3 tests/plugin-cli.py target/debug/ssmcp
       - name: Check Omarchy plugin review and typed configuration lifecycle
         run: node tests/omarchy-plugins.mjs "$GITHUB_WORKSPACE/target/debug/ssmcp"
+      - name: Check Android phone traffic measurement boundaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/phone-traffic"
+          javac -d "$RUNNER_TEMP/phone-traffic" apps/ssmcp-android/src/app/ssmcp/relay/PhoneTraffic.java apps/ssmcp-android/tests/PhoneTrafficTest.java
+          java -cp "$RUNNER_TEMP/phone-traffic" app.ssmcp.relay.PhoneTrafficTest
       - name: Check Android plugin command bridge
         run: bash apps/ssmcp-android/tests/plugin-bridge.sh "$GITHUB_WORKSPACE/target/debug/ssmcp"
       - name: Check optional Magisk download runtime lifecycle

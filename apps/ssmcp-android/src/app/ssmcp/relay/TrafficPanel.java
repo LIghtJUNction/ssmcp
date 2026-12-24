@@ -9,7 +9,7 @@ import java.util.*;
 import org.json.*;
 import static app.ssmcp.relay.RelayAccount.action;
 
-/** Charts use relay measurements only. Prices stay in integer minor units until displayed. */
+/** Separate relay accounting and Android network-layer measurements. Prices stay in integer minor units. */
 final class TrafficPanel {
     private final RelayPanel panel;
     private final Main a;
@@ -41,7 +41,7 @@ final class TrafficPanel {
         panel.page(t("流量与订单","Traffic & orders"),panel::home,true);
         long used=traffic.optLong("used_bytes",-1),left=traffic.optLong("remaining_bytes",-1);
         if(used>=0){
-            a.section(body,(period.isEmpty()?"":period+" · ")+t("已用流量","Traffic used"));
+            a.section(body,(period.isEmpty()?"":period+" · ")+t("中继账号计量","Relay account usage"));
             a.text(body,bytes(used),32,a.ink,true).setTextIsSelectable(true);
             if(left>=0){
                 double total=traffic.optLong("limit_bytes",-1);
@@ -69,6 +69,8 @@ final class TrafficPanel {
 
         JSONObject offer=traffic.optJSONObject("offer");
         if(offer!=null && valid(offer))panel.button(t("购买流量","Buy traffic"),true,()->purchase(offer));
+        showPhoneTraffic(PhoneTrafficAndroid.sample());
+
         JSONArray orders=traffic.optJSONArray("orders");
         if(orders!=null){
             a.section(body,t("订单记录","Orders"));
@@ -85,6 +87,40 @@ final class TrafficPanel {
         }
     }
 
+    // Same page, different measurement domains. Device and Manager counters
+    // overlap, and must never be added to relay account/publisher counters.
+    void showPhoneTraffic(PhoneTraffic sample){
+        a.section(body,t("手机实际收发 · 本次开机","Phone network traffic · Since boot"));
+        a.text(body,bytes(sample.device.total()),28,a.ink,true).setTextIsSelectable(true);
+        phoneRow(t("整台手机 · 所有网络","Whole phone · All networks"),sample.device);
+        phoneRow(t("移动网络","Mobile networks"),sample.mobile);
+        phoneRow(t("非移动网络（含 Wi-Fi）","Non-mobile networks (includes Wi-Fi)"),sample.other);
+        phoneRow(t("SSMCP Manager 本身","SSMCP Manager UID"),sample.manager);
+        panel.describe(t("系统网络层计数，重启后重新累计。非移动网络由两次独立读取的差值估计；可能含其他网络，Wi-Fi 单独用量暂不可得。Manager 属于整机用量的一部分，不含独立发布端或 Root 模块。系统 VPN 等因素可能影响计数。",
+                "OS network-layer counters restart at boot. Non-mobile is an estimate from separate reads and may include other networks; Wi-Fi alone is unavailable. Manager is a subset of phone usage, excluding the separate publisher or root module. VPN and OS accounting may affect values."));
+        a.section(body,t("SSMCP 本机模块 · UTC 自然月","SSMCP local module · UTC month"));
+        panel.describe(t("模块按压缩后的中继二进制传输负载计量，需通过原有本机授权查看。它与账号配额及整机网络层计数不同，不相加。",
+                "The module measures compressed relay binary payload. View it through existing local authorization. It is separate from account quota and phone network-layer counters; do not add them."));
+        panel.button(t("查看本机模块用量","View local module usage"),false,()->new LocalModuleSheet(a));
+        a.section(body,t("流量消耗归因","Traffic attribution"));
+        unknownRow(t("副屏画面","Screen previews"));
+        unknownRow(t("文件传输","File transfers"));
+        unknownRow(t("工具调用","Tool calls"));
+        unknownRow(t("心跳与握手","Heartbeats & handshake"));
+        panel.describe(t("副屏、文件和工具的请求与响应共用中继通道。目前没有独立字节计量；心跳、握手和传输协议开销也在模块负载统计范围之外。以上分类保留未知，避免重复归因。",
+                "Screen, file and tool requests and responses share the relay stream. Their separate bytes are unavailable; heartbeat, handshake and transport overhead are outside the module payload counter. Categories stay unknown to avoid duplicate attribution."));
+    }
+    private void phoneRow(String title,PhoneTraffic.Counts counts){
+        a.space(body,10);
+        a.text(body,title,14,a.ink,true);
+        a.text(body,t("↑ 上传 ","↑ Sent ")+bytes(counts.upload)+"  ·  "+t("↓ 下载 ","↓ Received ")+bytes(counts.download),13,a.sub,false);
+    }
+    private void unknownRow(String title){
+        a.space(body,8);
+        LinearLayout row=a.add(body,a.line(false));
+        a.put(row,a.type(title,14,a.ink,false),0,a.wrap,1);
+        a.put(row,a.type(t("暂不可得","Unavailable"),13,a.sub,false),a.wrap,a.wrap,0);
+    }
     private void metric(LinearLayout row,String title,long amount){
         if(amount<0)return;
         LinearLayout cell=a.put(row,a.line(true),0,a.wrap,1);
