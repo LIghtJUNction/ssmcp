@@ -108,7 +108,7 @@ ssmcp -F ./config.toml --set publisher_name=lab --check-config
 
 `--set KEY=VALUE` overrides a top-level key or JSON Pointer for this process. The last value wins. `-F -` and `--config-toml` accept a complete UTF-8 configuration up to 1 MiB. Both resolve paths from the working directory and skip fragments, file watching and `ssmcp.env`. Use stdin for private input. `config scan` reads local sources. `config generate` emits references with automatic mounting off by default.
 
-[CLI and configuration editing](docs/cli-management.md) · [Plugin management and manifest registry](docs/plugins.md) · [Server-side wasmcp plugins](docs/wasmcp-plugins.md) · [Modules and conflicts](docs/configuration.d.md) · [Linux FUSE and remote shell](docs/mcpfs.md) · [Windows paths](docs/getting-started.md#configuration-and-environment)
+[CLI and configuration editing](docs/cli-management.md) · [Plugin management and manifest registry](docs/plugins.md) · [Server-side wasmcp plugins](docs/wasmcp-plugins.md) (`ssmcpd --inspect-wasm`, `[[tools.wasm]]`) · [Modules and conflicts](docs/configuration.d.md) · [Linux FUSE and remote shell](docs/mcpfs.md) · [Windows paths](docs/getting-started.md#configuration-and-environment)
 
 ## Command-line behavior
 

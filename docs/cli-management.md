@@ -356,3 +356,7 @@ systemd-cgls --no-pager --user-unit=ssmcp.service
 ```
 
 Save open work and let active jobs finish before restarting. For a job that must survive a publisher restart, launch it under its own service or from a separate local session. Keep a second way to reach the device and confirm the first connection works again before restarting another relay.
+
+## `wasmcp` 插件检查
+
+- `ssmcpd --inspect-wasm <path.wasm> [--json]`: Validate a `wasmcp` WebAssembly Component in the default-deny sandbox, compute its SHA-256 digest, list exported MCP tools, and emit a `[[tools.wasm]]` snippet ([wasmcp guide](wasmcp-plugins.md)).

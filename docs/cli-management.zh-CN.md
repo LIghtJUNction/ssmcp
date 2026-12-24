@@ -350,3 +350,7 @@ systemd-cgls --no-pager --user-unit=ssmcp.service
 
 - 网页端 `/account/admin` 支持邮箱一次性登录链接（无需复制验证码），并可管理已绑定的邮箱、OAuth 登录与 Passkey（至少保留一种登录方式）。
 - 邮箱回调采用二次确认消费（`GET /auth/email/callback` -> `POST /auth/email/consume`），避免邮件客户端预取提前失效。
+
+## `wasmcp` 插件检查
+
+- `ssmcpd --inspect-wasm <path.wasm> [--json]`：在默认拒绝沙箱中校验 `wasmcp` WebAssembly Component、计算 SHA-256、列出导出工具并输出 `[[tools.wasm]]` 配置片段（见 [wasmcp 插件指南](wasmcp-plugins.zh-CN.md)）。

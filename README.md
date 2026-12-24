@@ -133,7 +133,7 @@ Requires Orca 1.4.276 or newer:
 2. Approve the declared Streamable HTTP MCP server. In **Settings → MCP servers → From plugins**, select SSMCP, complete OAuth sign-in, and choose the agents/workspaces that should have access.
 3. Publish the resources you intend to share using [the SSMCP setup wizard](#set-up-your-first-relay). Start a new Orca agent session and ask it to list the authorized devices with `ls /_hosts`.
 
-The plugin uses the hosted relay by default. For a self-hosted relay, add your own HTTPS `/mcp` address separately under **Settings → MCP servers**. [Self-hosted setup](https://github.com/LIghtJUNction/ssmcp-orca#self-hosted-relay).
+v0.2.x runs as a `trusted-worker` plugin with configurable multi-relay switching (`ssmcp` and `ssmcp-api` built in), a **SSMCP Relays** sidebar panel, status-bar latency cycling, and live health checks. Add or manage custom self-hosted HTTPS `/mcp` relays directly in the sidebar panel or in **Settings → Plugins → SSMCP**.
 
 ## Install the CLI
 

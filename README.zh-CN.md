@@ -133,7 +133,7 @@ SSMCP 原生命令行客户端需 Linux 内核 5.8+ 和 glibc 2.35+，或 macOS 
 2. 确认插件声明的 Streamable HTTP MCP 服务。在 **Settings → MCP servers → From plugins** 找到 SSMCP，完成 OAuth 登录，并选择允许访问的智能体和工作区。
 3. 使用 [SSMCP 配置向导](#首次登录与配置) 发布你愿意共享的资源。新建 Orca 智能体会话，让它通过 `ls /_hosts` 查看已授权设备。
 
-插件默认连接托管中继。自托管用户可在 **Settings → MCP servers** 单独添加自己的 HTTPS `/mcp` 地址。[自托管配置](https://github.com/LIghtJUNction/ssmcp-orca#self-hosted-relay)。
+v0.2.x 采用 `trusted-worker` 运行模式，内置 `ssmcp` 与 `ssmcp-api` 双中继并支持可配置多中继列表、**SSMCP Relays** 侧边栏切换面板、状态栏延迟轮切与健康检查；可在侧边栏面板或 **设置 → 插件 → SSMCP** 中直接添加自建 HTTPS `/mcp` 中继。
 
 ## 安装 CLI
 

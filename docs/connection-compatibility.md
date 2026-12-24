@@ -50,7 +50,7 @@ next compatibility gates, not a claim that every combination is tested or deploy
 | [Standalone Meter](https://github.com/LIghtJUNction/meter) | Separately versioned/deployed source, not the core version | Pin exact deployed source and matching receiver; verify 401/403/read-only capability negotiation. Tool-call statistics require both sides to explicitly enable them. |
 | [Android UNIX companion](https://github.com/LIghtJUNction/ssmcp-android-unix/releases/tag/v1.0.0) | 1.0.0; independent ARM64 environment | 1.1.0 curl/aria2c candidate must have compatible core, signed asset and device TLS acceptance before stable update; direct network downloads may consume phone data. |
 | [p2mcp](https://github.com/LIghtJUNction/p2mcp/releases/tag/v0.1.16) | 0.1.16 independent MCP server | Verify actual discovery and reviewed plugin configuration/lifecycle, not only core CLI version. |
-| [Orca plugin](https://github.com/LIghtJUNction/ssmcp-orca/releases/tag/v0.1.0) | 0.1.0 requires Orca ≥1.4.276; declarative hosted relay contribution | Upstream manifest validation and ordinary OAuth/authorized mount read; interactive Orca sign-in was not tested by that release. |
+| [Orca plugin](https://github.com/LIghtJUNction/ssmcp-orca) | 0.2.1 requires Orca ≥1.4.276; trusted-worker multi-relay switcher panel & health checks | Manifest validation, JSON IPC undefined-key sanitization, and multi-relay switching (`ssmcp` / `ssmcp-api` / custom relays). |
 | [ssmcp-tools](https://github.com/LIghtJUNction/ssmcp-tools) | Source-only helper tools; no stable release visible | Verify explicit source revision and advertised schema in the target client before enabling reviewed helpers. |
 
 Android JVM loopback fixture (no phone, account or production network):
