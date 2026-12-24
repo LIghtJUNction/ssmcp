@@ -15,9 +15,11 @@ public final class FhsNavigationTest {
     private static final String VERSION="2026-07-28";
     private static final String PREFIX="io.modelcontextprotocol/";
     public static void main(String[] args) throws Exception {
-        for(String mode:Arrays.asList("legacy-error","legacy-preview","partial","full","denied","malformed","bad-entry","duplicate","bad-range","downgrade","direct"))check(mode);
+        for(String mode:Arrays.asList("legacy-error","legacy-root-only","legacy-preview","partial","full","denied","malformed","bad-entry","duplicate","bad-range","downgrade","direct"))check(mode);
         assert FhsLayout.listMode("fhs-list")&&FhsLayout.fileMode("fhs-file");
         assert FhsLayout.projected("fhs-list")&&!FhsLayout.projected("list");
+        assert FhsLayout.manualLegacyRoot("home",0)&&FhsLayout.manualLegacyRoot("fhs-list",-1);
+        assert !FhsLayout.manualLegacyRoot("home",1)&&!FhsLayout.manualLegacyRoot("list",-1);
         try{FhsLayout.child("/mnt","../foreign");throw new AssertionError();}catch(IOException expected){}
         System.out.println("PASS real MCP capability and read-only FHS navigation, old/partial compatibility, permission and malformed path isolation");
     }
@@ -59,7 +61,7 @@ public final class FhsNavigationTest {
                         String command=rpc.getJSONObject("params").getJSONObject("arguments").getString("command");
                         commands.add(command);
                         if(command.equals("layout")){
-                            if(mode.equals("legacy-error"))result=error("unknown command; run help");
+                            if(mode.equals("legacy-error")||mode.equals("legacy-root-only"))result=error("unknown command; run help");
                             else if(mode.equals("denied"))result=error("Permission denied").put("structuredContent",new JSONObject().put("errno",13));
                             else result=contract(mode);
                         }else if(command.startsWith("layout read ")){
@@ -80,9 +82,10 @@ public final class FhsNavigationTest {
                                         .put("offset",0).put("next_offset",mode.equals("bad-range")?(Object)Double.valueOf(7.5):Integer.valueOf(7)).put("size",7).put("eof",true));
                             }else throw new AssertionError(op);
                         }else if(command.startsWith("ls ")){
-                            assert mode.equals("legacy-error")||mode.equals("legacy-preview")||mode.equals("partial")||mode.equals("direct");
+                            assert mode.equals("legacy-error")||mode.equals("legacy-root-only")||mode.equals("legacy-preview")||mode.equals("partial")||mode.equals("direct");
                             String path=new JSONObject(command.substring(3)).getString("path");
-                            result.put("structuredContent",new JSONObject().put("path",path).put("entries",new JSONArray().put(entry("phone",path.equals("/")?"/phone":path+"/phone"))));
+                            if(mode.equals("legacy-root-only")&&path.equals("/_hosts"))result=error("No such directory").put("structuredContent",new JSONObject().put("errno",2));
+                            else result.put("structuredContent",new JSONObject().put("path",path).put("entries",new JSONArray().put(entry("phone",path.equals("/")?"/phone":path+"/phone"))));
                         }else throw new AssertionError(command);
                         break;
                     default:throw new AssertionError(method);
@@ -103,6 +106,16 @@ public final class FhsNavigationTest {
             if(mode.equals("malformed")){
                 try{client.layout();throw new AssertionError("malformed");}catch(IOException expected){}
                 assert commands.equals(Arrays.asList("layout"));
+                return;
+            }
+            if(mode.equals("legacy-root-only")){
+                assert !client.layout();
+                try{client.list("/_hosts");throw new AssertionError("old root-only relay");}catch(IOException expected){}
+                assert commands.size()==2&&commands.get(1).contains("/_hosts");
+                assert FhsLayout.manualLegacyRoot("home",0);
+                // Only the explicit error-page action enters the original mount root.
+                assert client.list("/").getJSONObject(0).getString("path").equals("/phone");
+                assert commands.size()==3;
                 return;
             }
             if(mode.equals("legacy-error")||mode.equals("legacy-preview")||mode.equals("partial")||mode.equals("direct")){

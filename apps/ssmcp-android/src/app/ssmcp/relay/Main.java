@@ -697,8 +697,9 @@ public final class Main extends Surface {
             add(body,button(lang("打开授权页","Open approval page"),true,()->openAccess(((Mcp.HumanAction)e).url)));
             space(body,10);
         }
-        if(e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.projected(activePage.screen))){
-            // Explicit user choice only. Never reinterpret a failed projected path.
+        if(e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.manualLegacyRoot(activePage.screen,activePage.slot))){
+            // Explicit user choice only. A historical root-only relay may lack /_hosts.
+            // Never reinterpret a failed projected path or retry an unauthorized action.
             add(body,button(lang("打开传统挂载根目录","Open legacy mount root"),false,()->browse("/")));
             space(body,10);
             if(managed&&!worker())add(body,button(lang("在网页查看目录及共享","Open web mounts and shares"),false,

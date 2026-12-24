@@ -52,6 +52,7 @@ final class FhsLayout {
     static boolean listMode(String mode){return "list".equals(mode)||"fhs-list".equals(mode);}
     static boolean fileMode(String mode){return "file".equals(mode)||"fhs-file".equals(mode);}
     static boolean projected(String mode){return "fhs-list".equals(mode)||"fhs-file".equals(mode);}
+    static boolean manualLegacyRoot(String mode,int slot){return projected(mode)||("home".equals(mode)&&slot==0);}
     static String child(String parent,String name) throws IOException {
         if(name.isEmpty()||name.equals(".")||name.equals("..")||name.indexOf('/')>=0
                 ||name.indexOf('\\')>=0||name.indexOf(0)>=0||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255
