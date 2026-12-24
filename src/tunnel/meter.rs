@@ -2,6 +2,10 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     io,
     net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -39,6 +43,7 @@ pub(super) struct Meter {
     public_url: Option<String>,
     owner_terminal_enabled: bool,
     tool_call_statistics: bool,
+    tool_call_protocol: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +70,7 @@ impl Meter {
             public_url: config.public_url,
             owner_terminal_enabled: config.owner_terminal_enabled,
             tool_call_statistics: config.tool_call_statistics,
+            tool_call_protocol: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -86,6 +92,9 @@ impl Meter {
         if !self.tool_call_statistics {
             return Ok(());
         }
+        if !self.tool_call_protocol.load(Ordering::Acquire) {
+            self.negotiate_tool_calls(bearer).await?;
+        }
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -96,6 +105,44 @@ impl Meter {
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let event = format!("{timestamp:020}:{}", data_encoding::HEXLOWER.encode(&nonce));
         self.record_tool_event(bearer, &event).await
+    }
+
+    async fn negotiate_tool_calls(
+        &self,
+        bearer: &HeaderValue,
+    ) -> std::result::Result<(), StatusCode> {
+        let mut uri = self.endpoint.clone().into_parts();
+        uri.path_and_query = Some(
+            "/internal/tool-calls/capability"
+                .parse()
+                .expect("static statistics capability route"),
+        );
+        let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let request = Request::get(uri)
+            .header(header::AUTHORIZATION, bearer)
+            .header("x-meter-key", &self.key)
+            .body(Body::empty())
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        match timeout(Duration::from_secs(3), self.client.request(request)).await {
+            Ok(Ok(reply)) if reply.status() == StatusCode::NO_CONTENT => {
+                let mut versions = reply.headers().get_all("x-ssmcp-tool-calls").iter();
+                if versions.next().is_some_and(|v| v == "v1") && versions.next().is_none() {
+                    self.tool_call_protocol.store(true, Ordering::Release);
+                    Ok(())
+                } else {
+                    Err(StatusCode::SERVICE_UNAVAILABLE)
+                }
+            }
+            Ok(Ok(reply))
+                if matches!(
+                    reply.status(),
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+                ) =>
+            {
+                Err(reply.status())
+            }
+            _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
     }
 
     async fn record_tool_event(

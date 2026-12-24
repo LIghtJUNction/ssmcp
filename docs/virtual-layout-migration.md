@@ -132,6 +132,10 @@ disable receiver counting before rolling back Meter. Remove the new config
 key before rolling back to an older binary. The Worker and unmetered/embedded
 receiver paths are unaffected.
 
+The receiver explicitly negotiates the internal v1 capability with its local
+Meter before recording the first call; an unavailable or old Meter is rejected
+when the feature is enabled.
+
 One recognized, authenticated, session-valid `tools/call` after normal input
 admission counts once, including later tool errors and resource denials.
 Internal subcalls, discovery, notifications, invalid sessions and unknown tools

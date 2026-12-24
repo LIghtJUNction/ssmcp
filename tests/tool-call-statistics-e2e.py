@@ -88,6 +88,14 @@ def run(binaries):
             other=fixture.Mcp(disabled,GUEST)
             other.command("ls /")
             assert disabled.web("/tool-calls")[0]==404
+            mismatch=fixture.Site("mismatch",root/"mismatch",processes,binaries,receiver_statistics=True)
+            no_count=fixture.Mcp(mismatch,GUEST)
+            status,_,_=no_count.rpc("tools/call",{"name":"shell","arguments":{"command":"ls /"}})
+            assert status==503 and mismatch.web("/tool-calls")[0]==404
+            meter_only=fixture.Site("meter-only",root/"meter-only",processes,binaries,meter_statistics=True)
+            old_receiver=fixture.Mcp(meter_only,GUEST)
+            old_receiver.command("ls /")
+            assert count(meter_only)==0
             print("PASS real receiver/Meter: admitted requests, exclusions, concurrent counts, subject/admin isolation, durable replay, public aggregate, default-off")
         except Exception:
             processes.diagnostics()
