@@ -121,3 +121,61 @@ remain in force. Relative shell paths, FHS chroot behavior, transfer request
 fields, and canonical results all require a single negotiated server view
 before runtime support is advertised. Do not use a client-side rewrite as a
 substitute for that negotiated receiver authority.
+
+### Optional metered tool-call admission count
+
+The standalone Meter can retain accepted external MCP tool-call counts.
+The receiver feature is disabled unless `tool_call_statistics = true` is
+explicitly set in `[meter]` and the compatible standalone Meter has its
+top-level `tool_call_statistics = true`. Deploy Meter first, then receiver;
+disable receiver counting before rolling back Meter. Remove the new config
+key before rolling back to an older binary. The Worker and unmetered/embedded
+receiver paths are unaffected.
+
+The receiver explicitly negotiates the internal v1 capability with its local
+Meter before recording the first call; an unavailable or old Meter is rejected
+when the feature is enabled.
+
+One recognized, authenticated, session-valid `tools/call` after normal input
+admission counts once, including later tool errors and resource denials.
+Internal subcalls, discovery, notifications, invalid sessions and unknown tools
+do not count; one shell batch is one external call. A receiver-generated random
+admission event is reused across an uncertain local transport retry; another
+client submission is a new admission. The separate durable Meter ledger
+provides own-account, administrator and public aggregate queries, not successful
+execution metrics. If enabled statistics storage is unavailable, the receiver
+returns 503 before dispatch without changing the existing byte accounting.
+
+### Read-only protocol compatibility (candidate test)
+
+Do not select FHS merely by appending an extra JSON tool argument: older
+shell receivers may ignore unknown fields. The proposed first read-only
+adapter uses an explicit new verb envelope:
+
+```text
+layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/device"}
+```
+
+This is a test-only protocol proposal; it is not an available user command.
+It permits only absolute, canonical-mappable own-device/user-projection
+paths and only list/stat. Public and admin nodes, synthetic root, shared
+resources, account-level aliases, transfer, executable and modifying commands
+are not part of this first subset. A full FHS view is not advertised before
+the rest of the negotiated namespace has been implemented and verified.
+
+After the existing backend authorizes a canonical resource, a result
+projector may change its display path and projected directory child names.
+The projected path must round-trip to the original canonical identity;
+child entries must be exact immediate children of the authorized parent.
+Ambiguous, unexpected, duplicated and cross-owner result paths fail closed.
+Effective permissions and other metadata are not fabricated or broadened.
+A legacy primary publisher must never act as a fallback for an unrecognized
+new envelope or virtual directory. Legacy clients and name visibility remain
+unchanged. Public system-resource negotiation and persistent account aliases
+require separate authorization and rollout review.
+
+The isolated old-server compatibility regression
+`tests/layout-old-compatibility.py` verifies the envelope returns an error
+even when its JSON includes the path of an actually authorized legacy
+resource; the same legacy resource remains usable through its original
+command and the session's root and cwd remain unchanged.

@@ -249,6 +249,7 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
                         | "_users"
                         | "_shared"
                         | "_teams"
+                        | "_admin"
                         | "_skills"
                         | "_"
                         | "AGENTS.md"
