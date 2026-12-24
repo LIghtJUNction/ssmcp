@@ -226,6 +226,10 @@ final class Relay {
         return origin+(worker?"/":hosted?"/ssmcp/mounts":"/account/mounts");
     }
     JSONObject inbox() throws Exception {return management(null,cacheEpoch());}
+    /** Additive, read-only owner view. Null means this relay does not implement it. */
+    JSONObject notifications(String epoch) throws Exception {
+        return management(null,epoch,true);
+    }
     void decide(JSONObject request, boolean approve,String number,String epoch) throws Exception {
         if(request.optLong("expires_at")<=now()) throw new IOException("此请求已过期");
         JSONObject body=new JSONObject().put("id",request.getString("id")).put("decision",approve?"approve":"deny");
@@ -237,6 +241,9 @@ final class Relay {
         if(!management(body,epoch).optBoolean("ok")) throw new IOException("未收到确认，请刷新");
     }
     private JSONObject management(JSONObject body,String epoch) throws Exception {
+        return management(body,epoch,false);
+    }
+    private JSONObject management(JSONObject body,String epoch,boolean notifications) throws Exception {
         JSONObject g;
         synchronized(lock()){
             if(!current(epoch))throw new IOException("登录已变更，请重新确认");
@@ -249,14 +256,19 @@ final class Relay {
         String url=g.getString("ssmcp_management_endpoint");
         if(!url.equals(origin+"/oauth/mobile") && !url.equals(origin+"/ssmcp/oauth/mobile")
                 && !url.equals(origin+"/client-oauth/mobile")) throw new IOException("审批地址无效");
+        if(notifications){
+            if(!url.equals(origin+"/oauth/mobile"))return null;
+            url+="?view=notifications";
+        }
         HttpURLConnection h=(HttpURLConnection)new URL(url).openConnection();
         try {
             h.setUseCaches(false);
             h.setInstanceFollowRedirects(false);
-            h.setConnectTimeout(8000);
-            h.setReadTimeout(10000);
+            h.setConnectTimeout(notifications?4000:8000);
+            h.setReadTimeout(notifications?5000:10000);
             h.setRequestProperty("Authorization","Bearer "+g.getString("management_token"));
             h.setRequestProperty("Accept","application/json");
+            if(notifications)h.setRequestProperty("Accept-Language",Words.english(app)?"en-US":"zh-CN");
             if(body!=null) {
                 byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
                 h.setRequestMethod("POST");
@@ -266,9 +278,10 @@ final class Relay {
                 try(OutputStream out=h.getOutputStream()){out.write(bytes);}
             }
             int code=h.getResponseCode();
+            if(notifications && (code==404 || code==501))return null;
             switch(code) {
                 case 401:case 403:
-                    if(current(epoch))Watch.clear(app,this);
+                    if(!notifications && current(epoch))Watch.clear(app,this);
                     throw new IOException("审批权限已失效，请重新登录");
                 case 400:throw new IOException("请核对设备上的数字后再试");
                 case 409:case 410:throw new IOException("请求已处理或过期");
@@ -283,7 +296,10 @@ final class Relay {
                     if(out.size()+n>512*1024) throw new IOException("审批列表过大");
                     out.write(chunk,0,n);
                 }
-                return new JSONObject(out.toString("UTF-8"));
+                JSONObject response=new JSONObject(out.toString("UTF-8"));
+                if(notifications && !response.has("notifications"))return null;
+                if(!current(epoch))throw new IOException("登录已变更，请重新确认");
+                return response;
             }
         } finally {h.disconnect();}
     }

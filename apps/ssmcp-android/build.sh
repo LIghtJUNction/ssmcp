@@ -44,6 +44,9 @@ javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/DeviceApproval.java tests/DeviceApprovalTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.DeviceApprovalTest
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
+    src/app/ssmcp/relay/OwnerNotice.java tests/OwnerNoticeTest.java
+java -cp "$work/device-approval-checks" app.ssmcp.relay.OwnerNoticeTest
+javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/PinCredential.java tests/PinCredentialTest.java \
     src/app/ssmcp/relay/AppLockPolicy.java tests/AppLockPolicyTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.PinCredentialTest
@@ -59,6 +62,9 @@ java -cp "$work/device-approval-checks" app.ssmcp.relay.PluginCommandTest
 javac -encoding UTF-8 -d "$work/device-approval-checks" \
     src/app/ssmcp/relay/AccountIdentity.java tests/AccountIdentityTest.java
 java -cp "$work/device-approval-checks" app.ssmcp.relay.AccountIdentityTest
+javac -encoding UTF-8 -d "$work/device-approval-checks" \
+    src/app/ssmcp/relay/PhoneTraffic.java tests/PhoneTrafficTest.java
+java -cp "$work/device-approval-checks" app.ssmcp.relay.PhoneTrafficTest
 
 # Package a separately signed companion, installed only after the user chooses it.
 service=build/ssmcp-service.apk

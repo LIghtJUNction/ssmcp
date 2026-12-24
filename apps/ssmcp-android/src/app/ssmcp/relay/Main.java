@@ -80,10 +80,13 @@ public final class Main extends Surface {
     private JSONObject profile=new JSONObject();
     private final Handler clock=new Handler(Looper.getMainLooper());
     private int approvals;
-    private boolean managed;
+    private boolean managed,relayFilesystem;
     private final Runnable refreshInbox=()->{if(visible && mode.equals("home") && tab==2 && !busy)reloadInbox();};
-    private LinearLayout queue,content;
-    private String inboxText;
+    private LinearLayout queue,noticeQueue,content;
+    private String inboxText,noticeText,noticeAccount="";
+    private boolean noticeLoading;
+    private int noticeRequest;
+    private final java.util.Set<String> nativeNoticeIds=new java.util.HashSet<>();
     private final BrowseStore store=new BrowseStore();
     private final Runnable releaseConnection=()->IO.execute(store::close);
     private Page activePage;
@@ -189,7 +192,8 @@ public final class Main extends Surface {
         desk.close();reset();releaseConnection.run();super.onDestroy();
     }
     private void reset(){
-        generation++;desk.resetPreviewContext();busy=false;queue=null;
+        generation++;desk.resetPreviewContext();busy=false;queue=null;noticeQueue=null;
+        noticeLoading=false;noticeRequest++;noticeText=null;noticeAccount="";nativeNoticeIds.clear();
         announcement=null;refreshIcon=null;manual=false;submitting=false;feedback++;badgeRequest++;
         activePage=null;displayed=null;content=null;hint=null;inboxText=null;directoryQuery="";
         awaitingBrowser=false;retrySignIn=null;
@@ -215,7 +219,11 @@ public final class Main extends Surface {
             if(current==null){finish();return;}
             show();return;
         }
-        if("list".equals(mode)||"file".equals(mode)){
+        if(FhsLayout.projected(mode)){
+            int pos=location.lastIndexOf('/');
+            String prev=pos<=0?"/":location.substring(0,pos);
+            if("/".equals(location)||"/".equals(prev))home(0);else browseFhs(prev);
+        }else if("list".equals(mode)||"file".equals(mode)){
             int pos=location.lastIndexOf('/');
             String prev=pos<=0?"/":location.substring(0,pos);
             if(location.equals("/") || (tab==0&&prev.equals("/_hosts")))home(tab);
@@ -426,7 +434,7 @@ public final class Main extends Surface {
     }
     private void choose(Relay r){
         desk.resetPreviewContext();
-        username="";current=r;approvals=0;lastBadge=0;managed=false;profile=new JSONObject();
+        username="";current=r;approvals=0;lastBadge=0;managed=false;relayFilesystem=false;profile=new JSONObject();
         if(r==null)connect("",false);
         else{
             getSharedPreferences("relays",0).edit().remove("pending").apply();
@@ -435,6 +443,9 @@ public final class Main extends Surface {
     }
     private void home(int index){tab=index;mode="home";location="";show();}
     private void browse(String path){mode="list";location=path;show();}
+    private void browseFhs(String path){tab=0;mode="fhs-list";location=path;show();}
+    private void fileFhs(String path){tab=0;mode="fhs-file";location=path;show();}
+
     private void file(String path){
         if(!ImagePreviewPolicy.mime(path).isEmpty()){desk.previewImage(current,path);return;}
         mode="file";location=path;show();
@@ -461,14 +472,19 @@ public final class Main extends Surface {
         nav=add(root,line(false));
         navigation();
         space(page,16);
-        String heading=top?new String[]{lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")}[tab]:
+        String heading=top?new String[]{lang("文件","Files"),lang("资源","Resources"),lang("通知与授权","Notifications")}[tab]:
                 "resource".equals(mode)?resourceName:"tools".equals(mode)?lang("可用工具","Tools"):
                 Directory.basename(location);
+        if("list".equals(mode)){
+            int split=location.lastIndexOf('/');
+            String parent=split<=0?"/":location.substring(0,split);
+            heading="/".equals(location)?lang("传统挂载根目录","Legacy mount root"):legacyTitle(parent,location,heading);
+        }
         TextView header=title(page,heading);
         header.setMaxLines(3);header.setEllipsize(TextUtils.TruncateAt.END);
         if(!top && !"tools".equals(mode)){
             space(page,8);
-            if("list".equals(mode)||"file".equals(mode))breadcrumbs(page,location);
+            if(FhsLayout.listMode(mode)||FhsLayout.fileMode(mode))breadcrumbs(page,location);
             else {
                 TextView path=text(page,location,13,sub,false);
                 path.setTextIsSelectable(true);path.setMaxLines(4);
@@ -482,12 +498,13 @@ public final class Main extends Surface {
             announcement.setPadding(0,0,0,dp(12));
             announcement.setVisibility(View.GONE);
             hit(announcement,0,8,()->RelayPanel.open(this,current));
-            row(page,"folder",lang("浏览全部文件","Browse all files"),
-                    lang("挂载和共享资源","Mounts and shared resources"),blue,()->browse("/"));
-            space(page,8);
+
         }
-        if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
-        if("list".equals(mode))directorySearch(page);
+        if(FhsLayout.projected(mode)){
+            text(page,lang("只读 Linux 目录 · 写入、编辑和执行需切换传统挂载","Read-only Linux layout · use legacy mounts for editing or execution"),13,sub,false);
+            space(page,8);
+        }else if("list".equals(mode)||"file".equals(mode))desk.actions(page,current,location,"file".equals(mode));
+        if(FhsLayout.listMode(mode))directorySearch(page);
         content=add(page,line(true));
         activePage=new Page(current,tab,mode,location);
         sync(false);
@@ -501,11 +518,16 @@ public final class Main extends Surface {
         for(int i=0;i<prefixes.size();i++){
             String prefix=prefixes.get(i);
             if(i>0)put(trail,type("›",16,sub,false),wrap,wrap,0);
-            TextView crumb=put(trail,type(i==0?lang("根目录","Root"):Directory.basename(prefix),14,
+            String label=i==0?(FhsLayout.projected(mode)?lang("根目录","Root"):lang("传统根目录","Legacy root")):
+                    FhsLayout.projected(mode)?Directory.basename(prefix):legacyTitle(prefixes.get(i-1),prefix,Directory.basename(prefix));
+            TextView crumb=put(trail,type(label,14,
                     i+1==prefixes.size()?ink:blue,i+1==prefixes.size()),wrap,dp(48),0);
             crumb.setGravity(Gravity.CENTER);pad(crumb,10,0);
             crumb.setContentDescription(prefix);
-            if(i+1<prefixes.size())hit(crumb,0,12,()->browse(prefix));
+            if(i+1<prefixes.size())hit(crumb,0,12,()->{
+                if(FhsLayout.projected(mode)){if("/".equals(prefix))home(0);else browseFhs(prefix);}
+                else browse(prefix);
+            });
         }
         viewport.post(()->viewport.scrollTo(trail.getWidth(),0));
     }
@@ -524,7 +546,7 @@ public final class Main extends Surface {
             @Override public void onTextChanged(CharSequence s,int start,int before,int count){
                 directoryQuery=s.toString();
                 if(displayed!=null && content!=null && activePage!=null && activePage.current()
-                        && "list".equals(mode)){
+                        && FhsLayout.listMode(mode)){
                     content.removeAllViews();entries(content,displayed,false);
                 }
             }
@@ -623,6 +645,8 @@ public final class Main extends Surface {
         displayed=s;
         content.removeAllViews();
         profile=s.profile;managed=profile.optBoolean("managed");
+        if(s.info!=null&&s.info.optJSONObject("serverInfo")!=null)
+            relayFilesystem="ssmcp-filesystem".equals(s.info.optJSONObject("serverInfo").optString("name"));
         if(activePage.slot==2 && !managed)refreshIcon.setVisibility(View.GONE);
         if(!managed&&approvals!=0){approvals=0;navigation();}
         if("home".equals(mode)&&tab==2)authorization(content);
@@ -658,7 +682,7 @@ public final class Main extends Surface {
     }
     private void navigation(){
         nav.removeAllViews();pad(nav,12,9);
-        String[] names={lang("文件","Files"),lang("资源","Resources"),lang("授权","Approvals")},icons={"folder","grid","shield"};
+        String[] names={lang("文件","Files"),lang("资源","Resources"),lang("通知","Notices")},icons={"folder","grid","shield"};
         for(int i=0;i<3;i++){
             final int n=i;int c=tab==i?blue:sub;
             LinearLayout tile=put(nav,line(true),0,wrap,1);tile.setGravity(Gravity.CENTER);
@@ -680,6 +704,15 @@ public final class Main extends Surface {
         }
         if(e instanceof Mcp.HumanAction){
             add(body,button(lang("打开授权页","Open approval page"),true,()->openAccess(((Mcp.HumanAction)e).url)));
+            space(body,10);
+        }
+        if(e instanceof Mcp.FhsUnavailable || (activePage!=null&&FhsLayout.manualLegacyRoot(activePage.screen,activePage.slot))){
+            // Explicit user choice only. A historical root-only relay may lack /_hosts.
+            // Never reinterpret a failed projected path or retry an unauthorized action.
+            add(body,button(lang("打开传统挂载根目录","Open legacy mount root"),false,()->browse("/")));
+            space(body,10);
+            if(managed&&!worker())add(body,button(lang("在网页查看目录及共享","Open web mounts and shares"),false,
+                    ()->openAccess(current.portal(profile,"mounts"))));
             space(body,10);
         }
         add(body,button(lang("重试","Retry"),false,this::refresh));
@@ -720,9 +753,50 @@ public final class Main extends Surface {
             if(keyboard && index<rows.getChildCount())rows.getChildAt(index).requestFocus();
         });
     }
+    private String legacyTitle(String parent,String path,String name){
+        if(!relayFilesystem)return name;
+        if(Directory.device(path))return name.startsWith("~")?name.substring(1):name;
+        if(!"/".equals(parent))return name;
+        switch(path){
+            case "/_hosts":return lang("设备","Devices");
+            case "/_host":return lang("主设备（传统快捷入口）","Primary device (legacy shortcut)");
+            case "/_users":return lang("用户","Users");
+            case "/_teams":return lang("用户组","Groups");
+            case "/_shared":return lang("共享资源","Shared resources");
+            case "/_skills":return lang("中继技能","Relay skills");
+            case "/_admin":return lang("管理资源","Administration");
+            default:return name;
+        }
+    }
+    private void layoutNotice(LinearLayout l,Snapshot s){
+        if(s.fhs){
+            text(l,lang("Linux 目录 · 只读","Linux layout · read-only"),16,ink,true);
+            text(l,lang("仅显示中继已开放的目录，个人目录不自动重复显示设备。共享资源可从网页或传统根目录浏览。","Only relay-provided directories appear; personal directories do not duplicate devices automatically. Browse shares through the web or legacy root."),13,sub,false);
+        }else{
+            text(l,lang("兼容模式 · 此中继未开放完整只读 Linux 目录","Compatibility mode · Full read-only Linux layout unavailable"),14,sub,true);
+        }
+        space(l,8);
+        if(s.fhs||!s.single)row(l,"folder",lang("传统挂载根目录","Legacy mount root"),
+                lang("现有文件与权限管理入口","Existing files and access management"),sub,()->browse("/"));
+        if(managed&&!worker())row(l,"folder",lang("网页目录与共享","Web mounts and shared resources"),
+                lang("打开中继网页导航","Open relay web navigation"),sub,()->openAccess(current.portal(profile,"mounts")));
+        space(l,12);
+    }
+    private void readOnlyProperties(JSONObject item){
+        LinearLayout l=line(true);
+        text(l,Directory.name(item.optString("name"),item.optString("path")),23,ink,true);
+        space(l,10);
+        text(l,item.optString("path"),14,sub,false).setTextIsSelectable(true);
+        text(l,lang("只读目录布局 · 权限 ","Read-only layout · Mode ")+item.optString("mode","—"),14,sub,false);
+        String url=item.optString("access_url","");
+        if(!url.isEmpty()&&!worker()){
+            space(l,12);add(l,button(lang("查看原资源权限页","Open original resource access page"),false,()->openAccess(url)));
+        }
+        sheet(l);
+    }
     private void entries(LinearLayout l,Snapshot s,boolean home){
-        String parent=home?(s.single?"/":"/_hosts"):location;
-        boolean scoped=Directory.scope(parent);
+        String parent=home?(s.fhs||s.single?"/":"/_hosts"):location;
+        boolean scoped=!s.fhs&&Directory.scope(parent);
         JSONArray items=s.items;
         List<JSONObject> entries=new ArrayList<>();
         for(int i=0;i<items.length();i++){
@@ -730,10 +804,11 @@ public final class Main extends Surface {
             if(entry!=null)entries.add(entry);
         }
         if(!home || scoped)items=new JSONArray(Directory.visible(entries,item->
-                Directory.name(item.optString("name"),item.optString("path")),
+                (s.fhs?Directory.name(item.optString("name"),item.optString("path")):legacyTitle(parent,item.optString("path"),Directory.name(item.optString("name"),item.optString("path")))),
                 item->"directory".equals(item.optString("kind")),home?"":directoryQuery,scoped));
         int count=items.length();
-        if(home){
+        if(home)layoutNotice(l,s);
+        if(home&&!s.fhs){
             LinearLayout summary=add(l,line(false));
             if(!s.single){
                 View dot=put(summary,new View(this),dp(8),dp(8),0);
@@ -745,7 +820,7 @@ public final class Main extends Surface {
             action.setGravity(Gravity.CENTER);pad(action,10,0);hit(action,0,18,this::code);
             space(l,12);
         }
-        if(!home && !worker() && count>0){
+        if(!s.fhs && !home && !worker() && count>0){
             for(int i=0;i<count;i++){
                 JSONObject item=items.optJSONObject(i);
                 if(item!=null&&item.has("access_url")){
@@ -754,12 +829,21 @@ public final class Main extends Surface {
             }
         }
         if(count==0){
-            text(l,home&&!s.single?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
+            text(l,home&&!s.single&&!s.fhs?lang("还没有设备在线","No devices online"):directoryQuery.trim().isEmpty()?
                     lang("此目录为空","Empty folder"):lang("没有匹配的项目","No matching items"),16,sub,false);return;
         }
         paged(l,items,(rows,item)->{
             String path=item.optString("path"),perms=item.optString("mode");
             boolean dir="directory".equals(item.optString("kind"));
+            if(s.fhs){
+                String name=Directory.name(item.optString("name"),path);
+                String detail=dir?lang("目录","Folder"):item.has("size")?
+                        android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
+                LinearLayout row=row(rows,dir?"/mnt".equals(parent)?deviceIcon(name):"folder":"doc",name,
+                        detail,dir?blue:sub,dir?()->browseFhs(path):()->fileFhs(path));
+                row.setOnLongClickListener(v->{readOnlyProperties(item);return true;});
+                return;
+            }
             boolean host=home&&!s.single || "/_hosts".equals(location) || (dir && Directory.device(path));
             String name=Directory.name(item.optString("name"),path);
             boolean executable=!dir && Directory.executable(perms);
@@ -767,7 +851,7 @@ public final class Main extends Surface {
             String detail=host?null:dir?lang("目录","Folder"):executable?lang("可执行挂载","Executable"):item.has("size")?
                     android.text.format.Formatter.formatShortFileSize(Main.this,item.optLong("size")):lang("文件","File");
             Runnable click=dir?()->browse(path):executable&&Workbench.interpreter(path)?()->desk.terminal(current,path):executable?()->properties(item):()->file(path);
-            String title=name;
+            String title=legacyTitle(parent,path,name);
             if(scoped && dir && "$$skills".equals(name)){
                 title=lang("本地技能（旧挂载）","Local skills (legacy mount)");
                 detail=lang("独立共享目录","Separate share");
@@ -853,6 +937,15 @@ public final class Main extends Surface {
     }
     // This is browser-only: no app session or management token is exported.
     private void openAccessTab(String url,String origin){
+        openAccessTab(url,origin,()->true);
+    }
+    private boolean allowBrowserLaunch(java.util.function.BooleanSupplier stillCurrent){
+        if(stillCurrent.getAsBoolean())return true;
+        note(lang("请求状态已变更，请刷新","Request changed. Refresh."));
+        return false;
+    }
+    private void openAccessTab(String url,String origin,java.util.function.BooleanSupplier stillCurrent){
+        if(!allowBrowserLaunch(stillCurrent))return;
         Intent tabIntent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
         Bundle options=new Bundle();
         options.putBinder("android.support.customtabs.extra.SESSION",null);
@@ -874,12 +967,17 @@ public final class Main extends Surface {
         if(selected!=null){
             try{
                 tabIntent.setPackage(selected);
+                if(!allowBrowserLaunch(stillCurrent))return;
                 returningFromAccess=true;startActivity(tabIntent);return;
             }catch(ActivityNotFoundException|SecurityException unavailable){returningFromAccess=false;}
         }
-        new AlertDialog.Builder(this).setTitle(lang("需要在中继确认","Confirm on the relay"))
-                .setMessage("当前浏览器不支持应用内标签。可以选择在浏览器中打开 "+origin+"。")
+        showBrowserFallback(url,origin,stillCurrent);
+    }
+    private AlertDialog showBrowserFallback(String url,String origin,java.util.function.BooleanSupplier stillCurrent){
+        return new AlertDialog.Builder(this).setTitle(lang("需要在中继确认","Confirm on the relay"))
+                .setMessage(lang("当前浏览器不支持应用内标签。可以选择在浏览器中打开 ","Your browser does not support in-app tabs. You can open ")+origin+lang("。"," in your browser."))
                 .setNegativeButton(lang("取消","Cancel"),null).setPositiveButton(lang("打开浏览器","Open browser"),(d,i)->{
+                    if(!allowBrowserLaunch(stillCurrent))return;
                     returningFromAccess=true;browser(url);
                 }).show();
     }
@@ -896,7 +994,7 @@ public final class Main extends Surface {
         }
         space(l,20);
         if(s.shell)row(l,"terminal",lang("终端","Terminal"),"MCP Shell",blue,()->desk.terminal(current,""));
-        if(s.shell)row(l,"folder",lang("挂载目录","Mounts"),lang("设备与共享资源","Devices and shared resources"),blue,()->browse("/"));
+        if(s.shell)row(l,"folder",lang("挂载目录","Mounts"),lang("设备与共享资源","Devices and shared resources"),blue,()->home(0));
         if(s.tools.length()>0)row(l,"grid",lang("可用工具","Tools"),s.tools.length()+lang(" 项"," items"),sub,()->{mode="tools";show();});
         section(l,lang("MCP 资源","MCP resources"));
         if(s.items.length()==0){
@@ -927,7 +1025,10 @@ public final class Main extends Surface {
             || "worker".equals(profile.optString("kind"));}
     private void authorization(LinearLayout l){
         if(managed){
-            queue=add(l,line(true));reloadInbox();
+            queue=add(l,line(true));
+            section(l,lang("资源授权通知","Resource access notices"));
+            noticeQueue=add(l,line(true));
+            reloadInbox();
         }else{
             text(l,lang("此中继需要在确认页完成审批。","This relay requires approval on its website."),15,sub,false);
         }
@@ -936,6 +1037,26 @@ public final class Main extends Surface {
         if(!worker())row(l,"folder",lang("管理资源权限","Manage resource access"),lang("选择挂载，长按查看或修改权限","Press and hold a mount to review access"),sub,
                 ()->{tab=0;browse("/_hosts");});
         if(managed)row(l,"bell",lang("审批通知","Approval alerts"),notificationState(),sub,this::notifySheet);
+    }
+    private boolean ownerNoticeContext(Page target,Relay relay){
+        return visible && !gate.blocked() && activePage==target && current!=null
+                && current.id.equals(relay.id) && target.current() && relay.current(target.epoch)
+                && !isFinishing() && !isDestroyed();
+    }
+    private void openOwnerNotice(Page target,Relay relay,String url,long expires){
+        // A delayed fallback dialog must not outlive the exact account, page,
+        // app lifecycle, lock or approval expiry. The browser still owns
+        // its own authentication and explicit human confirmation.
+        openAccessTab(url,relay.origin,ownerNoticeGuard(target,relay,url,expires));
+    }
+    private java.util.function.BooleanSupplier ownerNoticeGuard(Page target,Relay relay,String url,long expires){
+        return ()->ownerNoticeContext(target,relay) && (expires==0
+                ?url.equals(relay.origin+"/account/grants") || url.equals(relay.origin+"/account/notifications")
+                :expires>Relay.now() && OwnerNotice.reviewLink(relay.origin,url));
+    }
+    private void ownGrantLink(LinearLayout l,Page target,Relay relay){
+        row(l,"lock",lang("我的授权与撤销","My grants and revocation"),lang("在中继核对并确认撤销","Review and confirm revocation on the relay"),sub,
+                ()->openOwnerNotice(target,relay,relay.origin+"/account/grants",0));
     }
     private void reloadInbox(){
         if(queue==null||busy||!managed)return;
@@ -950,32 +1071,121 @@ public final class Main extends Surface {
             refreshed(true);lastBadge=BrowseStore.now();
             JSONArray raw=box.optJSONArray("requests"),items=new JSONArray();
             if(raw!=null)Watch.reconcile(this,r,target.epoch,raw);
-            if(raw!=null)for(int i=0;i<raw.length();i++)
-                if(Review.valid(raw.optJSONObject(i)))items.put(raw.optJSONObject(i));
+            nativeNoticeIds.clear();
+            if(raw!=null)for(int i=0;i<raw.length();i++){
+                JSONObject req=raw.optJSONObject(i);
+                if(!Review.valid(req))continue;
+                items.put(req);
+                if("tap".equals(req.optString("mode")) && req.optString("id").matches("[a-f0-9]{32}"))
+                    nativeNoticeIds.add(req.optString("id"));
+            }
             String account=box.optString("account");
             String signature=account+"\n"+items;
             if(visible)clock.postDelayed(refreshInbox,20000);
-            if(signature.equals(inboxText))return;
-            inboxText=signature;
-            l.removeAllViews();approvals=0;
-            username=account;
-            TextView owner=text(l,account.isEmpty()?r.label:account,14,sub,true);
-            if(!account.isEmpty())hit(owner,0,10,()->RelayPanel.copy(this,account));
-            space(l,18);
-            if(items!=null)for(int i=0;i<items.length();i++){
-                JSONObject req=items.optJSONObject(i);
-                if(!Review.valid(req))continue;
-                approvals++;
-                boolean number="number".equals(req.optString("mode"));
-                row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
+            if(!signature.equals(inboxText)){
+                inboxText=signature;
+                l.removeAllViews();approvals=0;
+                username=account;
+                TextView owner=text(l,account.isEmpty()?r.label:account,14,sub,true);
+                if(!account.isEmpty())hit(owner,0,10,()->RelayPanel.copy(this,account));
+                space(l,18);
+                for(int i=0;i<items.length();i++){
+                    JSONObject req=items.optJSONObject(i);
+                    if(!Review.valid(req))continue;
+                    approvals++;
+                    boolean number="number".equals(req.optString("mode"));
+                    row(l,number?"key":"shield",req.optString("title"),req.optString("detail"),blue,()->{returningFromAccess=true;Review.open(this,r,req);});
+                }
+                if(approvals==0)row(l,"yes",lang("暂无待审批请求","No pending requests"),null,good,null);
+                navigation();
             }
-            if(approvals==0)row(l,"yes",lang("暂无待审批请求","No pending requests"),null,good,null);
-            navigation();
+            // Render the legacy, already-authorized approvals immediately.
+            // Optional notices must never hold up this list or its Watch IPC.
+            if(!account.equals(noticeAccount)){
+                noticeAccount=account;noticeText=null;noticeRequest++;noticeLoading=false;
+                if(noticeQueue!=null)noticeQueue.removeAllViews();
+            }
+            reloadNotices(r,target,account);
         },e->{
             busy=false;refreshed(false);inboxText=null;l.removeAllViews();approvals=0;navigation();
+            noticeRequest++;noticeLoading=false;noticeAccount="";noticeText=null;nativeNoticeIds.clear();
+            if(noticeQueue!=null){
+                noticeQueue.removeAllViews();
+                text(noticeQueue,lang("资源通知暂不可用","Resource notices unavailable"),14,sub,false);
+            }
             if(visible)clock.postDelayed(refreshInbox,30000);
             row(l,"refresh",error(e),lang("点按重试","Tap to retry"),red,this::reloadInbox);
         });
+    }
+    private void reloadNotices(Relay r,Page target,String account){
+        if(noticeQueue==null || noticeLoading || !ownerNoticeContext(target,r))return;
+        LinearLayout l=noticeQueue;int request=++noticeRequest;
+        noticeLoading=true;
+        if(l.getChildCount()==0)text(l,lang("正在读取资源通知…","Loading resource notices…"),14,sub,false);
+        run(()->r.notifications(target.epoch),notices->{
+            if(request!=noticeRequest)return;
+            noticeLoading=false;
+            if(!ownerNoticeContext(target,r) || l!=noticeQueue || !account.equals(noticeAccount))return;
+            renderNotices(l,r,target,account,notices);
+        },error->{
+            if(request!=noticeRequest)return;
+            noticeLoading=false;
+            if(!ownerNoticeContext(target,r) || l!=noticeQueue || !account.equals(noticeAccount))return;
+            noticeText=null;l.removeAllViews();
+            row(l,"refresh",lang("资源通知暂不可用","Resource notices unavailable"),lang("点按重试","Tap to retry"),red,
+                    ()->reloadNotices(r,target,account));
+        });
+    }
+    private void renderNotices(LinearLayout l,Relay r,Page target,String account,JSONObject notices){
+        // Byte-identical replies may cross an expiry boundary in background.
+        StringBuilder expiryState=new StringBuilder();
+        JSONArray entries=notices==null?null:notices.optJSONArray("notifications");
+        if(entries!=null)for(int i=0;i<Math.min(entries.length(),100);i++){
+            JSONObject item=entries.optJSONObject(i);
+            expiryState.append(item!=null && item.optLong("expires_at")>Relay.now()?'1':'0');
+        }
+        String signature=account+"\n"+notices+"\n"+new java.util.TreeSet<>(nativeNoticeIds)+"\n"+expiryState;
+        if(signature.equals(noticeText))return;
+        noticeText=signature;l.removeAllViews();
+        if(notices==null){
+            text(l,lang("此中继尚未提供资源通知列表。原有审批仍可使用。","This relay does not yet provide resource notices. Existing approvals remain available."),14,sub,false);
+            return;
+        }
+        if(account.isEmpty() || !account.equals(notices.optString("account")) || entries==null){
+            text(l,lang("资源通知格式不可用","Resource notices unavailable"),14,sub,false);
+            return;
+        }
+        if(notices.has("in_app_enabled") && Boolean.FALSE.equals(notices.opt("in_app_enabled"))){
+            text(l,lang("已在中继关闭应用内资源通知；原有审批保持可用。","In-app resource notices are disabled on this relay. Existing approvals remain available."),14,sub,false);
+            row(l,"web",lang("中继通知设置","Relay notification settings"),null,sub,
+                    ()->openOwnerNotice(target,r,r.origin+"/account/notifications",0));
+            ownGrantLink(l,target,r);
+            return;
+        }
+        int shown=0,duplicates=0;
+        for(int i=0;i<Math.min(entries.length(),100);i++){
+            JSONObject item=entries.optJSONObject(i);
+            if(item==null || !OwnerNotice.valid(item.optString("kind"),item.optString("status"),
+                    item.optString("title"),item.optLong("expires_at")))continue;
+            String status=item.optString("status"),title=item.optString("title"),url=item.optString("review_url","");
+            boolean pending="pending".equals(status) && item.optLong("expires_at")>Relay.now();
+            String id=OwnerNotice.actionId(r.origin,url);
+            // Keep the native human Review when the exact same pending
+            // resource action is also in the notice projection.
+            if(pending && id!=null && nativeNoticeIds.contains(id)){duplicates++;continue;}
+            String detail=pending?lang("等待确认","Pending review"):"expired".equals(status)||"pending".equals(status)
+                    ?lang("已过期","Expired"):lang("已处理","Handled");
+            ++shown;
+            row(l,"shield",title,detail,pending?blue:sub,pending&&id!=null?
+                    ()->openOwnerNotice(target,r,url,item.optLong("expires_at")):null);
+        }
+        if(duplicates>0)text(l,lang("可直接审批的资源请求已列在上方。","Requests available for native approval are listed above."),13,sub,false);
+        if(shown==0 && duplicates==0)text(l,lang("当前没有可显示的资源通知","No resource notices to show"),14,sub,false);
+        if(notices.optBoolean("has_more"))text(l,lang("更多记录可在中继查看","More items on the relay"),13,sub,false);
+        row(l,"web",lang("中继通知页面","Relay notification page"),null,sub,
+                ()->openOwnerNotice(target,r,r.origin+"/account/notifications",0));
+        text(l,lang("此列表显示中继当前可用记录，并非永久历史。","This list shows records currently retained by the relay, not permanent history."),13,sub,false);
+        ownGrantLink(l,target,r);
     }
     private void code(){
         LinearLayout l=line(true);

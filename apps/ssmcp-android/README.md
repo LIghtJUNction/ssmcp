@@ -39,7 +39,9 @@
 
 ## 设备、终端与文件
 
-首页「文件」优先提供「浏览全部文件」，也保留在线设备入口。进入目录后可点按面包屑返回上层，输入名称即时筛选当前已返回的目录条目（不会跨目录搜索或发送额外网络请求）。目录和文件按名称分组排序，挂载说明和技能保留原有优先级。点在线设备查看挂载，长按设备打开会话、后台进程和访问权限。长按文件可管理共享，目录里可以上传文件或新建文本。点按 JPG / JPEG、PNG、WebP 可在应用内预览（8 MiB 以内，超大图像会限制解码尺寸；动画 WebP 仅显示静态帧），图片不会写入共享存储，离开页面或切到后台即关闭。编辑器支持 256 KiB 以内的 UTF-8 文件，其他文件用系统文件选择器下载。上传新文件不会覆盖同名文件。大文件上传需要中继和设备支持 HTTPS 文件传输。
+首页「文件」先核对当前账户根目录的真实布局能力。只有中继明确支持 schema 2 的完整只读 FHS 投影（包括 ls、stat、read）时，才展示中继实际返回的 Linux 根目录；当前版本的只读投影提供 /home 和 /mnt。个人目录不自动复制设备目录，尚未启用的个人挂载、/srv、公开工具不会由应用凭空创建。进入用户目录仍按中继权限检查。只读视图仅浏览、预览有界 UTF-8 文本和查看权限信息，不提供编辑、创建、上传、执行或修改权限。当前旧版中继、部分能力或默认关闭投影的中继显示明确的兼容模式；已有设备、传统挂载根目录和网页导航仍可手动打开。传统根目录的系统入口使用易读标签，真实路径不改动。遇到权限、网络、协议或路径不一致错误时不会自动改走传统路径。仅提供显式的传统根目录入口，兼容不提供 /_hosts 的旧中继。
+
+传统挂载目录保留原有可用功能：点在线设备查看挂载，长按设备打开会话、后台进程和访问权限。长按文件可管理共享，目录里可以上传文件或新建文本。点按 JPG / JPEG、PNG、WebP 可在应用内预览（8 MiB 以内，超大图像会限制解码尺寸；动画 WebP 仅显示静态帧），图片不会写入共享存储，离开页面或切到后台即关闭。编辑器支持 256 KiB 以内的 UTF-8 文件，其他文件用系统文件选择器下载。上传新文件不会覆盖同名文件。大文件上传需要中继和设备支持 HTTPS 文件传输。两种布局都可点按面包屑返回上层，输入名称只筛选当前已返回的目录条目。
 
 输入 `ls`，每行显示一个名称，目录以 `/` 结尾。输入 `stat 路径` 查看权限、类型和大小。`pwd` 只显示当前路径。命令成功后不显示退出码。应用保留命令输出和文件中的 JSON。
 
@@ -70,6 +72,11 @@
 从 0.2.11 起，连接页无需登录即可打开「本机服务」，也可从已登录的「本机服务 → 本机 Root 服务与 Android MCP」进入。点击授权 Root 后可查看状态、启动、停止、重启，或直接编辑模块的 `/data/adb/ssmcp/config.toml`。保存时使用 CLI 的 `config save`，校验主文件和全部启用的 `config.d` 片段，若磁盘内容在编辑期间变化则拒绝覆盖。挂载改动遵循原有热加载逻辑；连接设置修改后手动重启。不会自动改写片段、环境文件、授权策略或重启现有连接。
 
 ### 本机流量统计 / Local traffic
+
+「流量与订单」页将中继账号计量、手机实际收发、本机模块和流量分类分开。手机部分使用 Android 公开 TrafficStats 网络层累计计数（自本次开机），显示整机、移动网络、非移动网络估计及 Manager 自身 UID；重启重新累计。非移动网络差值包含 Wi-Fi 和其他非移动接口，两次系统读取非原子，差值异常或 API 不支持时显示未知。Manager 的 UID 用量属于整机的一部分，与本机模块或独立发布端不等同。设备计数即时读取、不保存、不上传、不增加权限；不代表运营商账单。副屏、文件、工具调用和心跳尚无可独立核算的传输字节，保持未知，不推断或累加。
+
+The account traffic page also shows live Android network-layer counters since boot: whole device, mobile networks, non-mobile estimate (including Wi-Fi and other interfaces) and the Manager's own UID. No new permission, persistence or telemetry upload. Missing or inconsistent counters remain unknown. This view does not measure carrier billing or attribute the shared publisher stream to screens, files, tools or heartbeat bytes. The local-module viewer is a separate explicitly authorized path.
+
 
 打开「本机服务 → 授权 Root 并检查」，新版模块与 Manager 会显示本机当月中继传输有效负载总量、上传/下载以及每个已配置 `user@relay` 连接标签的统计；更改标签或端口会开始独立统计项。使用 UTC 自然月，从启用新版模块记录之日起累计；旧版或不可读取的数据呈现「暂不可用」，历史流量保持未知。模块私有目录分别保留至多 62 个连续记录日期和 62 个时间断层日期、64 个独立连接（超出合并至其他），每 5 秒尝试原子保存累积计数，正常停止时限时补存；突然退出或存储故障可能遗漏未持久化的样本。发生系统时钟异常跳变或跨日断层时，将异常范围独立记录，从不用于淘汰既有连续历史，并标注统计受限；系统本地时间没有外部授时保证。较旧的检查点可能表示空闲、服务停止或保存延迟。
 
@@ -212,3 +219,13 @@ wait "$fixture"
 客户端在授权服务器元数据中发现 `ssmcp_management_endpoint` 与 `ssmcp_account_management`。根资源 `/mcp` 的原生客户端使用 PKCE，并在授权页单独确认账户权限。审批和账户接口仅接收绑定到本站的管理授权。账户视图使用管理端点的 `?view=account`，GET 返回账户信息和可用操作，POST 提交明确的操作。管理员资格由服务器核验。
 
 Meter 通过 `[mobile_username_policy]` 的 `enabled`、`min`、`max` 控制改名。Worker 支持 `SSMCP_RENAME=disabled`、`SSMCP_USERNAME_MIN` 和 `SSMCP_USERNAME_MAX`，改名后保留部署时的原连接名以兼容现有设备。
+
+### FHS 导航回归
+
+使用已有的本地 JVM org.json 测试 jar 运行以下合成中继测试（不需要手机或中继凭据）：
+
+```sh
+bash tests/run-fhs-navigation-fixture.sh /path/to/org.json.jar
+```
+
+测试实际 MCP HTTP 调用、完整/部分/关闭/旧版能力、错误不可回退、目录项和文件范围验证，以及现有协议协商和目录显示逻辑。
