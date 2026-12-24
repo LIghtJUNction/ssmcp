@@ -95,6 +95,10 @@ Desktop Commander offers file and terminal tools that execute under the publishe
 | `ssmcp plugin update ID [FILE] [--yes]` | Replace with the bundled manifest (or a local manifest for the same ID); explicitly confirm changes to an enabled plugin with `--yes`. |
 | `ssmcp plugin remove ID` | Remove the managed fragment, not its external program or data. |
 
+### Omarchy plugin manager
+
+Open SSMCP's bar panel and choose **Plugin manager**. The inventory combines the bundled registry with actual installed fragments; transport, external-runtime availability and platform runtime companions are shown separately. A preset installation does not install or start its external program. The currently reviewed settings schema exposes the p2mcp port while disabled. Review the exact manifest before enabling or updating; a changed fingerprint or stale setting is rejected and requires a fresh review. Cancel leaves the fragment unchanged. No third-party program or Android runtime is automatically installed from the desktop panel.
+
 The configuration schema deliberately exposes only settings whose values can be constrained and reviewed, initially the p2mcp port. Arbitrary stdio commands, arguments and credential references are not editable through this interface. Android’s independent `ssmcp-unix` companion is a Magisk/KernelSU runtime module, not a normal MCP manifest: `plugin runtimes` reports its verified local state and module-manager update route when root access is available; non-root and other platforms report unavailable/unsupported rather than a fictitious installation.
 
 Commands return JSON; `--json` is accepted explicitly. Use `ssmcp -F ./work.toml plugin ...` for a specific publisher or `ssmcp plugin ... --system` for the system publisher configuration (requires appropriate permissions). Check which publisher configuration is actually running before making changes.
