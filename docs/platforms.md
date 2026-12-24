@@ -1,6 +1,6 @@
 # Platform verification
 
-[English setup](getting-started.md) · [中文入门](getting-started.zh-CN.md)
+[English setup](getting-started.md) · [中文入门](getting-started.zh-CN.md) · [Connection diagnosis / 连接诊断](connection-compatibility.md)
 
 The [official workflow](../.github/workflows/release.yml) separates native source builds from verification of published installers. Both modes use an existing release tag and its full commit SHA.
 

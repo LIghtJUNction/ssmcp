@@ -697,6 +697,11 @@ public final class Main extends Surface {
         body.removeAllViews();
         space(body,22);
         text(body,error(e),16,sub,false);space(body,20);
+        Mcp.Diagnosis diagnosis=Mcp.diagnose(e);
+        if(diagnosis==Mcp.Diagnosis.AUTH){
+            add(body,button(lang("重新登录","Sign in again"),true,()->reconnect(current)));
+            return;
+        }
         if(e instanceof Mcp.HumanAction){
             add(body,button(lang("打开授权页","Open approval page"),true,()->openAccess(((Mcp.HumanAction)e).url)));
             space(body,10);
@@ -711,8 +716,13 @@ public final class Main extends Surface {
             space(body,10);
         }
         add(body,button(lang("重试","Retry"),false,this::refresh));
-        space(body,10);
-        add(body,button(lang("重新登录","Sign in again"),false,()->reconnect(current)));
+        // A different account or fresh token cannot repair a transport,
+        // certificate or protocol error. Keep the account recovery option
+        // for ambiguous errors, and never send an automatic sign-in request.
+        if(diagnosis==Mcp.Diagnosis.OTHER || diagnosis==Mcp.Diagnosis.PERMISSION){
+            space(body,10);
+            add(body,button(lang("重新登录","Sign in again"),false,()->reconnect(current)));
+        }
     }
     private String deviceIcon(String name){
         String n=name.toLowerCase(Locale.ROOT);
