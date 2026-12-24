@@ -338,11 +338,12 @@ class Uploader:
                                 or receipt.get("sha256") != sha
                                 or receipt.get("status") not in ("partial", "complete")):
                             raise UploadError("invalid upload receipt")
+                        complete = receipt["status"] == "complete"
+                        if complete and received != size:
+                            raise UploadError("inconsistent completion")
                         confirmed = received
                         self.progress.emit("server_confirmed", size, confirmed, attempt=attempt + 1)
-                        if receipt["status"] == "complete":
-                            if received != size:
-                                raise UploadError("inconsistent completion")
+                        if complete:
                             return self._complete(path, size, sha)
                     elif status not in RECOVERABLE_HTTP:
                         raise UploadError(f"binary upload rejected (HTTP {status})")

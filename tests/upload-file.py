@@ -228,6 +228,19 @@ class Contract(unittest.TestCase):
         self.assertEqual([(e["stage"], e["offset"]) for e in map(json.loads, output.getvalue().splitlines())],
                          [("hashing", 0), ("hashing", 80), ("prepared", 0), ("reading_for_send", 0)])
 
+    def test_invalid_complete_receipt_has_no_confirmed_progress(self):
+        class BadReceipt(TestUploader):
+            def _request(self, method, url, body=None, headers=None):
+                self.calls.append((method, headers))
+                assert method == "PUT" and body.read(1024) == PAYLOAD
+                return 200, {}, json.dumps({"status": "complete", "offset": 1,
+                                            "size": len(PAYLOAD), "sha256": SHA}).encode()
+        output = io.StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(UploadError, "inconsistent completion"):
+            BadReceipt(progress=True).upload_file(self.source, DEST)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertFalse(any(e["stage"] in ("server_confirmed", "complete") for e in events))
+
     def test_progress_never_claims_completion_when_unconfirmed(self):
         class Lost(TestUploader):
             def _request(self, method, url, body=None, headers=None):
