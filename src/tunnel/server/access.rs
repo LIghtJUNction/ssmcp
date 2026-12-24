@@ -91,7 +91,7 @@ const MAX_SESSIONS: usize = 16_384;
 const OWNER_SESSION_LIMIT: usize = 128;
 const IDLE: Duration = Duration::from_secs(3600);
 const CONTEXT_IDLE: Duration = Duration::from_secs(300);
-const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "read /AGENTS.md               Read server instructions first\nread /_users/me/AGENTS.md     Read your account instructions\nread /_hosts/DEVICE/AGENTS.md Read device instructions before using it\nls /_skills                  Browse optional NAME/SKILL.md files in each scope\nhelp                         Show this help\nlayout [JSON]                Read supported namespace layouts without changing session\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected devices\nls /_host                    Browse this session's device\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Default)]
 pub(super) struct AccessSessions {
@@ -213,6 +213,23 @@ struct Target {
     path: String,
     display: String,
     projection: bool,
+}
+
+// The FUSE adapter is Linux-only. These are the Linux errno wire values,
+// independent of the OS hosting the relay (including Windows).
+fn system_file_error(message: &str, errno: u32) -> Value {
+    let mut result = tool_error(message);
+    result["structuredContent"] = json!({"errno":errno});
+    result
+}
+
+fn system_virtual_path(path: &str) -> bool {
+    path == "/_admin"
+        || path.starts_with("/_admin/")
+        || path
+            .strip_prefix("/_users/")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|name| name.eq_ignore_ascii_case("public"))
 }
 
 fn public_target_path(path: &str) -> Result<String, &'static str> {
@@ -377,6 +394,87 @@ impl Relay {
             .await
     }
 
+    async fn negotiated_system_resources(&self, bearer: &HeaderValue, client: &str) -> bool {
+        if !self
+            .meter
+            .as_ref()
+            .is_some_and(|meter| meter.system_resources_v1())
+        {
+            return false;
+        }
+        // No capability is inferred from an HTTP success alone. Legacy or
+        // disabled Meter uses the original user namespace, with original ACLs.
+        self.access_query(
+            bearer,
+            json!({"op":"system","path":"/","action":{"verb":"capabilities"}}),
+            client,
+        )
+        .await
+        .is_ok_and(|reply| reply["system_resources_version"] == 1 && reply["enabled"] == true)
+    }
+
+    async fn system_command(
+        &self,
+        bearer: &HeaderValue,
+        client: &str,
+        shell: &mut Shell,
+        verb: &str,
+        path: &str,
+        args: Option<Value>,
+    ) -> Result<Value, Value> {
+        if !matches!(verb, "stat" | "ls" | "read" | "exec" | "cd") {
+            return Err(system_file_error(
+                "System resources are read-only; file mutation and scope changes are unavailable",
+                30,
+            ));
+        }
+        let mut args = args.unwrap_or_else(|| json!({}));
+        if verb != "exec" {
+            if let Some(obj) = args.as_object_mut() {
+                obj.remove("path");
+            }
+        }
+        if !args.is_object() {
+            return Err(system_file_error("Invalid system resource arguments", 22));
+        }
+        let op = if verb == "cd" { "stat" } else { verb };
+        let data = self.access_query(bearer, json!({"op":"system","path":path,"action":{"verb":op,"args":args}}), client)
+            .await.map_err(|status| { let (message, errno) = match status {
+                StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => ("System resource permission denied", 13),
+                StatusCode::CONFLICT => ("Public account name conflicts with an existing account; contact the administrator", 13),
+                StatusCode::BAD_REQUEST => ("Invalid system resource arguments", 22),
+                StatusCode::NOT_FOUND => ("System resource not found", 2),
+                _ => ("System resource service unavailable", 5),
+            }; system_file_error(message, errno) })?;
+        if verb == "cd" {
+            if data["kind"] != "directory" || data["path"] != path {
+                return Err(tool_error("System directory unavailable"));
+            }
+            shell.cwd = path.into();
+            return Ok(output(location(shell)));
+        }
+        Ok(output(data))
+    }
+
+    async fn admin_listing(&self, bearer: &HeaderValue, client: &str, entries: &mut Vec<Value>) {
+        if !self.negotiated_system_resources(bearer, client).await {
+            return;
+        }
+        entries.retain(|entry| entry["path"] != "/_admin" && entry["name"] != "_admin");
+        if let Ok(data) = self
+            .access_query(
+                bearer,
+                json!({"op":"system","path":"/_admin","action":{"verb":"stat"}}),
+                client,
+            )
+            .await
+            && data["path"] == "/_admin"
+            && data["kind"] == "directory"
+        {
+            entries.push(directory_entry("_admin", "/_admin"));
+        }
+    }
+
     async fn access_target(
         &self,
         key: &str,
@@ -400,6 +498,11 @@ impl Relay {
     ) -> Result<Target, AccessError> {
         let canonical = normalized("/", "/", display).map_err(tool_error)?;
         let display = canonical.as_str();
+        if system_virtual_path(display) && self.negotiated_system_resources(bearer, client).await {
+            return Err(
+                tool_error("System resources use their dedicated read-only interface").into(),
+            );
+        }
         let (owner, device, path, projection) = if let Some(rest) = display.strip_prefix("/_users/")
         {
             let (name, tail) = rest.split_once('/').unwrap_or((rest, ""));
@@ -752,6 +855,7 @@ impl Relay {
                 directory_entry("_teams", "/_teams"),
                 directory_entry("_shared", "/_shared"),
             ]);
+            self.admin_listing(bearer, client, &mut entries).await;
         }
         node["entries"] = json!(entries);
         output(node)
@@ -1165,6 +1269,113 @@ impl Relay {
                 json!({"content":[{"type":"text","text":format!("{HELP}\n{}\n{}", collaboration::HELP,crate::shell_program::HELP)}]}),
             );
         }
+        if verb == "layout" {
+            if shell.root != "/" {
+                return Err(tool_error(
+                    "layout discovery requires the authenticated account root",
+                ));
+            }
+            // Public system resources require a separate typed projector.
+            // Never advertise the unverified combination of both flags.
+            let enabled = self.meter.as_ref().is_some_and(|meter| {
+                meter.filesystem_layout_read_v1() && !meter.system_resources_v1()
+            });
+            let file_read_enabled = enabled
+                && self
+                    .meter
+                    .as_ref()
+                    .is_some_and(|meter| meter.filesystem_layout_file_read_v1());
+            if arg.starts_with("read ") {
+                if !enabled {
+                    return Err(tool_error("read-only virtual layout is not enabled"));
+                }
+                let read = crate::virtual_layout::read_contract::parse(command.trim())
+                    .map_err(tool_error)?;
+                if read.is_content() && !file_read_enabled {
+                    return Err(tool_error("virtual layout file reads are not enabled"));
+                }
+                // The wrapper accepts only explicit ls/stat targets and calls
+                // the same canonical authorized dispatcher. Never mutate the
+                // original session location or forward an unknown layout path.
+                if let Some(root) = read.synthetic_root() {
+                    if !file_read_enabled {
+                        return Err(tool_error("read-only layout mount root is not enabled"));
+                    }
+                    return Ok(output(root));
+                }
+                if let Some(owner) = read.personal_home_owner() {
+                    let identity = self
+                        .access_query(bearer, json!({"op":"resolve","owner":owner}), client)
+                        .await
+                        .map_err(|status| match status {
+                            StatusCode::NOT_FOUND => {
+                                system_file_error("Personal directory not found", 2)
+                            }
+                            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
+                                system_file_error("Personal directory permission denied", 13)
+                            }
+                            _ => system_file_error("Personal directory service unavailable", 5),
+                        })?;
+                    if identity["owner_key"].as_str() != Some(key) {
+                        return Ok(denied(
+                            json!({"allowed":false,"errno":13,"reason":"Personal directory permission denied; request an explicit grant"}),
+                        ));
+                    }
+                    return Ok(output(
+                        read.empty_personal_home()
+                            .ok_or_else(|| tool_error("Personal directory unavailable"))?,
+                    ));
+                }
+                let canonical = read.canonical_command().map_err(tool_error)?;
+                let mut scoped = shell.clone();
+                let operation = Box::pin(self.access_command(
+                    key,
+                    bearer,
+                    client,
+                    &mut scoped,
+                    &canonical,
+                    check,
+                ));
+                let result = if read.is_content() {
+                    // No detached retries; timeout drops the delegated future
+                    // rather than impersonating a completed byte range.
+                    crate::virtual_layout::read_contract::bounded_operation(
+                        operation,
+                        Duration::from_secs(30),
+                    )
+                    .await
+                    .map_err(tool_error)??
+                } else {
+                    operation.await?
+                };
+                if result["isError"] == true {
+                    return Ok(result);
+                }
+                let projected = crate::virtual_layout::read_contract::project(
+                    &read,
+                    result["structuredContent"].clone(),
+                )
+                .map_err(tool_error)?;
+                if read.is_content() {
+                    return Ok(json!({
+                        "content":[{"type":"text","text":projected["base64"]}],
+                        "structuredContent":projected
+                    }));
+                }
+                return Ok(output(projected));
+            }
+            let contract = super::layout::check(arg).map_err(tool_error)?;
+            let mut value = serde_json::to_value(contract)
+                .map_err(|_| tool_error("layout capability is unavailable"))?;
+            if enabled {
+                value["read_only_projection"] = json!({
+                    "schema":2,"envelope":"layout read","views":["fhs"],
+                    "operations": if file_read_enabled { vec!["ls","stat","read"] } else { vec!["ls","stat"] },
+                    "mount_read_only":file_read_enabled,
+                });
+            }
+            return Ok(output(value));
+        }
         if matches!(
             verb,
             "request" | "invite" | "probe" | "inbox" | "cancel" | "team"
@@ -1390,6 +1601,11 @@ impl Relay {
             shell.cwd = path;
             return Ok(output(location(shell)));
         }
+        if system_virtual_path(&path) && self.negotiated_system_resources(bearer, client).await {
+            return self
+                .system_command(bearer, client, shell, verb, &path, json_args)
+                .await;
+        }
         if cloud::virtual_path(&path) {
             return self
                 .context_command(
@@ -1426,6 +1642,7 @@ impl Relay {
             ];
             self.context_listing(bearer, client, "/", None, &mut entries)
                 .await;
+            self.admin_listing(bearer, client, &mut entries).await;
             return Ok(output(
                 json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
             ));
@@ -1450,8 +1667,13 @@ impl Relay {
             ));
         }
         if verb == "ls" && path == "/_users" {
+            let op = if self.negotiated_system_resources(bearer, client).await {
+                "users_v1"
+            } else {
+                "users"
+            };
             let mut result = self
-                .access_query(bearer, json!({"op":"users"}), client)
+                .access_query(bearer, json!({"op":op}), client)
                 .await
                 .map_err(|_| tool_error("User directory unavailable"))?;
             if let Some(entries) = result["entries"].as_array_mut()

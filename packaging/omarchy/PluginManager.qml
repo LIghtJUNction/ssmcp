@@ -17,6 +17,10 @@ FocusScope {
   property string selected: ""
   property var manifest: null
   property var configuration: null
+  property var runtime: null
+  property var settingReview: null
+  property bool showManifest: false
+  property bool refreshRuntime: true
   property string operation: ""
   property string pending: ""
   property string message: ""
@@ -38,6 +42,9 @@ FocusScope {
     selected = ""
     manifest = null
     configuration = null
+    runtime = null
+    settingReview = null
+    showManifest = false
     message = ""
     diagnostic = ""
     refresh()
@@ -52,24 +59,29 @@ FocusScope {
       worker.running = true
     } catch (error) {
       operation = ""
-      pending = ""
-      manifest = null
-      diagnostic = String(error)
+      failure(action, error)
     }
   }
 
-  function refresh() {
+  function refresh(checkRuntime) {
     if (operation) return
+    refreshRuntime = checkRuntime !== false
     loaded = false
     manifest = null
     configuration = null
+    if (refreshRuntime) runtime = null
+    settingReview = null
+    showManifest = false
     pending = ""
+    message = ""
     request("list")
   }
 
   function choose(id) {
     if (operation) return
     selected = id
+    settingReview = null
+    showManifest = false
     configuration = null
     manifest = null
     message = ""
@@ -80,12 +92,62 @@ FocusScope {
   function prepare(action) {
     if (operation || !loaded || customUnit || !chosen) return
     pending = action
+    settingReview = null
+    showManifest = true
     manifest = null
     configuration = null
     message = ""
     // Always obtain a fresh installed manifest for activation/removal, or
     // the bundled manifest when installing/updating, before confirmation.
     request("inspect", action === "update" ? "update" : action === "install")
+  }
+
+  function prepareSetting(field, value) {
+    if (operation || pending || !loaded || customUnit || !configuration
+        || configuration.source !== "installed" || configuration.enabled !== false
+        || !configuration.reviewed_registry_variant || !Number.isSafeInteger(value)) return
+    const actual = configuration.fields.find(f => f.key === field.key)
+    if (!actual || actual.type !== "integer" || !actual.mutable_when_disabled
+        || value < actual.minimum || value > actual.maximum || value === actual.value) return
+    settingReview = {key:actual.key, old:actual.value, value:value}
+    pending = "configure"
+    showManifest = false
+    message = ""
+  }
+
+  function cancelPending() {
+    if (operation) return
+    pending = ""
+    settingReview = null
+    showManifest = false
+    choose(selected)
+  }
+
+  function confirmPending() {
+    if (operation || !loaded || customUnit || !pending) return
+    if (pending === "configure") {
+      if (settingReview) request("configure", false, settingReview)
+    } else if (manifest) request(pending)
+  }
+
+  function failure(action, detail) {
+    pending = ""
+    settingReview = null
+    manifest = null
+    configuration = null
+    showManifest = false
+    diagnostic = String(detail).slice(0, 4096)
+    if (["install", "enable", "disable", "update", "remove", "configure"].includes(action)) {
+      // A stale manifest or CAS failure must be reviewed again; never retry a write.
+      loaded = false
+      message = strings.t("pluginReviewAgain")
+    } else message = strings.t("editorUnavailable")
+  }
+
+  function finishInventory() {
+    loaded = true
+    if (!chosen) selected = ""
+    if (selected) Qt.callLater(() => root.request("inspect"))
   }
 
   Commons.Translations {
@@ -101,51 +163,46 @@ FocusScope {
       const action = root.operation
       root.operation = ""
       if (code !== 0) {
-        root.message = strings.t("editorError").arg(code)
-        root.diagnostic = errors.text.trim()
-        root.pending = ""
-        root.manifest = null
+        if (action === "runtimes") {
+          root.runtime = null
+          root.finishInventory()
+        } else root.failure(action, errors.text.trim())
         return
       }
       try {
+        if (output.text.length > 2*1024*1024) throw new Error("Plugin response exceeds size limit")
         const result = JSON.parse(output.text)
         if (action === "list") {
-          if (!Array.isArray(result.plugins)) throw new Error("Invalid plugin list")
-          root.installed = result.plugins
+          root.installed = Backend.pluginList(result.plugins, true)
           Qt.callLater(() => root.request("search"))
         } else if (action === "search") {
-          if (!Array.isArray(result.plugins)) throw new Error("Invalid plugin registry")
-          root.registry = result.plugins
-          root.loaded = true
-          if (!root.chosen) root.selected = ""
-          if (root.selected) Qt.callLater(() => root.request("inspect"))
+          root.registry = Backend.pluginList(result.plugins, false)
+          if (root.refreshRuntime) Qt.callLater(() => root.request("runtimes"))
+          else root.finishInventory()
+        } else if (action === "runtimes") {
+          root.runtime = Backend.runtimeAvailability(result)
+          root.finishInventory()
         } else if (action === "inspect") {
-          if (result.manifest?.id !== root.selected || typeof result.manifest.config !== "string"
-              || !/^[a-f0-9]{64}$/.test(result.fingerprint))
-            throw new Error("Unexpected reviewed manifest")
-          root.manifest = Object.assign({}, result.manifest, {fingerprint: result.fingerprint})
+          root.manifest = Backend.reviewedManifest(result, root.selected)
           if (!root.pending) Qt.callLater(() => root.request("config"))
         } else if (action === "config") {
-          if (result.id !== root.selected || !Array.isArray(result.fields))
-            throw new Error("Unexpected settings schema")
-          root.configuration = result
+          root.configuration = Backend.pluginConfiguration(result, root.selected)
         } else {
           root.pending = ""
-          root.message = strings.t("pluginSaved")
-          Qt.callLater(root.refresh)
+          root.settingReview = null
+          root.loaded = false
+          Qt.callLater(() => { root.refresh(false); root.message = strings.t("pluginSaved") })
         }
       } catch (error) {
-        root.message = strings.t("editorUnavailable")
-        root.diagnostic = String(error)
-        root.pending = ""
-        root.manifest = null
+        if (action === "runtimes") { root.runtime = null; root.finishInventory() }
+        else root.failure(action, error)
       }
     }
     onRunningChanged: if (!running && root.operation) Qt.callLater(function() {
       if (!running && root.operation) {
+        const action = root.operation
         root.operation = ""
-        root.pending = ""
-        root.message = strings.t("editorUnavailable")
+        root.failure(action, strings.t("editorUnavailable"))
       }
     })
   }
@@ -178,6 +235,17 @@ FocusScope {
     Text {
       Layout.fillWidth: true
       text: strings.t(root.customUnit ? "pluginCustomUnit" : "pluginIntro")
+      color: Commons.Color.muted
+      wrapMode: Text.WordWrap
+      font.pixelSize: Commons.Style.font.bodySmall
+    }
+    Text {
+      Layout.fillWidth: true
+      textFormat: Text.PlainText
+      text: strings.t("pluginRuntimeStatus") + " · " + (root.runtime
+        ? (root.runtime.supported ? strings.t("pluginRuntimeCount").arg(root.runtime.count)
+          : strings.t("pluginRuntimeUnsupported").arg(root.runtime.platform))
+        : strings.t("pluginRuntimeUnknown"))
       color: Commons.Color.muted
       wrapMode: Text.WordWrap
       font.pixelSize: Commons.Style.font.bodySmall
@@ -250,6 +318,17 @@ FocusScope {
           font.pixelSize: Commons.Style.font.bodySmall
           wrapMode: Text.Wrap
         }
+        Text {
+          Layout.fillWidth: true
+          visible: root.pending === "" && Boolean(root.configuration)
+          textFormat: Text.PlainText
+          text: root.configuration ? strings.t("pluginTransport").arg(root.configuration.capabilities.transport.join(", "))
+            + "\n" + strings.t("pluginRuntimeNotChecked")
+            + (root.configuration.capabilities.stdio_runs_as_publisher ? "\n" + strings.t("pluginStdioWarning") : "") : ""
+          color: Commons.Color.muted
+          font.pixelSize: Commons.Style.font.bodySmall
+          wrapMode: Text.WordWrap
+        }
         ColumnLayout {
           Layout.fillWidth: true
           visible: root.pending === "" && Boolean(root.configuration) && root.configuration.fields.length > 0
@@ -266,6 +345,7 @@ FocusScope {
               Layout.fillWidth: true
               visible: modelData.type === "integer"
               Text {
+                textFormat: Text.PlainText
                 text: modelData.key
                 color: Commons.Color.foreground
               }
@@ -273,7 +353,7 @@ FocusScope {
                 id: setting
                 Layout.fillWidth: true
                 text: String(modelData.value)
-                enabled: Boolean(root.configuration) && root.configuration.enabled === false && !root.operation && !root.customUnit
+                enabled: Boolean(root.configuration) && root.configuration.enabled === false && modelData.mutable_when_disabled && root.configuration.reviewed_registry_variant && !root.operation && !root.customUnit && root.loaded
               }
               Ui.Button {
                 text: strings.t("pluginApplySetting")
@@ -281,16 +361,31 @@ FocusScope {
                 enabled: setting.enabled && /^[0-9]+$/.test(setting.text) &&
                   Number(setting.text) >= modelData.minimum && Number(setting.text) <= modelData.maximum &&
                   Number(setting.text) !== modelData.value
-                onClicked: root.request("configure", false, {
-                  key: modelData.key, old: modelData.value, value: Number(setting.text)
-                })
+                onClicked: root.prepareSetting(modelData, Number(setting.text))
               }
             }
           }
         }
+        Ui.Button {
+          visible: root.pending === "" && Boolean(root.manifest)
+          text: strings.t(root.showManifest ? "pluginHideManifest" : "pluginShowManifest")
+          focusable: true
+          enabled: !root.operation
+          onClicked: root.showManifest = !root.showManifest
+        }
+        Text {
+          Layout.fillWidth: true
+          visible: root.showManifest && Boolean(root.manifest)
+          textFormat: Text.PlainText
+          text: root.manifest ? "SHA-256 · " + root.manifest.fingerprint : ""
+          color: Commons.Color.muted
+          font.pixelSize: Commons.Style.font.bodySmall
+          wrapMode: Text.WrapAnywhere
+        }
         ScrollView {
           Layout.fillWidth: true
           Layout.fillHeight: true
+          visible: root.showManifest && Boolean(root.manifest)
           contentWidth: availableWidth
           clip: true
           TextArea {
@@ -308,7 +403,10 @@ FocusScope {
         Text {
           Layout.fillWidth: true
           visible: root.pending !== ""
-          text: strings.t("pluginConfirm." + root.pending)
+          textFormat: Text.PlainText
+          text: root.pending === "configure" && root.settingReview
+            ? strings.t("pluginConfirm.configure").arg(root.settingReview.key).arg(root.settingReview.old).arg(root.settingReview.value)
+            : strings.t("pluginConfirm." + root.pending)
           color: Commons.Color.foreground
           font.pixelSize: Commons.Style.font.bodySmall
           wrapMode: Text.WordWrap
@@ -320,14 +418,14 @@ FocusScope {
             text: strings.t("pluginCancel")
             focusable: true
             enabled: !root.operation
-            onClicked: { root.pending = ""; root.choose(root.selected) }
+            onClicked: root.cancelPending()
           }
           Ui.Button {
             text: strings.t("pluginConfirmAction")
             focusable: true
             bordered: true
-            enabled: !root.operation && Boolean(root.manifest) && !root.customUnit
-            onClicked: root.request(root.pending)
+            enabled: !root.operation && root.loaded && !root.customUnit && (root.pending === "configure" ? Boolean(root.settingReview) : Boolean(root.manifest))
+            onClicked: root.confirmPending()
           }
         }
         Flow {

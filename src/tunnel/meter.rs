@@ -33,6 +33,12 @@ pub(crate) struct MeterConfig {
     owner_terminal_enabled: bool,
     #[serde(default)]
     tool_call_statistics: bool,
+    #[serde(default)]
+    system_resources_v1: bool,
+    #[serde(default)]
+    filesystem_layout_read_v1: bool,
+    #[serde(default)]
+    filesystem_layout_file_read_v1: bool,
 }
 
 #[derive(Clone)]
@@ -44,6 +50,9 @@ pub(super) struct Meter {
     owner_terminal_enabled: bool,
     tool_call_statistics: bool,
     tool_call_protocol: Arc<AtomicBool>,
+    system_resources_v1: bool,
+    filesystem_layout_read_v1: bool,
+    filesystem_layout_file_read_v1: bool,
 }
 
 #[derive(Serialize)]
@@ -71,6 +80,9 @@ impl Meter {
             owner_terminal_enabled: config.owner_terminal_enabled,
             tool_call_statistics: config.tool_call_statistics,
             tool_call_protocol: Arc::new(AtomicBool::new(false)),
+            system_resources_v1: config.system_resources_v1,
+            filesystem_layout_read_v1: config.filesystem_layout_read_v1,
+            filesystem_layout_file_read_v1: config.filesystem_layout_file_read_v1,
         })
     }
 
@@ -182,6 +194,18 @@ impl Meter {
             }
         }
         Err(StatusCode::SERVICE_UNAVAILABLE)
+    }
+
+    pub(super) fn system_resources_v1(&self) -> bool {
+        self.system_resources_v1
+    }
+
+    pub(super) fn filesystem_layout_read_v1(&self) -> bool {
+        self.filesystem_layout_read_v1
+    }
+
+    pub(super) fn filesystem_layout_file_read_v1(&self) -> bool {
+        self.filesystem_layout_file_read_v1
     }
 
     pub(super) async fn terminal_publication(

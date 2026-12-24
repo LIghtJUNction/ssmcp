@@ -74,6 +74,10 @@ ssmcp plugin runtimes
 
 根据 `plugin config` 返回的当前端口填写旧值。配置修改仅允许禁用、且与官方审核一致的预设，旧值不匹配会拒绝操作。注册表更新保留已审核的端口。图形客户端可以通过 `plugin inspect ID --update --fingerprint` 获取准确更新预览，再使用 `plugin update-reviewed ID FINGERPRINT --yes`；`plugin install-reviewed ID FINGERPRINT` 则仅安装与当前注册表一致的已审核清单，默认禁用。任意命令、参数、密钥和凭据不属于这套可编辑字段。
 
+### Omarchy 插件管理
+
+打开 SSMCP 状态栏面板的「插件管理」，可查看内置预设与本机已安装片段的真实状态。传输方式、外部运行程序状态及平台运行时组件分别显示；安装预设不安装或启动外部程序。当前经过审阅的设置项是禁用状态下的 p2mcp 端口。启用、更新前审阅完整清单；指纹或原设置值变化时，操作被拒绝，必须重新加载并审阅。取消不会写入配置。桌面面板不会自动安装第三方程序或 Android 运行时。
+
 Android 的 UNIX 伴侣 `ssmcp-unix` 是独立 Magisk/KernelSU 运行时模块，不是 MCP 挂载清单。通过 `plugin runtimes` 查看真实状态和模块管理器更新入口；普通非 Root 模式会报告不可用，非 Android 平台报告不支持，不会自动运行安装脚本。
 
 ## 管理插件

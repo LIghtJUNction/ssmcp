@@ -2,6 +2,7 @@ mod access;
 mod agents;
 mod hosts;
 mod keepalive;
+mod layout;
 mod network;
 mod owner_terminal;
 mod shares;

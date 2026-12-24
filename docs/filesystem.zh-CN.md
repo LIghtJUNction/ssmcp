@@ -214,3 +214,13 @@ ssmcp -F ./candidate.toml shell 'ls /'
 | `read_only` | 按目标文件和目录分别设置实际需要的权限，不机械替换成递归权限。 |
 
 例如把目录节点设为 `0555` 会限制目录项创建和替换，但不能据此推断其中每个文件都不可追加。迁移时检查来源文件的实际权限与接收端分享范围，再执行 `config validate`。
+
+## Meter 公共资源与管理员入口
+
+支持此功能的已认证 Meter 中继，`ls /_users` 包含系统所属的 `public` 目录。用 `read /_users/public/announcement` 阅读服务器公告，`exec /_users/public/health {}` 仅返回固定服务、版本、可用性摘要。该命名空间拒绝文件和 ACL 修改、任意命令、网络及发布端访问；历史同名账号保留，虚拟公共资源遇同名冲突明确停止。
+
+配置中明确授权的管理员可发现 `/_admin`，使用 `exec /_admin/manage {}` 获取管理入口，也可提交 announcement、ban、quota_adjust 的类型化 JSON 预览，MCP token 不直接变更账号状态。实际修改走原独立账户管理 token 或浏览器管理员会话，Meter 复核角色和策略。额度仅为本地月度字节（Quota/Prepaid 模式），不涉及 LMM 钱包或模型积分。
+
+使用同一已认证的远程 FUSE 挂载即可读取挂载目录中的 `_users/public/announcement`、执行 `_users/public/health {}`。管理员还可发现 `_admin/manage`，它只返回操作预览和独立授权的管理入口。可执行描述符遵守通用分段读取及脚本协议，FUSE 内核和服务端均检查访问权限及只读模式。
+
+系统命名空间默认关闭。独立部署先安装兼容的新 Meter 读取器，离线完成同名冲突与账本格式预检，再由管理员明确启用 Meter 顶层 `system_resources_v1 = true` 和 SSMCP 中继 `[meter].system_resources_v1 = true`。中继通过已认证的 Meter 通道验证版本及启用状态。未协商该功能时保留既有用户目录及挂载 ACL。回退功能时使用兼容读取器并保留当前完整账本，禁止用旧读取器或过期额度快照覆盖已提交记录。

@@ -145,3 +145,37 @@ client submission is a new admission. The separate durable Meter ledger
 provides own-account, administrator and public aggregate queries, not successful
 execution metrics. If enabled statistics storage is unavailable, the receiver
 returns 503 before dispatch without changing the existing byte accounting.
+
+### Read-only protocol compatibility (candidate test)
+
+Do not select FHS merely by appending an extra JSON tool argument: older
+shell receivers may ignore unknown fields. The proposed first read-only
+adapter uses an explicit new verb envelope:
+
+```text
+layout read {"schema":1,"view":"fhs","op":"ls","path":"/mnt/device"}
+```
+
+This is a test-only protocol proposal; it is not an available user command.
+It permits only absolute, canonical-mappable own-device/user-projection
+paths and only list/stat. Public and admin nodes, synthetic root, shared
+resources, account-level aliases, transfer, executable and modifying commands
+are not part of this first subset. A full FHS view is not advertised before
+the rest of the negotiated namespace has been implemented and verified.
+
+After the existing backend authorizes a canonical resource, a result
+projector may change its display path and projected directory child names.
+The projected path must round-trip to the original canonical identity;
+child entries must be exact immediate children of the authorized parent.
+Ambiguous, unexpected, duplicated and cross-owner result paths fail closed.
+Effective permissions and other metadata are not fabricated or broadened.
+A legacy primary publisher must never act as a fallback for an unrecognized
+new envelope or virtual directory. Legacy clients and name visibility remain
+unchanged. Public system-resource negotiation and persistent account aliases
+require separate authorization and rollout review.
+
+The isolated old-server compatibility regression
+`tests/layout-old-compatibility.py` verifies the envelope returns an error
+even when its JSON includes the path of an actually authorized legacy
+resource; the same legacy resource remains usable through its original
+command and the session's root and cwd remain unchanged.

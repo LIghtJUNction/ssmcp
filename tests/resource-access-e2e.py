@@ -314,7 +314,11 @@ class ForgedRootMcp(ShellMcp):
 
 class Site:
     def __init__(self, label, root, processes, binaries, issuer_path="", legacy_policies=None,
-                 statistics=False, admin_ids=(OWNER, GUEST), meter_statistics=None, receiver_statistics=None):
+                 admins=(OWNER,GUEST), system_meter=False, system_relay=False,
+                 filesystem_layout_read=False, filesystem_layout_file_read=False,
+                 statistics=False, admin_ids=None, meter_statistics=None, receiver_statistics=None):
+        if admin_ids is not None:
+            admins = admin_ids
         self.label, self.root, self.processes = label, root, processes
         self.issuer_path = issuer_path
         root.mkdir(mode=0o700)
@@ -344,7 +348,8 @@ public_url = "{self.origin}"
 session_key_env = "ACCESS_TEST_SESSION"
 receiver_key_env = "ACCESS_TEST_RECEIVER"
 metering_key_env = "ACCESS_TEST_INTERNAL"
-admin_github_ids = [{", ".join(admin_ids)}]
+admin_github_ids = [{",".join(admins)}]
+{("system_resources_v1 = true" if system_meter else "")}
 [oauth.github]
 client_id = "isolated-access-fixture"
 client_secret_env = "ACCESS_TEST_GITHUB"
@@ -360,7 +365,10 @@ key = {json.dumps(str(self.key))}
 token_key_env = "ACCESS_TEST_RECEIVER"
 public_url = "{self.origin}"
 [meter]
-{receiver_statistics_config}listen = "127.0.0.1:{self.meter_port}"
+{receiver_statistics_config}{("system_resources_v1 = true" if system_relay else "")}
+{("filesystem_layout_read_v1 = true" if filesystem_layout_read else "")}
+{("filesystem_layout_file_read_v1 = true" if filesystem_layout_file_read else "")}
+listen = "127.0.0.1:{self.meter_port}"
 key_env = "ACCESS_TEST_INTERNAL"
 public_url = "{self.origin}"
 ''')
