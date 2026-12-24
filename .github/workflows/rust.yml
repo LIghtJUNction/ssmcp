@@ -90,6 +90,9 @@ jobs:
         run: cargo test --locked --all-targets
       - name: Build Linux binaries
         run: cargo build --locked --bins
+      - name: Exercise existing native portable smoke before release
+        timeout-minutes: 5
+        run: python3 tests/portable-smoke.py --bin-dir target/debug
       - name: Check existing TLS identity and credential-release boundaries
         timeout-minutes: 3
         run: python3 tests/server-trust.py --bin-dir target/debug

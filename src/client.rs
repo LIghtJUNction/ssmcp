@@ -233,7 +233,7 @@ pub async fn run() -> Result<ExitCode> {
     }
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
-            println!("{EVERYDAY_HELP}\n{CLIENT_USAGE}\n\n{HELP}");
+            println!("{CLIENT_USAGE}\n\n{EVERYDAY_HELP}\n{HELP}");
             return Ok(ExitCode::SUCCESS);
         }
         [flag] if flag == "-V" || flag == "--version" => {
