@@ -330,4 +330,4 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 ## Web Account & Passkeys
 
-Relay web admin (`/account/admin`) supports one-click email Magic Link sign-in (with anti-prefetch confirmation via `GET /auth/email/callback` -> `POST /auth/email/consume`) alongside OAuth and Passkey bindings.
+Relay web admin (`/account/admin`) supports one-click email Magic Link sign-in (with anti-prefetch confirmation via `GET /auth/email/callback` -> `POST /auth/email/consume`, Resend delivery with `.trim()` config validation, 8s timeout guard, and SHA-256 `Idempotency-Key`) alongside OAuth and Passkey bindings.

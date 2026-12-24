@@ -328,4 +328,4 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 
 ## Web 账户与通行密钥
 
-中继 Web 管理端（`/account/admin`）支持一次性邮箱 Magic Link 登录（通过 `GET /auth/email/callback` -> `POST /auth/email/consume` 防预取确认），并与 OAuth 及通行密钥（Passkey）绑定共存。
+中继 Web 管理端（`/account/admin`）支持一次性邮箱 Magic Link 登录（通过 `GET /auth/email/callback` -> `POST /auth/email/consume` 防预取确认，Resend 投递含配置去空白校验、8s 超时保护与 SHA-256 `Idempotency-Key`），并与 OAuth 及通行密钥（Passkey）绑定共存。
