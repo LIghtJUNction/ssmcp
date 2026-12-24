@@ -2,6 +2,9 @@
 pub(crate) mod accounts;
 mod device;
 mod device_identity;
+#[cfg(unix)]
+#[allow(dead_code)] // reserved for explicit negotiated personal-route publication
+mod route_identity;
 mod terminal_profile;
 use std::{
     env,

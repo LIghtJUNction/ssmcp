@@ -231,6 +231,43 @@ fn open_child_dir(dir: &Dir, name: &str) -> io::Result<Dir> {
 }
 
 impl NativeMount {
+    /// Non-exported identity of an explicitly opened native directory. Birth
+    /// time is required to avoid treating a reused inode as the old source.
+    /// This is not a host path, a serial number or a remote authorization.
+    #[cfg(unix)]
+    #[allow(dead_code)] // consumed by the opt-in negotiated identity candidate
+    pub(crate) fn personal_directory_identity(&self) -> Result<[u64; 5]> {
+        use cap_std::fs::MetadataExt as _;
+        if !self.is_directory() || self.temporary.is_some() {
+            return Err("personal route requires a persistent native directory".into());
+        }
+        let metadata = self.root.dir_metadata()?;
+        // A renamed virtual mount must not turn the entire host root into a
+        // personal directory. Compare metadata only, never inspect contents.
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let host_root = std::fs::metadata("/")?;
+            if metadata.dev() == host_root.dev() && metadata.ino() == host_root.ino() {
+                return Err("host root is not a personal directory source".into());
+            }
+        }
+        let created = metadata
+            .created()
+            .map_err(|_| "directory creation identity unavailable")?
+            .into_std()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "directory creation identity unavailable")?;
+        if !metadata.is_dir() || created.is_zero() {
+            return Err("directory creation identity unavailable".into());
+        }
+        Ok([
+            metadata.dev(),
+            metadata.ino(),
+            created.as_secs(),
+            u64::from(created.subsec_nanos()),
+            u64::from(self.read_only),
+        ])
+    }
     /// The owner explicitly selected this source. Resolve that source once;
     /// accesses inside the resulting capability never follow symlinks.
     pub(crate) fn open_auto(path: &Path) -> Result<Self> {
