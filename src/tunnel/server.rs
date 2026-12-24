@@ -5,6 +5,8 @@ mod keepalive;
 mod layout;
 mod network;
 mod owner_terminal;
+#[allow(dead_code)] // negotiated route bridge is not activated yet
+mod personal_route;
 mod shares;
 mod transfer;
 
@@ -94,6 +96,7 @@ struct Publisher {
     transfers: keepalive::Pool,
     available: Notify,
     owner: Mutex<Option<(HeaderValue, usize)>>,
+    registration_channels: Mutex<personal_route::Channels>,
     owner_terminal: std::sync::OnceLock<Option<HeaderValue>>,
     terminal_meter_grant: Mutex<Option<owner_terminal::MeterPublisher>>,
 }
@@ -685,10 +688,14 @@ impl Relay {
             .get(compression::HEADER)
             .is_some_and(|value| value == compression::OFFER);
         let upgraded = upgrade::on(request);
+        let registration_enabled = self
+            .meter
+            .as_ref()
+            .is_some_and(Meter::personal_route_registry_v1);
         self.publishers_changed.notify_waiters();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) = serve_channel(upgraded, lease, lz4).await {
+            if let Err(error) = serve_channel(upgraded, lease, lz4, registration_enabled).await {
                 eprintln!("ssmcp publisher {name}: {error}");
             }
         });
@@ -1332,7 +1339,12 @@ pub(super) fn same_origin(headers: &HeaderMap) -> bool {
             .is_some_and(|host| origin == format!("https://{host}").as_str())
 }
 
-async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease, lz4: bool) -> Result<()> {
+async fn serve_channel(
+    upgraded: upgrade::OnUpgrade,
+    lease: Lease,
+    lz4: bool,
+    registration_enabled: bool,
+) -> Result<()> {
     let socket = timeout(IO_TIMEOUT, upgraded).await??;
     let mut channel = WebSocketStream::from_raw_socket(
         TokioIo::new(socket),
@@ -1341,6 +1353,11 @@ async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease, lz4: bool) ->
     )
     .await;
     let mut assignment = lease.0.park()?;
+    // Count only WebSocket channels that really completed the upgrade, not
+    // the claimed-but-not-yet-upgraded owner slot.
+    let _registration_ready = registration_enabled
+        .then(|| personal_route::Ready::new(&lease.0))
+        .transpose()?;
     let Assignment {
         stream,
         codec,

@@ -39,6 +39,8 @@ pub(crate) struct MeterConfig {
     filesystem_layout_read_v1: bool,
     #[serde(default)]
     filesystem_layout_file_read_v1: bool,
+    #[serde(default)]
+    personal_route_registry_v1: bool,
 }
 
 #[derive(Clone)]
@@ -53,6 +55,7 @@ pub(super) struct Meter {
     system_resources_v1: bool,
     filesystem_layout_read_v1: bool,
     filesystem_layout_file_read_v1: bool,
+    personal_route_registry_v1: bool,
 }
 
 #[derive(Serialize)]
@@ -83,6 +86,7 @@ impl Meter {
             system_resources_v1: config.system_resources_v1,
             filesystem_layout_read_v1: config.filesystem_layout_read_v1,
             filesystem_layout_file_read_v1: config.filesystem_layout_file_read_v1,
+            personal_route_registry_v1: config.personal_route_registry_v1,
         })
     }
 
@@ -206,6 +210,53 @@ impl Meter {
 
     pub(super) fn filesystem_layout_file_read_v1(&self) -> bool {
         self.filesystem_layout_file_read_v1
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn personal_route_registry_v1(&self) -> bool {
+        self.personal_route_registry_v1
+    }
+
+    /// Separate bounded internal call. No automatic replay of a proof or
+    /// potentially committed route identity after transport uncertainty.
+    #[allow(dead_code)]
+    pub(super) async fn personal_route(
+        &self,
+        bearer: &HeaderValue,
+        envelope: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, StatusCode> {
+        if !self.personal_route_registry_v1 {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let bytes = serde_json::to_vec(envelope).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if bytes.len() > 64 * 1024 {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let mut uri = self.endpoint.clone().into_parts();
+        uri.path_and_query = Some("/internal/personal-route".parse().expect("fixed route"));
+        let uri = Uri::from_parts(uri).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let request = Request::post(uri)
+            .header(header::AUTHORIZATION, bearer)
+            .header("x-meter-key", &self.key)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(bytes))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        timeout(Duration::from_secs(5), async {
+            let response = self
+                .client
+                .request(request)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if !response.status().is_success() {
+                return Err(response.status());
+            }
+            let body = axum::body::to_bytes(Body::new(response.into_body()), 16 * 1024)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)
+        })
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     }
 
     pub(super) async fn terminal_publication(

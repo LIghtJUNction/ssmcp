@@ -448,6 +448,82 @@ mod tests {
         })
         .unwrap()
     }
+    /// Optional inter-repository test helper. It is invoked only by the
+    /// synthetic Meter fixture, never by an installed SSMCP binary. The
+    /// origin/owner/target are fixed test identities, not a signing service.
+    #[test]
+    fn paired_meter_fixture() {
+        let Some(root) = std::env::var_os("SSMCP_PERSONAL_ROUTE_FIXTURE") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        prepare_private_directory(&root).unwrap();
+        let phase = std::env::var("SSMCP_PERSONAL_ROUTE_PHASE").unwrap();
+        let device =
+            std::env::var("SSMCP_PERSONAL_ROUTE_DEVICE").unwrap_or_else(|_| "fixture".into());
+        let mounts = Mounts::from([("/docs".into(), dir_mount(&root.join("source")))]);
+        let initialize = std::env::var_os("SSMCP_PERSONAL_ROUTE_INIT").is_some();
+        let mut identity = Identity::open(
+            &root.join("identity"),
+            "https://route-fixture.invalid",
+            "123",
+            initialize,
+        )
+        .unwrap();
+        identity
+            .select(&mounts, BTreeSet::from(["/docs".into()]))
+            .unwrap();
+        let output = match phase.as_str() {
+            "key" => {
+                serde_json::json!({"mount_key":identity.manifest_key(&mounts,"/docs").unwrap()})
+            }
+            "proof" => {
+                let offer = fs::read(root.join("offer.json")).unwrap();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+                serde_json::to_value(
+                    identity
+                        .proof(&mounts, &device, "/docs", &offer, now)
+                        .unwrap(),
+                )
+                .unwrap()
+            }
+            "remember" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct FixtureCommit {
+                    route_id: String,
+                    mount_key: String,
+                    installation: String,
+                }
+                let result: FixtureCommit =
+                    serde_json::from_slice(&fs::read(root.join("commit.json")).unwrap()).unwrap();
+                assert_eq!(
+                    result.installation,
+                    HEXLOWER.encode(
+                        digest::digest(&digest::SHA256, identity.signing.public_key().as_ref())
+                            .as_ref()
+                    )
+                );
+                identity
+                    .remember_route(&mounts, "/docs", &result.mount_key, &result.route_id)
+                    .unwrap();
+                serde_json::json!({"remembered":true})
+            }
+            _ => panic!("unexpected isolated fixture phase"),
+        };
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join("result.json"))
+            .unwrap();
+        out.write_all(&serde_json::to_vec(&output).unwrap())
+            .unwrap();
+    }
+
     #[test]
     fn persistent_directory_keys_scope_source_and_proof() {
         let temp = std::env::temp_dir().join(format!("ssmcp-route-{}", nonce().unwrap()));

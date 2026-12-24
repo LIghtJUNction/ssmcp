@@ -46,3 +46,39 @@ source key on proof/commit/read, and require existing owner human approval.
 The Meter and canonical resource ACL remain authoritative; no virtual home
 alias or grant is created by this implementation. Old clients and all normal
 publishing behavior remain unchanged.
+
+## Isolated receiver / Meter bridge candidate
+
+The optional receiver Meter setting `personal_route_registry_v1` defaults to
+false. With it absent, the legacy channel code does not track registration
+readiness. The candidate distinguishes a claimed publisher slot from an
+actually upgraded WebSocket channel. A receiver-issued random generation is
+valid only while the same owner/device/peer/session has positive ready
+channels; loss of the last ready channel invalidates it even when an old
+pending claim still exists. The active other-device catalog is derived from
+the same authenticated owner's receiver map, rather than supplied by callers.
+
+The narrow internal client is available to future negotiated registration code
+only. It revalidates exact Publish scope/audience and active peer generation,
+uses the existing private Meter key, validates declared target and proof
+shape, bounds request/response sizes and never automatically retries an
+uncertain proof/commit. A successful reply is discarded if the generation
+changed during the call. The actual publisher transport worker, explicit
+selection configuration and canonical alias authorization are not yet wired.
+No public registration command or endpoint is introduced by this candidate.
+
+The optional cross-repository integration test uses an actual native directory
+signer, actual receiver HTTP client with a synthetic ready channel and actual
+Meter owner browser-review endpoint. It runs only against isolated fixture
+accounts and state, not a production relay. Given the Meter binary and source
+from the reviewed owner-review bridge, and the SSMCP library test executable
+from this candidate, run:
+
+```
+python3 tests/personal-route-native-pair.py METER_BINARY SSMCP_LIB_TEST_EXE METER_SOURCE
+```
+
+It verifies initial owner review/commit, explicit read-only recovery after a
+lost commit response, source persistence on reconnect and device rename,
+physical directory replacement and stale-proof rejection. It does not claim
+that real publisher WebSocket negotiation or `~/` access is available yet.
