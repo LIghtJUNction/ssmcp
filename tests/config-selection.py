@@ -145,6 +145,58 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
         assert result.returncode == 0 and json.loads(result.stdout)["declared_mounts"] == [
             {"device_target":"/notes", "virtual_target":"/mnt/fixture/notes"}], result
 
+    # Prefix preview is declaration-only, bounded, non-mutating and revision-bound.
+    prefix_config = root / "prefix-preview.toml"
+    prefix_config.write_text(
+        'publisher_name = "${HOSTNAME}"\n'
+        '[mounts]\n"/notes" = "/not-present/private-source-marker"\n'
+        '"/empty" = ""\n"/tool" = "resource:/tool"\n'
+        '[resources."/tool"]\ntype = "streamable-http"\nurl = "http://127.0.0.1:9/mcp"\n'
+        '[hosts."alice@example.test"]\nalias = "fixture"\n'
+        '[hosts."alice@example.test".mounts]\n"/documents" = "not-present-dir"\n'
+    )
+    original = prefix_config.read_bytes()
+    def prefix_plan(*args):
+        return run("-F", prefix_config, "config", "layout-migrate", "fixture", "--dry-run", *args)
+    previous = json.loads(prefix_plan().stdout)
+    proposal = prefix_plan("--prefix", "/work")
+    assert proposal.returncode == 0 and not proposal.stderr, proposal
+    receipt = json.loads(proposal.stdout)
+    assert receipt["declared_mounts"] == previous["declared_mounts"]
+    assert receipt["publisher_identity"] == previous["publisher_identity"] == "symbolic"
+    assert receipt["runtime_layout_enabled"] is False and receipt["migration"]["writes"] == 0
+    assert receipt["publication_prefix"] == {
+        "prefix":"/work", "status":"proposed_only", "mappings":[
+            {"device_target":"/notes","proposed_display_path":"/work/notes"},
+            {"device_target":"/documents","proposed_display_path":"/work/documents"},
+        ], "non_native_or_root_skipped":2, "native_types_verified":False,
+        "registered_identity_verified":False, "server_collision_check_pending":True,
+    }, receipt
+    assert "private-source-marker" not in proposal.stdout and "not-present-dir" not in proposal.stdout
+    revision = receipt["migration"]["revision"]
+    assert revision != previous["migration"]["revision"]
+    assert prefix_plan("--prefix", "/work", "--expect", revision).returncode == 0
+    same_target = run("-F", prefix_config, "config", "layout-migrate", "alice@example.test", "--dry-run", "--prefix", "/work", "--expect", revision)
+    assert same_target.returncode == 0, same_target
+    other_target = run("-F", prefix_config, "config", "layout-migrate", "bob@example.test", "--dry-run", "--prefix", "/work", "--expect", revision)
+    assert other_target.returncode != 0 and not other_target.stdout, other_target
+    assert prefix_plan("--prefix", "/other", "--expect", revision).returncode != 0
+    assert prefix_plan("--expect", revision).returncode != 0
+    assert prefix_plan("--prefix", "/work", "--prefix", "/other").returncode != 0
+    for bad in ("/", "relative", "/work/", "/work//x", "/work/../x", "/_admin", "/_shared", "/home/alice", "/mnt/device", "/srv/groups", "/${HOSTNAME}", "/~name", "/" + "x" * 256):
+        bad_result = prefix_plan("--prefix", bad)
+        assert bad_result.returncode != 0 and not bad_result.stdout, bad_result
+    assert run("-F", prefix_config, "config", "layout-check", "fixture", "--prefix", "/work").returncode != 0
+    assert run("-F", prefix_config, "config", "layout-migrate", "fixture", "--prefix", "/work").returncode != 0
+    assert prefix_config.read_bytes() == original
+    assert not (root / "client-layout.toml").exists()
+    assert json.loads(prefix_plan().stdout) == previous
+    for conflicting in ('"/notes/" = "other"\n', '"/notes/sub" = "nested"\n'):
+        prefix_config.write_bytes(original + conflicting.encode())
+        rejected = prefix_plan("--prefix", "/work")
+        assert rejected.returncode != 0 and not rejected.stdout, rejected
+    prefix_config.write_bytes(original)
+
     # The virtual layout preview neither resolves identity nor opens resources.
     preview = root / "layout.toml"
     preview.write_text(

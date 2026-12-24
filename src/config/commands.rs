@@ -31,7 +31,7 @@ const HELP: &str = r#"Usage: ssmcp config COMMAND [OPTIONS]
   unset KEY                    Remove one setting; missing keys are a successful no-op
   validate                     Validate the main file and its .d fragments
   layout-check TARGET           Preview declared mount names in the virtual layout
-  layout-migrate TARGET --dry-run [--expect REV]
+  layout-migrate TARGET --dry-run [--prefix PATH] [--expect REV]
                                Validate migration plan without changing files
   scan [PATH ...]              Discover existing local MCP configuration files
   generate                     Generate TOML importing discovered MCP configuration
@@ -72,6 +72,7 @@ struct Options {
     force: bool,
     dry_run: bool,
     expect: Option<String>,
+    prefix: Option<String>,
     operands: Vec<String>,
 }
 
@@ -135,7 +136,8 @@ fn command_at(args: &[OsString], explicit: Option<&Path>, system_path: &Path) ->
                         &snapshot,
                         &config,
                         &options.operands[0],
-                        options.expect.as_deref()
+                        options.expect.as_deref(),
+                        options.prefix.as_deref()
                     )?
                 );
             } else if action == "layout-check" {
@@ -270,6 +272,16 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
             "--mount" if action == "generate" => result.mount = true,
             "--force" if action == "generate" => result.force = true,
             "--dry-run" if action == "layout-migrate" => result.dry_run = true,
+            "--prefix" if action == "layout-migrate" => {
+                let value = args
+                    .get(index)
+                    .and_then(|arg| arg.to_str())
+                    .ok_or("missing display prefix")?;
+                index += 1;
+                if result.prefix.replace(value.to_owned()).is_some() {
+                    return Err("specify --prefix once".into());
+                }
+            }
             "--expect" if action == "layout-migrate" => {
                 let value = args
                     .get(index)

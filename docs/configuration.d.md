@@ -34,6 +34,8 @@ retains prior compatibility notes. Keep mount keys device-root-relative: a key `
 new configurations use the exact `${HOSTNAME}` placeholder or an explicitly
 chosen device name.
 
+Optional local display-name rehearsal: `ssmcp config layout-migrate TARGET --dry-run --prefix /work` proposes names for direct native path declarations only, skips resource/temporary/empty/root mounts, and binds the proposed prefix into `--expect REV`. It does not open files, resolve a registered identity, verify server conflicts, or publish aliases. Existing mount keys and the configuration remain unchanged.
+
 ## Define a module
 
 Main file, `config.toml`:
