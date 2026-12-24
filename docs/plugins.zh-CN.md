@@ -1,6 +1,6 @@
 # SSMCP 插件管理
 
-[English](plugins.md) · [官方插件注册表](../plugins/registry.json) · [Manifest JSON Schema](../plugins/manifest.schema.json)
+[English](plugins.md) · [官方插件注册表](../plugins/registry.json) · [Manifest JSON Schema](../plugins/manifest.schema.json) · [服务端 wasmcp 插件](wasmcp-plugins.zh-CN.md)
 
 插件就是一个有名称、有版本的 SSMCP 配置片段。它使用现有发布端的挂载、资源和权限规则，将本地 MCP 服务接入统一文件树，无需另造一套插件通信协议。
 

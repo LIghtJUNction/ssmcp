@@ -62,7 +62,7 @@ An installation is disabled by default. Review the exact command, endpoint and m
 
 **Create and publish a plugin:** run `ssmcp plugin init my-plugin` to generate a manifest template, fill in its JSON, then run `ssmcp plugin validate ./ssmcp-plugin.json` and `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` to prepare a validated registry entry (local output only). Distribute the reviewed manifest with your project; users can install it from a local file. Submit a pull request to the [official registry](plugins/registry.json) with its source and manifest for review. The bundled registry tracks reviewed presets as SSMCP is updated; it does not execute installation scripts or silently fetch arbitrary plugins.
 
-[Plugin management, manifest specification and registry submission](docs/plugins.md) · [Registry](plugins/registry.json).
+[Plugin management, manifest specification and registry submission](docs/plugins.md) · [Server-side wasmcp plugins](docs/wasmcp-plugins.md) · [Registry](plugins/registry.json).
 
 ## Download and install
 
@@ -322,7 +322,7 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 - [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs): A filesystem for parallel agent work. Each agent gets a writable workspace over shared history without copying the base, and can checkpoint, branch, rewind, or merge changes.
 - [p2mcp](https://github.com/LIghtJUNction/p2mcp): Connects an external AI over MCP to coding harnesses such as Codex and Claude Code.
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list): A curated directory of MCP servers organized by category.
-- [wasmcp](https://github.com/wasmcp/wasmcp): Build MCP servers from WebAssembly components. To share their tools through SSMCP, run wasmcp locally and [mount its `/mcp` endpoint](README.ai.md#configuration-reference) as a `streamable-http` resource.
+- [wasmcp](https://github.com/wasmcp/wasmcp): Build MCP servers from WebAssembly components. `ssmcpd` natively hosts sandboxed [server-side `wasmcp` meta-tool plugins](docs/wasmcp-plugins.md) via `[[tools.wasm]]` and `--inspect-wasm`; you can also run wasmcp locally and [mount its `/mcp` endpoint](README.ai.md#configuration-reference) as a `streamable-http` resource.
 - [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win): A Windows desktop client for sharing local resources through SSMCP.
 - [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker): A self-hosted private SSMCP relay on Cloudflare Workers.
 - [Android MCP](https://github.com/LIghtJUNction/android-mcp): Exposes Android phone actions as MCP tools through opt-in plugins and supports controlling authorized apps on a secondary display.

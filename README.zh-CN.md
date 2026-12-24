@@ -62,7 +62,7 @@ ssmcp plugin disable desktop-commander
 
 **开发与上传插件：** 运行 `ssmcp plugin init my-plugin` 生成清单模板，编辑 JSON，再用 `ssmcp plugin validate ./ssmcp-plugin.json` 验证，并运行 `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` 输出审核用注册条目（仅生成本地数据）。清单可以随项目发布，用户下载后直接导入；也可向[官方插件注册表](plugins/registry.json)提交包含源码来源与清单的 PR，由维护者审核。内置注册表随 SSMCP 版本更新，不自动执行安装脚本或静默拉取任意插件。
 
-[插件管理、插件规范与注册流程](docs/plugins.zh-CN.md) · [官方注册表](plugins/registry.json)。
+[插件管理、插件规范与注册流程](docs/plugins.zh-CN.md) · [服务端 wasmcp 插件](docs/wasmcp-plugins.zh-CN.md) · [官方注册表](plugins/registry.json)。
 
 ## 下载与安装
 
@@ -321,7 +321,11 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 - [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs)：面向多智能体并行工作的文件系统。每个智能体共享同一份历史，不用复制底层文件就有自己的可写工作区，并可保存检查点、分支、回退或合并。
 - [p2mcp](https://github.com/LIghtJUNction/p2mcp)：通过 MCP 把外部 AI 接入 Codex、Claude Code 等编程工具。
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list)：按类别整理的 MCP 服务器精选清单。
-- [wasmcp](https://github.com/wasmcp/wasmcp)：用 WebAssembly 组件搭建 MCP 服务器。想通过 SSMCP 分享工具，可在本机运行 wasmcp，把它的 `/mcp` 端点[挂载为 `streamable-http` 资源](README.ai.md#configuration-reference)。
+- [wasmcp](https://github.com/wasmcp/wasmcp)：用 WebAssembly 组件搭建 MCP 服务器。`ssmcpd` 已原生支持通过 `[[tools.wasm]]` 与 `--inspect-wasm` 在沙箱中托管[服务端 `wasmcp` 元工具插件](docs/wasmcp-plugins.zh-CN.md)；也可在本机运行 wasmcp 并将其 `/mcp` 端点[挂载为 `streamable-http` 资源](README.ai.md#configuration-reference)。
 - [ssmcp-win](https://github.com/LIghtJUNction/ssmcp-win)：SSMCP 的 Windows 桌面客户端，用于发布本机资源。
 - [ssmcp-worker](https://github.com/LIghtJUNction/ssmcp-worker)：可在 Cloudflare Workers 上自行部署的 SSMCP 私有中继。
 - [Android MCP](https://github.com/LIghtJUNction/android-mcp)：通过用户授权的插件将手机操作接入 MCP，支持在副屏操作已授权的应用。
+
+## Web 账户与通行密钥
+
+中继 Web 管理端（`/account/admin`）支持一次性邮箱 Magic Link 登录（通过 `GET /auth/email/callback` -> `POST /auth/email/consume` 防预取确认），并与 OAuth 及通行密钥（Passkey）绑定共存。

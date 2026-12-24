@@ -1,5 +1,7 @@
 # Server-Side `wasmcp` Meta-Tool Plugins
 
+[简体中文](wasmcp-plugins.zh-CN.md) · [Manifest JSON Schema](../plugins/wasmcp-manifest.schema.json) · [WIT interface](../wit/wasmcp/world.wit)
+
 `ssmcpd` can host sandboxed server-side MCP meta-tools packaged as standard WebAssembly Components implementing the [`wasmcp:mcp-v20251125/tools@0.1.1`](../wit/wasmcp/world.wit) WIT interface. See also the [standardized manifest JSON Schema](../plugins/wasmcp-manifest.schema.json).
 
 ## Security & Isolation Model

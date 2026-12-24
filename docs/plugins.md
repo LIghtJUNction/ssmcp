@@ -1,6 +1,6 @@
 # SSMCP plugins
 
-[简体中文](plugins.zh-CN.md) · [Plugin registry](../plugins/registry.json) · [Manifest JSON Schema](../plugins/manifest.schema.json)
+[简体中文](plugins.zh-CN.md) · [Plugin registry](../plugins/registry.json) · [Manifest JSON Schema](../plugins/manifest.schema.json) · [Server-side wasmcp plugins](wasmcp-plugins.md)
 
 A plugin is a named, versioned SSMCP configuration fragment. It contributes its own mounts and local MCP resources to the existing publisher filesystem. Plugins use the same resource model and permissions as ordinary SSMCP configuration; there is no separate plugin process protocol.
 
