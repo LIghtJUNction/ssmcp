@@ -218,7 +218,29 @@ fn replace_value(item: &mut Item, mut value: Value) {
 }
 
 const BASH: &str = "/data/local/ssmcp/bin/bash";
-const LEGACY_BASH: &str = "/data/adb/ssmcp/shell/bash";
+
+struct ShellFallback {
+    source: &'static str,
+    requires_wrapper_replacement: bool,
+}
+
+const SHELL_FALLBACKS: &[ShellFallback] = &[
+    ShellFallback {
+        source: "/system/bin/sh",
+        requires_wrapper_replacement: false,
+},
+    ShellFallback {
+        source: "/data/adb/ssmcp/shell/bash",
+        requires_wrapper_replacement: true,
+},
+];
+
+fn match_shell_fallback(source: Option<&str>, replace_wrapper: bool) -> Option<&'static ShellFallback> {
+    let source = source?;
+    SHELL_FALLBACKS
+        .iter()
+        .find(|rule| rule.source == source && (!rule.requires_wrapper_replacement || replace_wrapper))
+}
 
 // Resolve aliases across the complete snapshot. Keep the alias in the same
 // fragment as the original shell so disabling that fragment disables both.
@@ -239,8 +261,8 @@ fn upgrade_shells(snapshot: &mut Snapshot, replace_wrapper: bool, mut claimed: b
                     continue;
                 }
                 let source = item.as_str().or_else(|| item.get("source")?.as_str());
-                let legacy = source == Some("/system/bin/sh")
-                    || (replace_wrapper && source == Some(LEGACY_BASH));
+                let fallback = match_shell_fallback(source, replace_wrapper);
+                let legacy = fallback.is_some();
                 if !legacy && source != Some(BASH) {
                     continue;
                 }
@@ -308,9 +330,10 @@ fn restrict_shell(item: &mut Item) -> Result<u16> {
     if mode > 0o777 {
         return Err("invalid shell mount mode".into());
     }
+    let target_source = BASH;
     let source = options.get_mut("source").expect("checked mount source");
-    if source.as_str() != Some(BASH) {
-        replace_value(source, Value::from(BASH));
+    if source.as_str() != Some(target_source) {
+        replace_value(source, Value::from(target_source));
     }
     let restricted = mode & 0o555;
     if mode != restricted {

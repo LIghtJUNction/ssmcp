@@ -33,7 +33,7 @@ check() {
 }
 
 # The tagged 0.30.1 editor referenced a removed completion table.
-if [[ $pkgver == 0.30.1 ]]; then
+if [[ -n "${SSMCP_LEGACY_PATCH:-}" ]]; then
   source+=("ConfigSyntax-$pkgver.js::https://raw.githubusercontent.com/LIghtJUNction/ssmcp/03dc6df17b7a83a33e8527cea71359d8584230a8/packaging/omarchy/ConfigSyntax.js")
   sha256sums+=('bdf1b74bfa5abf00f34c22ecc1176840cfba4a60326af0aaf107203998a36848')
 fi
@@ -44,7 +44,7 @@ package() {
   install -Dm755 target/release/ssmcpd "$pkgdir/usr/bin/ssmcpd"
   make install-systemd PREFIX=/usr DESTDIR="$pkgdir"
   install -Dm644 -t "$pkgdir/usr/share/ssmcp/omarchy" packaging/omarchy/*.{qml,js,json}
-  if [[ $pkgver == 0.30.1 ]]; then
+  if [[ -n "${SSMCP_LEGACY_PATCH:-}" ]]; then
     install -Dm644 "$srcdir/ConfigSyntax-$pkgver.js" "$pkgdir/usr/share/ssmcp/omarchy/ConfigSyntax.js"
   fi
   install -Dm644 -t "$pkgdir/usr/share/ssmcp/omarchy/i18n" packaging/omarchy/i18n/*.json

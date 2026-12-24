@@ -17,7 +17,7 @@ import time
 import urllib.request
 import zipfile
 
-REPOSITORY = "LIghtJUNction/ssmcp"
+REPOSITORY = os.environ.get("SSMCP_RELEASE_REPO", "LIghtJUNction/ssmcp").strip() or "LIghtJUNction/ssmcp"
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
 MANIFEST = "RELEASE-MANIFEST.json"
 RUST_VERSION = "1.101.0"
