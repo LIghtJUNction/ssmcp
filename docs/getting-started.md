@@ -74,6 +74,8 @@ This is Cargo's default installation path. If you customized the installation ro
 
 ## Try the file tree locally
 
+For a minimal files-only configuration that preserves your existing setup, see [Files first](file-first.md).
+
 The [example configuration](../examples/quickstart.toml) uses the 0.20.0 `source` and `mode` syntax. The following commands create a separate demo directory and download the matching release example. When working from this checkout, you can copy its `examples/quickstart.toml` instead.
 
 ### Linux and macOS

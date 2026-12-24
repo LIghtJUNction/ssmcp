@@ -66,6 +66,31 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-config-selection-") as temporary:
     result = run("-F", main, "config", "get", "publisher_name")
     assert result.returncode == 0 and json.loads(result.stdout) == "fixture", result
 
+    # The dedicated files-only template must work without sign-in or an existing
+    # config. A user explicitly selecting it never overwrites the other file.
+    example = Path(__file__).resolve().parents[1] / "examples/file-first.toml"
+    selected = root / "onboarding"
+    selected.mkdir()
+    config = selected / "config.toml"
+    config.write_bytes(example.read_bytes())
+    original = config.read_bytes()
+    shared = selected / "shared"
+    shared.mkdir()
+    (shared / "note.txt").write_text("harmless synthetic text")
+    unrelated = main.read_bytes()
+    assert run("-F", config, "--check-config").returncode == 0
+    info = run("-F", config, "mount", "show", "/files")
+    assert info.returncode == 0 and json.loads(info.stdout)["mode"] == "0500", info
+    listing = run("-F", config, "shell", "ls /files")
+    assert listing.returncode == 0 and "note.txt" in listing.stdout, listing
+    assert run("-F", config, "mount", "show", "/inbox").returncode != 0
+    assert config.read_bytes() == original and main.read_bytes() == unrelated
+    # Syntax validity does not claim the source or the account is ready.
+    missing_source = selected / "broken.toml"
+    missing_source.write_bytes(original.replace(b'source = "shared"', b'source = "missing"'))
+    assert run("-F", missing_source, "--check-config").returncode == 0
+    assert run("-F", missing_source, "shell", "ls /files").returncode != 0
+
     # Leading-slash mount keys are rooted in the publisher, not the global
     # consumer namespace or the native filesystem. One shared configuration
     # can select explicit per-relay names without rewriting its mount keys.
