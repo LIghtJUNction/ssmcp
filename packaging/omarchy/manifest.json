@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.lightjunction.ssmcp",
   "name": "SSMCP",
-  "version": "0.30.17",
+  "version": "0.30.18",
   "author": "LIghtJUNction",
   "license": "MIT",
   "description": "Manage the SSMCP publisher, local resources, mounts and reviewed plugin configuration.",
