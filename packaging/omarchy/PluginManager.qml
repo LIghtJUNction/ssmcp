@@ -273,7 +273,7 @@ FocusScope {
               required property var modelData
               Layout.fillWidth: true
               bordered: root.selected === modelData.id
-              text: modelData.id + "\n" + modelData.version + " · " +
+              text: modelData.id + "\n" + strings.t("pluginManifestVersion").arg(modelData.version) + " · " +
                 strings.t(modelData.installed ? (modelData.enabled ? "pluginEnabled" : "pluginDisabled") : "pluginAvailable")
               focusable: true
               enabled: !root.operation && root.loaded
@@ -294,12 +294,24 @@ FocusScope {
         Text {
           Layout.fillWidth: true
           textFormat: Text.PlainText
-          text: root.manifest ? root.manifest.name + " · " + root.manifest.version
+          text: root.manifest ? root.manifest.name
             : root.chosen ? root.chosen.name : strings.t("pluginChoose")
           color: Commons.Color.foreground
           font.bold: true
           font.pixelSize: Commons.Style.font.body
           wrapMode: Text.WordWrap
+        }
+        Text {
+          Layout.fillWidth: true
+          visible: Boolean(root.manifest) && Boolean(root.chosen)
+          textFormat: Text.PlainText
+          text: root.manifest && root.chosen ? strings.t("pluginKindResource") + " · " + root.manifest.id + " · "
+            + strings.t("pluginManifestVersion").arg(root.manifest.version) + "\n"
+            + strings.t(root.pending === "install" || root.pending === "update" || !root.chosen.installed
+              ? "pluginSourceBundled" : "pluginSourceInstalled") : ""
+          color: Commons.Color.muted
+          font.pixelSize: Commons.Style.font.bodySmall
+          wrapMode: Text.WrapAnywhere
         }
         Text {
           Layout.fillWidth: true
