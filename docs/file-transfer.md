@@ -241,7 +241,9 @@ PUT receipt or HEAD on that same ticket, and `complete` is emitted only when the
 original transfer has verified its size and SHA-256. A retry can return the read
 counter to the confirmed offset. There is no extra status polling or network
 request, and progress contains no file path, bearer credential, transfer URL,
-file bytes, or digest. On failure, the command still exits nonzero; a local read
+file bytes, or digest. Progress output is best effort: if stderr closes, the
+original transfer and verified stdout receipt remain authoritative. On failure,
+the command still exits nonzero; a local read
 counter reaching the total alone does not prove publication. Existing clients
 that omit `--progress` are unchanged. This is local-file telemetry; a platform
 `receive_file` job still uses its own `transfer status ID` result.

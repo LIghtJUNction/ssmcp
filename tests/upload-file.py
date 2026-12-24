@@ -241,6 +241,24 @@ class Contract(unittest.TestCase):
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertFalse(any(e["stage"] in ("server_confirmed", "complete") for e in events))
 
+    def test_invalid_head_completion_has_no_confirmed_progress(self):
+        class InvalidStatus(TestUploader):
+            def _request(self, method, url, body=None, headers=None):
+                self.calls.append((method, headers))
+                if method == "PUT":
+                    assert body.read(1024) == PAYLOAD
+                    raise OSError("fixture response lost")
+                assert method == "HEAD"
+                return 200, {"Upload-Offset": "1", "Upload-Length": str(len(PAYLOAD)),
+                             "Upload-Complete": "true"}, b""
+        output = io.StringIO()
+        client = InvalidStatus(progress=True)
+        with redirect_stderr(output), patch("time.sleep"), self.assertRaisesRegex(UploadError, "inconsistent completion"):
+            client.upload_file(self.source, DEST)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertFalse(any(e["stage"] in ("server_confirmed", "complete") for e in events))
+        self.assertEqual([name for name, _ in client.calls], ["shell", "PUT", "HEAD"])
+
     def test_progress_never_claims_completion_when_unconfirmed(self):
         class Lost(TestUploader):
             def _request(self, method, url, body=None, headers=None):
