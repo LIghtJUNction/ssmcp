@@ -23,17 +23,9 @@ The [plugin manager](plugins.md) uses this same loader. Managed plugins are stor
 
 Every relative native source path and working directory resolves from the main file's directory, including paths declared in fragments. Mount keys are different: `/docs` starts at the publisher's own virtual root and remains independent of its registered device name or relay. For example, `cwd = "./tools"` in `config.d/10-tools.toml` refers to the `tools` directory beside `config.toml`.
 
-## Preview virtual mount names
+## Custom prefix and mount keys
 
-`ssmcp config layout-check TARGET` inspects declared mount keys from the same
-configuration snapshot. It neither opens resource sources nor authorizes
-new mounts. See the [current layout contract](layout-protocol-contract.md)
-for the negotiated read-only runtime and the [compatibility and deprecation policy](deprecation-and-compatibility.md)
-for active deprecations and migration deadlines. Keep mount keys device-root-relative: a key `/docs` on device `phk110` appears at `/_hosts/phk110/docs` in legacy and `/mnt/phk110/docs` in negotiated FHS. The latter is a consumer path, not a configuration key; the native source is unaffected. Leave `publisher_name` untouched on existing installations;
-new configurations use the exact `${HOSTNAME}` placeholder or an explicitly
-chosen device name.
-
-Optional local display-name rehearsal: `ssmcp config layout-migrate TARGET --dry-run --prefix /work` proposes names for direct native path declarations only, skips resource/temporary/empty/root mounts, and binds the proposed prefix into `--expect REV`. It does not open files, resolve a registered identity, verify server conflicts, or publish aliases. Existing mount keys and the configuration remain unchanged.
+Use top-level `prefix = "/<device>"` (or `prefix = "${HOSTNAME}"`) and define mount keys directly under `[mounts]`. No pre-defined directory layout is required. See the [compatibility and deprecation policy](deprecation-and-compatibility.md) for active deprecations and migration deadlines.
 
 ## Define a module
 
@@ -146,9 +138,6 @@ and resource identity and checks for collisions with existing personal aliases
 and compatibility routes. No runtime alias binding is provided by this preview.
 
 ~~~sh
-ssmcp config layout-check TARGET
-ssmcp config layout-migrate TARGET --dry-run
-ssmcp config layout-migrate TARGET --dry-run --expect REV
 ~~~
 
 The second command emits a revision of the exact selected account/relay, configuration snapshot and

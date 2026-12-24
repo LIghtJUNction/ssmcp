@@ -124,7 +124,6 @@ For `config list`, `get`, and `validate`, `-F FILE` requires that file to exist 
 | `config unset KEY` | Remove a field; an absent field succeeds with `changed: false`. |
 | `config remove KEY` | The same operation as `unset`. |
 | `config validate` | Validate the main file with its `.d` fragments and return JSON. |
-| `config layout-check TARGET` | Preview declared device mount names in a Linux-style virtual view (read-only; runtime paths unchanged). |
 | `--check-config` | Keep the existing validation entry point and readable source-file output. |
 
 `list` includes explicitly configured values without filling in defaults. `list` and `get` return actual configuration values, including secrets a user placed in configuration; avoid posting complete output in a public issue.

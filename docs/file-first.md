@@ -22,11 +22,9 @@ Start with ordinary files in a directory you select locally. The [file-first exa
 | --- | --- |
 | Configuration file missing | Check the new file path and `-F`; do not replace the old configuration. |
 | Invalid mount path | Use a leading-slash device key, such as `/files`, not `~/files` or the consumer `/mnt/device/files` address. |
-| Duplicate declarations | Check the main file and its `.d` fragments; `layout-check TARGET` spots duplicate canonical keys for a selected target. Prefer `mount add` for new mount entries: it checks conflicting shared and per-host scopes before saving. |
+| Duplicate declarations | Check the main file and its `.d` fragments. Prefer `mount add` for new mount entries: it checks conflicting shared and per-host scopes before saving. |
 | Syntax passes but listing fails | Check that `shared` exists beside the example, is the intended directory and is locally readable. |
 | No device appears on the relay | A local syntax check does not publish anything. Check the selected account/device connection and its established status in the manager. |
 | Permission denied | Verify the owner-selected resource, its native permissions and receiver grant. A visible path or displayed mode is not an access grant. |
-
-After separately choosing an account and relay, use `config layout-check TARGET` with that configured target to preview names. The preview never establishes a connection. The registered device appears under the existing legacy namespace; the read-only FHS projection is available only when the compatible receiver actually advertises it. Personal `~/` aliases remain preview-only. Do not change working mount keys or device identities to move them between layouts.
 
 On the Android Manager's existing Publisher configuration sheet, the same file-oriented declaration uses the app-managed `shared` directory and the supported `0500` mode. Review any existing saved configuration rather than replacing it. The app accepts only its fixed local directories and validated modes; choosing and starting an account connection is a separate step.
