@@ -202,10 +202,10 @@ python3 tests/mcpfs.py --bin-dir /path/to/cargo/debug
 ```
 
 
-## 选择 Linux 风格只读目录（候选版本）
+## 选择 Linux 风格只读目录
 
-以下命令仅适用于支持该只读能力的新候选中继和客户端，稳定版 0.30.11
-尚不提供：
+以下命令仅适用于兼容客户端与实际宣布所需只读能力的中继；各中继的
+启用状态不同：
 
 ```sh
 ssmcp mount "$HOME/RemoteMCP" --remote https://mcp.example.com/mcp \
@@ -218,4 +218,5 @@ ssmcp mount "$HOME/RemoteMCP" --remote https://mcp.example.com/mcp \
 执行，FHS 文件句柄通过直接 I/O 向服务端重新核对读取权限，元数据 TTL
 保持为零。已交付给应用的数据无法收回，执行中的读取仍可能在撤销生效前
 结束。此布局保留旧的本地配置和挂载路径，不启用工具调用脚本。公共目录、管理
-目录、用户级 home 别名、写入和执行均另行处理。生产能力开关仍关闭。
+目录、用户级 home 别名、写入和执行均另行处理。实际可用性以认证后的能力
+声明为准，不根据版本号或网页布局推断。
