@@ -773,6 +773,8 @@ public final class Main extends Surface {
         CompatibilityNotice version=CompatibilityNotice.from(s.info,ReleaseReference.CORE);
         if(!version.nativeVersion.isEmpty()){
             text(l,lang("中继自报 Native 版本：","Relay-reported native version: ")+version.nativeVersion,12,sub,false);
+        }else{
+            text(l,lang("Native 核心版本未知或不适用。","Native core version is unknown or not applicable."),12,sub,false);
         }
         if(version.olderNative){
             text(l,lang("对端自报版本低于本应用配套核心（","Peer reports a native version older than the bundled core (")+
