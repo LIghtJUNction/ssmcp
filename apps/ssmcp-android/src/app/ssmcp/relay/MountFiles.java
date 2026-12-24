@@ -74,14 +74,18 @@ final class MountFiles implements AutoCloseable {
 
     /** Ranged reads use byte offsets. An interrupted preview is never accepted as editable content. */
     void read(String path, OutputStream output, long max) throws Exception {
+        read(path,output,max,host.lang("文件超过编辑上限 256 KiB，请使用下载",
+                "Over the 256 KiB editor limit. Download the file instead."));
+    }
+
+    void read(String path, OutputStream output, long max, String limitMessage) throws Exception {
         long offset = 0, size = -1;
         do {
             JSONObject r = request("read",path,new JSONObject().put("encoding","base64")
                     .put("offset",offset).put("limit",CHUNK));
             long length = r.getLong("size");
             if (length < 0 || (size >= 0 && size != length) || r.getLong("offset") != offset) throw invalid();
-            if (length > max) throw new IOException(host.lang("文件超过编辑上限 256 KiB，请使用下载",
-                    "Over the 256 KiB editor limit. Download the file instead."));
+            if (length > max) throw new IOException(limitMessage);
             size = length;
             byte[] bytes = Base64.getDecoder().decode(r.getString("base64"));
             long next = offset + bytes.length;

@@ -4,6 +4,8 @@ import android.app.*;
 import android.content.*;
 import android.database.Cursor;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
@@ -23,6 +25,8 @@ final class Workbench {
     private final Runnable changed;
     private static final int UP = 5143, DOWN = 5144;
     private Pane pane;
+    private Pane imagePreview;
+    private Future<?> imageTask;
     private Pick pending;
     private Runnable deferred;
     private boolean closed;
@@ -269,6 +273,80 @@ final class Workbench {
             getWindow().setLayout(host.full,host.full);
             host.enter(body);
         }
+    }
+
+    /** Preview stays local, memory-only, and is dismissed when the Activity pauses. */
+    void pausePreview(){
+        if(imagePreview!=null)imagePreview.dismiss();
+    }
+
+    void previewImage(Relay relay,String path){
+        if(closed||pane!=null||relay==null||host.gate.blocked())return;
+        String expectedMime=ImagePreviewPolicy.mime(path);
+        if(expectedMime.isEmpty())return;
+        Pick p=new Pick(relay,path,DOWN);
+        Pane view=new Pane(basename(path));
+        imagePreview=view;
+        host.put(view.bar,host.button(t("下载","Download"),false,()->{
+            if(!p.relay.current(p.epoch)){view.dismiss();return;}
+            view.dismiss();
+            pick(p);
+        }),host.wrap,host.dp(46),0);
+        TextView status=host.text(view.body,t("正在读取预览…","Loading preview…"),14,host.sub,false);
+        status.setMaxLines(3);
+        ImageView image=host.put(view.body,new ImageView(host),host.full,0,1);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription(basename(path));
+        view.cleanup=()->{
+            if(imagePreview==view){
+                imagePreview=null;
+                if(imageTask!=null){imageTask.cancel(true);imageTask=null;}
+            }
+            // Detach any displayed bitmap. The renderer may still own its last
+            // frame, so release the reference instead of recycling in-use pixels.
+            image.setImageDrawable(null);
+        };
+        view.show();
+        imageTask=io.submit(()->{
+            Bitmap decoded=null;
+            try(MountFiles files=new MountFiles(host,p.relay,p.epoch)){
+                ByteArrayOutputStream content=new ByteArrayOutputStream();
+                files.read(path,content,ImagePreviewPolicy.MAX_BYTES,t("预览仅支持 8 MiB 以内的图像，请下载原文件",
+                        "Preview supports images up to 8 MiB. Download the original."));
+                byte[] bytes=content.toByteArray();
+                BitmapFactory.Options info=new BitmapFactory.Options();
+                info.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,info);
+                int sample=ImagePreviewPolicy.sample(expectedMime,info.outMimeType,info.outWidth,info.outHeight);
+                if(sample==0)throw new IOException(t("图片格式不符或尺寸过大，请下载原文件","Unsupported or oversized image. Download the original."));
+                if(Thread.currentThread().isInterrupted()||!p.relay.current(p.epoch))throw new InterruptedIOException();
+                BitmapFactory.Options options=new BitmapFactory.Options();
+                options.inSampleSize=sample;options.inPreferredConfig=Bitmap.Config.ARGB_8888;
+                decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+                if(decoded==null||!ImagePreviewPolicy.decodedSize(decoded.getWidth(),decoded.getHeight()))
+                    throw new IOException(t("无法解码图片，请下载原文件","Could not decode the image. Download the original."));
+                if(Thread.currentThread().isInterrupted()||!p.relay.current(p.epoch))throw new InterruptedIOException();
+                final Bitmap ready=decoded;
+                host.runOnUiThread(()->{
+                    if(closed||imagePreview!=view||!view.isShowing()||host.gate.blocked()
+                            ||!host.isResumedForSetup()||!p.relay.current(p.epoch)){
+                        ready.recycle();return;
+                    }
+                    image.setImageBitmap(ready);
+                    status.setText(info.outWidth+" × "+info.outHeight+(sample>1?t(" · 缩放预览"," · Scaled preview"):""));
+                    status.announceForAccessibility(t("图片预览已加载","Image preview loaded"));
+                });
+                decoded=null; // ownership transferred to the UI closure
+            }catch(Exception|OutOfMemoryError e){
+                String error=e instanceof OutOfMemoryError?
+                        t("预览内存不足，请下载原文件","Not enough memory for the preview. Download the original."):host.error(e);
+                host.runOnUiThread(()->{
+                    if(!closed&&imagePreview==view&&view.isShowing()&&!host.gate.blocked()&&p.relay.current(p.epoch)){
+                        status.setText(error);status.setTextColor(host.red);
+                    }
+                });
+            }finally{if(decoded!=null)decoded.recycle();}
+        });
     }
 
     private void edit(Pick p,boolean create) {

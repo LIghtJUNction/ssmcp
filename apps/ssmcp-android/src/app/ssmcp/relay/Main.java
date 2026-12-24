@@ -169,7 +169,7 @@ public final class Main extends Surface {
         }
     }
     @Override protected void onPause(){
-        visible=false;clock.removeCallbacks(refreshInbox);
+        visible=false;desk.pausePreview();clock.removeCallbacks(refreshInbox);
         clock.postDelayed(releaseConnection,60000);
         super.onPause();
     }
@@ -424,7 +424,10 @@ public final class Main extends Surface {
     }
     private void home(int index){tab=index;mode="home";location="";show();}
     private void browse(String path){mode="list";location=path;show();}
-    private void file(String path){mode="file";location=path;show();}
+    private void file(String path){
+        if(!ImagePreviewPolicy.mime(path).isEmpty()){desk.previewImage(current,path);return;}
+        mode="file";location=path;show();
+    }
     private void show(){
         layout();adding=false;
         boolean top="home".equals(mode);
