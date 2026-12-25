@@ -114,7 +114,7 @@ ssmcp --check-config
 ssmcp shell 'ls /p2mcp'
 ```
 
-已运行发布端的更新时机沿用[普通配置片段重载规则](configuration.d.md#apply-changes)。命令成功代表完成配置操作，实际发布状态需要通过 `ls /_hosts` 和所选设备名核对。
+已运行发布端的更新时机沿用[普通配置片段重载规则](configuration.d.md#apply-changes)。命令成功代表完成配置操作，实际发布状态需要通过 `ls /_users/<owner>`（旧 `ls /_hosts` 已弃用）和所选设备名核对。
 
 ## 开发自己的插件
 

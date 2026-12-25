@@ -96,9 +96,9 @@ required_claims 用于额外声明，不接受 iss、sub、aud、exp、iat、nbf
 
 ### 设备与路径权限
 
-SSMCP 对外只提供一个 `shell`。文件树的节点只有文件和目录，权限用四位八进制 `mode` 表示；MCP 工具是可执行文件，技能是普通目录。工作负载在根 MCP 入口中发送文件路径，例如 `exec /_hosts/build-host/tools/build {"target":"test"}`。底层 MCP 连接由发布端内部处理，没有公开的原始子 MCP 透传入口。
+SSMCP 对外只提供一个 `shell`。文件树的节点只有文件和目录，权限用四位八进制 `mode` 表示；MCP 工具是可执行文件，技能是普通目录。工作负载在根 MCP 入口中发送文件路径，例如 `exec /_users/<owner>/build-host/tools/build {"target":"test"}`（旧 `/_hosts/...` 已弃用）。底层 MCP 连接由发布端内部处理，没有公开的原始子 MCP 透传入口。
 
-`permissions` 中的 `device` 是 owner 名下的确切发布设备名；`path` 是该设备上的虚拟文件路径。例如，对 `/_hosts/docs-host/docs/reference` 的授权写成 `device = "docs-host"`、`path = "/docs/reference"`。`resources` 使用受保护资源元数据提供的根入口 URL，例如 `https://mcp.example.test/mcp`。
+`permissions` 中的 `device` 是 owner 名下的确切发布设备名；`path` 是该设备上的虚拟文件路径。例如，对 `/_users/<owner>/docs-host/docs/reference` 的授权写成 `device = "docs-host"`、`path = "/docs/reference"`。`resources` 使用受保护资源元数据提供的根入口 URL，例如 `https://mcp.example.test/mcp`。
 
 路径授权覆盖该路径及其后代，并按完整路径段匹配。`/docs` 不会匹配 `/docs-private`。路径不允许 `..`、空路径段或反斜杠。祖先目录仅提供 `list`、`inspect`、`traverse` 导航能力，目录结果继续按子项权限过滤，不因此授予祖先文件的读取或执行权限。
 
@@ -123,7 +123,7 @@ path = "/tools/build"
 operations = ["exec"]
 ```
 
-该授权不包含读取参数说明或执行 `/tools/clean` 等兄弟文件的能力。请求时使用 `exec /_hosts/build-host/tools/build {"target":"test"}`，不需要先选择 MCP。目录导航不会扩大授权；`resume` 恢复保存的 cwd/root 后，实际文件路径仍重新检查。
+该授权不包含读取参数说明或执行 `/tools/clean` 等兄弟文件的能力。请求时使用 `exec /_users/<owner>/build-host/tools/build {"target":"test"}`，不需要先选择 MCP。目录导航不会扩大授权；`resume` 恢复保存的 cwd/root 后，实际文件路径仍重新检查。
 
 `exec` 的边界是可执行文件本身。向通用 shell 程序授予执行权限，会授予该程序根据自身权限能够提供的能力。SSMCP 不解析命令参数或程序行为来建立额外的操作系统沙箱；需要更小的执行范围时，应发布职责明确、能力有限的程序。
 

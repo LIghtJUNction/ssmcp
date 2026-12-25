@@ -216,7 +216,7 @@ service. A running publisher can reload via its existing configuration watcher.
 ```sh
 ssmcp resource ls /notes
 ssmcp resource ls /notes --target work
-ssmcp resource ls /_hosts/device --remote https://receiver.example/mcp --token-env MCP_TOKEN
+ssmcp resource ls /_users/<owner>/device --remote https://receiver.example/mcp --token-env MCP_TOKEN
 ```
 
 Unlike declaration enumeration, `resource ls PATH` lists one level of actual

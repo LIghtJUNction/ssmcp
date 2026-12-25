@@ -207,7 +207,7 @@ URL、环境变量、请求头或凭据；resource set 明确整体替换内联 
 ```sh
 ssmcp resource ls /notes
 ssmcp resource ls /notes --target work
-ssmcp resource ls /_hosts/device --remote https://receiver.example/mcp --token-env MCP_TOKEN
+ssmcp resource ls /_users/<owner>/device --remote https://receiver.example/mcp --token-env MCP_TOKEN
 ```
 
 resource ls PATH 通过现有文件系统 shell 枚举一级真实条目，沿用原权限检查。
