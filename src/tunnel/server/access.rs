@@ -228,6 +228,23 @@ impl Relay {
         if owner.is_none() && owner_key != key {
             return Err(tool_error("account identity mismatch").into());
         }
+        // Support canonical /_users/<owner>/<device>/<mount> without the legacy ~ prefix
+        // (keeping ~<device> and default-device root fallback working during transition).
+        let (device, path) = if projection && device.is_none() {
+            let trimmed = path.trim_start_matches('/');
+            let (first, rest) = trimmed.split_once('/').unwrap_or((trimmed, ""));
+            if !first.is_empty()
+                && crate::config::valid_publisher(first)
+                && self.connected_devices(&owner_key).any(|(name, _)| name == first)
+            {
+                let next_path = public_target_path(&format!("/{rest}")).map_err(tool_error)?;
+                (Some(first.to_owned()), next_path)
+            } else {
+                (device, path)
+            }
+        } else {
+            (device, path)
+        };
         let device = device
             .or_else(|| self.primary_device(&owner_key))
             .ok_or_else(|| tool_error("Device is offline or unavailable"))?;
