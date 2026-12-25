@@ -39,6 +39,22 @@ Ui.BarWidget {
     mountTree.openFor(unit.scope, unit.customUnit)
   }
 
+  function showPlugins(unit) {
+    root.editing = true
+    root.showingToml = false
+    root.showingPlugins = true
+    root.logging = false
+    plugins.openFor(unit.scope, unit.customUnit)
+  }
+
+  function showConfig(unit) {
+    root.editing = true
+    root.showingToml = true
+    root.showingPlugins = false
+    root.logging = false
+    editor.openFor(unit.scope, unit.customUnit)
+  }
+
   function open() {
     if (panel.open && root.editing) return
     showMounts(userUnit)
@@ -100,9 +116,9 @@ Ui.BarWidget {
       ? Commons.Border.flat(Qt.alpha(Commons.Color.foreground, 0.18), 1)
       : Commons.Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Commons.Style.space(2)))
     focusTarget: root.editing ? (root.showingToml ? editor.focusItem : root.showingPlugins ? plugins.focusItem : mountTree.focusItem) : root.logging ? serviceLog : body
-    contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 760 : 480))
+    contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 840 : 540))
     contentHeight: fittedContentHeight(root.editing || root.logging
-      ? Commons.Style.space(570) : body.implicitHeight)
+      ? Commons.Style.space(610) : body.implicitHeight)
     onOpenChanged: if (!open) root.logging = false
 
     ColumnLayout {
@@ -157,6 +173,11 @@ Ui.BarWidget {
         root.showingPlugins = false
         mountTree.openFor(plugins.scope, plugins.customUnit)
       }
+      onConfigRequested: {
+        root.showingPlugins = false
+        root.showingToml = true
+        editor.openFor(plugins.scope, plugins.customUnit)
+      }
     }
 
     ConfigEditor {
@@ -167,6 +188,11 @@ Ui.BarWidget {
       onBackRequested: {
         root.showingToml = false
         mountTree.openFor(editor.scope, editor.customUnit)
+      }
+      onPluginsRequested: {
+        root.showingToml = false
+        root.showingPlugins = true
+        plugins.openFor(editor.scope, editor.customUnit)
       }
     }
 
@@ -216,6 +242,18 @@ Ui.BarWidget {
         text: strings.t("mountTree")
         focusable: true
         onClicked: root.showMounts(row.unit)
+      }
+
+      Ui.Button {
+        text: strings.t("plugins")
+        focusable: true
+        onClicked: root.showPlugins(row.unit)
+      }
+
+      Ui.Button {
+        text: strings.t("tomlEditor")
+        focusable: true
+        onClicked: root.showConfig(row.unit)
       }
 
       Ui.Button {

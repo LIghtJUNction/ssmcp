@@ -11,6 +11,7 @@ import "ConfigSyntax.js" as Syntax
 FocusScope {
   id: root
   signal backRequested()
+  signal pluginsRequested()
   readonly property alias focusItem: input
 
   property string scope: "user"
@@ -24,6 +25,8 @@ FocusScope {
   property string pendingContents: ""
   property bool pendingClose: false
   readonly property bool dirty: loaded && input.text !== originalEditorText
+  readonly property int lineCount: input.text ? input.text.split("\n").length : 0
+  readonly property int charCount: input.text ? input.text.length : 0
   readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
   readonly property string path: scope === "system" ? "/etc/ssmcp/config.toml" : configHome + "/ssmcp/config.toml"
   readonly property string environmentPath: scope === "system"
@@ -34,6 +37,7 @@ FocusScope {
   function openFor(newScope, customized) {
     scope = newScope
     customUnit = customized
+    pendingClose = false
     request("read")
   }
 
@@ -45,7 +49,7 @@ FocusScope {
     if (action === "read") {
       loaded = false
       input.clear()
-    } else {
+    } else if (action === "save") {
       pendingContents = input.text
     }
     editorProcess.stdinEnabled = action === "save"
@@ -88,7 +92,7 @@ FocusScope {
       root.operation = ""
       if (code !== 0) {
         root.failed = true
-        root.message = errors.text.trim() || strings.t("editorError").arg(code)
+        root.message = errors.text.trim() || output.text.trim() || strings.t("editorError").arg(code)
         return
       }
       if (action === "read") {
@@ -104,6 +108,9 @@ FocusScope {
         input.cursorPosition = 0
         root.loaded = true
         input.forceActiveFocus()
+      } else if (action === "validate") {
+        root.failed = false
+        root.message = output.text.trim() || strings.t("configValid")
       } else {
         root.original = root.pendingContents
         root.originalEditorText = root.pendingContents
@@ -131,10 +138,11 @@ FocusScope {
 
   ColumnLayout {
     anchors.fill: parent
-    spacing: Commons.Style.space(10)
+    spacing: Commons.Style.space(8)
 
     RowLayout {
       Layout.fillWidth: true
+      spacing: Commons.Style.space(8)
 
       Ui.Button {
         text: strings.t("back")
@@ -149,35 +157,88 @@ FocusScope {
         elide: Text.ElideRight
         color: Commons.Color.foreground
         font.bold: true
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.body + 1
+      }
+
+      Rectangle {
+        visible: root.loaded
+        radius: height / 2
+        color: root.dirty ? Qt.alpha(Commons.Color.urgent, 0.16) : Qt.alpha(Commons.Color.accent, 0.16)
+        border.color: root.dirty ? Qt.alpha(Commons.Color.urgent, 0.5) : Qt.alpha(Commons.Color.accent, 0.45)
+        implicitWidth: statusPillText.implicitWidth + Commons.Style.space(16)
+        implicitHeight: statusPillText.implicitHeight + Commons.Style.space(6)
+        Text {
+          id: statusPillText
+          anchors.centerIn: parent
+          text: strings.t(root.dirty ? "configUnsaved" : "configSynced")
+          color: root.dirty ? Commons.Color.urgent : Commons.Color.accent
+          font.bold: true
+          font.pixelSize: Math.max(10, Commons.Style.font.body - 2)
+        }
+      }
+
+      Ui.Button {
+        text: strings.t("plugins")
+        focusable: true
+        enabled: !root.operation && !root.dirty
+        opacity: enabled ? 1 : 0.45
+        onClicked: root.pluginsRequested()
       }
     }
 
-    Text {
+    Rectangle {
       Layout.fillWidth: true
-      text: root.path
-      color: Commons.Color.foreground
-      elide: Text.ElideMiddle
-      font.family: "monospace"
-      font.pixelSize: Commons.Style.font.body
-    }
+      radius: Commons.Style.space(6)
+      color: Qt.tint(Commons.Color.background, Qt.alpha(Commons.Color.foreground, 0.04))
+      border.color: Qt.alpha(Commons.Color.foreground, 0.12)
+      implicitHeight: metaCol.implicitHeight + Commons.Style.space(12)
 
-    Text {
-      Layout.fillWidth: true
-      text: strings.t("editorEnvPath").arg(root.environmentPath)
-      textFormat: Text.PlainText
-      elide: Text.ElideMiddle
-      color: Commons.Color.muted
-      font.pixelSize: Commons.Style.font.body
-    }
+      ColumnLayout {
+        id: metaCol
+        anchors.fill: parent
+        anchors.margins: Commons.Style.space(6)
+        spacing: Commons.Style.space(2)
 
-    Text {
-      Layout.fillWidth: true
-      visible: text !== ""
-      text: root.customUnit ? strings.t("customUnit") : ""
-      color: Commons.Color.muted
-      wrapMode: Text.WordWrap
-      font.pixelSize: Commons.Style.font.body
+        Text {
+          Layout.fillWidth: true
+          text: root.path
+          color: Commons.Color.foreground
+          elide: Text.ElideMiddle
+          font.family: "monospace"
+          font.pixelSize: Math.max(11, Commons.Style.font.body - 1)
+        }
+
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: Commons.Style.space(10)
+
+          Text {
+            Layout.fillWidth: true
+            text: strings.t("editorEnvPath").arg(root.environmentPath)
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            color: Commons.Color.muted
+            font.pixelSize: Math.max(10, Commons.Style.font.body - 2)
+          }
+
+          Text {
+            visible: root.loaded
+            text: strings.t("configStats").arg(root.lineCount).arg(root.charCount)
+            color: Commons.Color.muted
+            font.family: "monospace"
+            font.pixelSize: Math.max(10, Commons.Style.font.body - 2)
+          }
+        }
+
+        Text {
+          Layout.fillWidth: true
+          visible: text !== ""
+          text: root.customUnit ? strings.t("customUnit") : ""
+          color: Commons.Color.muted
+          wrapMode: Text.WordWrap
+          font.pixelSize: Math.max(10, Commons.Style.font.body - 2)
+        }
+      }
     }
 
     ScrollView {
@@ -187,8 +248,8 @@ FocusScope {
       clip: true
       background: Rectangle {
         color: Qt.tint(Commons.Color.background, Qt.alpha(Commons.Color.foreground, 0.05))
-        border.color: Qt.alpha(Commons.Color.foreground, 0.2)
-        radius: Commons.Style.space(4)
+        border.color: root.dirty ? Qt.alpha(Commons.Color.accent, 0.45) : Qt.alpha(Commons.Color.foreground, 0.18)
+        radius: Commons.Style.space(6)
       }
 
       TextArea {
@@ -203,7 +264,7 @@ FocusScope {
         selectedTextColor: Commons.Color.background
         font.family: "monospace"
         font.pixelSize: Commons.Style.font.body + 1
-        padding: Commons.Style.space(9)
+        padding: Commons.Style.space(10)
         background: null
 
         cursorDelegate: Rectangle {
@@ -257,20 +318,35 @@ FocusScope {
       }
     }
 
-    Text {
+    Rectangle {
       Layout.fillWidth: true
-      wrapMode: Text.Wrap
-      textFormat: Text.PlainText
-      visible: text !== ""
-      text: root.pendingClose ? strings.t("discardQuestion")
-        : root.operation ? strings.t(root.operation === "save" ? "saving" : "loading")
-        : root.message
-      color: root.failed ? Commons.Color.urgent : Commons.Color.foreground
-      font.pixelSize: Commons.Style.font.body
+      visible: bannerText.text !== ""
+      radius: Commons.Style.space(6)
+      color: root.failed || root.pendingClose
+        ? Qt.alpha(Commons.Color.urgent, 0.14)
+        : Qt.alpha(Commons.Color.accent, 0.12)
+      border.color: root.failed || root.pendingClose
+        ? Qt.alpha(Commons.Color.urgent, 0.4)
+        : Qt.alpha(Commons.Color.accent, 0.3)
+      implicitHeight: bannerText.implicitHeight + Commons.Style.space(12)
+
+      Text {
+        id: bannerText
+        anchors.fill: parent
+        anchors.margins: Commons.Style.space(6)
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        text: root.pendingClose ? strings.t("discardQuestion")
+          : root.operation ? strings.t(root.operation === "save" ? "saving" : "loading")
+          : root.message
+        color: root.failed || root.pendingClose ? Commons.Color.urgent : Commons.Color.foreground
+        font.pixelSize: Commons.Style.font.body
+      }
     }
 
     RowLayout {
       Layout.fillWidth: true
+      spacing: Commons.Style.space(6)
 
       Ui.Button {
         visible: root.loaded && !root.operation && !root.pendingClose && !Syntax.hasGuide(input.text)
@@ -284,12 +360,41 @@ FocusScope {
         }
       }
 
+      Text {
+        visible: root.loaded && !root.pendingClose
+        text: strings.t("configShortcutHint")
+        color: Commons.Color.muted
+        font.pixelSize: Math.max(10, Commons.Style.font.body - 2)
+      }
+
       Item { Layout.fillWidth: true }
+
+      Ui.Button {
+        visible: !root.pendingClose && root.loaded
+        text: strings.t("configValidate")
+        focusable: true
+        enabled: !root.operation && !root.dirty
+        opacity: enabled ? 1 : 0.45
+        onClicked: root.request("validate")
+      }
+
+      Ui.Button {
+        visible: !root.pendingClose && root.dirty
+        text: strings.t("discard")
+        focusable: true
+        enabled: !root.operation
+        onClicked: {
+          input.text = root.originalEditorText
+          root.failed = false
+          root.message = ""
+        }
+      }
 
       Ui.Button {
         text: strings.t(root.pendingClose ? "cancel" : "reload")
         focusable: true
         enabled: !root.operation && (!root.dirty || root.pendingClose)
+        opacity: enabled ? 1 : 0.45
         onClicked: {
           if (root.pendingClose) root.pendingClose = false
           else root.request("read")

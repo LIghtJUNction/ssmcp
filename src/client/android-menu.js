@@ -45,6 +45,15 @@ const pluginsSearch = document.querySelector("#plugins-search");
 const pluginsSearchEmpty = document.querySelector("#plugins-search-empty");
 const pluginsMessage = document.querySelector("#plugins-message");
 const pluginReview = document.querySelector("#plugin-review");
+const pluginReviewWrap = document.querySelector("#plugin-review-wrap");
+const pluginReviewClose = document.querySelector("#plugin-review-close");
+const pluginsSummary = document.querySelector("#plugins-summary");
+const pluginsFilters = document.querySelector("#plugins-filters");
+const homePlugins = document.querySelector("#home-plugins");
+const configFilename = document.querySelector("#config-filename");
+const configDirtyBadge = document.querySelector("#config-dirty-badge");
+const configStats = document.querySelector("#config-stats");
+const configRevert = document.querySelector("#config-revert");
 const pageTitle = document.querySelector("#page-title");
 const statusCard = document.querySelector("#status-card");
 const relaySection = document.querySelector("#relay-section");
@@ -72,6 +81,7 @@ let pluginFeedback = "";
 const pluginFingerprints = new Map();
 let pluginEditor;
 let pluginPortDraft = "";
+let pluginFilter = "all";
 let rawLogText = "";
 const headers = { Authorization: "Bearer " + token };
 const preferenceKey = "ssmcp-menu-ui-v1";
@@ -122,7 +132,42 @@ function readDevicePrefs(value) {
     language.value = value.language;
     theme.value = value.theme;
     rememberBrowserPrefs(value);
-    applyTheme();
+    function syncPluginFilters() {
+  if (!pluginsFilters) return;
+  for (const btn of (pluginsFilters.querySelectorAll?.(".filter-pill") || [])) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.filter === pluginFilter));
+  }
+}
+if (pluginsFilters) {
+  for (const btn of (pluginsFilters.querySelectorAll?.(".filter-pill") || [])) {
+    btn.onclick = () => {
+      pluginFilter = btn.dataset.filter || "all";
+      syncPluginFilters();
+      renderPlugins();
+    };
+  }
+}
+if (pluginReviewClose) {
+  pluginReviewClose.onclick = () => {
+    pluginReview.hidden = true;
+    if (pluginReviewWrap) pluginReviewWrap.hidden = true;
+  };
+}
+if (homePlugins) {
+  homePlugins.onclick = () => {
+    if (typeof showPage === "function") showPage("plugins");
+    else document.querySelector("#nav-plugins")?.click();
+  };
+}
+if (configRevert) {
+  configRevert.onclick = () => {
+    if (configRevert.disabled || savedConfig === undefined) return;
+    editor.value = savedConfig;
+    updateSave();
+    editor.focus();
+  };
+}
+applyTheme();
     translate();
   }
 }
@@ -306,7 +351,19 @@ function renderRelays() {
 }
 
 function updateSave() {
-  sync(save, "disabled", !view || disconnected || busy || config.hidden || editor.value === savedConfig);
+  const dirty = editor.value !== savedConfig;
+  const blocked = !view || disconnected || busy || config.hidden;
+  sync(save, "disabled", blocked || !dirty);
+  if (configRevert) sync(configRevert, "disabled", blocked || !dirty);
+  if (configDirtyBadge) {
+    configDirtyBadge.dataset.dirty = String(dirty);
+    sync(configDirtyBadge, "textContent", text(dirty ? "config_unsaved" : "config_synced"));
+  }
+  if (configStats) {
+    const val = editor.value || "";
+    const lines = val ? val.split("\n").length : 0;
+    sync(configStats, "textContent", text("config_stats").replace("{lines}", String(lines)).replace("{chars}", String(val.length)));
+  }
 }
 
 function translate() {
@@ -404,6 +461,7 @@ function render() {
     sync(button, "hidden", !config.hidden);
   }
   sync(homeConfig, "disabled", disabled || !config.hidden);
+  if (homePlugins) sync(homePlugins, "disabled", !config.hidden);
   sync(connectionsConfig, "disabled", disabled || !config.hidden);
   sync(cancel, "disabled", busy);
   sync(stop, "hidden", view?.state === "stopped" && !startPending);
@@ -507,24 +565,60 @@ function renderPlugins() {
   renderPageVisibility();
   // Avoid rebuilding the selected buttons on every status poll.
   const query = pluginsSearch.value.trim().toLowerCase();
-  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy, pluginEditor, query]);
+  const key = JSON.stringify([locale(), unavailable, pluginCatalog, pluginBusy, pluginEditor, query, pluginFilter]);
   if (pluginsRows.renderKey === key) return;
   pluginsRows.renderKey = key;
   pluginsRows.replaceChildren();
   pluginsSearchEmpty.hidden = true;
   if (!pluginCatalog) return;
-  renderRuntime(pluginCatalog.runtime);
   const installed = new Map((pluginCatalog.installed || []).map(item => [item.id, item]));
   const registry = new Map((pluginCatalog.registry || []).map(item => [item.id, item]));
+  const hasUpdate = (item, preset) => Boolean(item && preset && item.version && preset.version && item.version !== preset.version);
+  if (pluginsSummary) {
+    let enabledCount = 0, updatesCount = 0, availCount = 0;
+    for (const [id, item] of installed.entries()) {
+      if (item.enabled === true) enabledCount++;
+      if (hasUpdate(item, registry.get(id))) updatesCount++;
+    }
+    for (const id of registry.keys()) if (!installed.has(id)) availCount++;
+    pluginsSummary.hidden = false;
+    pluginsSummary.replaceChildren();
+    const stats = [
+      ["installed", installed.size, "plugins_stat_installed", ""],
+      ["installed", enabledCount, "plugins_stat_enabled", enabledCount > 0 ? "online" : ""],
+      ["updates", updatesCount, "plugins_stat_updates", updatesCount > 0 ? "warn" : ""],
+      ["available", availCount, "plugins_stat_available", ""],
+    ];
+    for (const [targetFilter, val, lbl, tone] of stats) {
+      const card = element(pluginsSummary, "button", "plugin-stat");
+      card.type = "button";
+      card.dataset.active = String(pluginFilter === targetFilter && !(lbl === "plugins_stat_enabled"));
+      const v = element(card, "span", "plugin-stat-val", String(val));
+      if (tone) v.dataset.tone = tone;
+      element(card, "span", "plugin-stat-lbl", text(lbl));
+      card.onclick = () => {
+        pluginFilter = pluginFilter === targetFilter ? "all" : targetFilter;
+        syncPluginFilters();
+        renderPlugins();
+      };
+    }
+  }
+  if (pluginFilter === "all") renderRuntime(pluginCatalog.runtime);
   let availableMatches = 0;
   const displayedGroups = new Set();
   let previousGroup, previousRow;
   for (const id of new Set([...installed.keys(), ...registry.keys()])) {
     const item = installed.get(id), preset = registry.get(id);
+    if (pluginFilter === "installed" && !item) continue;
+    if (pluginFilter === "available" && item) continue;
+    if (pluginFilter === "updates" && !hasUpdate(item, preset)) continue;
     if (!item) {
       const matches = [id, preset?.name, preset?.description].some(value => typeof value === "string" && value.toLowerCase().includes(query));
       if (!matches) continue;
       availableMatches++;
+    } else if (pluginFilter !== "all" && query) {
+      const matches = [id, item?.name, item?.description].some(value => typeof value === "string" && value.toLowerCase().includes(query));
+      if (!matches) continue;
     }
     const row = element(pluginsRows, "div", "relay plugin-catalog-row");
     const group = item ? "plugins_group_installed" : "plugins_group_available";
@@ -556,6 +650,11 @@ function renderPlugins() {
     element(heading, "span", "plugin-id", [text("plugin_kind_mcp"), id].join(" · "));
     const ksuMeta = element(row, "div", "ksu-meta");
     element(ksuMeta, "span", "ksu-chip version", version ? "v" + version.replace(/^v/, "") : text("plugin_manifest_unknown"));
+    if (hasUpdate(item, preset)) {
+      element(ksuMeta, "span", "ksu-chip update-badge", text("plugin_update_available")
+        .replace("{from}", "v" + item.version.replace(/^v/, ""))
+        .replace("{to}", "v" + preset.version.replace(/^v/, "")));
+    }
     if (typeof metadata.author === "string" && metadata.author) {
       element(ksuMeta, "span", "ksu-chip", text("plugin_author") + ": " + metadata.author);
     }
@@ -617,9 +716,15 @@ function renderPlugins() {
     } else if (item) {
       element(row, "p", "detail", text("plugin_settings_unavailable"));
     }
+    if (item && reviewedPreset && configKnown) {
+      const toggleAction = item.enabled ? "disable" : "enable";
+      const toggleBtn = element(actions, "button", item.enabled ? "secondary" : "accent-btn", text("plugin_" + toggleAction));
+      toggleBtn.disabled = unavailable;
+      toggleBtn.onclick = () => managePlugin(id, toggleAction);
+    }
     for (const action of item ? ["update", "remove"] : ["inspect_registry", "install"]) {
-      const primary = action === "install";
-      const button = element(actions, "button", primary ? "primary" : "secondary", text("plugin_" + action));
+      const cls = action === "install" ? "primary" : action === "remove" ? "danger" : (action === "update" && hasUpdate(item, preset)) ? "accent-btn" : "secondary";
+      const button = element(actions, "button", cls, text("plugin_" + action));
       button.disabled = unavailable;
       button.onclick = () => managePlugin(id, action);
     }
@@ -663,6 +768,9 @@ function renderPluginConfig(row, item, unavailable) {
   }
   if (item.enabled || pluginEditor.schema.enabled !== false) {
     element(panel, "p", "detail", text("plugin_disable_before_config"));
+    const quickDisable = element(panel, "button", "secondary", text("plugin_disable_and_config"));
+    quickDisable.disabled = unavailable;
+    quickDisable.onclick = () => managePlugin(item.id, "disable");
     return;
   }
   const label = element(panel, "label", "line", text("plugin_port"));
@@ -749,7 +857,7 @@ async function managePlugin(id, action) {
   }
   pluginBusy = true;
   pluginFeedback = "";
-  pluginReview.hidden = true;
+  pluginReview.hidden = true; if (pluginReviewWrap) pluginReviewWrap.hidden = true;
   renderPlugins();
   try {
     const inspection = ["inspect", "inspect_registry"].includes(action);
@@ -760,7 +868,7 @@ async function managePlugin(id, action) {
       reviewed = await pluginRequest(id, reviewAction);
       if (!validPluginReview(reviewed, id)) throw new Error("plugin_failure");
       pluginReview.textContent = reviewed.manifest.name + " · " + reviewed.manifest.version + "\n\n" + reviewed.manifest.config;
-      pluginReview.hidden = false;
+      pluginReview.hidden = false; if (pluginReviewWrap) { pluginReviewWrap.hidden = false; pluginReviewWrap.scrollIntoView?.({ behavior: "smooth", block: "nearest" }); }
       if (inspection) pluginFingerprints.set(id + (action === "inspect" ? ":installed" : ":registry"), reviewed.fingerprint);
     }
     if (!inspection) {
@@ -875,6 +983,7 @@ async function editConfig(file) {
     editor.value = savedConfig = await response.text();
     if (file === "shell") readVerifier(response);
     editing = file;
+    if (configFilename) configFilename.textContent = file === "shell" ? "shell.toml" : "config.toml";
     configHelp.hidden = file !== "config";
     shellHelp.hidden = file !== "shell";
     (file === "shell" ? runtimeEditorHome : configHome).append(config);

@@ -23,10 +23,26 @@ function validPluginId(id) {
   return typeof id === "string" && /^[a-z](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(id)
 }
 
+function validAbsolutePath(path) {
+  return typeof path === "string" && path.startsWith("/") && path.length > 1 && path.length < 4096 && !path.includes("\0")
+}
+
 function plugin(scope, action, id, preview, reviewed) {
   // Only validated IDs and separately encoded argv are passed to the CLI.
-  const commands = ["list", "search", "inspect", "config", "install", "enable", "disable", "update", "remove", "configure", "runtimes"]
+  const commands = ["list", "search", "inspect", "config", "install", "enable", "disable", "update", "remove", "configure", "runtimes", "inspect_file", "install_file", "update_file"]
   if (!commands.includes(action)) throw new Error("Invalid plugin action")
+  if (action === "inspect_file") {
+    if (!validAbsolutePath(id)) throw new Error("Invalid manifest file path")
+    return backend(scope, ["plugin", "inspect", "--fingerprint", "--json", "--", id])
+  }
+  if (action === "install_file") {
+    if (!validAbsolutePath(preview)) throw new Error("Invalid manifest file path")
+    return backend(scope, ["plugin", "install", "--json", "--", preview])
+  }
+  if (action === "update_file") {
+    if (!validPluginId(id) || !validAbsolutePath(preview)) throw new Error("Invalid plugin update target")
+    return backend(scope, ["plugin", "update", "--yes", "--json", "--", id, preview])
+  }
   const args = ["plugin", action]
   if (!["list", "search", "runtimes"].includes(action)) {
     if (!validPluginId(id))
@@ -74,7 +90,8 @@ function pluginList(items, installed) {
 
 function reviewedManifest(result, id) {
   const m = result && result.manifest
-  if (!m || m.id !== id || !validPluginId(id) || m.schema_version !== 1
+  const expectedId = id || (m && m.id)
+  if (!m || m.id !== expectedId || !validPluginId(expectedId) || m.schema_version !== 1
       || typeof m.version !== "string" || !/^[A-Za-z0-9.+-]{1,64}$/.test(m.version)
       || typeof m.name !== "string" || m.name.length > 128
       || typeof m.description !== "string" || m.description.length > 4096
@@ -114,12 +131,14 @@ function runtimeAvailability(result) {
 }
 
 function pluginRows(installed, registry) {
-  const rows = new Map(pluginList(registry, false).map(item => [item.id, Object.assign({}, item, {installed: false, available: true})]))
+  const rows = new Map(pluginList(registry, false).map(item => [item.id, Object.assign({}, item, {installed: false, available: true, registryVersion: item.version, hasUpdate: false})]))
   for (const item of pluginList(installed, true)) {
     const present = rows.get(item.id)
+    const regVer = present ? present.version : ""
     rows.set(item.id, Object.assign({}, item, {
-      installed: true, available: !!present, registryVersion: present ? present.version : ""
+      installed: true, available: !!present, registryVersion: regVer,
+      hasUpdate: Boolean(regVer && regVer !== item.version)
     }))
   }
-  return Array.from(rows.values()).sort((a, b) => a.id.localeCompare(b.id))
+  return Array.from(rows.values()).sort((a, b) => Number(b.installed) - Number(a.installed) || a.id.localeCompare(b.id))
 }
