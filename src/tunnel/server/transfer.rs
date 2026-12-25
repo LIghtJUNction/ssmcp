@@ -160,7 +160,9 @@ fn parse_transfer_target(raw: &str) -> Result<(Option<&str>, &str, &str), &'stat
             .ok_or("provide a native mounted file below /_hosts/DEVICE/")?;
         Ok((None, device, tail))
     } else {
-        Err("upload/download require an absolute /_users/OWNER/DEVICE/mounted/file path (legacy /_hosts/DEVICE/... is deprecated)")
+        Err(
+            "upload/download require an absolute /_users/OWNER/DEVICE/mounted/file path (legacy /_hosts/DEVICE/... is deprecated)",
+        )
     }
 }
 

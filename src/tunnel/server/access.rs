@@ -349,11 +349,7 @@ impl Relay {
             Some(owner) => target.owner.as_deref() == Some(owner),
             None => target.owner.is_none(),
         };
-        if target.key != key
-            || !owner_matches
-            || target.device != device
-            || target.path != path
-        {
+        if target.key != key || !owner_matches || target.device != device || target.path != path {
             return Err(tool_error("Transfer target changed; request a new transfer").into());
         }
         if permission != "read" {
