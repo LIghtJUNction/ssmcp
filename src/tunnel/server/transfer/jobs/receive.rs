@@ -39,7 +39,7 @@ pub(in crate::tunnel::server) fn descriptor() -> Value {
                     "mime_type":{"type":"string"},
                     "file_name":{"type":"string"}
                 },"required":["download_url","file_id"]},
-                "destination":{"type":"string","description":"Explicit native mounted file path: /_hosts/DEVICE/MOUNT/filename."},
+                "destination":{"type":"string","description":"Explicit native mounted file path: /_users/OWNER/DEVICE/MOUNT/filename (legacy /_hosts/DEVICE/MOUNT/filename is deprecated)."},
                 "expected_size":{"type":"integer","minimum":0,"maximum":MAX_FILE_SIZE},
                 "expected_sha256":{"type":"string","pattern":"^[0-9a-fA-F]{64}$"},
                 "overwrite":{"type":"boolean","default":false}
@@ -656,6 +656,7 @@ impl Relay {
                 &job.owner,
                 &job.bearer,
                 &job.client,
+                target.owner.as_deref(),
                 &target.device,
                 &target.path,
                 Direction::Upload.permission(job.overwrite),

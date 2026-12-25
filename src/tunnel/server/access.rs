@@ -314,20 +314,23 @@ impl Relay {
         key: &str,
         bearer: &HeaderValue,
         client: &str,
+        owner: Option<&str>,
         device: &str,
         path: &str,
         permission: &str,
     ) -> Result<(), Value> {
-        self.transfer_access_check_typed(key, bearer, client, device, path, permission)
+        self.transfer_access_check_typed(key, bearer, client, owner, device, path, permission)
             .await
             .map_err(|error| error.response)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn transfer_access_check_typed(
         &self,
         key: &str,
         bearer: &HeaderValue,
         client: &str,
+        owner: Option<&str>,
         device: &str,
         path: &str,
         permission: &str,
@@ -335,12 +338,19 @@ impl Relay {
         if !matches!(permission, "read" | "write" | "create") {
             return Err(tool_error("Invalid transfer permission").into());
         }
-        let display = format!("/_hosts/{device}{path}");
+        let display = match owner {
+            Some(owner) => format!("/_users/{owner}/{device}{path}"),
+            None => format!("/_hosts/{device}{path}"),
+        };
         let target = self
             .access_target_typed(key, bearer, client, &display, None)
             .await?;
+        let owner_matches = match owner {
+            Some(owner) => target.owner.as_deref() == Some(owner),
+            None => target.owner.is_none(),
+        };
         if target.key != key
-            || target.owner.is_some()
+            || !owner_matches
             || target.device != device
             || target.path != path
         {

@@ -116,6 +116,7 @@ struct Input {
 }
 
 struct PreparedInput {
+    owner: Option<String>,
     device: String,
     path: String,
     display: String,
@@ -135,15 +136,38 @@ fn safe_id(value: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn parse_transfer_target(raw: &str) -> Result<(Option<&str>, &str, &str), &'static str> {
+    if let Some(rest) = raw.strip_prefix("/_users/") {
+        let (owner, after_owner) = rest
+            .split_once('/')
+            .ok_or("provide a native mounted file below /_users/OWNER/DEVICE/")?;
+        if owner.is_empty() || owner.starts_with('_') {
+            return Err("invalid owner in transfer path");
+        }
+        let (device, tail) = after_owner
+            .split_once('/')
+            .ok_or("provide a native mounted file below /_users/OWNER/DEVICE/")?;
+        if device.starts_with('~') {
+            return Err("legacy ~ device prefix is not supported for transfers");
+        }
+        if !tail.contains('/') {
+            return Err("provide a native mounted file below /_users/OWNER/DEVICE/MOUNT/");
+        }
+        Ok((Some(owner), device, tail))
+    } else if let Some(rest) = raw.strip_prefix("/_hosts/") {
+        let (device, tail) = rest
+            .split_once('/')
+            .ok_or("provide a native mounted file below /_hosts/DEVICE/")?;
+        Ok((None, device, tail))
+    } else {
+        Err("upload/download require an absolute /_users/OWNER/DEVICE/mounted/file path (legacy /_hosts/DEVICE/... is deprecated)")
+    }
+}
+
 fn parse_input(direction: Direction, input: &str) -> Result<PreparedInput, &'static str> {
     let input: Input =
         serde_json::from_str(input).map_err(|_| "provide valid JSON transfer arguments")?;
-    let rest = input.path.strip_prefix("/_hosts/").ok_or(
-        "upload/download require an absolute /_hosts/DEVICE/mounted/file path in the root shell",
-    )?;
-    let (device, tail) = rest
-        .split_once('/')
-        .ok_or("provide a native mounted file below /_hosts/DEVICE/")?;
+    let (owner, device, tail) = parse_transfer_target(&input.path)?;
     if !(device == super::DEFAULT_PUBLISHER || crate::config::valid_publisher(device))
         || tail.is_empty()
         || !tail.split('/').all(crate::config::native::valid_segment)
@@ -179,6 +203,7 @@ fn parse_input(direction: Direction, input: &str) -> Result<PreparedInput, &'sta
         }
     };
     Ok(PreparedInput {
+        owner: owner.map(str::to_owned),
         device: device.to_owned(),
         path,
         display: input.path,
@@ -373,6 +398,7 @@ impl Relay {
                     key,
                     bearer,
                     &client,
+                    input.owner.as_deref(),
                     &input.device,
                     &input.path,
                     direction.permission(input.overwrite),
@@ -564,6 +590,7 @@ impl Relay {
                     &ticket.owner,
                     bearer,
                     &ticket.client,
+                    None,
                     &ticket.device,
                     &ticket.path,
                     ticket.direction.permission(ticket.overwrite),
@@ -717,6 +744,28 @@ mod tests {
             assert!(parse_input(Direction::Upload, &bad.to_string()).is_err());
         }
         assert!(parse_input(Direction::Download, &input.to_string()).is_err());
+
+        let canonical = parse_input(
+            Direction::Download,
+            r#"{"path":"/_users/alice/light/files/视频 clip.mp4"}"#,
+        )
+        .unwrap();
+        assert_eq!(canonical.owner.as_deref(), Some("alice"));
+        assert_eq!(canonical.device, "light");
+        assert_eq!(canonical.path, "/files/视频 clip.mp4");
+        for bad in [
+            "/_users/alice",
+            "/_users/alice/light",
+            "/_users/alice/light/",
+            "/_users/_sys/light/files/a",
+            "/_users/alice/~light/files/a",
+            "/_users/alice/light/files/../secret",
+        ] {
+            assert!(
+                parse_input(Direction::Download, &json!({"path": bad}).to_string()).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

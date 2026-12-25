@@ -50,7 +50,7 @@ Create the directory on the publisher and add it to that publisher's configurati
 "/files" = { source = "~/Transfers", mode = "0700" }
 ```
 
-The directory must already exist. Use `ls /_hosts/DEVICE` to find the device and its actual mount name. The current transfer commands require an absolute path under your own `/_hosts/DEVICE/...` namespace and must be called from the root shell. Relative paths, root-context `resume CONTEXT ...` wrappers, shared `/_users` paths, and sub-root MCP endpoints are not supported.
+The directory must already exist. Use `ls /_users/<owner>` to find your device and its actual mount name. Transfer commands require an absolute path under your own `/_users/<owner>/<device>/...` namespace (legacy `/_hosts/DEVICE/...` is deprecated) and must be called from the root shell. Relative paths, root-context `resume CONTEXT ...` wrappers, cross-account `/_users` paths, and sub-root MCP endpoints are not supported.
 
 Source files need read permission. Uploads require the corresponding file permission and parent directory write/search permission. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
 
@@ -86,7 +86,7 @@ After client expansion, the arguments for the dedicated `receive_file` tool look
 
 ```json
 {
-  "destination": "/_hosts/PHONE/files/video.mp4",
+  "destination": "/_users/<owner>/PHONE/files/video.mp4",
   "expected_size": 7875209,
   "expected_sha256": "<known SHA-256 when available>",
   "overwrite": false,
@@ -132,13 +132,13 @@ The local `ssmcp route SOURCE DESTINATION` command compares configured and autho
 Both paths identify your own devices and native mounts. The source must be a regular file; the destination is a file path inside a writable mount. For example, copy a phone recording to a computer, or reverse the two device names to copy a computer file to the phone:
 
 ```text
-transfer /_hosts/PHONE/files/video.mp4 /_hosts/COMPUTER/files/video.mp4
+transfer /_users/<owner>/PHONE/files/video.mp4 /_users/<owner>/COMPUTER/files/video.mp4
 ```
 
 Use JSON for paths containing spaces or when replacing an existing file is intended:
 
 ```text
-transfer {"source":"/_hosts/COMPUTER/files/演示 视频.mp4","destination":"/_hosts/PHONE/files/演示 视频.mp4","overwrite":false}
+transfer {"source":"/_users/<owner>/COMPUTER/files/演示 视频.mp4","destination":"/_users/<owner>/PHONE/files/演示 视频.mp4","overwrite":false}
 ```
 
 SSMCP 0.25 tries direct delivery by default for copies between distinct devices. The public relay checks the original credential, both publisher sessions and mount permissions for each range. The source binds a temporary listener on a private IPv4 interface. Only on-link peers on the same subnet are eligible. The relay sends the destination a fresh certificate and a one-use key through the authenticated tunnel. The destination pins the certificate and proves possession of the key over TLS 1.3. The source can send only the selected range. No permanent listening port or local relay is required.
@@ -214,7 +214,7 @@ publishing the sandbox as a device:
 
 ```sh
 # Supply SSMCP_MCP_TOKEN through the environment's authorized secret mechanism.
-python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_hosts/DEVICE/files/report.pdf \
+python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_users/<owner>/DEVICE/files/report.pdf \
   --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
 ```
 
@@ -265,7 +265,7 @@ from scripts.ssmcp_upload import Uploader
 import os
 
 client = Uploader("https://mcp.example.com/mcp", os.environ["SSMCP_MCP_TOKEN"])
-receipt = client.upload_file("/mnt/data/report.pdf", "/_hosts/DEVICE/files/report.pdf")
+receipt = client.upload_file("/mnt/data/report.pdf", "/_users/<owner>/DEVICE/files/report.pdf")
 ```
 
 If the calling host already holds a genuine expanded file reference supplied
@@ -283,7 +283,7 @@ by attempting one and silently falling back after it fails.
 First determine the local file's byte length and SHA-256. Send this command to the root MCP shell, replacing the path, size, and hash with your actual values:
 
 ```text
-upload {"path":"/_hosts/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
+upload {"path":"/_users/<owner>/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
 ```
 
 The small JSON result contains `url`, `method: "PUT"`, `size`, `sha256`, `offset`, and `expires_in`. Send the bytes directly to that URL:
@@ -378,7 +378,7 @@ Expiry also removes unfinished transfer state. Receiver or publisher restarts in
 Request a URL from the root shell:
 
 ```text
-download {"path":"/_hosts/DEVICE/files/archive.bin"}
+download {"path":"/_users/<owner>/DEVICE/files/archive.bin"}
 ```
 
 The result gives the exact HTTPS URL, `method: "GET"`, byte length, SHA-256, and expiry. Download the raw bytes:
