@@ -14,7 +14,7 @@ use tokio::process::Command;
 
 mod ipc;
 mod session;
-pub(crate) use session::{prepare, sudo};
+pub(crate) use session::{prepare, su, sudo};
 
 pub(super) const CONFIG_LIMIT: usize = 32 * 1024;
 const ROOT_PATH: &str = "/system/bin:/system/xbin:/vendor/bin:/data/local/ssmcp/bin";

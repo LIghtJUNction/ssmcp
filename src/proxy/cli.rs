@@ -219,11 +219,11 @@ mod execute {
             return;
         }
         let reported = stderr.text.to_ascii_lowercase();
-        // A sudo rejection itself is not a request to retry with sudo.
-        if reported
-            .lines()
-            .any(|line| line.trim_start().starts_with("sudo:"))
-        {
+        // A sudo/su rejection itself is not a request to retry with sudo.
+        if reported.lines().any(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with("sudo:") || trimmed.starts_with("su:")
+        }) {
             return;
         }
         let denied = reported.lines().any(|line| {

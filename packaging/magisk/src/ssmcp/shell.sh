@@ -239,9 +239,9 @@ ssmcp_runtime() (
     fi
 
     # Copy to a sibling first. Replacing a running binary never truncates it.
-    for name in bash busybox jq rg ssmcp-doctor sudo; do
+    for name in bash busybox jq rg ssmcp-doctor sudo su; do
         src=$unix/$name
-        [ "$name" != sudo ] || src=$MODDIR/bin/ssmcp
+        [ "$name" != sudo ] && [ "$name" != su ] || src=$MODDIR/bin/ssmcp
         [ "$name" != ssmcp-doctor ] || src=$MODDIR/ssmcp-doctor
         if [ "$mode" != remove ]; then
             [ -s "$src" ] && [ -f "$src" ] && [ ! -L "$src" ] || exit 1

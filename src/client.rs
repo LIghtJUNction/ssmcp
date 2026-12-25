@@ -72,12 +72,17 @@ fn usage() -> ExitCode {
 /// Publish MCP resources from this machine to the requested daemon.
 pub async fn run() -> Result<ExitCode> {
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-    if env::args_os().next().is_some_and(|name| {
+    if let Some(name) = env::args_os().next().and_then(|name| {
         std::path::Path::new(&name)
             .file_name()
-            .is_some_and(|file| file == "sudo")
+            .map(std::ffi::OsStr::to_os_string)
     }) {
-        return android::shell::sudo(env::args().skip(1).collect());
+        if name == "sudo" {
+            return android::shell::sudo(env::args().skip(1).collect());
+        }
+        if name == "su" {
+            return android::shell::su(env::args().skip(1).collect());
+        }
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let [command, rest @ ..] = args.as_slice()

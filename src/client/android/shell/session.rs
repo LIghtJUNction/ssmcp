@@ -285,6 +285,29 @@ async fn execute(
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8)
 }
 
+fn request(program: &str, noninteractive: bool, argv: Vec<String>) -> Result<ExitCode> {
+    let payload = serde_json::to_vec(&(noninteractive, argv))?;
+    if payload.len() > ipc::MAX_REQUEST {
+        return Err(format!("{program} request exceeds 32 KiB").into());
+    }
+    let fd: RawFd = env::var(CHANNEL)
+        .map_err(|_| format!("{program} is only available in an SSMCP shell"))?
+        .parse()?;
+    let (client, reply) = UnixDatagram::pair()?;
+    client.set_read_timeout(Some(Duration::from_secs(60)))?;
+    ipc::send(fd, &payload, [0, 1, 2, reply.as_raw_fd()])?;
+    drop(reply);
+    let mut data = [0; 2048];
+    let n = client.recv(&mut data)?;
+    if n == 0 {
+        return Err(format!("empty {program} reply").into());
+    }
+    if n > 1 {
+        eprintln!("{program}: {}", String::from_utf8_lossy(&data[1..n]));
+    }
+    Ok(ExitCode::from(data[0]))
+}
+
 pub(crate) fn sudo(mut argv: Vec<String>) -> Result<ExitCode> {
     let noninteractive = argv.first().is_some_and(|arg| arg == "-n");
     if noninteractive {
@@ -296,24 +319,99 @@ pub(crate) fn sudo(mut argv: Vec<String>) -> Result<ExitCode> {
     if argv.is_empty() {
         return Err("usage: sudo [-n] [--] COMMAND [ARG...]".into());
     }
-    let payload = serde_json::to_vec(&(noninteractive, argv))?;
-    if payload.len() > ipc::MAX_REQUEST {
-        return Err("sudo request exceeds 32 KiB".into());
+    request("sudo", noninteractive, argv)
+}
+
+pub(super) fn parse_su_args(argv: Vec<String>) -> Result<(bool, Vec<String>)> {
+    const USAGE: &str = "usage: su [-n] [-s SHELL] [-c COMMAND] [root|0] [-- COMMAND [ARG...]]";
+    let mut noninteractive = false;
+    let mut shell = String::from("sh");
+    let mut command: Option<String> = None;
+    let mut target_consumed = false;
+    let mut iter = argv.into_iter().peekable();
+
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "-"
+            | "-l"
+            | "--login"
+            | "-m"
+            | "-p"
+            | "--preserve-environment"
+            | "-M"
+            | "-mm"
+            | "--mount-master" => {}
+            "-n" => noninteractive = true,
+            "-s" | "--shell" => {
+                let value = iter.next().ok_or(USAGE)?;
+                if value.is_empty() {
+                    return Err(USAGE.into());
+                }
+                shell = value;
+            }
+            "-c" | "--command" => {
+                let first = iter.next().ok_or(USAGE)?;
+                let mut rest: Vec<String> = iter.collect();
+                let joined = if rest.is_empty() {
+                    first
+                } else {
+                    rest.insert(0, first);
+                    rest.join(" ")
+                };
+                command = Some(joined);
+                break;
+            }
+            "--" => {
+                let rest: Vec<String> = iter.collect();
+                if rest.is_empty() {
+                    return Ok((noninteractive, vec![shell]));
+                }
+                return Ok((noninteractive, rest));
+            }
+            _ if arg.starts_with("--shell=") => {
+                let value = &arg["--shell=".len()..];
+                if value.is_empty() {
+                    return Err(USAGE.into());
+                }
+                shell = value.to_owned();
+            }
+            _ if arg.starts_with("--command=") => {
+                let first = arg["--command=".len()..].to_owned();
+                let mut rest: Vec<String> = iter.collect();
+                let joined = if rest.is_empty() {
+                    first
+                } else {
+                    rest.insert(0, first);
+                    rest.join(" ")
+                };
+                command = Some(joined);
+                break;
+            }
+            _ if arg.starts_with('-') => {
+                return Err(format!("unsupported su option: {arg}").into());
+            }
+            "root" | "0" if !target_consumed => {
+                target_consumed = true;
+            }
+            _ if !target_consumed => {
+                return Err("su only supports switching to root (uid 0)".into());
+            }
+            _ => {
+                let mut rest = vec![arg];
+                rest.extend(iter);
+                return Ok((noninteractive, rest));
+            }
+        }
     }
-    let fd: RawFd = env::var(CHANNEL)
-        .map_err(|_| "sudo is only available in an SSMCP shell")?
-        .parse()?;
-    let (client, reply) = UnixDatagram::pair()?;
-    client.set_read_timeout(Some(Duration::from_secs(60)))?;
-    ipc::send(fd, &payload, [0, 1, 2, reply.as_raw_fd()])?;
-    drop(reply);
-    let mut data = [0; 2048];
-    let n = client.recv(&mut data)?;
-    if n == 0 {
-        return Err("empty sudo reply".into());
-    }
-    if n > 1 {
-        eprintln!("sudo: {}", String::from_utf8_lossy(&data[1..n]));
-    }
-    Ok(ExitCode::from(data[0]))
+
+    let resolved = match command {
+        Some(cmd) => vec![shell, "-c".into(), cmd],
+        None => vec![shell],
+    };
+    Ok((noninteractive, resolved))
+}
+
+pub(crate) fn su(argv: Vec<String>) -> Result<ExitCode> {
+    let (noninteractive, resolved) = parse_su_args(argv)?;
+    request("su", noninteractive, resolved)
 }

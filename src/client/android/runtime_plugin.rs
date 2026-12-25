@@ -243,6 +243,12 @@ fn view_at(module: &Path, live: &Path, addon: &Path, owner: Owner) -> Value {
             &[0o755, 0o555],
         )
         && equal_binary(
+            &live_bin.join("su"),
+            &core_bin.join("ssmcp"),
+            owner,
+            &[0o755, 0o555],
+        )
+        && equal_binary(
             &live_bin.join("ssmcp-doctor"),
             &module.join("ssmcp-doctor"),
             owner,
@@ -254,7 +260,7 @@ fn view_at(module: &Path, live: &Path, addon: &Path, owner: Owner) -> Value {
         "id": "ssmcp-unix",
         "kind": "android-runtime",
         "tools": TOOLS,
-        "core_helpers": ["sudo", "ssmcp-doctor"],
+        "core_helpers": ["sudo", "su", "ssmcp-doctor"],
         "core_version": core_version,
         "companion_version": addon_version,
         "companion_version_code": addon_prop.version_code,
@@ -367,6 +373,7 @@ mod tests {
             file(&fixture.core.join("bin/ssmcp"), b"core", 0o755);
             file(&fixture.core.join("ssmcp-doctor"), b"doctor", 0o755);
             file(&fixture.live.join("bin/sudo"), b"core", 0o555);
+            file(&fixture.live.join("bin/su"), b"core", 0o555);
             file(&fixture.live.join("bin/ssmcp-doctor"), b"doctor", 0o555);
             fixture
         }
@@ -497,6 +504,11 @@ mod tests {
         file(&fixture.live.join("bin/sudo"), b"other sudo", 0o555);
         file(&fixture.addon.join("bin/sudo"), b"other sudo", 0o755);
         assert_eq!(fixture.view()["active"], "companion");
+        assert_eq!(fixture.view()["core_helpers_match"], false);
+
+        file(&fixture.live.join("bin/sudo"), b"core", 0o555);
+        file(&fixture.live.join("bin/su"), b"other su", 0o555);
+        file(&fixture.addon.join("bin/su"), b"other su", 0o755);
         assert_eq!(fixture.view()["core_helpers_match"], false);
     }
 }

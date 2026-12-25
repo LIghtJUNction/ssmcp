@@ -191,6 +191,60 @@ async fn shell_identity_and_sudo() {
 }
 
 #[test]
+fn su_argument_parsing_supports_common_android_and_posix_forms() {
+    let parse =
+        |args: &[&str]| session::parse_su_args(args.iter().map(|s| (*s).to_owned()).collect());
+    assert_eq!(parse(&[]).unwrap(), (false, vec!["sh".into()]));
+    assert_eq!(parse(&["-"]).unwrap(), (false, vec!["sh".into()]));
+    assert_eq!(parse(&["0"]).unwrap(), (false, vec!["sh".into()]));
+    assert_eq!(parse(&["root"]).unwrap(), (false, vec!["sh".into()]));
+    assert_eq!(
+        parse(&["-c", "id -u"]).unwrap(),
+        (false, vec!["sh".into(), "-c".into(), "id -u".into()])
+    );
+    assert_eq!(
+        parse(&["-c", "id", "-u"]).unwrap(),
+        (false, vec!["sh".into(), "-c".into(), "id -u".into()])
+    );
+    assert_eq!(
+        parse(&["-n", "-mm", "-c", "ls /data/adb"]).unwrap(),
+        (true, vec!["sh".into(), "-c".into(), "ls /data/adb".into()])
+    );
+    assert_eq!(
+        parse(&["-M", "-p", "-l", "root", "-c", "id"]).unwrap(),
+        (false, vec!["sh".into(), "-c".into(), "id".into()])
+    );
+    assert_eq!(
+        parse(&["-s", "/data/local/ssmcp/bin/bash", "-c", "echo hi"]).unwrap(),
+        (
+            false,
+            vec![
+                "/data/local/ssmcp/bin/bash".into(),
+                "-c".into(),
+                "echo hi".into()
+            ]
+        )
+    );
+    assert_eq!(
+        parse(&["--shell=bash", "--command=id -u"]).unwrap(),
+        (false, vec!["bash".into(), "-c".into(), "id -u".into()])
+    );
+    assert_eq!(
+        parse(&["0", "sh", "-c", "id"]).unwrap(),
+        (false, vec!["sh".into(), "-c".into(), "id".into()])
+    );
+    assert_eq!(
+        parse(&["--", "id", "-u"]).unwrap(),
+        (false, vec!["id".into(), "-u".into()])
+    );
+    assert!(parse(&["nobody", "-c", "id"]).is_err());
+    assert!(parse(&["2000"]).is_err());
+    assert!(parse(&["-c"]).is_err());
+    assert!(parse(&["-s"]).is_err());
+    assert!(parse(&["-z", "id"]).is_err());
+}
+
+#[test]
 fn verifier_is_only_needed_for_interactive_policies() {
     let root = std::env::temp_dir().join(nonce().unwrap());
     fs::create_dir(&root).unwrap();

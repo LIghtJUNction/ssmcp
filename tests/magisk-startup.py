@@ -122,7 +122,7 @@ def main():
             assert directory.stat().st_mode & 0o777 == 0o755
         for directory in (runtime / "home", runtime / "tmp"):
             assert directory.stat().st_mode & 0o777 == 0o700
-        for tool, source in (("bash", "bash"), ("busybox", "busybox"), ("sudo", "ssmcp"), ("rg", "rg"), ("jq", "jq")):
+        for tool, source in (("bash", "bash"), ("busybox", "busybox"), ("sudo", "ssmcp"), ("su", "ssmcp"), ("rg", "rg"), ("jq", "jq")):
             assert (tools / tool).stat().st_mode & 0o7777 == 0o555
             assert (tools / tool).read_bytes() == (module / "bin" / source).read_bytes()
         assert (tools / "ssmcp-doctor").read_bytes() == (module / "ssmcp-doctor").read_bytes()
@@ -189,12 +189,14 @@ def main():
             (ab / tool).chmod(0o755)
         (ab / "busybox").write_text("#!/bin/sh\n[ \"$1\" = --list ] && echo 'awk sed'\n")
         (ab / "sudo").write_text("must never be selected\n")
+        (ab / "su").write_text("must never be selected\n")
         assert not install()
         for tool in ("bash", "busybox", "jq", "rg"):
             assert (tools / tool).read_bytes() == (ab / tool).read_bytes()
         assert (tools / "sed").readlink() == Path("busybox")
         assert not (tools / "grep").exists()
         assert (tools / "sudo").read_bytes() == command.read_bytes()
+        assert (tools / "su").read_bytes() == command.read_bytes()
         assert (tools / "ssmcp-doctor").read_bytes() == (module / "ssmcp-doctor").read_bytes()
         assert policy.read_text() == custom and (runtime / "home/note").read_text() == "keep"
 
@@ -343,7 +345,7 @@ def main():
         assert policy.read_bytes() == (MODULE / "defaults/shell.toml").read_bytes()
         assert (state / "paused").exists()
         subprocess.run(["sh", module / "uninstall.sh"], env=env, check=True)
-        for tool in ("bash", "sudo", "busybox", "grep", "awk", "rg", "jq", "ssmcp-doctor"):
+        for tool in ("bash", "sudo", "su", "busybox", "grep", "awk", "rg", "jq", "ssmcp-doctor"):
             assert not (tools / tool).exists() and not (tools / tool).is_symlink()
         assert (tools / "user-link").read_text() == "keep"
         assert (runtime / "home/note").read_text() == "keep"
