@@ -51,8 +51,8 @@ consumer_profile = "work"
 ssmcp route login alice@relay.example
 ssmcp route login bob@relay.example
 ssmcp route list --json
-ssmcp route /_hosts/laptop/files/demo.mp4 /_hosts/phone/files/demo.mp4 --via bob@relay.example
-ssmcp transfer /_hosts/laptop/files/demo.mp4 /_hosts/phone/files/demo.mp4 --via bob@relay.example
+ssmcp route /_users/<owner>/laptop/files/demo.mp4 /_users/<owner>/phone/files/demo.mp4 --via bob@relay.example
+ssmcp transfer /_users/<owner>/laptop/files/demo.mp4 /_users/<owner>/phone/files/demo.mp4 --via bob@relay.example
 ssmcp route logout alice@relay.example
 ```
 
@@ -65,8 +65,8 @@ Named profiles require a compatible receiver with authenticated `HEAD /mcp` iden
 ## Select or start a copy
 
 ```sh
-ssmcp route /_hosts/laptop/files/demo.mp4 /_hosts/phone/files/demo.mp4
-ssmcp transfer /_hosts/laptop/files/demo.mp4 /_hosts/phone/files/demo.mp4
+ssmcp route /_users/<owner>/laptop/files/demo.mp4 /_users/<owner>/phone/files/demo.mp4
+ssmcp transfer /_users/<owner>/laptop/files/demo.mp4 /_users/<owner>/phone/files/demo.mp4
 ```
 
 `route` is read-only. Each candidate reports eligibility, route type and latency. `transfer` submits exactly one job and prints its ID and selected relay. This is **not** proof of completion. On that receiver's root MCP shell use `transfer status JOB_ID` or `transfer list`; only `complete` confirms SHA-256, length and atomic publication.

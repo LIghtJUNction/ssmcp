@@ -68,7 +68,7 @@ ssmcp auth forget alice@receiver.example
 {"command":"ls /"}
 ```
 
-从根目录找到有权访问的设备或共享路径后，继续用完整路径操作。下面以当前树中存在 `/notes`、`/docs` 和 `/bin/bash` 为例；设备位于 `/_hosts/light` 下时，把此前缀加到对应路径前。
+从根目录找到有权访问的设备或共享路径后，继续用完整路径操作。下面以当前树中存在 `/notes`、`/docs` 和 `/bin/bash` 为例；设备位于 `/_users/<owner>/light` 下时，把此前缀加到对应路径前。
 
 | 命令 | 行为 |
 | --- | --- |
@@ -119,7 +119,7 @@ read /docs/plan.txt | exec /bin/bash -- grep -i todo | sort -u
 **结构化批处理。** 一次工具调用返回逐项有序回执，而不是拼接标准输出：
 
 ```text
-batch {"commands":["stat /_hosts/pc/docs/plan.txt","read /_hosts/pc/docs/plan.txt","ls /_hosts/phone/downloads"]}
+batch {"commands":["stat /_users/<owner>/pc/docs/plan.txt","read /_users/<owner>/pc/docs/plan.txt","ls /_users/<owner>/phone/downloads"]}
 ```
 
 支持 1–16 个绝对路径文件操作（`ls`、`stat`、`read`、`write`、`create`、`edit`、`append`），路径含操作符时使用 JSON 参数。从已认证根 shell 调用（chroot 或 resume 上下文独立使用普通命令）；预先拒绝共享、虚拟账号路径及确定无效的参数（如非法 Base64、路径段、空编辑匹配文本或读取长度越界）；文件是否存在、实时权限、匹配是否唯一等文件系统状态逐项检查。沿用每项既有授权检查与账号、会话路由。输入及逻辑回执预算 256 KiB，整批截止时间 30 秒。返回 `total`、`attempted`、`remaining`、`stop_reason` 和带序号的 `results`；已成功的写入继续保留，错误、需要审批、超时或输出预算用尽即停止后续操作。超时或回执丢失、超量时，相关操作结果需先核实实际状态再重试，尤其是 append。批处理与多文件事务、回滚和跨账号授权独立。可执行文件仍使用原有命令或命令链；`create` 保证不覆盖，`write`/`edit` 沿用单文件原子替换。上例三项只需要一次工具调用，底层文件操作次数及返回数据量仍可能相同。

@@ -34,7 +34,7 @@ Replace the sources with existing paths. The last entry requires a running MCP s
 
 `mode` is an octal string that limits the mounted node's permissions without changing the source's operating system permissions. The source and consumer authorization can restrict access further. A directory's mode does not recursively replace its descendants' modes; restrict the underlying files and receiver authorization when limiting an entire tree.
 
-Keep the namespaces separate: `./notes` is a native source on the publisher; `/notes` is a key rooted inside that device’s SSMCP tree. The legacy relay path is `/_hosts/laptop/notes`; the negotiated read-only FHS view projects the same authorized resource at `/mnt/laptop/notes`. Configure only the device-local key. Discover the registered device and its mounts using the relay’s actual listing; the read-only projection never adds write or execution permission.
+Keep the namespaces separate: `./notes` is a native source on the publisher; `/notes` is a key rooted inside that device’s SSMCP tree. The canonical relay path is `/_users/<owner>/laptop/notes` (legacy `/_hosts/laptop/notes` is deprecated); the negotiated read-only FHS view projects the same authorized resource at `/mnt/laptop/notes`. Configure only the device-local key. Discover the registered device and its mounts using the relay’s actual listing; the read-only projection never adds write or execution permission.
 
 ## 2. Try the local tree
 
@@ -73,7 +73,7 @@ Add `https://receiver.example/mcp` to an MCP client and authorize its consumer c
 {"command":"ls /"}
 ```
 
-Locate an authorized device or shared path at the root, then operate on full paths. These examples assume `/notes`, `/docs`, and `/bin/bash` exist in the current tree. If the device is under `/_hosts/light`, prepend that path.
+Locate an authorized device or shared path at the root, then operate on full paths. These examples assume `/notes`, `/docs`, and `/bin/bash` exist in the current tree. Use `/_users/<owner>/light` (legacy `/_hosts/light` is deprecated).
 
 | Command | Effect |
 | --- | --- |
@@ -124,7 +124,7 @@ Chain `ls`, `stat`, `read`, `pwd`, `cd`, `create`, `write`, `edit`, `append` and
 **Structured batch.** One tool call can return separate ordered receipts instead of concatenated streams:
 
 ```text
-batch {"commands":["stat /_hosts/pc/docs/plan.txt","read /_hosts/pc/docs/plan.txt","ls /_hosts/phone/downloads"]}
+batch {"commands":["stat /_users/<owner>/pc/docs/plan.txt","read /_users/<owner>/pc/docs/plan.txt","ls /_users/<owner>/phone/downloads"]}
 ```
 
 Use 1–16 absolute-path file operations (`ls`, `stat`, `read`, `write`, `create`, `edit`, `append`); JSON-quote file arguments containing operators. Run from the authenticated root shell (not a chroot or resumed context). Shared/virtual account paths and invalid deterministic arguments (including malformed base64, invalid path segments, empty edit match text and out-of-range read limits) are rejected before dispatch. File existence, actual permissions, match uniqueness, and other filesystem-state checks occur at each operation. The existing per-operation checks and account/session routing still apply. The batch has a 256 KiB input and logical receipt budget, and an overall 30-second deadline. The response gives `total`, `attempted`, `remaining`, `stop_reason` and indexed `results`: a successful earlier write remains committed, and an error, approval requirement, timeout or output-limit event prevents subsequent operations. A timeout or lost/truncated receipt describes an unknown outcome; inspect existing state before retrying, especially an append. This is not a transaction, rollback mechanism or a cross-account approval. For mounted executable calls use the ordinary shell command or list syntax. Each `create` is already no-overwrite and `write`/`edit` use existing per-file atomic replacement, not a multi-file transaction. Three operations above take one tool call instead of three; the number of underlying filesystem operations and payload size need not decrease.
