@@ -1,8 +1,8 @@
 [prop]
 id = "ssmcp"
 name = "SSMCP"
-version = "v0.30.30"
-versionCode = 3030
+version = "v0.30.31"
+versionCode = 3031
 author = "LIghtJUNction"
 description = "安全资源共享 · 已停止 | MCP gateway · stopped | https://github.com/LIghtJUNction/ssmcp"
 updateJson = "https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-update.json"
