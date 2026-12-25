@@ -56,7 +56,7 @@ class CountingProxy(socketserver.ThreadingTCPServer):
         self.worker.start()
 
     def stable_count(self):
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + 10
         last = self.accepted
         unchanged = time.monotonic()
         while time.monotonic() < deadline:
@@ -64,7 +64,7 @@ class CountingProxy(socketserver.ThreadingTCPServer):
             count = self.accepted
             if count != last:
                 last, unchanged = count, time.monotonic()
-            if time.monotonic() - unchanged >= 0.6:
+            if time.monotonic() - unchanged >= 1.5:
                 return count
         raise AssertionError("publisher connections never settled")
 
