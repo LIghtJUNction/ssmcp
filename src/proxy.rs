@@ -211,7 +211,7 @@ impl PublisherProxy {
         http1::Builder::new()
             .half_close(true)
             .timer(TokioTimer::new())
-            .header_read_timeout(None)
+            .header_read_timeout(Some(Duration::from_secs(30)))
             .serve_connection(TokioIo::new(stream), service)
             .await?;
         Ok(())
@@ -359,15 +359,18 @@ pub(crate) struct LocalAuth {
     pub(crate) check_origin: bool,
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
+fn single_header(
+    headers: &axum::http::HeaderMap,
+    name: header::HeaderName,
+) -> std::result::Result<Option<&str>, ()> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
     }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    first.to_str().map(Some).map_err(|_| ())
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -405,12 +408,11 @@ fn is_loopback_origin(origin: &str) -> bool {
 
 async fn forward_local(proxy: &Arc<Proxy>, request: Request, auth: &LocalAuth) -> Response {
     if let Some(expected) = &auth.token {
-        let authorized = request
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
+        let authorized = single_header(request.headers(), header::AUTHORIZATION)
+            .ok()
+            .flatten()
             .and_then(|value| value.strip_prefix("Bearer "))
-            .is_some_and(|actual| constant_time_eq(actual.as_bytes(), expected.as_bytes()));
+            .is_some_and(|actual| crate::constant_time_eq(actual.as_bytes(), expected.as_bytes()));
         if !authorized {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -420,17 +422,19 @@ async fn forward_local(proxy: &Arc<Proxy>, request: Request, auth: &LocalAuth) -
         }
     }
     if auth.check_origin {
-        if let Some(origin) = request.headers().get(header::ORIGIN)
-            && origin
-                .to_str()
-                .is_ok_and(|value| !is_loopback_origin(value))
-        {
-            return StatusCode::FORBIDDEN.into_response();
+        match single_header(request.headers(), header::ORIGIN) {
+            Ok(Some(origin)) if !is_loopback_origin(origin) => {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            Err(()) => return StatusCode::FORBIDDEN.into_response(),
+            Ok(_) => {}
         }
-        if let Some(host) = request.headers().get(header::HOST)
-            && host.to_str().is_ok_and(|value| !is_loopback_host(value))
-        {
-            return StatusCode::FORBIDDEN.into_response();
+        match single_header(request.headers(), header::HOST) {
+            Ok(Some(host)) if !is_loopback_host(host) => {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            Err(()) => return StatusCode::FORBIDDEN.into_response(),
+            Ok(_) => {}
         }
     }
     let path = request.uri().path();

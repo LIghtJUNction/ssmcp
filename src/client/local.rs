@@ -23,6 +23,8 @@ use crate::{
 use super::{launch, reload, report_mount_diagnostics, watch_local_files};
 
 const DEFAULT_UNIX_MODE: u32 = 0o600;
+const MAX_LOCAL_CONNECTIONS: usize = 128;
+const ACCEPT_ERROR_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Options {
@@ -314,16 +316,30 @@ pub(super) async fn serve(
         check_origin: false,
     });
 
+    let connections = Arc::new(tokio::sync::Semaphore::new(MAX_LOCAL_CONNECTIONS));
+
     let tcp_task = async {
         let Some(listener) = tcp else {
             return std::future::pending::<Result<()>>().await;
         };
         loop {
-            let (stream, _) = listener.accept().await?;
+            let (stream, _) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    eprintln!("ssmcp: local TCP accept error: {error}");
+                    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                    continue;
+                }
+            };
+            let Ok(permit) = connections.clone().try_acquire_owned() else {
+                drop(stream);
+                continue;
+            };
             let _ = stream.set_nodelay(true);
             let proxy = proxy.clone();
             let auth = tcp_auth.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 let _ = proxy.serve_local(stream, auth).await;
             });
         }
@@ -335,10 +351,22 @@ pub(super) async fn serve(
             return std::future::pending::<Result<()>>().await;
         };
         loop {
-            let (stream, _) = listener.accept().await?;
+            let (stream, _) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    eprintln!("ssmcp: local Unix accept error: {error}");
+                    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                    continue;
+                }
+            };
+            let Ok(permit) = connections.clone().try_acquire_owned() else {
+                drop(stream);
+                continue;
+            };
             let proxy = proxy.clone();
             let auth = unix_auth.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 let _ = proxy.serve_local(stream, auth).await;
             });
         }

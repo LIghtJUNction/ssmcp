@@ -289,8 +289,39 @@ where
     let mut last_error: Option<String>;
 
     loop {
+        let remaining_before_probe = request.timeout.saturating_sub(start.elapsed());
+        if remaining_before_probe.is_zero() {
+            let mut payload = json!({
+                "triggered": false,
+                "reason": "timeout",
+                "trigger": request.trigger.as_str(),
+                "elapsed_ms": start.elapsed().as_millis() as u64,
+                "polls": polls
+            });
+            if let Some(output) = last_output {
+                payload["last_output"] = json!(output);
+            }
+            return format_response(payload, false);
+        }
         polls += 1;
-        match probe(cmd).await {
+        let probed = match tokio::time::timeout(remaining_before_probe, probe(cmd)).await {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                let mut payload = json!({
+                    "triggered": false,
+                    "reason": "timeout",
+                    "trigger": request.trigger.as_str(),
+                    "elapsed_ms": start.elapsed().as_millis() as u64,
+                    "polls": polls,
+                    "last_error": "probe timed out"
+                });
+                if let Some(output) = last_output {
+                    payload["last_output"] = json!(output);
+                }
+                return format_response(payload, false);
+            }
+        };
+        match probed {
             Ok(result) if result["isError"] == true => {
                 let err_text = extract_text(&result);
                 last_error = Some(if err_text.is_empty() {
@@ -575,5 +606,32 @@ mod tests {
         assert_eq!(res["structuredContent"]["reason"], "timeout");
         assert_eq!(res["structuredContent"]["polls"], 0);
         assert!(res["structuredContent"]["elapsed_ms"].as_u64().unwrap() >= 100);
+    }
+
+    #[tokio::test]
+    async fn hanging_probe_respects_timeout() {
+        let req = Request::parse(&json!({
+            "command": "stat /slow",
+            "timeout_ms": 120,
+            "poll_interval_ms": 100
+        }))
+        .unwrap();
+        let response = run(req, |_| async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(json!({"content": [{"type": "text", "text": "late"}]}))
+        })
+        .await;
+        assert_eq!(response["structuredContent"]["triggered"], false);
+        assert_eq!(response["structuredContent"]["reason"], "timeout");
+        assert_eq!(
+            response["structuredContent"]["last_error"],
+            "probe timed out"
+        );
+        assert!(
+            response["structuredContent"]["elapsed_ms"]
+                .as_u64()
+                .unwrap()
+                < 1000
+        );
     }
 }
