@@ -685,7 +685,9 @@ mod runtime {
                     .get(header::AUTHORIZATION)
                     .and_then(|value| value.to_str().ok())
                     .and_then(|value| value.strip_prefix("Bearer "))
-                    .is_some_and(|token| token == self.token)
+                    .is_some_and(|token| {
+                        crate::constant_time_eq(token.as_bytes(), self.token.as_bytes())
+                    })
         }
 
         fn busy(&self) -> bool {

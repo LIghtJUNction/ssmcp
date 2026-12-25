@@ -400,9 +400,11 @@ impl Relay {
                     key,
                     bearer,
                     &client,
-                    input.owner.as_deref(),
-                    &input.device,
-                    &input.path,
+                    super::access::TransferTarget {
+                        owner: input.owner.as_deref(),
+                        device: &input.device,
+                        path: &input.path,
+                    },
                     direction.permission(input.overwrite),
                 )
                 .await
@@ -592,9 +594,11 @@ impl Relay {
                     &ticket.owner,
                     bearer,
                     &ticket.client,
-                    None,
-                    &ticket.device,
-                    &ticket.path,
+                    super::access::TransferTarget {
+                        owner: None,
+                        device: &ticket.device,
+                        path: &ticket.path,
+                    },
                     ticket.direction.permission(ticket.overwrite),
                 )
                 .await

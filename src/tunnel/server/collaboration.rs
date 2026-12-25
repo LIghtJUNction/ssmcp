@@ -5,6 +5,31 @@ pub(super) fn virtual_path(path: &str) -> bool {
     path == "/_teams" || path.starts_with("/_teams/") || path.starts_with("/_users/@")
 }
 
+pub(super) fn explicit_device_path(path: &str) -> bool {
+    if let Some(rest) = path.strip_prefix("/_hosts/") {
+        return rest
+            .split_once('/')
+            .is_some_and(|(device, tail)| !device.is_empty() && !tail.is_empty());
+    }
+    if let Some(rest) = path.strip_prefix("/_users/") {
+        let mut parts = rest.splitn(3, '/');
+        let Some(owner) = parts.next() else {
+            return false;
+        };
+        let Some(device) = parts.next() else {
+            return false;
+        };
+        let Some(tail) = parts.next() else {
+            return false;
+        };
+        return !owner.is_empty()
+            && !owner.starts_with('@')
+            && !device.is_empty()
+            && !tail.is_empty();
+    }
+    false
+}
+
 pub(super) const HELP: &str = r#"ls /_teams                    List your team folders
 mkdir /_teams/NAME/DIR        Create a team subdirectory
 team {"kind":"create","team":"studio"}
@@ -12,14 +37,14 @@ team {"kind":"add","team":"studio","user":"alice","role":"writer"}
 team {"kind":"remove","team":"studio","user":"alice"}
 append {"path":"/_teams/studio/chat.log","text":"Hello"}
 request {"path":"/_users/@demo/hello.txt","permissions":"r--"}
-request {"path":"/_users/alice/~light","paths":["/a","/b"],"permissions":"r--"}
+request {"path":"/_users/alice/light","paths":["/a","/b"],"permissions":"r--"}
 request {"path":"/_users/alice","select":true,"permissions":"r--"}
-invite {"path":"/_hosts/light/docs","user":"alice","permissions":"r--","expires_in":600}
-probe {"path":"/_hosts/light/docs","user":"@demo"}
+invite {"path":"/_users/OWNER/light/docs","user":"alice","permissions":"r--","expires_in":600}
+probe {"path":"/_users/OWNER/light/docs","user":"@demo"}
 inbox                         Review collaboration requests and invitations
 cancel ID                     Withdraw your pending request or invitation
 access {"kind":"release","path":"/_users/@demo/hello.txt"}
-access {"kind":"revoke","path":"/_hosts/light/docs","user":"alice"}"#;
+access {"kind":"revoke","path":"/_users/OWNER/light/docs","user":"alice"}"#;
 
 impl Relay {
     pub(super) async fn collaboration_command(
@@ -80,7 +105,7 @@ impl Relay {
         };
         let target = if verb == "probe" {
             let path = query["path"].as_str().unwrap_or("");
-            if !path.starts_with("/_hosts/") {
+            if !explicit_device_path(path) {
                 return Err(tool_error("use an explicit device path"));
             }
             let t = self.access_target(key, bearer, client, path, None).await?;
@@ -190,5 +215,23 @@ impl Relay {
             return Ok(output(location(shell)));
         }
         Ok(output(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explicit_device_path;
+
+    #[test]
+    fn explicit_device_path_accepts_canonical_and_legacy_device_paths() {
+        assert!(explicit_device_path("/_users/alice/light/docs"));
+        assert!(explicit_device_path("/_users/alice/~light/docs"));
+        assert!(explicit_device_path("/_hosts/light/docs"));
+        assert!(!explicit_device_path("/_users/@demo/hello.txt"));
+        assert!(!explicit_device_path("/_users/alice"));
+        assert!(!explicit_device_path("/_users/alice/light"));
+        assert!(!explicit_device_path("/_hosts/light"));
+        assert!(!explicit_device_path("/_teams/studio/chat.log"));
+        assert!(!explicit_device_path("/docs"));
     }
 }

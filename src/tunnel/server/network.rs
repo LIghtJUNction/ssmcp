@@ -555,7 +555,18 @@ impl Relay {
             if let Some(path)=&input.output{
                 if verb!="fetch" || !path.starts_with('/') || path.starts_with("/_"){return Err("fetch output must be an ordinary native mount path on the exit".into());}
                 if self.meter.is_some(){
-                    self.transfer_access_check(key,bearer,client,None,&lease.via,path,if input.overwrite{"write"}else{"create"}).await
+                    self.transfer_access_check(
+                        key,
+                        bearer,
+                        client,
+                        super::access::TransferTarget {
+                            owner: None,
+                            device: &lease.via,
+                            path,
+                        },
+                        if input.overwrite { "write" } else { "create" },
+                    )
+                    .await
                         .map_err(|_|"download destination permission denied")?;
                 }
             }

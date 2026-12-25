@@ -111,7 +111,7 @@ impl Accounts {
         let hash = key(token);
         let record = self.record(username).ok()?;
         let stored = read_private(&record, 64).ok()?;
-        (stored == hash).then_some((username, hash))
+        crate::constant_time_eq(stored.as_bytes(), hash.as_bytes()).then_some((username, hash))
     }
 }
 

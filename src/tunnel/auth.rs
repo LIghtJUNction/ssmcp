@@ -143,7 +143,10 @@ impl Credentials {
         };
         let hash = digest::digest(&digest::SHA256, resource.as_bytes());
         if token_scope != scope.name()
-            || resource_hash != BASE64URL_NOPAD.encode(hash.as_ref())
+            || !crate::constant_time_eq(
+                resource_hash.as_bytes(),
+                BASE64URL_NOPAD.encode(hash.as_ref()).as_bytes(),
+            )
             || !(subject
                 .parse::<u64>()
                 .is_ok_and(|id| id > 0 && id.to_string() == subject)

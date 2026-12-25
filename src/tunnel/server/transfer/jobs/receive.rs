@@ -20,6 +20,7 @@ const MAX_URL_BYTES: usize = 16 * 1024;
 const MAX_FILE_ID_BYTES: usize = 4096;
 const MAX_VISIBLE_FILE_ID_BYTES: usize = 512;
 const BUFFER_BYTES: usize = 64 * 1024;
+const CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 // Each slot reserves the entire 8 GiB bound, including a paused delivery.
 // This caps receiver scratch storage at 16 GiB and at one import per account.
 static IMPORT_SLOTS: Semaphore = Semaphore::const_new(2);
@@ -302,7 +303,10 @@ async fn open_source(
     }
     let mut connected = None;
     for address in addresses {
-        if let Ok(stream) = TcpStream::connect(address).await {
+        if let Ok(Ok(stream)) =
+            tokio::time::timeout(CONNECT_ATTEMPT_TIMEOUT, TcpStream::connect(address)).await
+        {
+            let _ = stream.set_nodelay(true);
             connected = Some(stream);
             break;
         }
@@ -656,9 +660,11 @@ impl Relay {
                 &job.owner,
                 &job.bearer,
                 &job.client,
-                target.owner.as_deref(),
-                &target.device,
-                &target.path,
+                super::super::super::access::TransferTarget {
+                    owner: target.owner.as_deref(),
+                    device: &target.device,
+                    path: &target.path,
+                },
                 Direction::Upload.permission(job.overwrite),
             )
             .await

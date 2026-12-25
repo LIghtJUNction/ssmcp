@@ -38,6 +38,13 @@ mod collaboration;
 const LIMIT: usize = 8 * 1024 * 1024;
 const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   (deprecated) List your connected prefixes\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/DEVICE       Browse a user's device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
+#[derive(Clone, Copy)]
+pub(super) struct TransferTarget<'a> {
+    pub(super) owner: Option<&'a str>,
+    pub(super) device: &'a str,
+    pub(super) path: &'a str,
+}
+
 #[derive(Clone)]
 struct Target {
     owner: Option<String>,
@@ -314,47 +321,47 @@ impl Relay {
         key: &str,
         bearer: &HeaderValue,
         client: &str,
-        owner: Option<&str>,
-        device: &str,
-        path: &str,
+        target: TransferTarget<'_>,
         permission: &str,
     ) -> Result<(), Value> {
-        self.transfer_access_check_typed(key, bearer, client, owner, device, path, permission)
+        self.transfer_access_check_typed(key, bearer, client, target, permission)
             .await
             .map_err(|error| error.response)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn transfer_access_check_typed(
         &self,
         key: &str,
         bearer: &HeaderValue,
         client: &str,
-        owner: Option<&str>,
-        device: &str,
-        path: &str,
+        requested: TransferTarget<'_>,
         permission: &str,
     ) -> Result<(), AccessError> {
         if !matches!(permission, "read" | "write" | "create") {
             return Err(tool_error("Invalid transfer permission").into());
         }
-        let display = match owner {
-            Some(owner) => format!("/_users/{owner}/{device}{path}"),
-            None => format!("/_hosts/{device}{path}"),
+        let display = match requested.owner {
+            Some(owner) => format!("/_users/{owner}/{}{}", requested.device, requested.path),
+            None => format!("/_hosts/{}{}", requested.device, requested.path),
         };
         let target = self
             .access_target_typed(key, bearer, client, &display, None)
             .await?;
-        let owner_matches = match owner {
+        let owner_matches = match requested.owner {
             Some(owner) => target.owner.as_deref() == Some(owner),
             None => target.owner.is_none(),
         };
-        if target.key != key || !owner_matches || target.device != device || target.path != path {
+        if target.key != key
+            || !owner_matches
+            || target.device != requested.device
+            || target.path != requested.path
+        {
             return Err(tool_error("Transfer target changed; request a new transfer").into());
         }
         if permission != "read" {
             let mut parent = target.clone();
-            parent.path = path
+            parent.path = requested
+                .path
                 .rsplit_once('/')
                 .map(|(parent, _)| if parent.is_empty() { "/" } else { parent })
                 .unwrap_or("/")

@@ -65,10 +65,13 @@ pub(crate) async fn handle(
     let Some(binding) = binding else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let proof_ok = one(request.headers(), &OFFER)
+        .is_some_and(|v| crate::constant_time_eq(v.as_bytes(), binding.proof.as_bytes()));
+    let session_ok = one(request.headers(), &SESSION)
+        .is_some_and(|v| crate::constant_time_eq(v.as_bytes(), binding.session.as_bytes()));
     if request.method() != Method::POST
         || request.uri().query().is_some()
-        || one(request.headers(), &OFFER) != Some(&binding.proof)
-        || one(request.headers(), &SESSION) != Some(&binding.session)
+        || !(proof_ok & session_ok)
     {
         return StatusCode::FORBIDDEN.into_response();
     }
