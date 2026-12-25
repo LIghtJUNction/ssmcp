@@ -63,6 +63,7 @@ pub(crate) struct WasmPluginConfig {
     #[serde(default = "default_enabled")]
     pub(crate) enabled: bool,
     #[serde(default)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub(crate) root_only: bool,
     pub(crate) sha256: Option<String>,
     pub(crate) prefix: Option<String>,
@@ -278,6 +279,7 @@ impl WasmRegistry {
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn validate_exposed_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > MAX_TOOL_NAME_LEN

@@ -52,6 +52,8 @@ struct Metadata {
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     #[serde(default)]
     grant_types_supported: Option<Vec<String>>,
+    #[serde(default)]
+    authorization_response_iss_parameter_supported: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +133,7 @@ struct Callback {
     state: String,
     code: Option<String>,
     error: Option<String>,
+    iss: Option<String>,
 }
 
 struct Listener {
@@ -1046,6 +1049,13 @@ impl Session {
             server.abort();
         }
         let callback: Callback = callback?;
+        validate_callback_issuer(
+            &self.issuer,
+            metadata
+                .authorization_response_iss_parameter_supported
+                .unwrap_or(false),
+            callback.iss.as_deref(),
+        )?;
         if let Some(error) = callback.error {
             return Err(match error.as_str() {
                 "account_handle_required" => "Choose a handle in the account settings, then run ssmcp with that handle.",
@@ -1359,6 +1369,18 @@ fn valid_value(value: &str) -> bool {
     !value.is_empty() && value.len() <= 4096 && value.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// Enforce RFC 9207 `iss` parameter validation using simple string comparison.
+fn validate_callback_issuer(expected: &Url, required: bool, actual: Option<&str>) -> Result<()> {
+    match actual {
+        Some(value) if value == expected.as_str() => Ok(()),
+        Some(_) => Err("OAuth authorization response issuer does not match expected server".into()),
+        None if required => {
+            Err("OAuth authorization response is missing required issuer parameter".into())
+        }
+        None => Ok(()),
+    }
+}
+
 async fn receive_callback(
     State(listener): State<Arc<Listener>>,
     uri: Uri,
@@ -1557,4 +1579,15 @@ fn android_login_method_discovery_is_role_and_binding_scoped() {
     assert!(!Browser::AndroidMenuChoice(AndroidLoginMode::Mobile).is_terminal());
     assert!(Browser::AndroidMenuChoice(AndroidLoginMode::Mobile).is_mobile());
     assert!(Browser::AndroidMenuChoice(AndroidLoginMode::Oauth).is_browser());
+}
+
+#[cfg(test)]
+#[test]
+fn callback_issuer_validation_follows_rfc9207() {
+    let issuer = Url::parse("https://relay.example/oauth").unwrap();
+    assert!(validate_callback_issuer(&issuer, false, None).is_ok());
+    assert!(validate_callback_issuer(&issuer, true, None).is_err());
+    assert!(validate_callback_issuer(&issuer, true, Some("https://relay.example/oauth")).is_ok());
+    assert!(validate_callback_issuer(&issuer, false, Some("https://evil.example/oauth")).is_err());
+    assert!(validate_callback_issuer(&issuer, true, Some("https://relay.example/oauth/")).is_err());
 }
