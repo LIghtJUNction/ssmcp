@@ -188,14 +188,13 @@ async fn offer(
     }
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec![NAME.to_owned()])?;
-    let tls =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.der().clone()],
-                PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
-            )?;
+    let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
+        )?;
     let mut key = [0u8; 32];
     SystemRandom::new()
         .fill(&mut key)
@@ -261,11 +260,10 @@ async fn connect(offer: Offer) -> crate::Result<Connection> {
     let cert = CertificateDer::from(BASE64.decode(offer.cert.as_bytes())?);
     let mut roots = RootCertStore::empty();
     roots.add(cert.clone())?;
-    let tls =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let tls = ClientConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(tls));
     let local = interfaces();
     let mut attempts = futures_util::stream::FuturesUnordered::new();

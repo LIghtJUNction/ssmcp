@@ -155,7 +155,7 @@ async fn remote_session(endpoint: &str, token_env: &str) -> Result<ShellSession>
     }
     let token = std::env::var(token_env)
         .map_err(|_| format!("MCP authorization token is missing from {token_env}"))?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls_provider().install_default();
     ShellSession::connect(endpoint, &token)
         .await
         .map_err(|error| format!("remote filesystem connection failed: {error:#}").into())

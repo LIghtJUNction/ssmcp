@@ -91,7 +91,7 @@ pub(crate) fn client_tls(config: &Host) -> Result<ClientConfig> {
         }
     }
     Ok(
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        ClientConfig::builder_with_provider(Arc::new(crate::tls_provider()))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth(),
@@ -559,10 +559,7 @@ mod tests {
             &PublisherConflict::AccountLimit
         ));
         assert!(error_is_publisher_conflict(&PublisherConflict::Legacy));
-        let wrapped = std::io::Error::new(
-            std::io::ErrorKind::Other,
-            PublisherConflict::NameInUse.to_string(),
-        );
+        let wrapped = std::io::Error::other(PublisherConflict::NameInUse.to_string());
         assert!(error_is_publisher_conflict(&wrapped));
         let plain = std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout");
         assert!(!error_is_publisher_conflict(&plain));

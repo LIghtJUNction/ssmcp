@@ -255,6 +255,7 @@ impl ToolRegistry {
             .await
     }
 
+    #[cfg(test)]
     pub(super) fn is_enabled(&self, id: ToolId) -> bool {
         self.entry(id).enabled
     }

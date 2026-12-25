@@ -125,6 +125,7 @@ impl SessionDedup {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     let trimmed = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
     let core = trimmed.split(['-', '+']).next()?;
@@ -139,6 +140,7 @@ pub(crate) fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// Compare local publisher/client version against a peer/relay version.
+#[cfg(test)]
 pub(crate) fn check_version_skew(
     local_version: &str,
     peer_version: &str,

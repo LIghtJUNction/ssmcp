@@ -32,6 +32,7 @@ impl ReadFile {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn slice(&self, bytes: &[u8]) -> Result<native::ReadChunk> {
         Ok(match self.range() {
             Some((offset, limit)) => native::read_range(
@@ -45,6 +46,7 @@ impl ReadFile {
     }
 }
 
+#[cfg(test)]
 pub(super) fn whole_chunk(bytes: Vec<u8>) -> native::ReadChunk {
     native::ReadChunk {
         size: bytes.len() as u64,
@@ -53,6 +55,7 @@ pub(super) fn whole_chunk(bytes: Vec<u8>) -> native::ReadChunk {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn read_text_file(path: &str, args: Option<&Value>, text: &str) -> Result<Value> {
     let query = match args {
         Some(args) => ReadFile::deserialize(args)?,

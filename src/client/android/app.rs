@@ -99,12 +99,10 @@ fn asset_redirect(url: &Url) -> bool {
 // cannot turn an installed-device version check into an asset transfer.
 async fn fetch(mut url: Url, limit: usize, asset: bool) -> Result<Bytes> {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
     for _ in 0..4 {
         let host = url.host_str().ok_or("missing host")?;

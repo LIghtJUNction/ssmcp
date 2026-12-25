@@ -310,14 +310,13 @@ async fn open_source(
     let stream = connected.ok_or_else(|| Failure::terminal("File source connection failed"))?;
     // Connect only to the validated numeric address, while retaining the original
     // hostname for TLS certificate verification and Host. No second DNS lookup.
-    let tls =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| Failure::terminal("File source TLS configuration failed"))?
-            .with_root_certificates(RootCertStore::from_iter(
-                webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-            ))
-            .with_no_client_auth();
+    let tls = ClientConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| Failure::terminal("File source TLS configuration failed"))?
+        .with_root_certificates(RootCertStore::from_iter(
+            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+        ))
+        .with_no_client_auth();
     let name = ServerName::try_from(host.to_owned())
         .map_err(|_| Failure::terminal("Invalid file source TLS name"))?;
     let stream = TlsConnector::from(Arc::new(tls))

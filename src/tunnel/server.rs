@@ -269,11 +269,10 @@ impl Server {
         let certs =
             CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(key)?;
-        let tls =
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()?
-                .with_no_client_auth()
-                .with_single_cert(certs, key)?;
+        let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(certs, key)?;
         Ok(Self {
             address,
             tls: TlsAcceptor::from(Arc::new(tls)),

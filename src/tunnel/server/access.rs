@@ -1634,7 +1634,7 @@ mod tests {
         let next = format!("session-{}", OWNER_SESSION_LIMIT - 2);
         let shell = sessions[&oldest].shell.clone();
         let busy = shell.clone().try_lock_owned().unwrap();
-        let mut waiting = Box::pin(shell.lock_owned());
+        let mut waiting = std::pin::pin!(shell.lock_owned());
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(std::future::Future::poll(waiting.as_mut(), &mut context).is_pending());
         drop(busy);

@@ -22,6 +22,15 @@ const CLIENT_USAGE: &str = "Usage: ssmcp [-F FILE | --config-toml TOML] [--set K
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;
 
+/// Shared `ring` crypto provider for rustls.
+///
+/// Retained intentionally over `aws-lc-rs` for consistent cross-platform and
+/// Android builds without C/CMake toolchain dependencies.
+#[allow(deprecated)]
+pub(crate) fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 async fn shutdown() -> Result<()> {
     #[cfg(unix)]
     {
