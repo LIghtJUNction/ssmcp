@@ -212,7 +212,7 @@ mod execute {
     // This is a display-only diagnostic, never an authorization decision.
     // Do not change the original exit status, successful commands, or policy
     // denials. Keep the hint in stderr so older relays preserve it unchanged.
-    const SUDO_HINT: &str = "SSMCP: command ran without root privileges. If administrative access is required, use sudo for the specific command, subject to the device's approval policy.";
+    const SUDO_HINT: &str = "SSMCP: command ran without root privileges. If administrative access is required, use sudo or su for the specific command, subject to the device's approval policy.";
 
     fn append_permission_hint(sudo_allowed: bool, success: bool, stderr: &mut Captured) {
         if !sudo_allowed || success || stderr.truncated {
