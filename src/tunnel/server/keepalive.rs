@@ -188,7 +188,7 @@ mod tests {
         publisher: &Publisher,
         reply: impl Fn(hyper::Request<Incoming>) -> Response + Send + 'static,
     ) -> JoinHandle<()> {
-        peer_with_codec(publisher, Codec::Raw, reply)
+        peer_with_codec(publisher, Codec::Lz4, reply)
     }
 
     fn peer_with_codec(

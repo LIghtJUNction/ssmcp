@@ -41,6 +41,7 @@ pub(crate) struct Config {
     transfer: Transfer,
     #[serde(default)]
     routing: Routing,
+    local: Option<Local>,
     mcpfs: Option<Mcpfs>,
     prefix: Option<String>,
     publisher_name: Option<String>,
@@ -77,6 +78,16 @@ pub(crate) struct WindowsTerminal {
 struct Background {
     target: Option<String>,
     targets: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Local {
+    pub(crate) listen: Option<SocketAddr>,
+    pub(crate) unix: Option<PathBuf>,
+    pub(crate) unix_mode: Option<String>,
+    pub(crate) token_env: Option<String>,
+    pub(crate) target: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -467,6 +478,14 @@ impl Config {
         } else {
             env::current_dir()?.join(parent)
         };
+        if let Some(local) = &mut config.local
+            && let Some(unix) = &mut local.unix
+        {
+            *unix = local_path(
+                &config.base,
+                unix.to_str().ok_or("[local].unix path must be UTF-8")?,
+            )?;
+        }
         if let Some(mcpfs) = &mut config.mcpfs {
             mcpfs.directory = local_path(
                 &config.base,
@@ -551,6 +570,42 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Some(local) = &self.local {
+            if local.listen.is_none() && local.unix.is_none() {
+                return Err("[local] requires listen and/or unix".into());
+            }
+            if let Some(unix) = &local.unix {
+                if !cfg!(unix) {
+                    return Err("[local].unix requires a Unix operating system".into());
+                }
+                if unix.as_os_str().is_empty() || unix.to_string_lossy().contains('\0') {
+                    return Err("[local].unix must be a nonempty local path".into());
+                }
+            }
+            if let Some(mode) = &local.unix_mode {
+                if local.unix.is_none() {
+                    return Err("[local].unix_mode requires [local].unix".into());
+                }
+                crate::client::local::parse_unix_mode(mode)?;
+            }
+            if let Some(addr) = local.listen
+                && !addr.ip().is_loopback()
+                && local.token_env.is_none()
+            {
+                return Err(
+                    "[local].token_env is required when [local].listen is not a loopback address"
+                        .into(),
+                );
+            }
+            if let Some(token_env) = &local.token_env
+                && !environment::valid_name(token_env)
+            {
+                return Err(format!("invalid [local].token_env name {token_env:?}").into());
+            }
+            if let Some(target) = &local.target {
+                self.host(target)?;
+            }
+        }
         if let Some(mcpfs) = &self.mcpfs {
             if !cfg!(target_os = "linux") {
                 return Err("local mcpfs mounts require Linux and FUSE 3".into());
@@ -660,6 +715,10 @@ impl Config {
     pub(crate) fn background_target(&self) -> Option<&str> {
         let targets = self.background_targets();
         (targets.len() == 1).then(|| targets[0])
+    }
+
+    pub(crate) fn local(&self) -> Option<&Local> {
+        self.local.as_ref()
     }
 
     pub(crate) fn mcpfs_directory(&self, destination: &str) -> Result<Option<PathBuf>> {
@@ -877,6 +936,7 @@ fn collect_unknown_field_warnings(path: &Path, contents: &str) -> Vec<String> {
         "background",
         "transfer",
         "routing",
+        "local",
         "mcpfs",
         "prefix",
         "publisher_name",

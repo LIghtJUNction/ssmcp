@@ -131,6 +131,24 @@ impl Snapshot {
             if part.windows_terminal.is_some() {
                 combined.windows_terminal = part.windows_terminal;
             }
+            if let Some(local) = part.local {
+                let current = combined.local.get_or_insert_with(super::Local::default);
+                if local.listen.is_some() {
+                    current.listen = local.listen;
+                }
+                if local.unix.is_some() {
+                    current.unix = local.unix;
+                }
+                if local.unix_mode.is_some() {
+                    current.unix_mode = local.unix_mode;
+                }
+                if local.token_env.is_some() {
+                    current.token_env = local.token_env;
+                }
+                if local.target.is_some() {
+                    current.target = local.target;
+                }
+            }
             if part.mcpfs.is_some() {
                 combined.mcpfs = part.mcpfs;
             }

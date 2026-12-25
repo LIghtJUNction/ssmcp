@@ -1285,17 +1285,19 @@ async fn send_to_publisher(
     publisher: &Publisher,
     mut request: Request,
 ) -> std::result::Result<Response, StatusCode> {
-    let (pool, codec) = if transfer::is_file_body(&request) {
-        (&publisher.transfers, Codec::Lz4)
+    let is_file = transfer::is_file_body(&request);
+    let pool = if is_file {
+        &publisher.transfers
     } else {
-        (&publisher.http, Codec::Raw)
+        &publisher.http
     };
+    let codec = Codec::Lz4;
     let mut connection = match pool.take().await {
         Some(connection) => connection,
         None => {
             let (local, remote) = duplex(codec.capacity());
-            // A legacy publisher may fall back to raw on this file channel.
-            let wire = (codec == Codec::Lz4).then(WireTap::default);
+            // A legacy publisher may fall back to raw when it does not offer LZ4.
+            let wire = is_file.then(WireTap::default);
             if !publisher.give(remote, codec, wire.clone()).await {
                 eprintln!("MCP request timed out waiting for a publisher channel");
                 return Err(StatusCode::SERVICE_UNAVAILABLE);

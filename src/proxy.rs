@@ -184,6 +184,39 @@ impl PublisherProxy {
         self.serve_terminal_bound(stream, None).await
     }
 
+    pub(crate) async fn serve_local<S>(
+        self: Arc<Self>,
+        stream: S,
+        auth: Arc<LocalAuth>,
+    ) -> Result<()>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let service = service_fn(move |request| {
+            let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+            let auth = Arc::clone(&auth);
+            async move {
+                let request = request.map(Body::new);
+                let reply = forward_local(&proxy, request, &auth).await;
+                let (parts, body) = reply.into_parts();
+                Ok::<_, Infallible>(hyper::Response::from_parts(
+                    parts,
+                    PublishedBody {
+                        body,
+                        _proxy: proxy,
+                    },
+                ))
+            }
+        });
+        http1::Builder::new()
+            .half_close(true)
+            .timer(TokioTimer::new())
+            .header_read_timeout(None)
+            .serve_connection(TokioIo::new(stream), service)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn serve_terminal_bound(
         self: Arc<Self>,
         stream: DuplexStream,
@@ -318,6 +351,103 @@ fn mount_catalog(proxy: &Proxy) -> serde_json::Value {
         })
         .collect();
     serde_json::json!({"version":2,"filesystem_endpoint":INTERNAL_FILESYSTEM_ENDPOINT,"protocolVersions":mcp::versions(),"entries":entries})
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LocalAuth {
+    pub(crate) token: Option<String>,
+    pub(crate) check_origin: bool,
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim();
+    if let Some(rest) = host.strip_prefix('[') {
+        let Some((addr, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return false;
+        }
+        return addr
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    let name = host.split_once(':').map_or(host, |(name, _)| name);
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    match url.host_str() {
+        Some(host) => is_loopback_host(host),
+        None => false,
+    }
+}
+
+async fn forward_local(proxy: &Arc<Proxy>, request: Request, auth: &LocalAuth) -> Response {
+    if let Some(expected) = &auth.token {
+        let authorized = request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .is_some_and(|actual| constant_time_eq(actual.as_bytes(), expected.as_bytes()));
+        if !authorized {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+            )
+                .into_response();
+        }
+    }
+    if auth.check_origin {
+        if let Some(origin) = request.headers().get(header::ORIGIN)
+            && origin
+                .to_str()
+                .is_ok_and(|value| !is_loopback_origin(value))
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if let Some(host) = request.headers().get(header::HOST)
+            && host.to_str().is_ok_and(|value| !is_loopback_host(value))
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+    let path = request.uri().path();
+    if path != "/" && path != crate::tunnel::MCP_ROOT {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !matches!(
+        *request.method(),
+        Method::GET | Method::POST | Method::DELETE
+    ) {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, "GET, POST, DELETE")],
+        )
+            .into_response();
+    }
+    proxy.shell_sessions.forward_local(proxy, request).await
 }
 
 async fn forward(proxy: &Arc<Proxy>, request: Request) -> Response {

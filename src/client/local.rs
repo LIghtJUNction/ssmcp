@@ -1,0 +1,628 @@
+//! Local direct Streamable HTTP MCP listener (TCP loopback and Unix Domain Socket).
+//!
+//! Lets a co-located sandboxed agent talk directly to the host publisher without
+//! hairpinning traffic through a remote relay.
+
+use std::{
+    ffi::OsString,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+};
+
+use tokio::net::TcpListener;
+
+use crate::{
+    Result,
+    config::{self, Local, environment::Environment},
+    proxy::{LocalAuth, PublisherProxy},
+    shutdown,
+};
+
+use super::{launch, reload, report_mount_diagnostics, watch_local_files};
+
+const DEFAULT_UNIX_MODE: u32 = 0o600;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Options {
+    pub(super) listen: Option<SocketAddr>,
+    pub(super) unix: Option<PathBuf>,
+    pub(super) unix_mode: Option<u32>,
+    pub(super) token_env: Option<String>,
+    pub(super) target: Option<String>,
+}
+
+pub(crate) fn parse_unix_mode(raw: &str) -> Result<u32> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 4
+        || !trimmed.bytes().all(|b| (b'0'..=b'7').contains(&b))
+    {
+        return Err(format!("invalid unix socket mode {raw:?}; expected octal 0000..=0777").into());
+    }
+    let value = u32::from_str_radix(trimmed, 8)?;
+    if value > 0o777 {
+        return Err(format!("invalid unix socket mode {raw:?}; expected octal 0000..=0777").into());
+    }
+    Ok(value)
+}
+
+impl Options {
+    pub(super) fn from_config(local: &Local) -> Result<Self> {
+        let unix_mode = match &local.unix_mode {
+            Some(raw) => Some(parse_unix_mode(raw)?),
+            None => None,
+        };
+        Ok(Self {
+            listen: local.listen,
+            unix: local.unix.clone(),
+            unix_mode,
+            token_env: local.token_env.clone(),
+            target: local.target.clone(),
+        })
+    }
+
+    fn merge_cli(mut self, cli: Self) -> Self {
+        if cli.listen.is_some() {
+            self.listen = cli.listen;
+        }
+        if cli.unix.is_some() {
+            self.unix = cli.unix;
+        }
+        if cli.unix_mode.is_some() {
+            self.unix_mode = cli.unix_mode;
+        }
+        if cli.token_env.is_some() {
+            self.token_env = cli.token_env;
+        }
+        if cli.target.is_some() {
+            self.target = cli.target;
+        }
+        self
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.listen.is_none() && self.unix.is_none() {
+            return Err(
+                "specify --listen ADDR, --unix PATH, or configure [local] in config.toml".into(),
+            );
+        }
+        if self.unix.is_some() && !cfg!(unix) {
+            return Err("local Unix sockets require a Unix operating system".into());
+        }
+        if self.unix_mode.is_some() && self.unix.is_none() {
+            return Err("--unix-mode requires --unix PATH (or [local].unix)".into());
+        }
+        if let Some(addr) = self.listen
+            && !addr.ip().is_loopback()
+            && self.token_env.is_none()
+        {
+            return Err(
+                "--token-env NAME is required when --listen is not a loopback address".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+pub(super) async fn command(args: &[OsString], launch: launch::Launch) -> Result<ExitCode> {
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        println!(
+            "Usage: ssmcp serve [--listen ADDR] [--unix PATH] [--unix-mode MODE] [--token-env NAME] [--target ALIAS]\n\n\
+             Serve local MCP mounts directly over loopback TCP and/or a Unix domain socket without a remote relay.\n\
+             Falls back to [local] settings from config.toml when flags are omitted.\n\
+             Put launch options such as -F FILE before serve."
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let values: Vec<&str> = args
+        .iter()
+        .map(|arg| arg.to_str().ok_or("arguments must be UTF-8"))
+        .collect::<std::result::Result<_, _>>()?;
+
+    let mut cli = Options::default();
+    let mut index = 0;
+    while let Some(option) = values.get(index) {
+        let value = *values
+            .get(index + 1)
+            .ok_or_else(|| format!("option {option} needs a value"))?;
+        match *option {
+            "--listen" => {
+                if cli.listen.is_some() {
+                    return Err("duplicate option --listen".into());
+                }
+                cli.listen = Some(
+                    value
+                        .parse::<SocketAddr>()
+                        .map_err(|e| format!("invalid --listen address {value:?}: {e}"))?,
+                );
+            }
+            "--unix" => {
+                if cli.unix.is_some() {
+                    return Err("duplicate option --unix".into());
+                }
+                if value.is_empty() || value.contains('\0') {
+                    return Err("--unix path must be nonempty".into());
+                }
+                cli.unix = Some(PathBuf::from(value));
+            }
+            "--unix-mode" => {
+                if cli.unix_mode.is_some() {
+                    return Err("duplicate option --unix-mode".into());
+                }
+                cli.unix_mode = Some(parse_unix_mode(value)?);
+            }
+            "--token-env" => {
+                if cli.token_env.is_some() {
+                    return Err("duplicate option --token-env".into());
+                }
+                if value.is_empty() {
+                    return Err("--token-env requires a variable name".into());
+                }
+                cli.token_env = Some(value.to_owned());
+            }
+            "--target" => {
+                if cli.target.is_some() {
+                    return Err("duplicate option --target".into());
+                }
+                cli.target = Some(value.to_owned());
+            }
+            other => return Err(format!("unknown serve option {other:?}").into()),
+        }
+        index += 2;
+    }
+
+    let (config, file) = launch.load(false)?;
+    let base = match config.local() {
+        Some(local) => Options::from_config(local)?,
+        None => Options::default(),
+    };
+    let options = base.merge_cli(cli);
+    options.validate()?;
+
+    let plan = config.local_mounts(options.target.as_deref())?;
+    report_mount_diagnostics(&plan);
+    if !plan.conflicts.is_empty() {
+        return Err("mount conflicts must be corrected before serving local MCP".into());
+    }
+    let proxy = PublisherProxy::new(plan.routes);
+    let target = options.target.clone();
+    let result = tokio::select! {
+        result = serve(proxy.clone(), config.environment.as_ref(), options) => result,
+        result = watch_local_files(file, target, proxy) => result,
+        result = shutdown() => result,
+    };
+    result?;
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(super) async fn serve_from_config(
+    config: &config::Config,
+    file: Option<reload::ConfigFile>,
+) -> Result<()> {
+    let Some(local) = config.local() else {
+        return Ok(());
+    };
+    let options = Options::from_config(local)?;
+    options.validate()?;
+    let plan = config.local_mounts(options.target.as_deref())?;
+    report_mount_diagnostics(&plan);
+    if !plan.conflicts.is_empty() {
+        return Err("mount conflicts must be corrected before serving local MCP".into());
+    }
+    let proxy = PublisherProxy::new(plan.routes);
+    let target = options.target.clone();
+    tokio::select! {
+        result = serve(proxy.clone(), config.environment.as_ref(), options) => result,
+        result = watch_local_files(file, target, proxy) => result,
+    }
+}
+
+fn resolve_token(env: &Environment, token_env: Option<&str>) -> Result<Option<String>> {
+    let Some(name) = token_env else {
+        return Ok(None);
+    };
+    let value = env.read(name, None)?;
+    if value.trim().is_empty() {
+        return Err(format!("environment variable {name} must not be empty").into());
+    }
+    Ok(Some(value))
+}
+
+#[cfg(unix)]
+struct UnixSocketGuard(PathBuf);
+
+#[cfg(unix)]
+impl Drop for UnixSocketGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(unix)]
+fn bind_unix_socket(path: &Path, mode: u32) -> Result<(tokio::net::UnixListener, UnixSocketGuard)> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !meta.file_type().is_socket() {
+                return Err(
+                    format!("refusing to overwrite non-socket path {}", path.display()).into(),
+                );
+            }
+            std::fs::remove_file(path)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let listener = tokio::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    Ok((listener, UnixSocketGuard(path.to_owned())))
+}
+
+pub(super) async fn serve(
+    proxy: Arc<PublisherProxy>,
+    env: &Environment,
+    options: Options,
+) -> Result<()> {
+    options.validate()?;
+    let token = resolve_token(env, options.token_env.as_deref())?;
+
+    let tcp = match options.listen {
+        Some(addr) => {
+            if !addr.ip().is_loopback() && token.is_none() {
+                return Err(
+                    "--token-env NAME is required when --listen is not a loopback address".into(),
+                );
+            }
+            let listener = TcpListener::bind(addr).await?;
+            let bound = listener.local_addr()?;
+            eprintln!("ssmcp: local MCP listening on http://{bound}/mcp");
+            Some(listener)
+        }
+        None => None,
+    };
+
+    #[cfg(unix)]
+    let unix = match &options.unix {
+        Some(path) => {
+            let mode = options.unix_mode.unwrap_or(DEFAULT_UNIX_MODE);
+            let (listener, guard) = bind_unix_socket(path, mode)?;
+            eprintln!(
+                "ssmcp: local MCP listening on unix:{} (mode {:04o})",
+                path.display(),
+                mode
+            );
+            Some((listener, guard))
+        }
+        None => None,
+    };
+
+    let tcp_auth = Arc::new(LocalAuth {
+        token: token.clone(),
+        check_origin: token.is_none(),
+    });
+    let unix_auth = Arc::new(LocalAuth {
+        token,
+        check_origin: false,
+    });
+
+    let tcp_task = async {
+        let Some(listener) = tcp else {
+            return std::future::pending::<Result<()>>().await;
+        };
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let _ = stream.set_nodelay(true);
+            let proxy = proxy.clone();
+            let auth = tcp_auth.clone();
+            tokio::spawn(async move {
+                let _ = proxy.serve_local(stream, auth).await;
+            });
+        }
+    };
+
+    #[cfg(unix)]
+    let unix_task = async {
+        let Some((listener, _guard)) = unix else {
+            return std::future::pending::<Result<()>>().await;
+        };
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let proxy = proxy.clone();
+            let auth = unix_auth.clone();
+            tokio::spawn(async move {
+                let _ = proxy.serve_local(stream, auth).await;
+            });
+        }
+    };
+
+    #[cfg(not(unix))]
+    let unix_task = {
+        let _ = unix_auth;
+        std::future::pending::<Result<()>>()
+    };
+
+    tokio::select! {
+        result = tcp_task => result,
+        result = unix_task => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Mount, Mounts, native::NativeMount};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+    };
+
+    async fn raw_http<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+        stream: &mut S,
+        request: &str,
+    ) -> String {
+        stream.write_all(request.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    }
+
+    #[test]
+    fn parse_unix_mode_accepts_octal_and_rejects_invalid() {
+        assert_eq!(parse_unix_mode("0600").unwrap(), 0o600);
+        assert_eq!(parse_unix_mode("660").unwrap(), 0o660);
+        assert_eq!(parse_unix_mode("0777").unwrap(), 0o777);
+        for bad in ["", "888", "0800", "rwx", "01777", "-1"] {
+            assert!(parse_unix_mode(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn local_tcp_serves_mcp_and_enforces_token_and_origin() {
+        let scratch = crate::config::native::tests::Scratch::new();
+        std::fs::write(scratch.0.join("hello.txt"), "local-direct-ok").unwrap();
+        let proxy = PublisherProxy::new(Mounts::from([(
+            "/docs".into(),
+            Mount::Native(Arc::new(
+                NativeMount::open(&scratch.0, true, false).unwrap(),
+            )),
+        )]));
+
+        // 1. Unauthenticated loopback: rejects foreign Origin and internal /_/fs, accepts /mcp.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_proxy = proxy.clone();
+        let server = tokio::spawn(async move {
+            let auth = Arc::new(LocalAuth {
+                token: None,
+                check_origin: true,
+            });
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let p = server_proxy.clone();
+                let a = auth.clone();
+                tokio::spawn(async move {
+                    let _ = p.serve_local(stream, a).await;
+                });
+            }
+        });
+
+        let init_body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": crate::proxy::mcp::PROTOCOLS[0]}
+        })
+        .to_string();
+
+        let mut bad_origin = TcpStream::connect(addr).await.unwrap();
+        let res = raw_http(
+            &mut bad_origin,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                addr.port(),
+                init_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 403"), "{res}");
+
+        let mut bad_path = TcpStream::connect(addr).await.unwrap();
+        let res = raw_http(
+            &mut bad_path,
+            &format!(
+                "POST /_/fs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                addr.port(),
+                init_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 404"), "{res}");
+
+        let mut init_conn = TcpStream::connect(addr).await.unwrap();
+        let res = raw_http(
+            &mut init_conn,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                addr.port(),
+                init_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        let session = res
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case("mcp-session-id")
+                    .then(|| v.trim().to_owned())
+            })
+            .expect("session header");
+
+        let read_body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "shell", "arguments": {"command": "read /docs/hello.txt"}}
+        })
+        .to_string();
+        let mut call_conn = TcpStream::connect(addr).await.unwrap();
+        let res = raw_http(
+            &mut call_conn,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nMcp-Session-Id: {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{read_body}",
+                addr.port(),
+                read_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert!(res.contains("local-direct-ok"), "{res}");
+        server.abort();
+
+        // 2. Bearer token enforcement.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_proxy = proxy.clone();
+        let server = tokio::spawn(async move {
+            let auth = Arc::new(LocalAuth {
+                token: Some("secret-local-token".into()),
+                check_origin: false,
+            });
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let p = server_proxy.clone();
+                let a = auth.clone();
+                tokio::spawn(async move {
+                    let _ = p.serve_local(stream, a).await;
+                });
+            }
+        });
+
+        let mut unauth = TcpStream::connect(addr).await.unwrap();
+        let res = raw_http(
+            &mut unauth,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                addr.port(),
+                init_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 401"), "{res}");
+
+        let mut authed = TcpStream::connect(addr).await.unwrap();
+        let res = raw_http(
+            &mut authed,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer secret-local-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                addr.port(),
+                init_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        server.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_unix_socket_serves_mcp_sets_mode_and_cleans_up() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = crate::config::native::tests::Scratch::new();
+        std::fs::write(scratch.0.join("note.txt"), "uds-direct-ok").unwrap();
+        let sock_path = scratch.0.join("ssmcp.sock");
+        let proxy = PublisherProxy::new(Mounts::from([(
+            "/docs".into(),
+            Mount::Native(Arc::new(
+                NativeMount::open(&scratch.0, true, false).unwrap(),
+            )),
+        )]));
+
+        let (listener, guard) = bind_unix_socket(&sock_path, 0o600).unwrap();
+        let mode = std::fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let server_proxy = proxy.clone();
+        let server = tokio::spawn(async move {
+            let _guard = guard;
+            let auth = Arc::new(LocalAuth {
+                token: None,
+                check_origin: false,
+            });
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let p = server_proxy.clone();
+                let a = auth.clone();
+                tokio::spawn(async move {
+                    let _ = p.serve_local(stream, a).await;
+                });
+            }
+        });
+
+        let init_body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": crate::proxy::mcp::PROTOCOLS[0]}
+        })
+        .to_string();
+        let mut conn = tokio::net::UnixStream::connect(&sock_path).await.unwrap();
+        let res = raw_http(
+            &mut conn,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                init_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        let session = res
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case("mcp-session-id")
+                    .then(|| v.trim().to_owned())
+            })
+            .expect("session header");
+
+        let read_body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "shell", "arguments": {"command": "read /docs/note.txt"}}
+        })
+        .to_string();
+        let mut conn = tokio::net::UnixStream::connect(&sock_path).await.unwrap();
+        let res = raw_http(
+            &mut conn,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nMcp-Session-Id: {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{read_body}",
+                read_body.len()
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert!(res.contains("uds-direct-ok"), "{res}");
+
+        server.abort();
+        let _ = server.await;
+        assert!(!sock_path.exists());
+    }
+}

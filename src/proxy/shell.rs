@@ -104,6 +104,11 @@ impl Sessions {
             .await
     }
 
+    pub(super) async fn forward_local(&self, proxy: &Arc<Proxy>, request: Request) -> Response {
+        self.forward_with_root(proxy, "ssmcp-local", request, None, Some("/"))
+            .await
+    }
+
     async fn forward_with_root(
         &self,
         proxy: &Arc<Proxy>,

@@ -4,6 +4,7 @@ use std::{env, path::PathBuf, process::ExitCode};
 pub(crate) mod android;
 pub(crate) mod desktop;
 mod launch;
+pub(crate) mod local;
 #[cfg(target_os = "linux")]
 mod mcpfs;
 mod reload;
@@ -52,6 +53,7 @@ Use ssmcp trust list/add/remove to manage exact host:port identities.
 Config: $XDG_CONFIG_HOME/ssmcp/config.toml or ~/.config/ssmcp/config.toml
 Mounts reload automatically when the main TOML file or its .d fragments change.
 Use shell COMMAND to operate the local file tree without logging in or publishing.
+Use serve [--listen ADDR] [--unix PATH] [--unix-mode MODE] [--token-env NAME] [--target ALIAS] to serve local MCP mounts directly without a relay (or configure [local] in config.toml).
 On Linux, mount DIRECTORY exposes the same file tree through mcpfs/FUSE.
 Use --remote URL --token-env NAME for a remote consumer connection.
 [mcpfs] directory mounts the publishing file tree automatically.
@@ -263,6 +265,9 @@ pub async fn run() -> Result<ExitCode> {
                 };
             return config::commands::manage("resource", rest, file);
         }
+        if command == "serve" {
+            return local::command(rest, launch).await;
+        }
         if command == "shell" || command == "mount" {
             return filesystem_command(command.to_str().expect("known command"), rest, launch)
                 .await;
@@ -375,7 +380,7 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
         .into_iter()
         .map(str::to_owned)
         .collect();
-    if targets.is_empty() {
+    if targets.is_empty() && config.local().is_none() {
         #[cfg(target_os = "android")]
         if env::var_os("SSMCP_ANDROID_MODULE").is_some() {
             println!("ssmcp: {MISSING_BACKGROUND_TARGET}");
@@ -390,6 +395,15 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
     }
     let config = std::sync::Arc::new(config);
     let mut publishers = tokio::task::JoinSet::new();
+    if config.local().is_some() {
+        let local_config = config.clone();
+        let local_file = file.clone();
+        publishers.spawn(async move {
+            if let Err(error) = local::serve_from_config(&local_config, local_file).await {
+                eprintln!("ssmcp local: {error}");
+            }
+        });
+    }
     for target in targets {
         let config = config.clone();
         let file = file.clone();
@@ -704,7 +718,6 @@ fn print_filesystem_result(result: serde_json::Value) -> Result<ExitCode> {
     })
 }
 
-#[cfg(target_os = "linux")]
 async fn watch_local_files(
     file: Option<reload::ConfigFile>,
     target: Option<String>,
