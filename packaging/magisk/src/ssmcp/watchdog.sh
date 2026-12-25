@@ -61,7 +61,7 @@ exec 9>>"$lock"
 flock -n 0 <&9 || exit 0
 misses=0
 unhealthy=0
-partial_streak=0
+partial_log_ts=0
 backoff=10
 wlog "watchdog started (pid=$$)"
 
@@ -69,12 +69,11 @@ while :; do
     if [ -e "$paused" ] || [ -e "$dir/paused" ] || [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
         misses=0
         unhealthy=0
-        partial_streak=0
+        partial_log_ts=0
         backoff=10
     elif ! supervisor_alive || ! publisher_alive; then
         misses=$((misses + 1))
         unhealthy=0
-        partial_streak=0
         if [ "$misses" -ge 3 ]; then
             wlog "ssmcp absent (sup/pub), starting via control.sh"
             if [ -f "$ctrl" ] && sh "$ctrl" start 9>&- >> "$log" 2>&1; then
@@ -91,26 +90,20 @@ while :; do
         case "$state" in
             connected)
                 unhealthy=0
-                partial_streak=0
+                partial_log_ts=0
                 backoff=10
                 ;;
             partial)
+                # Keep healthy relays alive: let ssmcp retry disconnected relay internally.
                 unhealthy=0
-                partial_streak=$((partial_streak + 1))
-                # Allow transient single-relay flaps (12 checks * 10s = 120s), then heal stuck partial.
-                if [ "$partial_streak" -ge 12 ]; then
-                    wlog "ssmcp sustained partial for $partial_streak checks, restarting via control.sh"
-                    if [ -f "$ctrl" ] && sh "$ctrl" restart 9>&- >> "$log" 2>&1; then
-                        partial_streak=0
-                        backoff=15
-                    else
-                        backoff=$((backoff * 2))
-                        [ "$backoff" -le 120 ] || backoff=120
-                    fi
+                backoff=10
+                now=$(date +%s 2>/dev/null || echo 0)
+                if [ $((now - partial_log_ts)) -ge 3600 ]; then
+                    partial_log_ts=$now
+                    wlog "ssmcp state=partial (log-only; not restarting healthy relays)"
                 fi
                 ;;
             *)
-                partial_streak=0
                 unhealthy=$((unhealthy + 1))
                 if [ "$unhealthy" -ge 6 ]; then
                     wlog "ssmcp unhealthy (state=$state) for 6 checks, restarting via control.sh"
