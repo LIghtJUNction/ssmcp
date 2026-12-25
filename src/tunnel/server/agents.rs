@@ -47,7 +47,7 @@ pub(super) fn describe(tool: &mut Value) {
     if tool["name"] == "shell" {
         tool["inputSchema"]["properties"]["agent_host"] = json!({
             "type":"string","maxLength":128,
-            "description":"If running on a published device, set this once to your own exact /_hosts device name (without the path), independent of the target. Omit if unknown or cloud-hosted."
+            "description":"If running on a published device, set this once to your own exact device name under /_users/<owner>/<device> (without the path), independent of the target. Omit if unknown or cloud-hosted."
         });
         let description = tool["description"].as_str().unwrap_or_default();
         tool["description"] = json!(format!(

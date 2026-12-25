@@ -32,12 +32,12 @@ pub(crate) fn tool() -> Value {
                 "command": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Mounted shell operation to poll (e.g. exec /_hosts/phone/android/events_recent {}), or a complete script when interpreter is set."
+                    "description": "Mounted shell operation to poll (e.g. exec /_users/OWNER/phone/android/events_recent {}), or a complete script when interpreter is set."
                 },
                 "interpreter": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Mounted executable path (e.g. /_hosts/phone/bash). Runs command verbatim with -c on that device."
+                    "description": "Mounted executable path (e.g. /_users/OWNER/phone/bash; legacy /_hosts/phone/bash is deprecated). Runs command verbatim with -c on that device."
                 },
                 "path": {
                     "type": "string",
