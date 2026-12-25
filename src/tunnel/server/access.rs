@@ -36,7 +36,7 @@ use session::{OWNER_SESSION_LIMIT, resumable};
 mod collaboration;
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected prefixes\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/~DEVICE      Browse a specific shared prefix\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   List your connected prefixes\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/DEVICE       Browse a user's device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_hosts/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Clone)]
 struct Target {
@@ -231,17 +231,11 @@ impl Relay {
         // Support canonical /_users/<owner>/<device>/<mount> without the legacy ~ prefix
         // (keeping ~<device> and default-device root fallback working during transition).
         let (device, path) = if projection && device.is_none() {
-            let trimmed = path.trim_start_matches('/');
-            let (first, rest) = trimmed.split_once('/').unwrap_or((trimmed, ""));
-            if !first.is_empty()
-                && crate::config::valid_publisher(first)
-                && self.connected_devices(&owner_key).any(|(name, _)| name == first)
-            {
-                let next_path = public_target_path(&format!("/{rest}")).map_err(tool_error)?;
-                (Some(first.to_owned()), next_path)
-            } else {
-                (device, path)
-            }
+            resolve_projection_device(&path, |name| {
+                self.connected_devices(&owner_key)
+                    .any(|(connected, _)| connected == name)
+            })
+            .map_err(tool_error)?
         } else {
             (device, path)
         };
@@ -438,10 +432,7 @@ impl Relay {
     async fn access_listing(&self, bearer: &HeaderValue, client: &str, target: &Target) -> Value {
         // A user may share a device without sharing their primary publisher.
         // Keep the implicit primary path readable, but list each device just once.
-        if target.projection
-            && target.path == "/"
-            && !target.display.split('/').any(|part| part.starts_with('~'))
-        {
+        if target.projection && target.path == "/" && is_user_root_display(&target.display) {
             let mut devices = Vec::new();
             for (device, _) in self.connected_devices(&target.key) {
                 let mut other = target.clone();
@@ -451,10 +442,7 @@ impl Relay {
                     .await
                     .is_ok()
                 {
-                    devices.push(directory_entry(
-                        &format!("~{device}"),
-                        &child(&target.display, &format!("~{device}")),
-                    ));
+                    devices.push(directory_entry(&device, &child(&target.display, &device)));
                 }
             }
             if devices.is_empty() {
@@ -1521,6 +1509,26 @@ impl Relay {
     }
 }
 
+fn is_user_root_display(display: &str) -> bool {
+    display
+        .strip_prefix("/_users/")
+        .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+}
+
+fn resolve_projection_device(
+    path: &str,
+    mut is_online: impl FnMut(&str) -> bool,
+) -> Result<(Option<String>, String), &'static str> {
+    let trimmed = path.trim_start_matches('/');
+    let (first, rest) = trimmed.split_once('/').unwrap_or((trimmed, ""));
+    if !first.is_empty() && crate::config::valid_publisher(first) && is_online(first) {
+        let next_path = public_target_path(&format!("/{rest}"))?;
+        Ok((Some(first.to_owned()), next_path))
+    } else {
+        Ok((None, path.to_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1878,5 +1886,40 @@ mod tests {
         let (path, obj) = arguments(r#"{"path":"/资料/a b.txt","text":"hello"}"#).unwrap();
         assert_eq!(path, "/资料/a b.txt");
         assert_eq!(obj.unwrap()["text"], "hello");
+    }
+
+    #[test]
+    fn user_root_display_matches_only_owner_directory() {
+        assert!(is_user_root_display("/_users/alice"));
+        assert!(!is_user_root_display("/_users"));
+        assert!(!is_user_root_display("/_users/"));
+        assert!(!is_user_root_display("/_users/alice/phk110"));
+        assert!(!is_user_root_display("/_users/alice/phk110/docs"));
+        assert!(!is_user_root_display("/_users/alice/~phk110"));
+        assert!(!is_user_root_display("/_hosts/phk110"));
+    }
+
+    #[test]
+    fn projection_device_resolves_canonical_owner_device_mount_paths() {
+        let online = ["phk110", "light"];
+        assert_eq!(
+            resolve_projection_device("/phk110/android-mcp/status", |name| online.contains(&name))
+                .unwrap(),
+            (Some("phk110".to_owned()), "/android-mcp/status".to_owned())
+        );
+        assert_eq!(
+            resolve_projection_device("/phk110", |name| online.contains(&name)).unwrap(),
+            (Some("phk110".to_owned()), "/".to_owned())
+        );
+        // Non-device mount path falls back to implicit default device.
+        assert_eq!(
+            resolve_projection_device("/docs/readme.md", |name| online.contains(&name)).unwrap(),
+            (None, "/docs/readme.md".to_owned())
+        );
+        // Invalid or reserved names are never treated as device prefixes.
+        assert_eq!(
+            resolve_projection_device("/_private/file", |name| online.contains(&name)).unwrap(),
+            (None, "/_private/file".to_owned())
+        );
     }
 }
