@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSMCP Agent Hub tool contracts",
+  "tools": [
+    {
+      "name": "agent_register",
+      "description": "Register or refresh this caller's identity, role, and capabilities with a short heartbeat TTL.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "e.g. lead, worker, windows, android, reviewer"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 32,
+            "default": []
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 1800,
+            "default": 180
+          }
+        }
+      }
+    },
+    {
+      "name": "agent_list",
+      "description": "List online registered agents (excludes expired/unnamed zombies by default).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "capability": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "include_stale": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "agent_send",
+      "description": "Send a structured message by address, name, role, or capability (e.g. role:lead, name:builder, cap:windows-build).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "to",
+          "kind",
+          "payload"
+        ],
+        "properties": {
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "task",
+              "report",
+              "question",
+              "event",
+              "ack"
+            ]
+          },
+          "reply_to": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "payload": {
+            "type": "object"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 86400,
+            "default": 3600
+          }
+        }
+      }
+    },
+    {
+      "name": "agent_wait",
+      "description": "Block until matching messages arrive or timeout_ms expires.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 55000,
+            "default": 15000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "task",
+              "report",
+              "question",
+              "event",
+              "ack"
+            ]
+          },
+          "reply_to": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "default": 8
+          }
+        }
+      }
+    },
+    {
+      "name": "agent_ack",
+      "description": "Acknowledge receipt or completion of a message ID.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "msg_id",
+          "status"
+        ],
+        "properties": {
+          "msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "accepted",
+              "done",
+              "rejected"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        }
+      }
+    }
+  ]
+}

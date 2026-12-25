@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "wasmcp-tool",
+  "id": "agent-hub",
+  "name": "SSMCP Agent Hub",
+  "version": "0.1.0",
+  "description": "Role-based multi-agent discovery, structured messaging, and blocking wait/ack coordination extracted from core agents.rs.",
+  "homepage": "https://github.com/LIghtJUNction/ssmcp",
+  "wit_interface": "wasmcp:mcp-v20251125/tools@0.1.1",
+  "component": {
+    "path": "agent_hub.wasm",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "root_only": true,
+    "prefix": "agent_hub",
+    "limits": {
+      "max_memory_mib": 32,
+      "timeout_ms": 60000,
+      "fuel": 50000000,
+      "max_concurrency": 16
+    }
+  }
+}
