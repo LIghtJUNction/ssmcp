@@ -184,20 +184,30 @@ def verify(client, daemon, root):
         helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/ssmcp_upload.py"))
         uploader = helper["Uploader"](origin + "/mcp",
             BASE["oauth"](secret, "1", origin + "/mcp", int(time.time()) + 600), context=tls)
-        receipt = uploader.upload_file({"download_url": SOURCE_URL, "file_id": "file_helper"},
-            destination + "helper-reference.bin", expected_size=SOURCE_SIZE,
-            expected_sha256=SOURCE_SHA)
-        assert receipt["route"] == "receive_file" and SOURCE_URL not in json.dumps(receipt)
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            status = uploader.transfer_status(receipt["job_id"])
-            if status["status"] in TERMINAL or status["status"] == "paused":
-                assert status["status"] == "complete", status
+        for attempt in range(1, 4):
+            receipt = uploader.upload_file({"download_url": SOURCE_URL, "file_id": "file_helper"},
+                destination + "helper-reference.bin", expected_size=SOURCE_SIZE,
+                expected_sha256=SOURCE_SHA)
+            assert receipt["route"] == "receive_file" and SOURCE_URL not in json.dumps(receipt)
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                status = uploader.transfer_status(receipt["job_id"])
+                if status["status"] in TERMINAL or status["status"] == "paused":
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("helper receive_file job did not settle")
+            if status["status"] == "complete":
                 assert status["sha256"] == SOURCE_SHA and status["offset"] == SOURCE_SIZE, status
                 break
-            time.sleep(0.05)
-        else:
-            raise AssertionError("helper receive_file job did not settle")
+            transient = (
+                attempt < 3
+                and status["status"] == "failed"
+                and status.get("offset") == 0
+                and status.get("source_verified") is False
+            )
+            assert transient, status
+            time.sleep(attempt)
         assert hashlib.sha256((files / "helper-reference.bin").read_bytes()).hexdigest() == SOURCE_SHA
         checks.append("unified helper selects real platform reference and polls the original job")
 
