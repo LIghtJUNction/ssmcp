@@ -429,6 +429,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server_proxy = proxy.clone();
+        let first_conns = Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new()));
+        let first_server_conns = first_conns.clone();
         let server = tokio::spawn(async move {
             let auth = Arc::new(LocalAuth {
                 token: None,
@@ -440,7 +442,7 @@ mod tests {
                 };
                 let p = server_proxy.clone();
                 let a = auth.clone();
-                tokio::spawn(async move {
+                first_server_conns.lock().await.spawn(async move {
                     let _ = p.serve_local(stream, a).await;
                 });
             }
@@ -517,12 +519,24 @@ mod tests {
         .await;
         assert!(res.starts_with("HTTP/1.1 200"), "{res}");
         assert!(res.contains("local-direct-ok"), "{res}");
+        drop(bad_origin);
+        drop(bad_path);
+        drop(init_conn);
+        drop(call_conn);
         server.abort();
+        let _ = server.await;
+        {
+            let mut set = first_conns.lock().await;
+            set.abort_all();
+            while set.join_next().await.is_some() {}
+        }
 
         // 2. Bearer token enforcement.
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server_proxy = proxy.clone();
+        let conns = Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new()));
+        let server_conns = conns.clone();
         let server = tokio::spawn(async move {
             let auth = Arc::new(LocalAuth {
                 token: Some("secret-local-token".into()),
@@ -534,7 +548,7 @@ mod tests {
                 };
                 let p = server_proxy.clone();
                 let a = auth.clone();
-                tokio::spawn(async move {
+                server_conns.lock().await.spawn(async move {
                     let _ = p.serve_local(stream, a).await;
                 });
             }
@@ -563,7 +577,16 @@ mod tests {
         )
         .await;
         assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        drop(unauth);
+        drop(authed);
         server.abort();
+        let _ = server.await;
+        {
+            let mut set = conns.lock().await;
+            set.abort_all();
+            while set.join_next().await.is_some() {}
+        }
+        drop(proxy);
     }
 
     #[cfg(unix)]
@@ -573,7 +596,13 @@ mod tests {
 
         let scratch = crate::config::native::tests::Scratch::new();
         std::fs::write(scratch.0.join("note.txt"), "uds-direct-ok").unwrap();
-        let sock_path = scratch.0.join("ssmcp.sock");
+        let mut nonce = [0u8; 6];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).unwrap();
+        let sock_path = PathBuf::from(format!(
+            "/tmp/ssmcp-{}-{}.sock",
+            std::process::id(),
+            data_encoding::HEXLOWER.encode(&nonce)
+        ));
         let proxy = PublisherProxy::new(Mounts::from([(
             "/docs".into(),
             Mount::Native(Arc::new(
