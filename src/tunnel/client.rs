@@ -47,6 +47,17 @@ fn retry_delay(failures: u32) -> Duration {
     (RETRY_DELAY * (1 << failures.min(3))).min(Duration::from_secs(15))
 }
 
+fn reconnect_delay(base: Duration, is_conflict: bool, random_u32: u32) -> Duration {
+    let base_ms = base.as_millis() as u64;
+    let spread_ms = if is_conflict {
+        (base_ms / 4).min(30_000)
+    } else {
+        base_ms
+    }
+    .max(1);
+    base + Duration::from_millis(u64::from(random_u32) % spread_ms)
+}
+
 fn error_is_publisher_conflict(error: &(dyn std::error::Error + 'static)) -> bool {
     if error.is::<PublisherConflict>() {
         return true;
@@ -547,29 +558,27 @@ impl Client {
                     } else {
                         retry_delay(failures)
                     };
-                    // Spread concurrent idle-channel reconnects to avoid thundering herds.
+                    // Spread concurrent idle-channel reconnects across a wider window to avoid thundering herds.
                     let mut jitter = [0u8; 4];
-                    let jitter_ms = ring::rand::SecureRandom::fill(
+                    let random_u32 = ring::rand::SecureRandom::fill(
                         &ring::rand::SystemRandom::new(),
                         &mut jitter,
                     )
-                    .map(|()| {
-                        u64::from(u32::from_le_bytes(jitter)) % (base.as_millis() / 4).max(1) as u64
-                    })
+                    .map(|()| u32::from_le_bytes(jitter))
                     .unwrap_or(0);
-                    let delay = base + Duration::from_millis(jitter_ms);
+                    let delay = reconnect_delay(base, is_conflict, random_u32);
                     failures = failures.saturating_add(1);
                     if is_conflict {
                         eprintln!(
-                            "ssmcp tunnel {}: {error}; backing off conflict retry for {} seconds",
+                            "ssmcp tunnel {}: {error}; backing off conflict retry for {:.1} seconds",
                             self.relay_authority(),
-                            delay.as_secs()
+                            delay.as_secs_f32()
                         );
                     } else {
                         eprintln!(
-                            "ssmcp tunnel {}: {error}; reconnecting in {} seconds",
+                            "ssmcp tunnel {}: {error}; reconnecting in {:.1} seconds",
                             self.relay_authority(),
-                            delay.as_secs()
+                            delay.as_secs_f32()
                         );
                     }
                     sleep(delay).await;
@@ -609,6 +618,35 @@ async fn wait_for_start(mut channel: Channel, compression: Compression) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_delay_spreads_normal_and_caps_conflict_jitter() {
+        assert_eq!(reconnect_delay(RETRY_DELAY, false, 0), Duration::from_secs(2));
+        assert_eq!(
+            reconnect_delay(RETRY_DELAY, false, 1_999),
+            Duration::from_millis(3_999)
+        );
+        assert_eq!(
+            reconnect_delay(RETRY_DELAY, false, 2_000),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            reconnect_delay(Duration::from_secs(4), false, 3_500),
+            Duration::from_millis(7_500)
+        );
+        assert_eq!(
+            reconnect_delay(CONFLICT_RETRY_DELAY, true, 0),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            reconnect_delay(CONFLICT_RETRY_DELAY, true, 29_999),
+            Duration::from_millis(149_999)
+        );
+        assert_eq!(
+            reconnect_delay(CONFLICT_RETRY_DELAY, true, 30_000),
+            Duration::from_secs(120)
+        );
+    }
 
     #[test]
     fn transfer_settings_select_independent_tunnel_offers() {
