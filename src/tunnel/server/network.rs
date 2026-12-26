@@ -72,6 +72,8 @@ struct Input {
     session: Option<String>,
     target: Option<String>,
     port: Option<u16>,
+    listen: Option<String>,
+    listen_port: Option<u16>,
     url: Option<String>,
     output: Option<String>,
     hosts: Option<Vec<String>>,
@@ -134,7 +136,7 @@ fn parse(input: &str) -> Result<(String, Input)> {
         i += 1;
         let arg = words.get(i).ok_or("missing network option value")?;
         value[&name] = match name.as_str() {
-            "ttl" | "max_bytes" | "connections" | "idle" | "port" => json!(arg.parse::<u64>()?),
+            "ttl" | "max_bytes" | "connections" | "idle" | "port" | "listen_port" => json!(arg.parse::<u64>()?),
             "hosts" => json!(arg.split(',').collect::<Vec<_>>()),
             "ports" => json!(
                 arg.split(',')
@@ -208,6 +210,25 @@ fn target(input: &Input) -> Result<(String, u16)> {
         return Ok((network::normalize_host(host)?, port.parse()?));
     }
     Ok((network::normalize_host(target)?, input.port.unwrap_or(443)))
+}
+fn listen_port(input: &Input) -> Result<u16> {
+    match (&input.listen, input.listen_port) {
+        (Some(_), Some(_)) => Err("provide either listen or listen_port, not both".into()),
+        (None, Some(port)) => Ok(port),
+        (None, None) => Ok(0),
+        (Some(listen), None) => {
+            if let Ok(port) = listen.parse::<u16>() {
+                return Ok(port);
+            }
+            let addr: std::net::SocketAddr = listen
+                .parse()
+                .map_err(|_| "listen must be 127.0.0.1:PORT or a port number")?;
+            if addr.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
+                return Err("port mapping listen address must be 127.0.0.1:PORT".into());
+            }
+            Ok(addr.port())
+        }
+    }
 }
 async fn control(peer: &Publisher, op: &str, body: Option<Value>) -> Result<Value> {
     let request = if let Some(body) = body {
@@ -448,12 +469,13 @@ impl Relay {
         client: &str,
         command: &str,
     ) -> Result<Value> {
-        let (verb, input) = parse(command)?;
+        let (verb, mut input) = parse(command)?;
         if verb == "help" || verb.is_empty() {
             return Ok(
-                json!({"protocol":network::PROTOCOL,"commands":["list","info","test","dns","open","run","fetch","status","close","revoke"],
-                "syntax":"net VERB JSON | net VERB --host SOURCE --via EXIT [--target HOST:PORT] [-- COMMAND...]",
+                json!({"protocol":network::PROTOCOL,"commands":["list","info","test","dns","open","forward","map","run","fetch","status","close","revoke"],
+                "syntax":"net VERB JSON | net VERB --host SOURCE --via EXIT [--listen 127.0.0.1:LOCAL_PORT] [--target HOST:PORT] [-- COMMAND...]",
                 "examples":["net list","net open {\"host\":\"light\",\"via\":\"arch-dmit\",\"hosts\":[\"example.com\"],\"ports\":[443],\"ttl\":300}",
+                    "net forward --host light --via arch-dmit --listen 127.0.0.1:18080 --target 127.0.0.1:8080 --ttl 600",
                     "net run --host light --via arch-dmit -- git pull","net fetch --via arch-dmit --url https://example.com/ --output /transfers/example.html"],
                 "defaults":{"sharing":false,"listen":"127.0.0.1","mode":"socks5","fallback":false,"replay":false},
                 "run":"Proxy-aware child-process environment; no OS network isolation. curl and HTTPS Git are supported; other applications require proxy_aware=true."}),
@@ -525,8 +547,36 @@ impl Relay {
             }
             return Ok(json!({"leases":values}));
         }
-        if !matches!(verb.as_str(), "open" | "run" | "test" | "dns" | "fetch") {
+        if !matches!(verb.as_str(), "open" | "forward" | "map" | "run" | "test" | "dns" | "fetch") {
             return Err("unknown network command; use net help".into());
+        }
+        let is_forward = matches!(verb.as_str(), "forward" | "map");
+        let is_open_like = verb == "open" || is_forward;
+        let requested_mode = if is_forward {
+            match input.mode.as_deref() {
+                None | Some("tcp") => "tcp".to_owned(),
+                Some(_) => return Err("forward/map only supports mode=tcp".into()),
+            }
+        } else {
+            input.mode.as_deref().unwrap_or("socks5").to_owned()
+        };
+        let bound_port = if is_open_like || verb == "run" {
+            listen_port(&input)?
+        } else {
+            0
+        };
+        let fixed_target = if (is_open_like || verb == "run") && requested_mode == "tcp" {
+            Some(target(&input)?)
+        } else {
+            None
+        };
+        if let Some((ref host, port)) = fixed_target {
+            if input.hosts.is_none() {
+                input.hosts = Some(vec![host.clone()]);
+            }
+            if input.ports.is_none() {
+                input.ports = Some(vec![port]);
+            }
         }
         let (token, lease) = self
             .network_lease(key, bearer, audience, client, &input)
@@ -536,17 +586,15 @@ impl Relay {
             retain: false,
         };
         let result=async{
-            if verb=="open" || verb=="run" {
-                let mode=input.mode.as_deref().unwrap_or("socks5");
-                let target=if mode=="tcp"{Some(target(&input)?)}else{None};
-                let body=json!({"grant":lease.grant,"token":token,"mode":mode,"host":target.as_ref().map(|t|&t.0),"port":target.map(|t|t.1)});
+            if is_open_like || verb=="run" {
+                let body=json!({"grant":lease.grant,"token":token,"mode":requested_mode,"host":fixed_target.as_ref().map(|t|&t.0),"port":fixed_target.as_ref().map(|t|t.1),"listen_port":bound_port});
                 let mut receipt=control(&lease.ingress,"/adapter",Some(body)).await?;
                 if !lease.usage.live() {
                     let _=control(&lease.ingress,"/close",Some(json!({"id":lease.grant.id}))).await;
                     return Err("network lease expired while preparing the adapter".into());
                 }
                 receipt["source"]=json!(lease.source);receipt["via"]=json!(lease.via);receipt["grant"]=json!(lease.grant);
-                if verb=="open"{return Ok(receipt);}
+                if is_open_like{return Ok(receipt);}
                 let command=input.command.as_ref().ok_or("net run requires a command argument array or -- COMMAND")?;
                 return control(&lease.ingress,"/run",Some(json!({"id":lease.grant.id,"command":command,"cwd":input.cwd,"proxy_aware":input.proxy_aware}))).await;
             }
@@ -574,7 +622,7 @@ impl Relay {
             value["id"]=json!(lease.grant.id);value["via"]=json!(lease.via);
             Ok(value)
         }.await;
-        if verb == "open" && result.is_ok() {
+        if is_open_like && result.is_ok() {
             pending.retain = true;
         } else {
             self.network_finish(&lease).await;
@@ -709,4 +757,32 @@ async fn native_stream(
         return Err("exit denied the TCP connection".into());
     }
     Ok(TokioIo::new(hyper::upgrade::on(&mut response).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_forward_and_listen_port() {
+        let (verb, input) = parse(
+            "forward --host light --via arch-dmit --listen 127.0.0.1:18080 --target 127.0.0.1:8080 --ttl 600",
+        )
+        .unwrap();
+        assert_eq!(verb, "forward");
+        assert_eq!(input.host.as_deref(), Some("light"));
+        assert_eq!(input.via.as_deref(), Some("arch-dmit"));
+        assert_eq!(listen_port(&input).unwrap(), 18080);
+        assert_eq!(target(&input).unwrap(), ("127.0.0.1".into(), 8080));
+
+        let (verb, input) = parse("map {\"host\":\"a\",\"via\":\"b\",\"listen_port\":9090,\"target\":\"127.0.0.1:8080\"}").unwrap();
+        assert_eq!(verb, "map");
+        assert_eq!(listen_port(&input).unwrap(), 9090);
+
+        let (_, input) = parse("forward --listen 0.0.0.0:18080 --target 127.0.0.1:8080").unwrap();
+        assert!(listen_port(&input).is_err());
+
+        let (_, input) = parse("forward --listen 127.0.0.1:18080 --listen-port 18081 --target 127.0.0.1:8080").unwrap();
+        assert!(listen_port(&input).is_err());
+    }
 }

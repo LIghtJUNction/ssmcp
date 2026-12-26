@@ -7,6 +7,8 @@ use lz4_flex::block;
 
 pub(super) const HEADER: &str = "x-ssmcp-transfer-codec";
 pub(super) const OFFER: &str = "lz4-block-v1";
+pub(super) const FRAME_SIZE_HEADER: &str = "x-ssmcp-frame-size";
+pub(super) const FRAME_SIZE_64K: &str = "65536";
 pub(super) const LZ4_START: &str = "ssmcp-connect-lz4-v1";
 const MIN_BLOCK: usize = 1024;
 const MAX_BLOCK: usize = CHUNK_SIZE - 1;
@@ -15,13 +17,39 @@ const MAX_BLOCK: usize = CHUNK_SIZE - 1;
 pub(super) enum Codec {
     Raw,
     Lz4,
+    Raw64k,
+    Lz4_64k,
 }
 
 impl Codec {
+    pub(super) fn is_lz4(self) -> bool {
+        matches!(self, Self::Lz4 | Self::Lz4_64k)
+    }
+
+    pub(super) fn chunk_size(self) -> usize {
+        match self {
+            Self::Raw | Self::Lz4 => super::CHUNK_SIZE,
+            Self::Raw64k | Self::Lz4_64k => super::LARGE_CHUNK_SIZE,
+        }
+    }
+
+    pub(super) fn with_64k(self, allow_64k: bool) -> Self {
+        if !allow_64k {
+            return self;
+        }
+        match self {
+            Self::Raw => Self::Raw64k,
+            Self::Lz4 => Self::Lz4_64k,
+            other => other,
+        }
+    }
+
     pub(super) fn start(self) -> &'static str {
         match self {
             Self::Raw => START,
             Self::Lz4 => LZ4_START,
+            Self::Raw64k => "ssmcp-connect-64k-v1",
+            Self::Lz4_64k => "ssmcp-connect-64k-lz4-v1",
         }
     }
 
@@ -29,6 +57,8 @@ impl Codec {
         match self {
             Self::Raw => CHUNK_SIZE,
             Self::Lz4 => MAX_BLOCK,
+            Self::Raw64k => super::LARGE_CHUNK_SIZE,
+            Self::Lz4_64k => super::LARGE_CHUNK_SIZE - 1,
         }
     }
 

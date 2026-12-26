@@ -46,6 +46,7 @@ struct Adapter {
     secret: String,
     address: std::net::SocketAddr,
     mode: String,
+    target: Option<String>,
 }
 pub(crate) struct State {
     connection: RwLock<Option<RelayConnection>>,
@@ -154,6 +155,8 @@ struct Open {
     mode: String,
     host: Option<String>,
     port: Option<u16>,
+    #[serde(default)]
+    listen_port: u16,
 }
 fn socks_mode() -> String {
     "socks5".into()
@@ -242,6 +245,11 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, mut request: Request) -> Respons
                     let sent = value["received_bytes"].clone();
                     value["received_bytes"] = value["sent_bytes"].clone();
                     value["sent_bytes"] = sent;
+                    value["mode"] = json!(adapter.mode);
+                    value["listen"] = json!(adapter.address.to_string());
+                    if let Some(target) = &adapter.target {
+                        value["target"] = json!(target);
+                    }
                     return response(value);
                 }
             }
@@ -356,15 +364,22 @@ async fn open_adapter(state: Arc<State>, open: Open) -> Result<Value> {
         .expect("network connector")
         .clone()
         .ok_or("publisher connector unavailable")?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let listener = TcpListener::bind(("127.0.0.1", open.listen_port)).await?;
     let address = listener.local_addr()?;
     let secret = network::random_id()?;
     let usage = Usage::new(&open.grant);
+    let target_label = open
+        .host
+        .as_deref()
+        .zip(open.port)
+        .filter(|_| open.mode == "tcp")
+        .map(|(host, port)| format!("{host}:{port}"));
     let adapter = Arc::new(Adapter {
         usage: usage.clone(),
         secret: secret.clone(),
         address,
         mode: open.mode.clone(),
+        target: target_label.clone(),
     });
     {
         let mut adapters = state.adapters.lock().expect("network adapters");
@@ -375,7 +390,7 @@ async fn open_adapter(state: Arc<State>, open: Open) -> Result<Value> {
         adapters.insert(open.grant.id.clone(), adapter);
     }
     let id = open.grant.id.clone();
-    let receipt = json!({"id":id,"status":"open","host":"127.0.0.1","port":address.port(),"mode":open.mode,
+    let receipt = json!({"id":id,"status":"open","host":"127.0.0.1","port":address.port(),"listen":address.to_string(),"target":target_label,"mode":open.mode,
         "proxy_url":if open.mode=="socks5"{Some(format!("socks5h://ssmcp:{secret}@{address}"))}else{None},
         "expires_in":open.grant.ttl_secs,"authentication":if open.mode=="socks5"{"username-password"}else{"loopback"}});
     tokio::spawn(async move {

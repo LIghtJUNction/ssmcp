@@ -34,6 +34,7 @@ use tokio_tungstenite::{
 use tokio_util::bytes::{BufMut, Bytes, BytesMut};
 
 const CHUNK_SIZE: usize = 16 * 1024;
+pub(crate) const LARGE_CHUNK_SIZE: usize = 64 * 1024;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const PEER_TIMEOUT: Duration = Duration::from_secs(60);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
@@ -50,12 +51,16 @@ pub(crate) const USERS_DIR: &str = "/_users";
 pub(crate) const PUBLISHERS_DIR: &str = "/_users/me";
 
 pub(crate) fn websocket_config() -> WebSocketConfig {
+    websocket_config_for_chunk(CHUNK_SIZE)
+}
+
+pub(crate) fn websocket_config_for_chunk(chunk_size: usize) -> WebSocketConfig {
     WebSocketConfig::default()
-        .read_buffer_size(CHUNK_SIZE)
+        .read_buffer_size(chunk_size)
         .write_buffer_size(0)
-        .max_write_buffer_size(2 * CHUNK_SIZE)
-        .max_frame_size(Some(CHUNK_SIZE))
-        .max_message_size(Some(CHUNK_SIZE))
+        .max_write_buffer_size(2 * chunk_size)
+        .max_frame_size(Some(chunk_size))
+        .max_message_size(Some(chunk_size))
 }
 
 fn token(name: &str) -> Result<String> {
@@ -106,8 +111,8 @@ async fn read_frame<R: AsyncRead + Unpin>(
     codec: Codec,
 ) -> Result<(Bytes, usize)> {
     buffer.clear();
-    buffer.reserve(CHUNK_SIZE);
-    if codec == Codec::Lz4 {
+    buffer.reserve(codec.chunk_size());
+    if codec.is_lz4() {
         buffer.put_u8(0);
     }
     let count = read.read_buf(&mut buffer.limit(codec.capacity())).await?;
@@ -156,7 +161,7 @@ where
     let outgoing = async {
         let mut sent_fin = Some(sent_fin);
         let mut encoder = Encoder::default();
-        let mut buffer = BytesMut::with_capacity(CHUNK_SIZE);
+        let mut buffer = BytesMut::with_capacity(codec.chunk_size());
         let mut compressed = BytesMut::new();
         let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
         loop {
