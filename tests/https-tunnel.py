@@ -2606,13 +2606,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         resumed.close()
                     publisher.terminate()
                     publisher.wait(timeout=5)
-                    deadline = time.monotonic() + 5
-                    while True:
-                        status = initial.request("tools/list")[0]
-                        if status == 503:
-                            break
-                        assert status in (200, 502) and time.monotonic() < deadline, status
-                        time.sleep(0.03)
+                    assert initial.request("tools/list")[0] == 200
                     session = Meta(connect, alice)
                     root_contexts = []
                     for verb in ("cd", "chroot"):
