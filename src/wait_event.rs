@@ -658,27 +658,15 @@ mod tests {
         .unwrap();
         let res_eq = run(req_eq, |_| async {
             Ok(json!({
-                "content": [{"type": "text", "text": "Exit status: exit status: 0
-
-stdout:
-ok-42
-
-
-stderr:
-"}],
-                "structuredContent": {"exitCode": 0, "stdout": "ok-42
-            ", "stderr": ""},
+                "content": [{"type": "text", "text": "Exit status: exit status: 0\n\nstdout:\nok-42\n\n\nstderr:\n"}],
+                "structuredContent": {"exitCode": 0, "stdout": "ok-42\n", "stderr": ""},
                 "isError": false
             }))
         })
         .await;
         assert_eq!(res_eq["structuredContent"]["triggered"], true);
         assert_eq!(res_eq["structuredContent"]["reason"], "matched");
-        assert_eq!(
-            res_eq["structuredContent"]["output"],
-            "ok-42
-"
-        );
+        assert_eq!(res_eq["structuredContent"]["output"], "ok-42\n");
 
         let req_ne = Request::parse(&json!({
             "command": "true",
