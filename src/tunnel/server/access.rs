@@ -207,7 +207,8 @@ impl Relay {
             {
                 return Err(tool_error("reserved directories are outside user projections").into());
             }
-            (Some(name.to_owned()), device, format!("/{tail}"), true)
+            let owner = if name == "me" { None } else { Some(name.to_owned()) };
+            (owner, device, format!("/{tail}"), true)
         } else {
             if display
                 .split('/')
