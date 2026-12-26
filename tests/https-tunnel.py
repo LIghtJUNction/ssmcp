@@ -2615,6 +2615,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         wait_for_publisher(connect, replacement, alice, "/mcp/_users/me/default")
                         assert session.request("tools/list")[0] == 200
                         with contextlib.closing(Meta(connect, alice)) as fresh:
+                            fresh.structured("cd /meta/cat/http")
                             saved = fresh.context
                             matches_direct(fresh.shell("exec echo " + json.dumps({"result": direct_result})), direct_result)
                             fresh.context = saved
