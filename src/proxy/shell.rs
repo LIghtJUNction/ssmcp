@@ -513,6 +513,35 @@ impl Shell {
                 json!({"content":[{"type":"text","text":format!("{HELP}\n{}",crate::shell_program::HELP)}]}),
             ),
             ("pwd", "") => Ok(output(self.location())),
+            ("echo", input) => {
+                let text = crate::shell_program::echo_text(input)?;
+                Ok(json!({
+                    "content": [{"type": "text", "text": text}],
+                    "structuredContent": {"text": text}
+                }))
+            }
+            ("touch", input) if !input.is_empty() => {
+                let path = self.resolve(&path_arg(input)?)?;
+                if self.filesystem.stat(proxy, mounts, &path).await.is_ok() {
+                    return Ok(output(
+                        json!({"path":self.relative(&path),"status":"exists"}),
+                    ));
+                }
+                if !direct_file(mounts, &path) {
+                    self.filesystem
+                        .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
+                        .await?;
+                }
+                let (mount, relative) =
+                    native_target(proxy, &path).ok_or("file is not writable")?;
+                let mount = mount.clone();
+                let relative = relative.to_owned();
+                tokio::task::spawn_blocking(move || mount.create_with_mode(&relative, &[], None))
+                    .await??;
+                Ok(output(
+                    json!({"path":self.relative(&path),"status":"created"}),
+                ))
+            }
             ("ls" | "stat", input) => {
                 let path = self.resolve(&path_arg(input)?)?;
                 let mut result = if verb == "ls" {
@@ -652,7 +681,22 @@ impl Shell {
                 ))
             }
             ("mv", input) if !input.is_empty() => {
-                let arguments: RenameFile = serde_json::from_str(input)?;
+                let arguments = if input.starts_with('{') {
+                    serde_json::from_str::<RenameFile>(input)?
+                } else {
+                    let (raw_from, rest) = crate::shell_program::split_token(input)?;
+                    if rest.is_empty() {
+                        return Err("usage: mv FROM TO".into());
+                    }
+                    let (raw_to, trailing) = crate::shell_program::split_token(rest)?;
+                    if !trailing.is_empty() {
+                        return Err("usage: mv FROM TO".into());
+                    }
+                    RenameFile {
+                        path: crate::shell_program::unquote_path(raw_from)?.into_owned(),
+                        to: crate::shell_program::unquote_path(raw_to)?.into_owned(),
+                    }
+                };
                 let from = self.resolve(&arguments.path)?;
                 let to = self.resolve(&arguments.to)?;
                 if direct_file(mounts, &from) || direct_file(mounts, &to) {
@@ -686,9 +730,27 @@ impl Shell {
                 let arguments = if input.starts_with('{') {
                     serde_json::from_str::<RemoveFile>(input)?
                 } else {
+                    let mut rest = input.trim_start();
+                    let mut recursive = false;
+                    while rest.starts_with('-') {
+                        let (flag, tail) = crate::shell_program::split_token(rest)?;
+                        match flag {
+                            "-r" | "-R" | "-rf" | "-fr" => recursive = true,
+                            "-f" => {}
+                            "--" => {
+                                rest = tail;
+                                break;
+                            }
+                            _ => return Err("usage: rm [-r] PATH".into()),
+                        }
+                        rest = tail;
+                    }
+                    if rest.is_empty() {
+                        return Err("usage: rm [-r] PATH".into());
+                    }
                     RemoveFile {
-                        path: input.to_owned(),
-                        recursive: false,
+                        path: crate::shell_program::unquote_path(rest)?.into_owned(),
+                        recursive,
                     }
                 };
                 let path = self.resolve(&arguments.path)?;
@@ -879,6 +941,83 @@ mod filesystem_tests {
         let read = shell.run(&proxy, "read /AGENTS.md", None).await.unwrap();
         assert_eq!(read["structuredContent"]["text"], "user file");
         assert!(shell.run(&proxy, "ls /_skills", None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn echo_touch_cat_mv_and_rm_flags_work_on_writable_mount() {
+        let scratch = crate::config::native::tests::Scratch::new();
+        let proxy = Proxy::new(Mounts::from([
+            ("/".into(), Mount::Directory),
+            (
+                "/work".into(),
+                Mount::Native(Arc::new(
+                    NativeMount::open(&scratch.0, true, false).unwrap(),
+                ))
+                .with_mode(0o700),
+            ),
+        ]));
+        let mut shell = Shell::new("/".into());
+        assert_eq!(
+            shell
+                .run(&proxy, "echo -n 'hello world'", None)
+                .await
+                .unwrap()["structuredContent"]["text"],
+            "hello world"
+        );
+        let touched = shell
+            .run(&proxy, r#"touch "/work/my note.txt""#, None)
+            .await
+            .unwrap();
+        assert_eq!(touched["structuredContent"]["status"], "created");
+        let touched_again = shell
+            .run(&proxy, r#"touch "/work/my note.txt""#, None)
+            .await
+            .unwrap();
+        assert_eq!(touched_again["structuredContent"]["status"], "exists");
+        shell
+            .run(
+                &proxy,
+                r#"write {"path":"/work/my note.txt","text":"abc"}"#,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            shell
+                .run(&proxy, r#"cat "/work/my note.txt""#, None)
+                .await
+                .unwrap()["structuredContent"]["text"],
+            "abc"
+        );
+        shell
+            .run(&proxy, r#"mkdir "/work/sub dir""#, None)
+            .await
+            .unwrap();
+        shell
+            .run(
+                &proxy,
+                r#"mv "/work/my note.txt" "/work/sub dir/moved.txt""#,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            shell
+                .run(&proxy, r#"cat "/work/sub dir/moved.txt""#, None)
+                .await
+                .unwrap()["structuredContent"]["text"],
+            "abc"
+        );
+        shell
+            .run(&proxy, r#"rm -r "/work/sub dir""#, None)
+            .await
+            .unwrap();
+        assert!(
+            shell
+                .run(&proxy, r#"stat "/work/sub dir""#, None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

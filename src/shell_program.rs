@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 
 pub(crate) const HELP: &str = "\
 cat PATH                     Alias for read PATH
+echo [-n] [TEXT...]          Print literal text (no $ expansion)
+touch PATH                   Create an empty file if it does not exist
+mv FROM TO | mv JSON         Rename or move within a writable mount
+rm [-r] PATH | rm JSON       Delete a file or directory within a writable mount
 exec PATH -- SCRIPT          Run the remaining script with a mounted interpreter (-c)
 A shell tool call with interpreter=PATH passes command verbatim as SCRIPT.
 batch {\"commands\":[\"stat /a\",\"read /a\"]} Ordered file operations, indexed receipts, stop on failure.
@@ -91,7 +95,7 @@ pub(crate) fn unquote_path(input: &str) -> Result<Cow<'_, str>, &'static str> {
     Ok(Cow::Owned(out))
 }
 
-fn split_token(input: &str) -> Result<(&str, &str), &'static str> {
+pub(crate) fn split_token(input: &str) -> Result<(&str, &str), &'static str> {
     let input = input.trim_start();
     if input.starts_with(['\'', '"']) {
         let end = quote_end(input)?;
@@ -103,6 +107,29 @@ fn split_token(input: &str) -> Result<(&str, &str), &'static str> {
         return Ok((&input[..end], input[end..].trim_start()));
     }
     Ok(split(input))
+}
+
+/// Format literal echo arguments without variable or command expansion.
+pub(crate) fn echo_text(input: &str) -> Result<String, &'static str> {
+    let mut rest = input.trim_start();
+    let mut newline = true;
+    let mut parts = Vec::new();
+    let mut first = true;
+    while !rest.is_empty() {
+        let (raw, tail) = split_token(rest)?;
+        if first && raw == "-n" {
+            newline = false;
+        } else {
+            parts.push(unquote_path(raw)?.into_owned());
+        }
+        first = false;
+        rest = tail;
+    }
+    let mut out = parts.join(" ");
+    if newline {
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 fn script(path: &str, text: &str) -> String {
@@ -528,6 +555,8 @@ impl Program {
                     | "pwd"
                     | "read"
                     | "cat"
+                    | "echo"
+                    | "touch"
                     | "cd"
                     | "write"
                     | "create"
@@ -688,7 +717,7 @@ impl Program {
             }
         }
         // One JSON record per line. Preserve file contents and process stdout exactly.
-        if !out.is_empty() && !matches!(verb, "read" | "cat" | "exec") {
+        if !out.is_empty() && !matches!(verb, "read" | "cat" | "echo" | "exec") {
             out.push('\n');
         }
         if out.len() > MAX_TEXT || self.stderr.len() > MAX_TEXT {
@@ -1120,5 +1149,27 @@ mod tests {
         let (path, args) = execution_arguments(split(&piped).1).unwrap();
         assert_eq!(path, "/path with spaces/sh");
         assert_eq!(args, json!({"args":["-c","head"],"stdin":raw}));
+    }
+
+    #[test]
+    fn echo_and_touch_work_without_eval_and_preserve_exact_bytes() {
+        assert_eq!(echo_text("").unwrap(), "\n");
+        assert_eq!(echo_text("hello world").unwrap(), "hello world\n");
+        assert_eq!(echo_text("-n hello world").unwrap(), "hello world");
+        assert_eq!(echo_text("-n \"a; b\" '$HOME'").unwrap(), "a; b $HOME");
+        assert!(echo_text("\"unclosed").is_err());
+
+        let mut list = Program::parse("echo -n \"hi\" | exec /bash -- wc -c")
+            .unwrap()
+            .unwrap();
+        let first = list.next_command().unwrap().unwrap();
+        assert_eq!(first, "echo -n \"hi\"");
+        list.record(&first, json!({"content":[{"type":"text","text":"hi"}]}))
+            .unwrap();
+        let second = list.next_command().unwrap().unwrap();
+        let (_, args) = execution_arguments(split(&second).1).unwrap();
+        assert_eq!(args["stdin"], "hi");
+
+        assert!(Program::parse("touch /a && rm -r \"/b c\"").is_ok());
     }
 }

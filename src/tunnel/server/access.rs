@@ -1271,6 +1271,13 @@ impl Relay {
         if verb == "pwd" && arg.is_empty() {
             return Ok(output(location(shell)));
         }
+        if verb == "echo" {
+            let text = crate::shell_program::echo_text(arg).map_err(tool_error)?;
+            return Ok(json!({
+                "content": [{"type": "text", "text": text}],
+                "structuredContent": {"text": text}
+            }));
+        }
         if !matches!(
             verb,
             "stat"
