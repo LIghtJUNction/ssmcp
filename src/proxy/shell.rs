@@ -24,7 +24,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
 use super::{
     Proxy,
-    mcp::{self, reply, request_id, rpc_error, session_id, valid_protocol_header},
+    mcp::{self, new_id, reply, request_id, rpc_error, session_id, valid_protocol_header},
 };
 use crate::{
     Result,
