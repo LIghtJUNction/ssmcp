@@ -314,8 +314,8 @@ jobs:
                 --aur-dir /work/aur-stage \
                 --notes "$NOTES_PATH"
 
-              cp /work/release-stage/ssmcp-x86_64-unknown-linux-gnu.tar.gz /work/aur-stage/ssmcp-bin/
-              cp /work/release-stage/ssmcp-aarch64-unknown-linux-gnu.tar.gz /work/aur-stage/ssmcp-bin/
+              cp /work/release-stage/ssmcp-x86_64-unknown-linux-gnu.tar.gz "/work/aur-stage/ssmcp-bin/ssmcp-${VERSION}-x86_64.tar.gz"
+              cp /work/release-stage/ssmcp-aarch64-unknown-linux-gnu.tar.gz "/work/aur-stage/ssmcp-bin/ssmcp-${VERSION}-aarch64.tar.gz"
               chown -R builder:builder /work/aur-stage/ssmcp-bin
 
               runuser -u builder -- bash -c "cd /work/aur-stage/ssmcp-bin && makepkg --nodeps --noconfirm"
