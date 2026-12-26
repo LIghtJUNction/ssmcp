@@ -5,58 +5,32 @@ on:
   push:
     branches: [main]
     paths:
+      - 'src/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'tests/**'
+      - 'scripts/**'
       - 'plugins/**'
-      - 'src/config/plugin.rs'
-      - 'src/config/commands.rs'
-      - 'src/server_trust.rs'
-      - 'src/publisher_oauth.rs'
-      - 'src/publisher_oauth/**'
-      - 'tests/server-trust.py'
-      - 'tests/config-selection.py'
+      - 'packaging/**'
+      - 'skills/**'
       - 'SKILLS.md'
-      - 'skills/ssmcp/**'
-      - 'src/proxy/skills.rs'
-      - 'tests/plugin-cli.py'
-      - 'packaging/omarchy/**'
-      - 'tests/omarchy-plugins.mjs'
-      - 'tests/omarchy-plugin-ui.*'
-      - 'src/client/android*'
-      - 'tests/magisk-menu.js'
-      - 'scripts/ssmcp_upload.py'
-      - 'tests/upload-file.py'
-      - 'tests/file-transfer.py'
-      - 'tests/receive-file.py'
-      - 'scripts/android-update-plan.py'
-      - 'tests/android-update-plan.py'
-      - 'packaging/magisk/**'
       - 'website/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
+      - 'src/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'tests/**'
+      - 'scripts/**'
       - 'plugins/**'
-      - 'src/config/plugin.rs'
-      - 'src/config/commands.rs'
-      - 'src/server_trust.rs'
-      - 'src/publisher_oauth.rs'
-      - 'src/publisher_oauth/**'
-      - 'tests/server-trust.py'
-      - 'tests/config-selection.py'
+      - 'packaging/**'
+      - 'skills/**'
       - 'SKILLS.md'
-      - 'skills/ssmcp/**'
-      - 'src/proxy/skills.rs'
-      - 'tests/plugin-cli.py'
-      - 'packaging/omarchy/**'
-      - 'tests/omarchy-plugins.mjs'
-      - 'tests/omarchy-plugin-ui.*'
-      - 'src/client/android*'
-      - 'tests/magisk-menu.js'
-      - 'scripts/ssmcp_upload.py'
-      - 'tests/upload-file.py'
-      - 'tests/file-transfer.py'
-      - 'tests/receive-file.py'
-      - 'scripts/android-update-plan.py'
-      - 'tests/android-update-plan.py'
-      - 'packaging/magisk/**'
       - 'website/**'
       - '.github/workflows/rust.yml'
 
@@ -70,7 +44,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: '1'
@@ -78,6 +52,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check deployment helper shell syntax
+        run: |
+          bash -n scripts/deploy-relay.sh
+          bash -n scripts/fleet-upgrade.sh
       - name: Exercise POSIX installer with offline release fixtures
         run: python3 tests/install-offline.py
       - name: Check Rust formatting
