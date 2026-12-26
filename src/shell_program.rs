@@ -926,15 +926,33 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(program.next_command().unwrap().as_deref(), Some("mkdir /transfers/a"));
-        program.record("mkdir /transfers/a", json!({"structuredContent":{"status":"created"}})).unwrap();
-        assert_eq!(program.next_command().unwrap().as_deref(), Some("mkdir /transfers/a/sub"));
-        program.record("mkdir /transfers/a/sub", json!({"structuredContent":{"status":"created"}})).unwrap();
+        assert_eq!(
+            program.next_command().unwrap().as_deref(),
+            Some("mkdir /transfers/a")
+        );
+        program
+            .record(
+                "mkdir /transfers/a",
+                json!({"structuredContent":{"status":"created"}}),
+            )
+            .unwrap();
+        assert_eq!(
+            program.next_command().unwrap().as_deref(),
+            Some("mkdir /transfers/a/sub")
+        );
+        program
+            .record(
+                "mkdir /transfers/a/sub",
+                json!({"structuredContent":{"status":"created"}}),
+            )
+            .unwrap();
         assert_eq!(
             program.next_command().unwrap().as_deref(),
             Some(r#"mv {"path":"/transfers/a/x","to":"/transfers/a/sub/y"}"#)
         );
-        program.record("mv", json!({"structuredContent":{"status":"renamed"}})).unwrap();
+        program
+            .record("mv", json!({"structuredContent":{"status":"renamed"}}))
+            .unwrap();
         assert_eq!(
             program.next_command().unwrap().as_deref(),
             Some(r#"rm {"path":"/transfers/a","recursive":true}"#)

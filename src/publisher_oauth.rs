@@ -920,7 +920,7 @@ impl Session {
         }
         if !browser.is_browser() {
             if let Some(endpoint) = metadata.device_authorization_endpoint.clone() {
-                return device::authorize(self, metadata, endpoint, browser).await;
+                return Box::pin(device::authorize(self, metadata, endpoint, browser)).await;
             }
             if browser.requires_device() {
                 return Err("this server does not support device-code login yet; update Meter or use --browser".into());

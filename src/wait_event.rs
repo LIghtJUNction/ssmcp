@@ -667,15 +667,18 @@ ok-42
 stderr:
 "}],
                 "structuredContent": {"exitCode": 0, "stdout": "ok-42
-", "stderr": ""},
+            ", "stderr": ""},
                 "isError": false
             }))
         })
         .await;
         assert_eq!(res_eq["structuredContent"]["triggered"], true);
         assert_eq!(res_eq["structuredContent"]["reason"], "matched");
-        assert_eq!(res_eq["structuredContent"]["output"], "ok-42
-");
+        assert_eq!(
+            res_eq["structuredContent"]["output"],
+            "ok-42
+"
+        );
 
         let req_ne = Request::parse(&json!({
             "command": "true",

@@ -212,7 +212,7 @@ pub async fn run() -> Result<ExitCode> {
         if configured {
             windows_shells::check_config(config.windows_terminal, &selected)?;
         }
-        return publish_plan(
+        return Box::pin(publish_plan(
             &config,
             target,
             Some(browser),
@@ -220,7 +220,7 @@ pub async fn run() -> Result<ExitCode> {
             &selected,
             meter_owner_profile.as_deref(),
             None,
-        )
+        ))
         .await;
     }
     if launch.meter_owner_profile.is_some()
@@ -278,12 +278,12 @@ pub async fn run() -> Result<ExitCode> {
         if command == "route" || command == "transfer" {
             let meter_owner_profile = launch.meter_owner_profile.clone();
             let (config, _) = launch.load(false)?;
-            return route::run(
+            return Box::pin(route::run(
                 &config,
                 rest,
                 command == "transfer",
                 meter_owner_profile.as_deref(),
-            )
+            ))
             .await;
         }
         if command == "rescue" {
@@ -371,12 +371,12 @@ pub async fn run() -> Result<ExitCode> {
     let (config, file) = launch.load(true)?;
     match target {
         Some(target) => {
-            let result = publish(&config, target, browser, file).await;
+            let result = Box::pin(publish(&config, target, browser, file)).await;
             #[cfg(target_os = "android")]
             android::flush_traffic().await;
             result
         }
-        None => background(config, file).await,
+        None => Box::pin(background(config, file)).await,
     }
 }
 
