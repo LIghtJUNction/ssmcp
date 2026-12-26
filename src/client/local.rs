@@ -451,16 +451,17 @@ mod tests {
         let init_body = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "initialize",
-            "params": {"protocolVersion": crate::proxy::mcp::MODERN}
+            "method": "server/discover",
+            "params": {"_meta": crate::proxy::mcp::metadata("local-test")}
         })
         .to_string();
+        let proto = crate::proxy::mcp::MODERN;
 
         let mut bad_origin = TcpStream::connect(addr).await.unwrap();
         let res = raw_http(
             &mut bad_origin,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: https://evil.example\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
                 addr.port(),
                 init_body.len()
             ),
@@ -472,7 +473,7 @@ mod tests {
         let res = raw_http(
             &mut bad_path,
             &format!(
-                "POST /_/fs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                "POST /_/fs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
                 addr.port(),
                 init_body.len()
             ),
@@ -480,38 +481,30 @@ mod tests {
         .await;
         assert!(res.starts_with("HTTP/1.1 404"), "{res}");
 
-        let mut init_conn = TcpStream::connect(addr).await.unwrap();
+        let mut discover_conn = TcpStream::connect(addr).await.unwrap();
         let res = raw_http(
-            &mut init_conn,
+            &mut discover_conn,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
                 addr.port(),
                 init_body.len()
             ),
         )
         .await;
         assert!(res.starts_with("HTTP/1.1 200"), "{res}");
-        let session = res
-            .lines()
-            .find_map(|line| {
-                let (k, v) = line.split_once(':')?;
-                k.eq_ignore_ascii_case("mcp-session-id")
-                    .then(|| v.trim().to_owned())
-            })
-            .expect("session header");
 
         let read_body = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": {"name": "shell", "arguments": {"command": "read /docs/hello.txt"}}
+            "params": {"_meta": crate::proxy::mcp::metadata("local-test"), "name": "shell", "arguments": {"command": "read /docs/hello.txt"}}
         })
         .to_string();
         let mut call_conn = TcpStream::connect(addr).await.unwrap();
         let res = raw_http(
             &mut call_conn,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nMcp-Session-Id: {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{read_body}",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: tools/call\r\nMcp-Name: shell\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{read_body}",
                 addr.port(),
                 read_body.len()
             ),
@@ -521,7 +514,7 @@ mod tests {
         assert!(res.contains("local-direct-ok"), "{res}");
         drop(bad_origin);
         drop(bad_path);
-        drop(init_conn);
+        drop(discover_conn);
         drop(call_conn);
         server.abort();
         let _ = server.await;
@@ -558,7 +551,7 @@ mod tests {
         let res = raw_http(
             &mut unauth,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
                 addr.port(),
                 init_body.len()
             ),
@@ -570,7 +563,7 @@ mod tests {
         let res = raw_http(
             &mut authed,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer secret-local-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer secret-local-token\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
                 addr.port(),
                 init_body.len()
             ),
@@ -633,44 +626,37 @@ mod tests {
             }
         });
 
-        let init_body = serde_json::json!({
+        let proto = crate::proxy::mcp::MODERN;
+        let discover_body = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "initialize",
-            "params": {"protocolVersion": crate::proxy::mcp::MODERN}
+            "method": "server/discover",
+            "params": {"_meta": crate::proxy::mcp::metadata("uds-test")}
         })
         .to_string();
         let mut conn = tokio::net::UnixStream::connect(&sock_path).await.unwrap();
         let res = raw_http(
             &mut conn,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
-                init_body.len()
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{discover_body}",
+                discover_body.len()
             ),
         )
         .await;
         assert!(res.starts_with("HTTP/1.1 200"), "{res}");
-        let session = res
-            .lines()
-            .find_map(|line| {
-                let (k, v) = line.split_once(':')?;
-                k.eq_ignore_ascii_case("mcp-session-id")
-                    .then(|| v.trim().to_owned())
-            })
-            .expect("session header");
 
         let read_body = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": {"name": "shell", "arguments": {"command": "read /docs/note.txt"}}
+            "params": {"_meta": crate::proxy::mcp::metadata("uds-test"), "name": "shell", "arguments": {"command": "read /docs/note.txt"}}
         })
         .to_string();
         let mut conn = tokio::net::UnixStream::connect(&sock_path).await.unwrap();
         let res = raw_http(
             &mut conn,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nMcp-Session-Id: {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{read_body}",
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nMCP-Protocol-Version: {proto}\r\nMcp-Method: tools/call\r\nMcp-Name: shell\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{read_body}",
                 read_body.len()
             ),
         )
