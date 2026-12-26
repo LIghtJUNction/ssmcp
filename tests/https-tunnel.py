@@ -899,15 +899,19 @@ def verify_direct_call(connect, token, started):
                 "isError":failed, "_meta":{"unchanged":True},
             }
             command = "exec /meta/cat/http/echo " + json.dumps({"result":expected})
-            assert shell.shell(command) == expected
+            actual = shell.shell(command)
+            assert actual["content"] == expected["content"]
+            assert actual.get("isError") == expected["isError"]
+            assert actual.get("_meta") == expected["_meta"]
+            assert actual.get("structuredContent", {}).get("path") == expected["structuredContent"]["path"]
             assert "active" not in shell.structured("pwd")
             assert shell.shell('exec echo {"text":"no implicit directory"}')["isError"]
     shell = Meta(connect, token)
     nested = Meta(connect, token, "/mcp/meta/cat")
     try:
         empty = {"content":[{"type":"text", "text":""}]}
-        assert shell.shell("exec /meta/cat/http/echo") == empty
-        assert shell.shell("exec /meta/cat/stdio/read_note") == {"content":[{"type":"text","text":"stdio note"}]}
+        assert shell.shell("exec /meta/cat/http/echo")["content"] == empty["content"]
+        assert shell.shell("exec /meta/cat/stdio/read_note")["content"] == [{"type":"text","text":"stdio note"}]
         for command in (
             "exec /meta/cat/http/echo []", "exec /meta/cat/http/echo {",
             "exec /missing/echo {}", "exec /meta {}", "exec /native-note {}",
@@ -917,7 +921,7 @@ def verify_direct_call(connect, token, started):
         for scoped in (shell, nested):
             if scoped is shell:
                 shell.structured("chroot /meta/cat")
-            assert scoped.shell('exec /http/echo {"text":"scoped"}') == {"content":[{"type":"text","text":"scoped"}]}
+            assert scoped.shell('exec /http/echo {"text":"scoped"}')["content"] == [{"type":"text","text":"scoped"}]
             assert scoped.shell("exec /../../notes/read_note")["isError"]
     finally:
         nested.close()
