@@ -17,7 +17,7 @@ mod path;
 mod protocol;
 mod session;
 use super::{DEFAULT_PUBLISHER, MCP_SESSION_HEADER, Meter, Publisher, Relay, public_response};
-use crate::proxy::mcp::{self, request_id, valid_protocol_header};
+use crate::proxy::mcp::{self, protocol_version, request_id, valid_protocol_header};
 use crate::shell_program::execution_arguments;
 use path::{arguments, child, normalized, public_target_path, split, system_virtual_path};
 pub(super) use protocol::AccessError;
@@ -26,9 +26,11 @@ use protocol::{
     rpc_result, system_file_error,
 };
 pub(super) use session::AccessSessions;
-use session::{CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location};
+use session::{
+    CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location, make_session_room,
+};
 #[cfg(test)]
-use session::{OWNER_SESSION_LIMIT, make_session_room, resumable};
+use session::{OWNER_SESSION_LIMIT, resumable};
 
 #[path = "collaboration.rs"]
 mod collaboration;
@@ -1021,6 +1023,34 @@ impl Relay {
             }
             return public_response(rpc_result(&rpc, result, None), billing).await;
         }
+        if method == Method::POST && rpc["method"] == "initialize" && id.is_none() {
+            if rpc.get("id").is_none() {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            let id = match random_id("access-") {
+                Ok(id) => id,
+                Err(status) => return status.into_response(),
+            };
+            let mut sessions = self
+                .access_sessions
+                .sessions
+                .lock()
+                .expect("access sessions");
+            sessions.retain(|_, entry| entry.activity.elapsed() < IDLE);
+            if !make_session_room(&mut sessions, key) {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let Some(requested) = rpc["params"]["protocolVersion"].as_str() else {
+                return rpc_failure(&rpc, "protocolVersion is required");
+            };
+            let version = protocol_version(requested);
+            sessions.insert(id.clone(), new_session());
+            return rpc_result(
+                &rpc,
+                json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":mcp::server_info(version == "2025-11-25")}),
+                Some(id),
+            );
+        }
         if method != Method::POST {
             return (
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -1030,7 +1060,7 @@ impl Relay {
         }
         rpc_failure(
             &rpc,
-            "stateless MCP 2026-07-28 request required; initialize and Mcp-Session-Id are removed",
+            "initialize the filesystem shell first; raw MCP forwarding is disabled",
         )
     }
 
