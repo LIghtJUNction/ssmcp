@@ -148,7 +148,7 @@ def verify_modern(connect, token):
         assert "structuredContent" not in compact and compact["content"] == [{"type":"text", "text":lines}], compact
     assert request("tools/call", args)["structuredContent"]["entries"]
     discovery = request("server/discover")
-    assert discovery["supportedVersions"] == [MODERN, "2025-11-25", "2025-06-18", "2025-03-26"]
+    assert discovery["supportedVersions"] == [MODERN]
     assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell", "receive_file", "wait_event"]
     direct = {"name": "receive_file", "arguments": {}}
     bad = request("tools/call", direct, headers={"Mcp-Name": "receive_file"})
@@ -513,21 +513,20 @@ def verify_stdio(connect, token, started, unused):
 class Meta:
     def __init__(self, connect, token, endpoint="/mcp"):
         self.connect = connect
-        # Public MCP has one endpoint. Scoped test sessions enter a directory
-        # through shell chroot; a mount path is never a second MCP transport.
+        # Public MCP has one endpoint. Scoped test handles enter a directory
+        # through shell chroot and carry the minted context handle explicitly.
         self.endpoint = "/mcp"
         self.headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": MODERN,
         }
         self.next_id = 0
-        status, headers, payload = self.request("initialize", {"protocolVersion": "2025-11-25"})
-        assert status == 200 and payload["result"]["serverInfo"]["name"] == "ssmcp-filesystem", payload
-        verify_brand(payload["result"]["serverInfo"], True)
-        self.headers["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
-        self.headers["MCP-Protocol-Version"] = payload["result"]["protocolVersion"]
-        assert self.request("notifications/initialized", notification=True)[0] == 202
+        self.context = None
+        status, _, payload = self.request("server/discover")
+        assert status == 200 and payload["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "ssmcp-filesystem", payload
+        verify_brand(payload["result"]["_meta"]["io.modelcontextprotocol/serverInfo"], True)
         assert [tool["name"] for tool in self.request("tools/list")[2]["result"]["tools"]] == ["shell", "receive_file", "wait_event"]
         scope = endpoint.removeprefix("/mcp").rstrip("/") or "/"
         if scope != "/":
@@ -535,19 +534,35 @@ class Meta:
 
     def request(self, method, params=None, notification=False):
         self.next_id += 1
-        message = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        params = dict(params or {})
+        meta = dict(params.get("_meta") or {})
+        meta.setdefault(VERSION, MODERN)
+        meta.setdefault(CAPABILITIES, {})
+        params["_meta"] = meta
+        headers = dict(self.headers)
+        headers["Mcp-Method"] = method
+        if method == "tools/call" and "name" in params:
+            headers["Mcp-Name"] = params["name"]
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
         if not notification:
             message["id"] = self.next_id
         with contextlib.closing(self.connect()) as connection:
-            connection.request("POST", self.endpoint, json.dumps(message), self.headers)
+            connection.request("POST", self.endpoint, json.dumps(message), headers)
             with connection.getresponse() as response:
                 body = response.read()
                 return response.status, response.headers, json.loads(body) if body else None
 
     def shell(self, command):
-        status, _, message = self.request("tools/call", {"name": "shell", "arguments": {"command": command}})
+        effective = command
+        if self.context and not command.lstrip().startswith(("resume ", "context ")):
+            effective = f"resume {self.context} {command}"
+        status, _, message = self.request("tools/call", {"name": "shell", "arguments": {"command": effective}})
         assert status == 200, status
-        return message["result"]
+        result = message["result"]
+        ctx = (result.get("structuredContent") or {}).get("context")
+        if isinstance(ctx, str) and ctx:
+            self.context = ctx
+        return result
 
     def structured(self, command):
         result = self.shell(command)
@@ -555,10 +570,7 @@ class Meta:
         return result["structuredContent"]
 
     def close(self):
-        with contextlib.closing(self.connect()) as connection:
-            connection.request("DELETE", self.endpoint, headers=self.headers)
-            with connection.getresponse() as response:
-                assert response.status == 204, response.status
+        self.context = None
 
 
 def verify_agent_mail(connect, token, scope, foreign=None):
