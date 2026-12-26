@@ -2647,7 +2647,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                             assert session.shell(
                                 f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
                             )["isError"]
-                            assert session.shell(f"resume {fresh_context} exec echo {{}}")["isError"]
+                            assert not session.shell(f"resume {fresh_context} exec echo {{}}").get("isError")
                             for verb, context in root_contexts:
                                 result = session.shell(f'resume {context} read {{"path":"device notes.txt"}}')
                                 local = "/device notes.txt" if verb == "chroot" else "/native-files/device notes.txt"
