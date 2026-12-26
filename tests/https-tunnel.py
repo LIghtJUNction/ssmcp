@@ -380,11 +380,6 @@ def verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
             assert self.headers["Authorization"] == "Bearer upstream-token"
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             method = request["method"]
-            if method == "server/discover":
-                self.send_response(400)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
             if method == "notifications/initialized":
                 self.send_response(202)
                 self.send_header("Content-Length","0")
