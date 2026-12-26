@@ -42,3 +42,7 @@ details + details { margin-top: .6rem; }
 .guide-page .guide-links { gap: .6rem 1rem; }
 .guide-page .brand { gap: 0; }
 .guide-page .brand-dot { color: var(--accent, currentColor); }
+
+.cmd-wrap { flex: 1 1 auto; min-width: 0; }
+.cmd-wrap pre { margin: 0; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--page); overflow-x: auto; }
+.guide-page .install-card h3 { margin: 1.05rem 0 .45rem; font-size: .92rem; }

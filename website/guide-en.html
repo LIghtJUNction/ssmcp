@@ -1,18 +1,22 @@
 <h1>SSMCP quickstart</h1>
 <p class="intro">SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway. Its CLI publishes selected files, commands and local MCP services. An AI client connects to one relay URL to access authorized devices.</p>
 <p><em>SSMCP Shares Mounted Capabilities with Permission.</em></p>
-<section id="install">
+<section id="install" class="install-card">
+<p class="install-badge">ONE-LINE INSTALL · INTERACTIVE SETUP</p>
 <h2>Install the CLI</h2>
-<h3>Linux / macOS</h3><pre><code>$install_unix</code></pre>
-<h3>Windows PowerShell</h3><pre><code>$install_windows</code></pre>
+<p class="install-desc">Detects your OS/arch, verifies SHA256, and walks you through relay address, local shell publishing, and Linux mcpfs mount, then prints OS-specific usage instructions.</p>
+<h3>Linux / macOS</h3>
+<div class="install-cmd-row"><div class="cmd-wrap" id="guide-install-unix"><pre><code>$install_unix</code></pre></div><button type="button" class="copy-btn primary" data-copy-target="guide-install-unix" data-copied-label="Copied ✓">Copy</button></div>
+<h3>Windows PowerShell</h3>
+<div class="install-cmd-row"><div class="cmd-wrap" id="guide-install-windows"><pre><code>$install_windows</code></pre></div><button type="button" class="copy-btn primary" data-copy-target="guide-install-windows" data-copied-label="Copied ✓">Copy</button></div>
 <p><a href="$repo/blob/main/docs/getting-started.md">More installation options</a> · <a href="https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md">Android setup</a></p>
 </section>
-<section id="rescue">
+<section id="rescue" class="rescue-card">
 <h2>One-line rescue mode &amp; zero-config startup</h2>
 <p>Start a foreground rescue session with only the relay address and no config file. SSMCP automatically discovers and mounts available shells across Linux, macOS, Windows and Android, and displays the verification link, authorization code and terminal QR code (scannable with SSMCP Android).</p>
-<pre><code>ssmcp rescue mcp.example.com</code></pre>
+<div class="install-cmd-row"><pre class="cmd-box"><code id="guide-rescue">ssmcp rescue mcp.example.com</code></pre><button type="button" class="copy-btn" data-copy-target="guide-rescue" data-copied-label="Copied ✓">Copy</button></div>
 <p>To also initialize and save <code>config.toml</code> with this relay and discovered shells, add <code>--init</code>:</p>
-<pre><code>ssmcp rescue mcp.example.com --init</code></pre>
+<div class="install-cmd-row"><pre class="cmd-box"><code id="guide-rescue-init">ssmcp rescue mcp.example.com --init</code></pre><button type="button" class="copy-btn" data-copy-target="guide-rescue-init" data-copied-label="Copied ✓">Copy</button></div>
 <p>Usernames are now optional (e.g. <code>ssmcp mcp.example.com</code>); specify <code>user@server</code> only when signing into multiple accounts on the same server simultaneously.</p>
 </section>
 <section id="publish">

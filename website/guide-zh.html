@@ -1,18 +1,22 @@
 <h1>SSMCP 快速入门</h1>
 <p class="intro">SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关。电脑上的客户端发布你选定的文件、命令或本地 MCP 服务。AI 客户端通过中继的一个地址访问已授权的设备。</p>
 <p><em>SSMCP Shares Mounted Capabilities with Permission.</em> 只共享你挂载并授权的能力。</p>
-<section id="install">
+<section id="install" class="install-card">
+<p class="install-badge">一键安装 · 交互式首次配置</p>
 <h2>安装客户端</h2>
-<h3>Linux / macOS</h3><pre><code>$install_unix</code></pre>
-<h3>Windows PowerShell</h3><pre><code>$install_windows</code></pre>
+<p class="install-desc">安装脚本自动识别系统与架构、校验 SHA256，并在首次安装时交互式引导配置中继地址、本机 Shell 发布与 Linux mcpfs 挂载，完成后输出系统专属用法说明。</p>
+<h3>Linux / macOS</h3>
+<div class="install-cmd-row"><div class="cmd-wrap" id="guide-install-unix"><pre><code>$install_unix</code></pre></div><button type="button" class="copy-btn primary" data-copy-target="guide-install-unix" data-copied-label="已复制 ✓">一键复制</button></div>
+<h3>Windows PowerShell</h3>
+<div class="install-cmd-row"><div class="cmd-wrap" id="guide-install-windows"><pre><code>$install_windows</code></pre></div><button type="button" class="copy-btn primary" data-copy-target="guide-install-windows" data-copied-label="已复制 ✓">一键复制</button></div>
 <p><a href="$repo/blob/main/docs/getting-started.md">其他安装方式</a> · <a href="https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md">Android 设置</a></p>
 </section>
-<section id="rescue">
+<section id="rescue" class="rescue-card">
 <h2>一行命令救援模式与零配置启动</h2>
 <p>无需任何配置文件，仅需输入目标中继地址即可在前台启动救援模式。客户端会自动发现并挂载当前系统的可用 Shell（Linux / macOS / Windows / Android），并同时展示授权链接、授权码与终端二维码，支持使用 SSMCP 安卓版直接扫码授权。</p>
-<pre><code>ssmcp rescue mcp.example.com</code></pre>
+<div class="install-cmd-row"><pre class="cmd-box"><code id="guide-rescue">ssmcp rescue mcp.example.com</code></pre><button type="button" class="copy-btn" data-copy-target="guide-rescue" data-copied-label="已复制 ✓">复制</button></div>
 <p>如需同时将此中继与自动发现的 Shell 保存为本地配置文件，只需追加 <code>--init</code>：</p>
-<pre><code>ssmcp rescue mcp.example.com --init</code></pre>
+<div class="install-cmd-row"><pre class="cmd-box"><code id="guide-rescue-init">ssmcp rescue mcp.example.com --init</code></pre><button type="button" class="copy-btn" data-copy-target="guide-rescue-init" data-copied-label="已复制 ✓">复制</button></div>
 <p>用户名现在为可选项，直接输入服务器地址即可登录（如 <code>ssmcp mcp.example.com</code>）；仅在同一服务器同时登录多个用户名时才需要写 <code>用户名@服务器</code>。</p>
 </section>
 <section id="publish">

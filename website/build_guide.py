@@ -33,6 +33,7 @@ PAGE = Template("""<!doctype html>
 <main class="wrap">
 $content
 </main>
+<script src="/install-copy.js" defer></script>
 </body>
 </html>
 """)
@@ -198,12 +199,12 @@ def homepage_filters(unix: str, windows: str) -> str:
     def command(text: str) -> str:
         return escape(text).replace("$", "&#36;")
     install = (
-        '<section aria-labelledby="install-title"><h2 id="install-title"><span class="copy-zh" lang="zh-CN">安装客户端</span><span class="copy-en" lang="en">Install the client</span></h2>'
-        '<h3>Linux / macOS</h3><pre><code id="install-unix">' + command(unix)
-        + '</code></pre><h3>Windows PowerShell</h3><pre><code id="install-windows">'
-        + command(windows) + '</code></pre>'
+        '<section class="install-card" aria-labelledby="install-title"><p class="install-badge"><span class="copy-zh" lang="zh-CN">一键安装 · 交互式首次配置</span><span class="copy-en" lang="en">ONE-LINE INSTALL · INTERACTIVE SETUP</span></p><h2 id="install-title"><span class="copy-zh" lang="zh-CN">安装客户端</span><span class="copy-en" lang="en">Install the client</span></h2>'
+        '<h3>Linux / macOS</h3><div class="install-cmd-row"><pre class="cmd-box"><code id="install-unix">' + command(unix)
+        + '</code></pre><button type="button" class="copy-btn primary" data-copy-target="install-unix" data-copied-label="✓"><span class="copy-zh" lang="zh-CN">一键复制</span><span class="copy-en" lang="en">Copy</span></button></div><h3>Windows PowerShell</h3><div class="install-cmd-row"><pre class="cmd-box"><code id="install-windows">'
+        + command(windows) + '</code></pre><button type="button" class="copy-btn primary" data-copy-target="install-windows" data-copied-label="✓"><span class="copy-zh" lang="zh-CN">一键复制</span><span class="copy-en" lang="en">Copy</span></button></div>'
         '<h3><span class="copy-zh" lang="zh-CN">一行救援模式（无需配置，自动挂载 Shell）</span><span class="copy-en" lang="en">One-line rescue mode (zero config, auto-mounts shells)</span></h3>'
-        '<pre><code>ssmcp rescue ssmcp.lmm.best</code></pre>'
+        '<div class="install-cmd-row"><pre class="cmd-box"><code id="install-rescue">ssmcp rescue ssmcp.lmm.best</code></pre><button type="button" class="copy-btn" data-copy-target="install-rescue" data-copied-label="✓"><span class="copy-zh" lang="zh-CN">复制</span><span class="copy-en" lang="en">Copy</span></button></div>'
         '<p class="copy-zh" lang="zh-CN"><a href="/guide/zh#rescue">救援模式与扫码授权</a> · <a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
         '<p class="copy-en" lang="en"><a href="/guide/en#rescue">Rescue mode &amp; QR auth</a> · <a href="/guide/en">Read-only mount guide</a> · <a href="/guide/en#transfer">File transfers</a> · <a href="/guide/en#plugins">Plugin catalog</a> · <a href="/guide/zh">简体中文</a></p>'
         '</section>'
