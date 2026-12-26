@@ -246,15 +246,13 @@ fn encode_data_codewords(data: &[u8], spec: &VersionSpec) -> Vec<u8> {
     }
     // Terminator (up to 4 zero bits)
     let term = (cap_bits - bits.len()).min(4);
-    for _ in 0..term {
-        bits.push(0);
-    }
+    bits.resize(bits.len() + term, 0);
     // Pad to byte boundary
     while !bits.len().is_multiple_of(8) {
         bits.push(0);
     }
     let mut bytes = Vec::with_capacity(spec.total_data_codewords());
-    for chunk in bits.chunks_exact(8) {
+    for chunk in bits.as_chunks::<8>().0 {
         let mut byte = 0u8;
         for &bit in chunk {
             byte = (byte << 1) | bit;
