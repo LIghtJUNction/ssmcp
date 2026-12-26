@@ -1299,7 +1299,7 @@ mod tests {
         ] {
             assert!(manifest(&config).validate().is_err(), "{config}");
         }
-        for id in ["../escape", "test/other", "_hosts", "Bad", "test-", ""] {
+        for id in ["../escape", "test/other", "_users", "Bad", "test-", ""] {
             assert!(check_id(id).is_err(), "{id}");
         }
     }

@@ -60,13 +60,13 @@ raw_output=$(
 
 printf '%s\n' "$raw_output"
 
-python3 - "$SSMCP_MANIFEST_SHA256" "$expected_resource" "$relay_name" <<'PY' <<< "$raw_output"
+RAW_OUTPUT="$raw_output" python3 - "$SSMCP_MANIFEST_SHA256" "$expected_resource" "$relay_name" <<'PY'
 import json
 import os
 import sys
 
 expected_digest, expected_resource, relay_name = sys.argv[1:4]
-text = sys.stdin.read().strip()
+text = os.environ.get("RAW_OUTPUT", "").strip()
 try:
     report = json.loads(text)
 except ValueError as exc:

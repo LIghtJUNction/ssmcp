@@ -175,8 +175,8 @@ def preparation_provenance(client, daemon):
 
 def preparation_recovery(meta, client, root, stack, publishers, files,
                          publisher_envs, control, checks):
-    source = "/_hosts/source/files/"
-    destination = "/_hosts/destination/files/"
+    source = "/_users/me/source/files/"
+    destination = "/_users/me/destination/files/"
     payload = b"ordinary preparation recovery\n" * 256
     (files["source"] / "prepare.txt").write_bytes(payload)
 
@@ -185,7 +185,7 @@ def preparation_recovery(meta, client, root, stack, publishers, files,
         publishers["source"].wait(timeout=10)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            names = {entry["name"] for entry in meta.structured("ls /_hosts")["entries"]}
+            names = {entry["name"] for entry in meta.structured("ls /_users/me")["entries"]}
             if "source" not in names:
                 return
             time.sleep(0.03)
@@ -196,7 +196,7 @@ def preparation_recovery(meta, client, root, stack, publishers, files,
             [client, "-F", root / "source" / "publisher.toml", "--background", "fixture"],
             publisher_envs["source"]))
         FIXTURE["wait_for_publisher"](control, publishers["source"], "fixture-oauth:1",
-                                      prefix="/mcp/_hosts/source")
+                                      prefix="/mcp/_users/me/source")
 
     offline()
     try:
@@ -230,7 +230,7 @@ def preparation_recovery(meta, client, root, stack, publishers, files,
     (files["destination"] / "existing.txt").write_bytes(b"original destination")
     for origin, target in [
         (source + "missing.txt", destination + "missing-result.txt"),
-        (source + "prepare.txt", "/_hosts/destination/readonly/blocked.txt"),
+        (source + "prepare.txt", "/_users/me/destination/readonly/blocked.txt"),
         (source + "prepare.txt", destination + "existing.txt"),
     ]:
         item = start(meta, origin, target)
@@ -314,11 +314,11 @@ ca_file = {json.dumps(str(cert))}
             publishers[device], _ = stack.enter_context(FIXTURE["running"](
                 wrapper + [client, "-F", config, "--background", "fixture"], env))
             FIXTURE["wait_for_publisher"](control, publishers[device], "fixture-oauth:1",
-                                          prefix="/mcp/_hosts/" + device)
+                                          prefix="/mcp/_users/me/" + device)
         meta = stack.enter_context(contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")))
-        names = {entry["name"] for entry in meta.structured("ls /_hosts")["entries"]}
+        names = {entry["name"] for entry in meta.structured("ls /_users/me")["entries"]}
         assert {"source", "destination"}.issubset(names), names
-        source, destination = "/_hosts/source/files/", "/_hosts/destination/files/"
+        source, destination = "/_users/me/source/files/", "/_users/me/destination/files/"
         if preparation_only:
             evidence = preparation_recovery(meta, client, root, stack, publishers, files,
                                             publisher_envs, control, checks)
@@ -435,9 +435,9 @@ ca_file = {json.dumps(str(cert))}
         checks.append("foreign device names remain unavailable with zero bytes before and after resume; jobs and receipts remain account- and credential-scoped")
 
         readonly_data = (root / "source" / "readonly" / "note.txt").read_bytes()
-        completed(meta, start(meta, "/_hosts/source/readonly/note.txt", destination + "from-readonly.bin"),
+        completed(meta, start(meta, "/_users/me/source/readonly/note.txt", destination + "from-readonly.bin"),
                   files["destination"] / "from-readonly.bin", readonly_data)
-        denied(meta, source + "empty.bin", "/_hosts/destination/readonly/blocked.bin")
+        denied(meta, source + "empty.bin", "/_users/me/destination/readonly/blocked.bin")
         assert not (root / "destination" / "readonly" / "blocked.bin").exists()
         for invalid in ("relative.bin", source + "../outside.txt", "/_users/github-1/~source/files/large.bin"):
             denied(meta, invalid, destination + "blocked.bin")
@@ -502,8 +502,8 @@ def verify_access(client, daemon, meter, root):
         with contextlib.ExitStack() as stack:
             owner = stack.enter_context(contextlib.closing(access.Mcp(site, access.OWNER)))
             site.start_publishers(owner)
-            source = "/_hosts/light/docs/shared/report.txt"
-            destination = "/_hosts/light/docs/transfers/agent-copy.txt"
+            source = "/_users/me/light/docs/shared/report.txt"
+            destination = "/_users/me/light/docs/transfers/agent-copy.txt"
             (site.root / "docs" / "transfers").mkdir()
             target = site.root / "docs" / "transfers" / "agent-copy.txt"
             token, _ = provider.token("agent/source-only")
@@ -533,8 +533,8 @@ operations = ["create", "write", "inspect", "traverse"]
             isolated(owner, done["id"])
             checks.append("explicit source and destination WAG grants permit copy; another workload and owner bearer cannot control that job")
 
-            access.configure(owner, "/_hosts/light/docs", mode="0500")
-            denied(owner, source, "/_hosts/light/docs/shared/parent-blocked.txt")
+            access.configure(owner, "/_users/me/light/docs", mode="0500")
+            denied(owner, source, "/_users/me/light/docs/shared/parent-blocked.txt")
             assert not (site.root / "docs" / "shared" / "parent-blocked.txt").exists()
             denied(first, source, destination, overwrite=True)
             assert target.read_text() == access.REPORT

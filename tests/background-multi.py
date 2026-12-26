@@ -124,13 +124,13 @@ def main():
         def ready(publisher, index):
             fixture.wait_for_publisher(
                 lambda: connect(index), publisher, f"fixture-oauth:{index + 1}",
-                "/mcp/_hosts/test-phone", wait_seconds=40,
+                "/mcp/_users/me/test-phone", wait_seconds=40,
             )
 
         def probe(index):
             fixture.verify_mount(
                 lambda: connect(index), f"fixture-oauth:{index + 1}",
-                "/mcp/_hosts/test-phone/probe", upstream_path=f"/site-{index + 1}",
+                "/mcp/_users/me/test-phone/probe", upstream_path=f"/site-{index + 1}",
             )
 
         with http.server.ThreadingHTTPServer(
@@ -209,7 +209,7 @@ def main():
                     ))
                     with contextlib.closing(fixture.Meta(
                         lambda: connect(1), "fixture-oauth:2",
-                        "/mcp/_hosts/test-phone"
+                        "/mcp/_users/me/test-phone"
                     )) as catalog:
                         deadline = time.monotonic() + 8
                         while True:

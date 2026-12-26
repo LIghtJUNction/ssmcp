@@ -22,7 +22,7 @@ pub(crate) fn tool() -> Value {
             "type":"object",
             "properties":{
                 "command":{"type":"string","description":"Mounted operations, or a complete script when interpreter is set."},
-                "interpreter":{"type":"string","minLength":1,"description":"Mounted executable path, e.g. /_hosts/light/bash. Runs command unchanged with -c on that device."}
+                "interpreter":{"type":"string","minLength":1,"description":"Mounted executable path, e.g. /_users/OWNER/DEVICE/bash. Runs command unchanged with -c on that device."}
             },
             "required":["command"],"additionalProperties":false
         }
@@ -240,8 +240,9 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
     };
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     let reserved_root = match segments.as_slice() {
-        ["_hosts", _, mount, ..] => mount.starts_with('_'),
-        [first, ..] => first.starts_with('_') && *first != "_hosts",
+        ["_users", _, _, mount, ..] => mount.starts_with('_'),
+        ["_users", ..] => true,
+        [first, ..] => first.starts_with('_'),
         [] => false,
     };
     if !path.starts_with('/')
@@ -468,11 +469,9 @@ impl Program {
                 .and_then(|v| v["path"].as_str())
                 .unwrap_or_else(|| split(input).0);
             let target = object.as_ref().and_then(|v| v["to"].as_str());
-            path == "/_hosts"
-                || path.starts_with("/_hosts/")
-                || path == "/_users"
+            path == "/_users"
                 || path.starts_with("/_users/")
-                || target.is_some_and(|p| p.starts_with("/_hosts/") || p.starts_with("/_users/"))
+                || target.is_some_and(|p| p.starts_with("/_users/"))
                 || (decorate_root && verb == "ls" && matches!(path, "/" | ""))
         })
     }
@@ -768,7 +767,7 @@ mod tests {
             r#"read {"path":"/ok","path":"/other"}"#.to_owned(),
             r#"stat {"path":"/ok","source":"/other"}"#.to_owned(),
             r#"write {"path":"/ok","text":"one","base64":"YQ=="}"#.to_owned(),
-            "read /_hosts/device/_skills/ssmcp/SKILL.md".to_owned(),
+            "read /_users/me/device/_skills/ssmcp/SKILL.md".to_owned(),
             r#"write {"path":"/ok","base64":"not valid *"}"#.to_owned(),
             r#"read {"path":"/ok","limit":0}"#.to_owned(),
             format!(
@@ -806,10 +805,10 @@ mod tests {
             json!({"structuredContent":{"status":"human_action_required","url":"https://example.invalid/"}}),
             Program::stage_timeout(),
         ] {
-            let mut batch = Program::parse(r#"batch {"commands":["stat /_hosts/a/docs","read /_hosts/b/note","stat /_hosts/b/skip"]}"#).unwrap().unwrap();
+            let mut batch = Program::parse(r#"batch {"commands":["stat /_users/me/a/docs","read /_users/me/b/note","stat /_users/me/b/skip"]}"#).unwrap().unwrap();
             assert!(batch.needs_relay());
             let first = batch.next_command().unwrap().unwrap();
-            assert_eq!(first, "stat /_hosts/a/docs");
+            assert_eq!(first, "stat /_users/me/a/docs");
             batch
                 .record(&first, json!({"structuredContent":{"kind":"directory"}}))
                 .unwrap();

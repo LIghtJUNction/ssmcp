@@ -31,8 +31,8 @@
 <section id="connect">
 <h2>How do I connect an AI client?</h2>
 <p>Add <code>https://mcp.example.com/mcp</code> as a Streamable HTTP MCP server using your relay domain. Authorize access. Ask the AI to run these commands in the relay shell, replacing laptop with the device name from the first command.</p>
-<pre><code>ls /_hosts
-read /_hosts/laptop/hello.txt</code></pre>
+<pre><code>ls /_users
+read /_users/<owner>/laptop/hello.txt</code></pre>
 <p id="help">The reply should contain the original text. If the device is missing, check that the publisher is running and both sides use the same account and relay.</p>
 </section>
 <section id="transfer">

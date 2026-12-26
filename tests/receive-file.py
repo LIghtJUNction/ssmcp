@@ -26,7 +26,7 @@ SOURCE_SIZE = 1070
 SOURCE_SHA = "97016fcf641f0ebb5c3fb6a0eda2e2bec82aecd443f3acd24a536499d5fa28a4"
 SECRET_MARKER = "signed-query-must-not-appear"
 DEVICE = "receive-device"
-PREFIX = f"/_hosts/{DEVICE}"
+PREFIX = f"/_users/me/{DEVICE}"
 TERMINAL = {"complete", "failed", "cancelled"}
 
 

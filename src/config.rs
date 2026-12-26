@@ -1359,7 +1359,6 @@ target = "alice@server"
     #[test]
     fn receiver_namespaces_cannot_be_mounted_or_imported() {
         for path in [
-            "/_hosts",
             "/_host",
             "/_users",
             "/_",

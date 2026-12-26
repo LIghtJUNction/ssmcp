@@ -1,6 +1,6 @@
 # 云端 AGENTS.md 与按需技能
 
-> **已移除（v0.30.25）**：托管中继云端上下文（虚拟 `/AGENTS.md`、`/SKILLS.md`、`/_skills`、`/_users/me/AGENTS.md`、`/_hosts/DEVICE/AGENTS.md` 以及 MCP `instructions` 注入）已自 v0.30.25 起彻底移除。根目录现仅展示用户实际挂载的资源，用户可自由挂载自己的 `AGENTS.md` 与 `SKILLS.md`。本文仅作为历史设计参考保留。
+> **已移除（v0.30.25）**：托管中继云端上下文（虚拟 `/AGENTS.md`、`/SKILLS.md`、`/_skills`、`/_users/me/AGENTS.md`、`/_users/<owner>/DEVICE/AGENTS.md` 以及 MCP `instructions` 注入）已自 v0.30.25 起彻底移除。根目录现仅展示用户实际挂载的资源，用户可自由挂载自己的 `AGENTS.md` 与 `SKILLS.md`。本文仅作为历史设计参考保留。
 
 托管中继把工作规则和技能放在同一棵只读文件树中。登录后先读本站和个人规则，选定设备后再读设备规则。切换设备只需读取新设备的内容。切换账号或中继时从根目录重新开始。
 
@@ -8,21 +8,21 @@
 | --- | --- | --- |
 | 服务器 | `/AGENTS.md` | `/_skills/review/SKILL.md` |
 | 当前用户 | `/_users/me/AGENTS.md` | `/_users/me/_skills/review/SKILL.md` |
-| 当前用户的设备 | `/_hosts/light/AGENTS.md` | `/_hosts/light/_skills/review/SKILL.md` |
+| 当前用户的设备 | `/_users/<owner>/light/AGENTS.md` | `/_users/<owner>/light/_skills/review/SKILL.md` |
 
-`me` 是保留字，代表当前登录的账号。用 `ls /_hosts` 选择在线设备，将示例中的 `light` 换成列表里的名称。未填写个人或设备规则时，读取结果为空。Markdown 文件为 `0444`，技能目录为 `0555`。可见性由认证、账号和设备范围决定。
+`me` 是保留字，代表当前登录的账号。用 `ls /_users` 选择在线设备，将示例中的 `light` 换成列表里的名称。未填写个人或设备规则时，读取结果为空。Markdown 文件为 `0444`，技能目录为 `0555`。可见性由认证、账号和设备范围决定。
 
 ## 一次会话
 
 ```text
 read /AGENTS.md
 read /_users/me/AGENTS.md
-ls /_hosts
-read /_hosts/light/AGENTS.md
-ls /_hosts/light/_skills
+ls /_users
+read /_users/<owner>/light/AGENTS.md
+ls /_users/light/_skills
 ```
 
-需要某项技能时，先查看所在层的目录，再读对应的 `SKILL.md`。同名技能按完整路径区分，不自动合并，也不执行正文。使用原生 Meter 时，`read /_skills/ssmcp/SKILL.md` 可读取完整 SSMCP 操作手册。Worker 的设备手册位于 `/_hosts/设备名/_skills/ssmcp/SKILL.md`。
+需要某项技能时，先查看所在层的目录，再读对应的 `SKILL.md`。同名技能按完整路径区分，不自动合并，也不执行正文。使用原生 Meter 时，`read /_skills/ssmcp/SKILL.md` 可读取完整 SSMCP 操作手册。Worker 的设备手册位于 `/_users/<owner>/设备名/_skills/ssmcp/SKILL.md`。
 
 把通用约定写在服务器层，个人偏好写在用户层，机器特有的路径和命令写在设备层。下层可以细化工作方式，不能扩大权限。规则存在冲突时保留更严格的约束。项目目录里的 `AGENTS.md` 仍属于项目，不会被云端规则替换。
 
@@ -30,11 +30,11 @@ ls /_hosts/light/_skills
 
 Agent 在云沙箱生成 PDF、图片等文件后，有两种既有传输路径，由文件来源和客户端能力选择：
 
-- ChatGPT 等支持平台文件参数的宿主：调用 `receive_file`，把已存在的沙箱文件交给宿主文件参数，填写明确授权的 `/_hosts/设备/挂载点/文件名`。宿主生成真实临时 HTTPS 引用；服务端主动拉取文件，返回任务 ID。通过 `transfer status ID` 查看 `complete`。
+- ChatGPT 等支持平台文件参数的宿主：调用 `receive_file`，把已存在的沙箱文件交给宿主文件参数，填写明确授权的 `/_users/<owner>/设备/挂载点/文件名`。宿主生成真实临时 HTTPS 引用；服务端主动拉取文件，返回任务 ID。通过 `transfer status ID` 查看 `complete`。
 - 可直接访问中继的普通云沙箱：使用仓库中的 Python 标准库上传助手，直接读取沙箱本地文件、算哈希、申请同源 HTTPS 上传票据并流式传输：
 
 ```sh
-python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_hosts/DEVICE/files/report.pdf \
+python3 scripts/ssmcp_upload.py /mnt/data/report.pdf /_users/<owner>/DEVICE/files/report.pdf \
   --remote https://mcp.example.com/mcp --token-env SSMCP_MCP_TOKEN
 ```
 

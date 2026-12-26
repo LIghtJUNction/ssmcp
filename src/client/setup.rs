@@ -356,9 +356,9 @@ fn instructions(authority: &str, device: &str, selection: &Selection) {
             "上线后让智能体调用 MCP 的 shell 工具，以实际列出的设备名为准。"
         )
     );
-    println!("  ls /_hosts\n  ls /_hosts/{device}");
+    println!("  ls /_users\n  ls /_users/<owner>/{device}");
     if let Some(path) = &selection.path {
-        println!("  exec /_hosts/{device}{path} -- echo SSMCP_OK");
+        println!("  exec /_users/<owner>/{device}{path} -- echo SSMCP_OK");
     }
 }
 
@@ -470,7 +470,10 @@ async fn guide(file: Option<&Path>) -> Result<ExitCode> {
             )
         );
     } else {
-        eprintln!("  {dest}:{}   →   /_hosts/{device}", host.server_port);
+        eprintln!(
+            "  {dest}:{}   →   /_users/<owner>/{device}",
+            host.server_port
+        );
     }
     if first {
         eprintln!("  background.target = {dest}");

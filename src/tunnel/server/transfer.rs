@@ -154,15 +154,8 @@ fn parse_transfer_target(raw: &str) -> Result<(Option<&str>, &str, &str), &'stat
             return Err("provide a native mounted file below /_users/OWNER/DEVICE/MOUNT/");
         }
         Ok((Some(owner), device, tail))
-    } else if let Some(rest) = raw.strip_prefix("/_hosts/") {
-        let (device, tail) = rest
-            .split_once('/')
-            .ok_or("provide a native mounted file below /_hosts/DEVICE/")?;
-        Ok((None, device, tail))
     } else {
-        Err(
-            "upload/download require an absolute /_users/OWNER/DEVICE/mounted/file path (legacy /_hosts/DEVICE/... is deprecated)",
-        )
+        Err("upload/download require an absolute /_users/OWNER/DEVICE/mounted/file path")
     }
 }
 
@@ -711,7 +704,7 @@ mod tests {
     fn transfer_paths_are_explicit_own_device_native_paths() {
         let valid = parse_input(
             Direction::Download,
-            r#"{"path":"/_hosts/light/files/视频 clip.mp4"}"#,
+            r#"{"path":"/_users/me/light/files/视频 clip.mp4"}"#,
         )
         .unwrap();
         assert_eq!(valid.device, "light");
@@ -720,13 +713,13 @@ mod tests {
             "/files/movie",
             "movie",
             "/_users/alice/files/movie",
-            "/_hosts/light",
-            "/_hosts/light/",
-            "/_hosts/light/files/../secret",
-            "/_hosts/light/files//secret",
-            "/_hosts/light/_/transfer",
-            "/_hosts/light/files/.ssmcp-edit-secret",
-            "/_hosts/light/files/a\\b",
+            "/_users/me/light",
+            "/_users/me/light/",
+            "/_users/me/light/files/../secret",
+            "/_users/me/light/files//secret",
+            "/_users/me/light/_/transfer",
+            "/_users/me/light/files/.ssmcp-edit-secret",
+            "/_users/me/light/files/a\\b",
         ] {
             assert!(
                 parse_input(Direction::Download, &json!({"path":path}).to_string()).is_err(),
@@ -739,13 +732,13 @@ mod tests {
 
     #[test]
     fn upload_requires_exact_size_digest_and_known_fields() {
-        let input = json!({"path":"/_hosts/light/files/a","size":0,"sha256":"a".repeat(64)});
+        let input = json!({"path":"/_users/me/light/files/a","size":0,"sha256":"a".repeat(64)});
         assert!(parse_input(Direction::Upload, &input.to_string()).is_ok());
         for bad in [
-            json!({"path":"/_hosts/light/files/a","sha256":"a".repeat(64)}),
-            json!({"path":"/_hosts/light/files/a","size":1,"sha256":"a"}),
-            json!({"path":"/_hosts/light/files/a","size":MAX_FILE_SIZE+1,"sha256":"a".repeat(64)}),
-            json!({"path":"/_hosts/light/files/a","size":1,"sha256":"a".repeat(64),"url":"http://localhost"}),
+            json!({"path":"/_users/me/light/files/a","sha256":"a".repeat(64)}),
+            json!({"path":"/_users/me/light/files/a","size":1,"sha256":"a"}),
+            json!({"path":"/_users/me/light/files/a","size":MAX_FILE_SIZE+1,"sha256":"a".repeat(64)}),
+            json!({"path":"/_users/me/light/files/a","size":1,"sha256":"a".repeat(64),"url":"http://localhost"}),
         ] {
             assert!(parse_input(Direction::Upload, &bad.to_string()).is_err());
         }
@@ -916,7 +909,7 @@ mod tests {
                     &bearer,
                     "https://receiver.example/mcp",
                     "transfer",
-                    r#"{"source":"/_hosts/light/files/a","destination":"/_hosts/other/files/a"}"#,
+                    r#"{"source":"/_users/me/light/files/a","destination":"/_users/me/other/files/a"}"#,
                 )
                 .await;
             let id = started["structuredContent"]["id"].as_str().unwrap();

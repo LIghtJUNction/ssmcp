@@ -1199,19 +1199,19 @@ mod tests {
 
     #[test]
     fn copy_paths_are_explicit_and_never_identical() {
-        assert!(parse_copy("/_hosts/a/files/x /_hosts/b/files/x").is_ok());
-        assert!(parse_copy("/_hosts/a/files/x /_hosts/a/files/x").is_err());
+        assert!(parse_copy("/_users/me/a/files/x /_users/me/b/files/x").is_ok());
+        assert!(parse_copy("/_users/me/a/files/x /_users/me/a/files/x").is_err());
         assert!(
             parse_copy(
-                r#"{"source":"/_hosts/a/files/猫 猫","destination":"/_hosts/b/files/猫 猫"}"#
+                r#"{"source":"/_users/me/a/files/猫 猫","destination":"/_users/me/b/files/猫 猫"}"#
             )
             .is_ok()
         );
         for input in [
-            "https://example.test/a /_hosts/a/files/x",
-            "/_hosts/a/files/../x /_hosts/b/files/x",
-            "/_hosts/a/files/x /_hosts/b/files/x extra",
-            r#"{"source":"/_hosts/a/files/x","destination":"/_hosts/b/files/x","extra":1}"#,
+            "https://example.test/a /_users/me/a/files/x",
+            "/_users/me/a/files/../x /_users/me/b/files/x",
+            "/_users/me/a/files/x /_users/me/b/files/x extra",
+            r#"{"source":"/_users/me/a/files/x","destination":"/_users/me/b/files/x","extra":1}"#,
         ] {
             assert!(parse_copy(input).is_err(), "{input}");
         }

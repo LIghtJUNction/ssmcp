@@ -46,7 +46,8 @@ pub(crate) const RELAY_ORIGIN: &str = "http://ssmcp.internal";
 const SESSION_HEADER: &str = "x-ssmcp-session";
 const PUBLISHER_HEADER: &str = "x-ssmcp-publisher";
 const PUBLISHER_ERROR: &str = "x-ssmcp-publisher-error";
-pub(crate) const PUBLISHERS_DIR: &str = "/_hosts";
+pub(crate) const USERS_DIR: &str = "/_users";
+pub(crate) const PUBLISHERS_DIR: &str = "/_users/me";
 
 pub(crate) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()

@@ -3,9 +3,9 @@
 A path identifies the executable directly. Programs use an argument array; MCP tool files use the schema returned by read/stat:
 
 ```text
-exec /_hosts/DEVICE/bash {"args":["-lc","pwd"]}
-read /_hosts/DEVICE/p2mcp/list_sessions
-exec /_hosts/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT"}
+exec /_users/<owner>/DEVICE/bash {"args":["-lc","pwd"]}
+read /_users/<owner>/DEVICE/p2mcp/list_sessions
+exec /_users/<owner>/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT"}
 ```
 
 Only files and directories are exposed. A directory is entered with cd and enumerated with ls. A file with x can be executed without w. MCP/stdio/HTTP are source transports, not additional node kinds. Upstream tool names with path separators are encoded into literal filenames; reuse the returned path without URL-decoding it.
@@ -17,11 +17,11 @@ Preserve content, structuredContent, isError, and _meta; display the useful resu
 Use listed paths. JSON form preserves whitespace and operation fields:
 
 ```text
-read {"path":"/_hosts/DEVICE/files/my notes.txt"}
-read {"path":"/_hosts/DEVICE/files/image.png","encoding":"base64"}
-edit {"path":"/_hosts/DEVICE/files/my notes.txt","old_text":"draft","new_text":"reviewed"}
-write {"path":"/_hosts/DEVICE/files/my notes.txt","text":"replacement"}
-create {"path":"/_hosts/DEVICE/files/new.txt","text":"new file"}
+read {"path":"/_users/<owner>/DEVICE/files/my notes.txt"}
+read {"path":"/_users/<owner>/DEVICE/files/image.png","encoding":"base64"}
+edit {"path":"/_users/<owner>/DEVICE/files/my notes.txt","old_text":"draft","new_text":"reviewed"}
+write {"path":"/_users/<owner>/DEVICE/files/my notes.txt","text":"replacement"}
+create {"path":"/_users/<owner>/DEVICE/files/new.txt","text":"new file"}
 ```
 
 `edit` requires one exact match; include surrounding text when needed. `write` replaces an existing file; `create` refuses to overwrite one. For binary writes, use `base64` instead of `text`. Whole-file reads and replacement payloads are limited to 256 KiB. File operations remain inside the mount; read-only mounts reject every change, including append.
@@ -31,8 +31,8 @@ create {"path":"/_hosts/DEVICE/files/new.txt","text":"new file"}
 Use a byte offset when following an append-only log:
 
 ```text
-read {"path":"/_hosts/DEVICE/files/conversation.txt","offset":0,"limit":65536}
-append {"path":"/_hosts/DEVICE/files/conversation.txt","text":"B: Received.\n"}
+read {"path":"/_users/<owner>/DEVICE/files/conversation.txt","offset":0,"limit":65536}
+append {"path":"/_users/<owner>/DEVICE/files/conversation.txt","text":"B: Received.\n"}
 ```
 
 A ranged read returns `offset`, `next_offset`, `size`, and `eof` alongside `text` or `base64`. Save `next_offset` independently for each reader and pass it as the next `offset`. Offsets and limits count UTF-8 bytes, not characters. Text reads stop before a character split by the limit; a limit too small to fit the next character is an error. Use base64 for arbitrary binary ranges. The limit is 1–262144 bytes, defaults to 256 KiB, and bounds each call even when the complete file is larger.

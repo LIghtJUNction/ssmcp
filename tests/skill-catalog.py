@@ -113,7 +113,7 @@ public_url = "{origin}"
             with fixture["running"]([daemon, "-F", settings], env) as (receiver, _):
                 fixture["wait_for_listener"](receiver, tls_port)
                 with contextlib.closing(fixture["Meta"](connect, token)) as shell:
-                    assert shell.structured("ls /_hosts")["entries"] == []
+                    assert shell.structured("ls /_users/me")["entries"] == []
                     fixture["verify_usage_guide"](shell)
                     fixture["verify_embedded_skill_bundle"](shell)
                     # This is the disposable fixture's site context directory, not a production account.
@@ -159,19 +159,19 @@ ca_file = {json.dumps(str(cert))}
                     with contextlib.closing(fixture["Meta"](connect, token)) as shell:
                         deadline = time.monotonic() + 10
                         while publisher.poll() is None and time.monotonic() < deadline:
-                            if any(e["name"] == "skill-device" for e in shell.structured("ls /_hosts")["entries"]):
+                            if any(e["name"] == "skill-device" for e in shell.structured("ls /_users/me")["entries"]):
                                 break
                             time.sleep(.05)
                         else:
                             raise AssertionError("fixture publisher unavailable")
-                        base = "/_hosts/skill-device/_skills/ssmcp"
+                        base = "/_users/me/skill-device/_skills/ssmcp"
                         assert shell.shell("read " + base + "/SKILL.md")["isError"]
                         save(base + "/SKILL.md", "# Device-local override\n")
                         assert shell.structured("read " + base + "/SKILL.md")["text"] == "# Device-local override\n"
                         assert [x["name"] for x in shell.structured("ls " + base)["entries"]] == ["SKILL.md"]
                         assert shell.shell("read " + base + "/shell-basics.md")["isError"]
                     with contextlib.closing(fixture["Meta"](connect, "fixture-oauth:789")) as foreign:
-                        assert foreign.shell("read /_hosts/skill-device/_skills/ssmcp/SKILL.md")["isError"]
+                        assert foreign.shell("read /_users/me/skill-device/_skills/ssmcp/SKILL.md")["isError"]
     print("PASS real Meter hosted catalog, full original guide, exact topic bytes and ranges, site override, private account/device scope and chroot isolation")
 
 

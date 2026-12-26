@@ -76,8 +76,8 @@ mod tests {
     #[test]
     fn normalized_enforces_chroot_floor_and_rejects_control_chars() {
         assert_eq!(
-            normalized("/_hosts/box", "/_hosts/box/sub", "../../..").unwrap(),
-            "/_hosts/box"
+            normalized("/_users/me/box", "/_users/me/box/sub", "../../..").unwrap(),
+            "/_users/me/box"
         );
         assert_eq!(normalized("/", "/a/b", "../c/./d").unwrap(), "/a/c/d");
         assert_eq!(normalized("/", "/", "/a%2Fb").unwrap(), "/a%2Fb");
@@ -98,13 +98,13 @@ mod tests {
     #[test]
     fn path_within_and_arguments_work() {
         assert!(path_within("/", "/anything"));
-        assert!(path_within("/_hosts/a", "/_hosts/a/file"));
-        assert!(!path_within("/_hosts/a", "/_hosts/ab/file"));
-        assert_eq!(split("ls   /_hosts"), ("ls", "/_hosts"));
+        assert!(path_within("/_users/me/a", "/_users/me/a/file"));
+        assert!(!path_within("/_users/me/a", "/_users/me/ab/file"));
+        assert_eq!(split("ls   /_users/me"), ("ls", "/_users/me"));
         assert_eq!(child("/", "x"), "/x");
         assert_eq!(child("/a/", "x"), "/a/x");
-        let (p, obj) = arguments(r#"{"path":"/_hosts/a","limit":5}"#).unwrap();
-        assert_eq!(p, "/_hosts/a");
+        let (p, obj) = arguments(r#"{"path":"/_users/me/a","limit":5}"#).unwrap();
+        assert_eq!(p, "/_users/me/a");
         assert_eq!(obj.unwrap()["limit"], 5);
         assert!(arguments(r#"{"limit":5}"#).is_err());
     }

@@ -492,7 +492,7 @@ mod tests {
     fn self_host_notice_is_once_per_agent_even_with_racing_responses() {
         let store = Mailboxes::default();
         let start = |id, target| {
-            let mut rpc = json!({"method":"tools/call","params":{"name":"shell","arguments":{"command":"ls /_hosts/light","agent_host":"light"}}});
+            let mut rpc = json!({"method":"tools/call","params":{"name":"shell","arguments":{"command":"ls /_users/me/light","agent_host":"light"}}});
             let (input, changed) = Input::extract(&mut rpc, Some(id));
             assert!(changed && rpc["params"]["arguments"].get("agent_host").is_none());
             let Dispatch::Forward(Some(batch)) = store.begin("owner", input, false) else {
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(finish(start("a", "light-2")), Value::Null);
         let slow = start("a", "light");
         let Dispatch::Forward(Some(fast)) =
-            store.begin("owner", call("a", "ls /_hosts/light"), false)
+            store.begin("owner", call("a", "ls /_users/me/light"), false)
         else {
             panic!()
         };
@@ -518,7 +518,7 @@ mod tests {
         assert_eq!(finish(fast), "你当前所处环境就是这台主机。");
         assert_eq!(finish(slow), Value::Null);
         assert!(matches!(
-            store.begin("owner", call("a", "ls /_hosts/light"), false),
+            store.begin("owner", call("a", "ls /_users/me/light"), false),
             Dispatch::Forward(None)
         ));
         assert_eq!(finish(start("b", "light")), "你当前所处环境就是这台主机。");

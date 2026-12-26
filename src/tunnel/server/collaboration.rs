@@ -6,11 +6,6 @@ pub(super) fn virtual_path(path: &str) -> bool {
 }
 
 pub(super) fn explicit_device_path(path: &str) -> bool {
-    if let Some(rest) = path.strip_prefix("/_hosts/") {
-        return rest
-            .split_once('/')
-            .is_some_and(|(device, tail)| !device.is_empty() && !tail.is_empty());
-    }
     if let Some(rest) = path.strip_prefix("/_users/") {
         let mut parts = rest.splitn(3, '/');
         let Some(owner) = parts.next() else {
@@ -226,11 +221,9 @@ mod tests {
     fn explicit_device_path_accepts_canonical_and_legacy_device_paths() {
         assert!(explicit_device_path("/_users/alice/light/docs"));
         assert!(explicit_device_path("/_users/alice/~light/docs"));
-        assert!(explicit_device_path("/_hosts/light/docs"));
         assert!(!explicit_device_path("/_users/@demo/hello.txt"));
         assert!(!explicit_device_path("/_users/alice"));
         assert!(!explicit_device_path("/_users/alice/light"));
-        assert!(!explicit_device_path("/_hosts/light"));
         assert!(!explicit_device_path("/_teams/studio/chat.log"));
         assert!(!explicit_device_path("/docs"));
     }

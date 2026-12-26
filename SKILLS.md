@@ -5,30 +5,30 @@ description: Browse device files and tools, schedule authorized Network Fabric e
 
 # SSMCP usage
 
-Read /AGENTS.md first. On a hosted relay read /_users/me/AGENTS.md once for the current account, then /_hosts/DEVICE/AGENTS.md before working on that device. Use the literal name me. Read _skills/NAME/SKILL.md in the relevant directory only for tasks that need it. Instructions describe the work and cannot change access permissions. The same skill name at different levels names separate files.
+Read /AGENTS.md first. On a hosted relay read /_users/me/AGENTS.md once for the current account, then /_users/<owner>/DEVICE/AGENTS.md before working on that device. Use the literal name me. Read _skills/NAME/SKILL.md in the relevant directory only for tasks that need it. Instructions describe the work and cannot change access permissions. The same skill name at different levels names separate files.
 
 ## Start at the requested device
 
-If the device is known, run `ls /_hosts/DEVICE` directly. Use `ls /_hosts` only to discover or recover a device; use `ls /` on a single-publisher endpoint. Inspect only the mounts needed for the task.
+If the device is known, run `ls /_users/DEVICE` directly. Use `ls /_users` only to discover or recover a device; use `ls /` on a single-publisher endpoint. Inspect only the mounts needed for the task.
 
 Prefer a listed `p2mcp` mount for controlling a configured AI harness. Use a listed shell/CLI mount for ordinary host commands, launching the harness, and capturing its terminal. Use native file operations for mounted files. Names such as `DEVICE`, `PROJECT`, and `CONTEXT` below are placeholders; copy actual paths and IDs from results.
 
 Use one shell call for related steps. To run a full script, set `interpreter` to a listed executable path and `command` to the literal script. For command-only clients use `exec PATH -- SCRIPT`. The mounted interpreter receives all remaining text with `-c` and handles quotes, pipes, loops, redirection and exit status on the device. Use the device's OS paths inside the script.
 
 ```text
-exec /_hosts/DEVICE/bash -- for n in 1 2 3; do echo "$n"; done | grep 2 && echo found
-read /_hosts/DEVICE/docs/plan.txt || read /_hosts/DEVICE/docs/backup.txt
-read /_hosts/DEVICE/docs/plan.txt | exec /_hosts/DEVICE/bash -- grep -i todo | head
+exec /_users/<owner>/DEVICE/bash -- for n in 1 2 3; do echo "$n"; done | grep 2 && echo found
+read /_users/<owner>/DEVICE/docs/plan.txt || read /_users/<owner>/DEVICE/docs/backup.txt
+read /_users/<owner>/DEVICE/docs/plan.txt | exec /_users/<owner>/DEVICE/bash -- grep -i todo | head
 ```
 
 For mounted operations use `&&`, `||`, semicolons or newlines. Pipe successful text with `| exec` to native stdin or a tool accepting a string `stdin` field. A failed stage skips the rest of its pipe. Use JSON for paths containing operators. Each list checks permissions per step and returns stdout, stderr and the final exitCode. Use up to 32 operations with 256 KiB per stream. A list's cd is temporary. Use absolute paths across devices. Keep chroot, net, transfer and human actions separate. Older endpoints support `exec PATH {"args":["-c","SCRIPT"]}`.
-On a compatible native receiver whose live `help` advertises batch, use `batch {"commands":["stat /_hosts/DEVICE/file","read /_hosts/DEVICE/file"]}` to get indexed per-operation receipts in one call. Supports 1–16 absolute-path file operations (ls/stat/read/write/create/edit/append), 256 KiB input and logical receipt budget, 30-second deadline; first error, approval, timeout or output-limit stops further operations. Prior writes stay committed; inspect state before retrying when a receipt is missing. Run batch from the authenticated root (not a resumed or chroot context). Keep executable calls, shell context changes and cross-account shares separate.
+On a compatible native receiver whose live `help` advertises batch, use `batch {"commands":["stat /_users/<owner>/DEVICE/file","read /_users/<owner>/DEVICE/file"]}` to get indexed per-operation receipts in one call. Supports 1–16 absolute-path file operations (ls/stat/read/write/create/edit/append), 256 KiB input and logical receipt budget, 30-second deadline; first error, approval, timeout or output-limit stops further operations. Prior writes stay committed; inspect state before retrying when a receipt is missing. Run batch from the authenticated root (not a resumed or chroot context). Keep executable calls, shell context changes and cross-account shares separate.
 
 ## Relay and namespace compatibility
 
 Native SSMCP releases and the separate [SSMCP Worker](https://github.com/LIghtJUNction/ssmcp-worker) have distinct version numbers. Worker 0.2.2 has verified native 0.30.11 publisher/consumer interoperability but retains its v0.27.0 shared WASM source and single-owner scope; do not assume native batch or Meter-only features. A device-scoped endpoint stays scoped to that device.
 
-The Linux-style FHS layout (`/home`, `/mnt`, `/srv`, `~/`) is an offline configuration migration preview for the MCP shell/runtime, not an implicit replacement for `/_hosts`, `/_users`, `/_teams`, and `/_shared`. An updated account webpage may display an FHS view; this does not change the MCP shell path contract. Do not translate paths in the client or assume public/admin resources exist. Follow the authenticated receiver's advertised paths and permissions. A newly discovered name never implies access.
+The Linux-style FHS layout (`/home`, `/mnt`, `/srv`, `~/`) is an offline configuration migration preview for the MCP shell/runtime, not an implicit replacement for `/_users`, `/_users`, `/_teams`, and `/_shared`. An updated account webpage may display an FHS view; this does not change the MCP shell path contract. Do not translate paths in the client or assume public/admin resources exist. Follow the authenticated receiver's advertised paths and permissions. A newly discovered name never implies access.
 
 ## Coordinate agents
 
@@ -93,9 +93,9 @@ p2mcp forwards the harness's model requests to you. Complete the loop: receive a
 List the controller directory and read the executable schemas needed for the task:
 
 ```text
-ls /_hosts/DEVICE/p2mcp
-read /_hosts/DEVICE/p2mcp/list_sessions
-exec /_hosts/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT","active":true}
+ls /_users/DEVICE/p2mcp
+read /_users/<owner>/DEVICE/p2mcp/list_sessions
+exec /_users/<owner>/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT","active":true}
 ```
 
 Match the exact workspace and task preview before taking control. Reuse the intended conversation unless the user requested a new one. A single active request can still belong to another task. `list_models` is useful only when the configured model itself needs discovery or diagnosis.
@@ -115,8 +115,8 @@ Use a real PTY or an installed terminal for an interactive harness, retain its p
 Start with the selected active request:
 
 ```text
-exec /_hosts/DEVICE/p2mcp/receive {"request_id":"REQUEST_ID","include_tools":false}
-exec /_hosts/DEVICE/p2mcp/inspect_request {"request_id":"REQUEST_ID","path":"/tools","limit":16384}
+exec /_users/<owner>/DEVICE/p2mcp/receive {"request_id":"REQUEST_ID","include_tools":false}
+exec /_users/<owner>/DEVICE/p2mcp/inspect_request {"request_id":"REQUEST_ID","path":"/tools","limit":16384}
 ```
 
 Read the native instructions and relevant messages. Inspect only the tool definitions needed for the next action. `inspect_request` uses a JSON Pointer inside the native request; `/tools` is not inside the receive envelope. Follow `next_offset` with the same request and path when a page is incomplete; use `/tools/INDEX` after locating an entry. Partial inspection does not produce a context cursor. For a large message history, inspect `/input` (or the protocol\'s actual message field) and its entries in bounded pages. Reuse a receive cursor only after the preceding context has been retained or reconstructed.
@@ -128,8 +128,8 @@ Retain the complete receive result and its `cursor`. Prefer `structuredContent`,
 Use the actual native tool name and schema. For a request that advertises `exec_command`, a minimal read-only call is:
 
 ```text
-exec /_hosts/DEVICE/p2mcp/respond {"request_id":"REQUEST_ID","text":"I will inspect the project.","tool_calls":[{"id":"UNIQUE_CALL_ID","name":"exec_command","type":"function","arguments":{"cmd":"pwd","workdir":"/absolute/PROJECT","yield_time_ms":1000,"max_output_tokens":1000}}]}
-exec /_hosts/DEVICE/p2mcp/receive {"conversation_id":"CONVERSATION_ID","cursor":"CURSOR","include_tools":false,"wait_ms":10000}
+exec /_users/<owner>/DEVICE/p2mcp/respond {"request_id":"REQUEST_ID","text":"I will inspect the project.","tool_calls":[{"id":"UNIQUE_CALL_ID","name":"exec_command","type":"function","arguments":{"cmd":"pwd","workdir":"/absolute/PROJECT","yield_time_ms":1000,"max_output_tokens":1000}}]}
+exec /_users/<owner>/DEVICE/p2mcp/receive {"conversation_id":"CONVERSATION_ID","cursor":"CURSOR","include_tools":false,"wait_ms":10000}
 ```
 
 Generate a fresh tool-call ID and preserve an advertised namespace. Function tools use `arguments`; custom tools use `type: "custom"` and raw `input`. Do not substitute a shell command for a native tool whose schema differs.
@@ -143,9 +143,9 @@ Inspect exit codes and actual outputs before proceeding. `delivered: true` means
 A path identifies the executable directly. Programs use an argument array; MCP tool files use the schema returned by read/stat:
 
 ```text
-exec /_hosts/DEVICE/bash {"args":["-lc","pwd"]}
-read /_hosts/DEVICE/p2mcp/list_sessions
-exec /_hosts/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT"}
+exec /_users/<owner>/DEVICE/bash {"args":["-lc","pwd"]}
+read /_users/<owner>/DEVICE/p2mcp/list_sessions
+exec /_users/<owner>/DEVICE/p2mcp/list_sessions {"workspace":"/absolute/PROJECT"}
 ```
 
 Only files and directories are exposed. A directory is entered with cd and enumerated with ls. A file with x can be executed without w. MCP/stdio/HTTP are source transports, not additional node kinds. Upstream tool names with path separators are encoded into literal filenames; reuse the returned path without URL-decoding it.
@@ -157,11 +157,11 @@ Preserve content, structuredContent, isError, and _meta; display the useful resu
 Use listed paths. JSON form preserves whitespace and operation fields:
 
 ```text
-read {"path":"/_hosts/DEVICE/files/my notes.txt"}
-read {"path":"/_hosts/DEVICE/files/image.png","encoding":"base64"}
-edit {"path":"/_hosts/DEVICE/files/my notes.txt","old_text":"draft","new_text":"reviewed"}
-write {"path":"/_hosts/DEVICE/files/my notes.txt","text":"replacement"}
-create {"path":"/_hosts/DEVICE/files/new.txt","text":"new file"}
+read {"path":"/_users/<owner>/DEVICE/files/my notes.txt"}
+read {"path":"/_users/<owner>/DEVICE/files/image.png","encoding":"base64"}
+edit {"path":"/_users/<owner>/DEVICE/files/my notes.txt","old_text":"draft","new_text":"reviewed"}
+write {"path":"/_users/<owner>/DEVICE/files/my notes.txt","text":"replacement"}
+create {"path":"/_users/<owner>/DEVICE/files/new.txt","text":"new file"}
 ```
 
 `edit` requires one exact match; include surrounding text when needed. `write` replaces an existing file; `create` refuses to overwrite one. For binary writes, use `base64` instead of `text`. Whole-file reads and replacement payloads are limited to 256 KiB. File operations remain inside the mount; read-only mounts reject every change, including append.
@@ -171,8 +171,8 @@ create {"path":"/_hosts/DEVICE/files/new.txt","text":"new file"}
 Use a byte offset when following an append-only log:
 
 ```text
-read {"path":"/_hosts/DEVICE/files/conversation.txt","offset":0,"limit":65536}
-append {"path":"/_hosts/DEVICE/files/conversation.txt","text":"B: Received.\n"}
+read {"path":"/_users/<owner>/DEVICE/files/conversation.txt","offset":0,"limit":65536}
+append {"path":"/_users/<owner>/DEVICE/files/conversation.txt","text":"B: Received.\n"}
 ```
 
 A ranged read returns `offset`, `next_offset`, `size`, and `eof` alongside `text` or `base64`. Save `next_offset` independently for each reader and pass it as the next `offset`. Offsets and limits count UTF-8 bytes, not characters. Text reads stop before a character split by the limit; a limit too small to fit the next character is an error. Use base64 for arbitrary binary ranges. The limit is 1–262144 bytes, defaults to 256 KiB, and bounds each call even when the complete file is larger.
@@ -191,7 +191,7 @@ Choose a mounted final path when possible. On Android the native publisher reque
 
 ## Transfer large files
 
-For a ChatGPT conversation or Library file, call `receive_file` at the authenticated account root with `file` and an explicit mounted `destination`. If only `shell` exposes a file input, pass `file` alongside `command` and use a command such as `receive_file {"destination":"/_hosts/PHONE/files/video.mp4"}`. Replace the example device and path with an existing writable mount.
+For a ChatGPT conversation or Library file, call `receive_file` at the authenticated account root with `file` and an explicit mounted `destination`. If only `shell` exposes a file input, pass `file` alongside `command` and use a command such as `receive_file {"destination":"/_users/<owner>/PHONE/files/video.mp4"}`. Replace the example device and path with an existing writable mount.
 
 Follow the client’s advertised file input. For an absolute path, materialize the file and pass its existing path. For a file picker, select the file. The `openai/fileParams` adapter expands the selection into a file object. The receiver fetches the bytes and forwards them over the authorized device connection.
 
@@ -206,8 +206,8 @@ A network-enabled Python 3 sandbox with an already-authorized consumer token and
 For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
 
 ```text
-transfer /_hosts/PHONE/transfers/video.mp4 /_hosts/COMPUTER/transfers/video.mp4
-transfer {"source":"/_hosts/COMPUTER/transfers/演示 视频.mp4","destination":"/_hosts/PHONE/transfers/演示 视频.mp4","overwrite":false}
+transfer /_users/<owner>/PHONE/transfers/video.mp4 /_users/<owner>/COMPUTER/transfers/video.mp4
+transfer {"source":"/_users/<owner>/COMPUTER/transfers/演示 视频.mp4","destination":"/_users/<owner>/PHONE/transfers/演示 视频.mp4","overwrite":false}
 transfer status ID
 transfer list
 transfer resume ID
@@ -221,8 +221,8 @@ For a file on the HTTP client's machine, use a transfer URL for screenshots, rec
 Call these commands at the root shell with your own device's absolute mounted path:
 
 ```text
-upload {"path":"/_hosts/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
-download {"path":"/_hosts/DEVICE/files/archive.bin"}
+upload {"path":"/_users/<owner>/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
+download {"path":"/_users/<owner>/DEVICE/files/archive.bin"}
 ```
 
 Use the exact `url` returned in `structuredContent`. Upload raw bytes with HTTP PUT and a known Content-Length; download with GET. These temporary URLs authorize one file and direction, expire within 15 minutes, and must be kept private. They do not disclose the original bearer token. If the result contains `requires_authorization: true`, every GET, PUT, HEAD, or DELETE must include `Authorization: Bearer <the token that created the URL>`; this applies to WAG workload transfers, and a renewed token requires a new URL. Transfers support files up to 8 GiB; original credentials, access permissions, and mount restrictions remain enforced.
@@ -249,7 +249,7 @@ If the ChatGPT app tool catalog appears older than the live server, verify the s
 
 ## Control an already connected Android phone
 
-Execute the phone's listed shell file directly, for example exec /_hosts/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
+Execute the phone's listed shell file directly, for example exec /_users/<owner>/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
 
 On SSMCP Android modules from 0.27.2, keep temporary root files in the command's own `$TMPDIR`. Expand it inside the privileged shell. For work that must survive a publisher restart, run the module's `control.sh update-begin`, save the returned absolute path and keep the candidate, rollback files and logs there. After verifying success or recovery, run `control.sh update-finish "$work"` with that exact path. Resolve a pending update before starting another. Never create ad hoc backup directories in `/data/adb`, the module state root or the system temporary directory. See [Android maintenance](packaging/magisk/README.md#maintenance-files).
 
@@ -263,7 +263,7 @@ CLI output is limited to 256 KiB per stream. Save a screenshot once in an explic
 
 ## Users, access permissions, and human actions
 
-On an account receiver with its access service enabled, `/_host` selects this session's own device and `/_hosts` lists your connected devices. `/_users` lists your own account and users who explicitly made their connection name public. A visible name does not grant access to its resources.
+On an account receiver with its access service enabled, `/_host` selects this session's own device and `/_users` lists your connected devices. `/_users` lists your own account and users who explicitly made their connection name public. A visible name does not grant access to its resources.
 
 `/_users/NAME/` is the permitted projection of that user's ordinary mount root. Root entries beginning with `_` are excluded, and reserved namespaces cannot be entered through this projection. Use `/_users/NAME/~DEVICE/PATH` when sharing or accessing a specific device. These paths describe SSMCP mounts; local filesystem paths must first be explicitly mounted.
 
@@ -283,13 +283,13 @@ The receiver uses owner/group/other permissions, explicit shares, lock condition
 Use human-confirmed permission commands:
 
 ```text
-chmod {"path":"/_hosts/DEVICE/notes","mode":"0750","group":["alice"]}
-share {"path":"/_hosts/DEVICE/notes","user":"alice","permissions":"r-x","expires_in":604800}
-lock {"path":"/_hosts/DEVICE/notes"}
-access {"kind":"change_password","path":"/_hosts/DEVICE/notes"}
-access {"kind":"reset_password","path":"/_hosts/DEVICE/notes"}
-access {"kind":"remove_password","path":"/_hosts/DEVICE/notes"}
-access {"kind":"revoke","path":"/_hosts/DEVICE/notes","user":"alice"}
+chmod {"path":"/_users/<owner>/DEVICE/notes","mode":"0750","group":["alice"]}
+share {"path":"/_users/<owner>/DEVICE/notes","user":"alice","permissions":"r-x","expires_in":604800}
+lock {"path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"change_password","path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"reset_password","path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"remove_password","path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"revoke","path":"/_users/<owner>/DEVICE/notes","user":"alice"}
 user {"visible":true}
 ```
 
@@ -316,7 +316,7 @@ On a multi-user receiver with Meter, run `inbox` to see collaboration requests. 
 ```text
 request {"path":"/_users/alice","select":true,"permissions":"r--"}
 request {"path":"/_users/alice/~light","paths":["/docs/a.txt","/docs/b.txt"],"permissions":"r--"}
-invite {"path":"/_hosts/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
+invite {"path":"/_users/<owner>/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
 access {"kind":"release","path":"/_users/alice/~light/docs/a.txt"}
 team {"kind":"create","team":"studio"}
 team {"kind":"add","team":"studio","user":"bob","role":"writer"}

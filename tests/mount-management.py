@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="ssmcp-mount-management-") as temp:
     assert not marker.exists()
     old = fragment.read_text()
     for args in [("mount","add","/legacy","files"), ("mount","remove","/missing"), ("mount","set","/missing","files"),
-                 ("mount","add","/_hosts","files"), ("mount","add","/new","files","--mode","0888"),
+                 ("mount","add","/_users/me","files"), ("mount","add","/new","files","--mode","0888"),
                  ("mount","add","/new","resource:/missing"), ("resource","add","/imported/imported",'{command="x"}')]:
         run(*args, ok=False)
     assert main.read_text() == original_main and fragment.read_text() == old

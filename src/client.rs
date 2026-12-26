@@ -541,9 +541,9 @@ async fn publish_plan(
     let result = tokio::select! {
         result = tunnel.run(browser, |publisher_name| {
             if guided {
-                // /_hosts/... is a shell path, never a second MCP server URL.
+                // /_users/<owner>/<device> is a shell path, never a second MCP server URL.
                 let name = publisher_name.unwrap_or("default");
-                eprintln!("{} https://{authority}{}   {} /_hosts/{name}",
+                eprintln!("{} https://{authority}{}   {} /_users/<owner>/{name}",
                     setup::tr("Online at", "已上线"),tunnel::MCP_ROOT,setup::tr("Device", "设备"));
                 return;
             }

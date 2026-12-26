@@ -159,12 +159,12 @@ async fn catalog_qualified_activity_renews_then_idle_expires() {
     tokio::task::yield_now().await;
     for seconds in [240, 30, 290] {
         elapse(seconds).await;
-        let result = successful(shell(&relay, "alice", &id, "ls /_hosts").await);
-        assert_eq!(result["structuredContent"]["path"], "/_hosts");
+        let result = successful(shell(&relay, "alice", &id, "ls /_users/me").await);
+        assert_eq!(result["structuredContent"]["path"], "/_users/me");
     }
     elapse(301).await;
     assert_eq!(
-        shell(&relay, "alice", &id, "ls /_hosts").await.0,
+        shell(&relay, "alice", &id, "ls /_users/me").await.0,
         StatusCode::NOT_FOUND
     );
 }
@@ -175,12 +175,12 @@ async fn catalog_wrong_owner_does_not_renew_or_revive() {
     let id = initialize(&relay, "alice", "/").await;
     elapse(240).await;
     assert_eq!(
-        shell(&relay, "bob", &id, "ls /_hosts").await.0,
+        shell(&relay, "bob", &id, "ls /_users/me").await.0,
         StatusCode::NOT_FOUND
     );
     elapse(61).await;
     assert_eq!(
-        shell(&relay, "alice", &id, "ls /_hosts").await.0,
+        shell(&relay, "alice", &id, "ls /_users/me").await.0,
         StatusCode::NOT_FOUND
     );
 }
@@ -191,12 +191,12 @@ async fn catalog_wrong_endpoint_does_not_renew() {
     let id = initialize(&relay, "alice", "/").await;
     elapse(240).await;
     assert_eq!(
-        shell_at(&relay, "alice", "/_hosts", &id, "help").await.0,
+        shell_at(&relay, "alice", "/_users/me", &id, "help").await.0,
         StatusCode::NOT_FOUND
     );
     elapse(61).await;
     assert_eq!(
-        shell(&relay, "alice", &id, "ls /_hosts").await.0,
+        shell(&relay, "alice", &id, "ls /_users/me").await.0,
         StatusCode::NOT_FOUND
     );
 }
@@ -207,16 +207,16 @@ async fn chroot_blocks_receiver_qualified_dispatch_and_saved_private_contexts() 
     let _origin = Device::new(&relay, "alice", "default");
     let _other = Device::new(&relay, "alice", "other");
     let id = initialize(&relay, "alice", "/").await;
-    let private = successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
+    let private = successful(shell(&relay, "alice", &id, "cd /_users/me/other/work").await);
     let context = private["structuredContent"]["context"].as_str().unwrap();
     successful(shell(&relay, "alice", &id, "chroot /work").await);
     for command in [
-        "ls /_hosts".to_owned(),
-        "ls /_hosts/other/work".to_owned(),
-        "stat /_hosts/default".to_owned(),
+        "ls /_users/me".to_owned(),
+        "ls /_users/me/other/work".to_owned(),
+        "stat /_users/me/default".to_owned(),
         format!("resume {context} ls /"),
         "net help".to_owned(),
-        "download {\"path\":\"/_hosts/other/work\"}".to_owned(),
+        "download {\"path\":\"/_users/me/other/work\"}".to_owned(),
     ] {
         let (status, result) = shell(&relay, "alice", &id, &command).await;
         assert_eq!(status, StatusCode::OK, "{command}");
@@ -268,13 +268,13 @@ async fn borrowed_root_scope_updates_the_original_without_rebinding_the_caller()
     );
     let location = successful(shell(&relay, "alice", &a, "pwd").await);
     assert_eq!(location["structuredContent"]["root"], "/work");
-    let (_, denied) = shell(&relay, "alice", &a, "ls /_hosts/other/work").await;
+    let (_, denied) = shell(&relay, "alice", &a, "ls /_users/me/other/work").await;
     assert_eq!(denied["result"]["isError"], true);
     let (_, denied) = shell(&relay, "alice", &a, &format!("resume {context_b} ls /")).await;
     assert_eq!(denied["result"]["isError"], true);
     let location = successful(shell(&relay, "alice", &b, "pwd").await);
     assert_eq!(location["structuredContent"]["root"], "/");
-    successful(shell(&relay, "alice", &b, "ls /_hosts/other/work").await);
+    successful(shell(&relay, "alice", &b, "ls /_users/me/other/work").await);
 }
 
 #[tokio::test(start_paused = true)]
@@ -292,7 +292,7 @@ async fn bound_qualified_activity_preserves_original_shell_state() {
     // must renew too, or the valid request at 560s sees an expired origin.
     for seconds in [240, 30, 290] {
         elapse(seconds).await;
-        let result = successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
+        let result = successful(shell(&relay, "alice", &id, "cd /_users/me/other/work").await);
         assert!(
             result["structuredContent"]["context"]
                 .as_str()
@@ -311,7 +311,7 @@ async fn bound_qualified_activity_preserves_original_shell_state() {
     elapse(301).await;
     // A qualified command can still address another device while the old
     // origin has expired, but a failed ping must not silently recreate it.
-    successful(shell(&relay, "alice", &id, "ls /_hosts").await);
+    successful(shell(&relay, "alice", &id, "ls /_users/me").await);
     assert_eq!(
         shell(&relay, "alice", &id, "help").await.0,
         StatusCode::NOT_FOUND
@@ -325,7 +325,7 @@ async fn bound_wrong_owner_does_not_renew_origin() {
     let id = initialize(&relay, "alice", "/").await;
     elapse(240).await;
     assert_eq!(
-        shell(&relay, "bob", &id, "ls /_hosts").await.0,
+        shell(&relay, "bob", &id, "ls /_users/me").await.0,
         StatusCode::NOT_FOUND
     );
     elapse(61).await;
@@ -342,7 +342,7 @@ async fn bound_receiver_mapping_still_expires_without_activity() {
     let id = initialize(&relay, "alice", "/").await;
     elapse(3601).await;
     assert_eq!(
-        shell(&relay, "alice", &id, "ls /_hosts").await.0,
+        shell(&relay, "alice", &id, "ls /_users/me").await.0,
         StatusCode::NOT_FOUND
     );
     assert!(
@@ -363,7 +363,7 @@ async fn offline_bound_origin_does_not_delay_another_device() {
     drop(origin);
     elapse(310).await;
     let before = Instant::now();
-    successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
+    successful(shell(&relay, "alice", &id, "cd /_users/me/other/work").await);
     assert!(before.elapsed() < ASSIGN_TIMEOUT);
 }
 
@@ -381,7 +381,7 @@ async fn unresponsive_origin_ping_is_bounded_for_another_device() {
     let held_channel = stalled.park().unwrap();
     register(&relay, "alice", "default", &stalled);
     let before = Instant::now();
-    successful(shell(&relay, "alice", &id, "cd /_hosts/other/work").await);
+    successful(shell(&relay, "alice", &id, "cd /_users/me/other/work").await);
     assert_eq!(before.elapsed(), ASSIGN_TIMEOUT);
     // A real origin ping was sent; the timeout did not rebind the root.
     assert!(held_channel.await.is_ok());
@@ -477,9 +477,9 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
     });
     let session = initialize(&relay, "alice", "/").await;
     let commands = json!({"commands":[
-        "read /_hosts/faulty/files/note",
-        r#"write {"path":"/_hosts/faulty/files/note","text":"committed"}"#,
-        r#"write {"path":"/_hosts/faulty/files/later","text":"must not run"}"#
+        "read /_users/me/faulty/files/note",
+        r#"write {"path":"/_users/me/faulty/files/note","text":"committed"}"#,
+        r#"write {"path":"/_users/me/faulty/files/later","text":"must not run"}"#
     ]});
     let (status, rpc) = shell(&relay, "alice", &session, &format!("batch {commands}")).await;
     assert_eq!(status, StatusCode::OK, "{rpc}");
@@ -504,9 +504,9 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
         "unchanged"
     );
     let commands = json!({"commands":[
-        "read /_hosts/faulty/files/note",
-        r#"append {"path":"/_hosts/faulty/files/note","text":"-lost"}"#,
-        r#"write {"path":"/_hosts/faulty/files/later","text":"must not run"}"#
+        "read /_users/me/faulty/files/note",
+        r#"append {"path":"/_users/me/faulty/files/note","text":"-lost"}"#,
+        r#"write {"path":"/_users/me/faulty/files/later","text":"must not run"}"#
     ]});
     let (status, rpc) = shell(&relay, "alice", &session, &format!("batch {commands}")).await;
     // Wait until the fixture driver and all connection tasks release their

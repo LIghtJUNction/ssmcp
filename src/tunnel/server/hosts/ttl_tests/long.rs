@@ -133,7 +133,9 @@ async fn advance_while_call_is_pending(seconds: u64) {
 fn start_call(relay: &Arc<Relay>, id: &HeaderValue) -> JoinHandle<(StatusCode, Value)> {
     let relay = relay.clone();
     let id = id.clone();
-    tokio::spawn(async move { shell(&relay, "alice", &id, "exec /_hosts/slow/tool/wait {}").await })
+    tokio::spawn(
+        async move { shell(&relay, "alice", &id, "exec /_users/me/slow/tool/wait {}").await },
+    )
 }
 
 #[tokio::test(start_paused = true)]

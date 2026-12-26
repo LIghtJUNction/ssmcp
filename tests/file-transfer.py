@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("https-tunnel.py")))
 DEVICE = "transfer-device"
-PREFIX = f"/_hosts/{DEVICE}"
+PREFIX = f"/_users/me/{DEVICE}"
 LARGE_BYTES = 17 * 1024 * 1024
 
 
@@ -147,7 +147,7 @@ ca_file = "{cert}"
         with FIXTURE["running"]([client, "-F", config, "--background", "fixture"], env) as (publisher, _):
             FIXTURE["wait_for_publisher"](control, publisher, "fixture-oauth:1")
             with contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")) as meta:
-                names = {e["name"] for e in meta.structured("ls /_hosts")["entries"]}
+                names = {e["name"] for e in meta.structured("ls /_users/me")["entries"]}
                 assert DEVICE in names, names
 
                 # One MCP ticket carries metadata; a single HTTPS body carries 17 MiB.
@@ -434,7 +434,7 @@ ca_file = "{cert}"
                     denied(meta, "upload", PREFIX + "/files/escape-dir/new.bin",
                            size=1, sha256=digest(b"x"))
                 with contextlib.closing(raw()) as connection:
-                    connection.request("POST", "/mcp/_hosts/" + DEVICE + "/_/transfer",
+                    connection.request("POST", "/mcp/_users/me/" + DEVICE + "/_/transfer",
                                        body="{}", headers={"Content-Type": "application/json"})
                     with connection.getresponse() as response:
                         assert response.status == 404
@@ -499,7 +499,7 @@ def verify_access(client, daemon, meter, root):
             stack.callback(owner.close)
             stack.callback(other_client.close)
             site.start_publishers(owner)
-            path = "/_hosts/light/docs/outside.txt"
+            path = "/_users/me/light/docs/outside.txt"
             assert owner.read(path) == "outside the shared directory\n"
 
             def request(method, url, body=None):
@@ -534,17 +534,17 @@ def verify_access(client, daemon, meter, root):
             checks.append("issued download capability rechecks lock and its original client identity")
 
             payload = b"must remain unpublished"
-            upload_path = "/_hosts/light/docs/blocked-new.bin"
+            upload_path = "/_users/me/light/docs/blocked-new.bin"
             item = owner.structured("upload " + json.dumps({
                 "path": upload_path, "size": len(payload),
                 "sha256": digest(payload), "overwrite": False,
             }))
-            access["configure"](owner, "/_hosts/light/docs", mode="0500")
+            access["configure"](owner, "/_users/me/light/docs", mode="0500")
             assert 400 <= request("PUT", item["url"], payload)[0] < 500
             assert not (site.root / "docs" / "blocked-new.bin").exists()
             access["denied"](
                 owner.command("upload " + json.dumps({
-                    "path": "/_hosts/light/docs/also-blocked.bin",
+                    "path": "/_users/me/light/docs/also-blocked.bin",
                     "size": len(payload), "sha256": digest(payload),
                 })), "upload cannot bypass receiver parent-directory read-only policy",
             )

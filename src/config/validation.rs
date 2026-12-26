@@ -119,7 +119,6 @@ mod tests {
             split_destination("alice@relay.example.com"),
             Some((Some("alice"), "relay.example.com"))
         );
-        assert!(reserved_mount("/_hosts"));
         assert!(reserved_mount("/_users/alice"));
         assert!(reserved_mount("/_custom"));
         assert!(!reserved_mount("/notes"));

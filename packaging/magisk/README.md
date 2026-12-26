@@ -32,7 +32,7 @@ Open **Action → Plugins → Unix command-line environment → Configuration** 
 Both `/bash` and the compatibility path `/bin/sh` start the bundled Bash. To check the identities, replace `my-phone` in this command with the published device name.
 
 ```sh
-exec /_hosts/my-phone/bash -- id -u; sudo id -u; id -u
+exec /_users/<owner>/my-phone/bash -- id -u; sudo id -u; id -u
 ```
 
 With the default policy, the expected IDs are 9999, 0 and 9999. **Anyone allowed to run this shell can run arbitrary commands as root with sudo by default.** Enable verification before sharing the shell if you need to approve commands on the phone.

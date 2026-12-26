@@ -110,10 +110,10 @@ def verify_modern(connect, token):
 
     local = {VERSION: MODERN, CAPABILITIES: {}, "ssmcp/agentId": os.urandom(16).hex()}
     catalog = request("tools/call", {"name": "shell", "_meta": {**local, "ssmcp/agentHost": "default"},
-                                     "arguments": {"command": "ls /_hosts"}})
+                                     "arguments": {"command": "ls /_users/me"}})
     notice = {"type": "text", "text": "你当前所处环境就是这台主机。"}
     assert notice not in catalog["content"]
-    call = {"name": "shell", "_meta": local, "arguments": {"command": "ls /_hosts/default"}}
+    call = {"name": "shell", "_meta": local, "arguments": {"command": "ls /_users/me/default"}}
     first = request("tools/call", call)
     again = request("tools/call", call)
     assert first["structuredContent"] == again["structuredContent"]
@@ -131,7 +131,7 @@ def verify_modern(connect, token):
     send = "agent send " + json.dumps({"to": address, "text": "ready"})
     sent = request("tools/call", {"name": "shell", "arguments": {"command": send}, "_meta": other})
     assert sent["structuredContent"]["queued"]
-    args = {"name": "shell", "arguments": {"command": "ls /_hosts"}}
+    args = {"name": "shell", "arguments": {"command": "ls /_users/me"}}
     assert request("tools/call", args)["structuredContent"]["entries"]
     received = request("tools/call", {**args, "_meta": {**meta, "ssmcp.dev/terminal": "text"}})
     assert "structuredContent" not in received and len(received["content"]) == 2, received
@@ -139,7 +139,7 @@ def verify_modern(connect, token):
     assert inbox["address"] == address and inbox["messages"][0]["id"] == sent["structuredContent"]["id"]
     sender = request("tools/call", {"name": "shell", "arguments": {"command": "agent whoami"}, "_meta": other})
     assert address != inbox["messages"][0]["from"] == sender["structuredContent"]["address"]
-    for cmd in ["ls /_hosts", "ls /", "ls /_hosts/default"]:
+    for cmd in ["ls /_users/me", "ls /", "ls /_users/me/default"]:
         call = {"name": "shell", "arguments": {"command": cmd}}
         entries = request("tools/call", call)["structuredContent"]["entries"]
         lines = "\n".join(e["name"] + ("/" if e["kind"] == "directory" else "") for e in entries)
@@ -161,7 +161,7 @@ def verify_modern(connect, token):
     request("tools/list", headers={"MCP-Protocol-Version": "2025-11-25"}, status=400, code=-32020)
     request("tools/list", {"_meta": {VERSION: MODERN}}, status=400, code=-32602)
     request("ping", status=404, code=-32601)
-    for cmd in ["ls /", "ls /_hosts/default", "ls /_hosts && ls /_hosts/default"]:
+    for cmd in ["ls /", "ls /_users/me/default", "ls /_users/me && ls /_users/me/default"]:
         result = request("tools/call", {"name": "shell", "arguments": {"command": cmd}})
         assert not result.get("isError"), result
 
@@ -346,7 +346,7 @@ def automatic_endpoint(connect, process, token):
         assert process.poll() is None
         catalog = Meta(connect, token)
         try:
-            entries = catalog.structured("ls /_hosts")["entries"]
+            entries = catalog.structured("ls /_users/me")["entries"]
             for entry in entries:
                 if entry["name"].startswith("_auto-"):
                     return entry["path"]
@@ -363,7 +363,7 @@ def wait_for_publisher(connect, process, token, prefix="/mcp", wait_seconds=5):
     while process.poll() is None and time.monotonic() < deadline:
         try:
             with contextlib.closing(Meta(connect, token)) as shell:
-                last = shell.structured("ls /_hosts")["entries"]
+                last = shell.structured("ls /_users/me")["entries"]
                 if last and (not expected or any(entry["path"] == expected for entry in last)):
                     return
         except (AssertionError, OSError) as error:
@@ -582,7 +582,7 @@ def verify_agent_mail(connect, token, scope, foreign=None):
         for method in ("ping", "tools/list"):
             status, _, reply = peer.request(method)
             assert status == 200 and "result" in reply and receipt["id"] not in json.dumps(reply) and "content" not in reply["result"]
-        delivered = peer.shell("ls /_hosts")
+        delivered = peer.shell("ls /_users/me")
         assert delivered["structuredContent"]["entries"] and len(delivered["content"]) == 2, delivered
         inbox = json.loads(delivered["content"][1]["text"])["agent_inbox"]
         assert inbox["address"] == target and inbox["remaining"] == 0 and inbox["untrusted"] is True
@@ -593,7 +593,7 @@ def verify_agent_mail(connect, token, scope, foreign=None):
 
         # Deliver once per outer tool call, never to a pipeline stage or its stdout.
         sender.structured(send)
-        program = peer.shell("ls /_hosts && ls /_hosts/default")
+        program = peer.shell("ls /_users/me && ls /_users/me/default")
         assert not program.get("isError") and "agent_inbox" not in program["structuredContent"]["stdout"]
         assert json.loads(program["content"][1]["text"])["agent_inbox"]["messages"][0]["text"] == text
         sender.structured(send)
@@ -741,14 +741,14 @@ def verify_device_files(connect, token, device):
         assert shell.structured('ls {"path":"/"}') == shell.structured("ls /")
         assert shell.structured('ls {"path":""}') == shell.structured("ls /")
         assert shell.structured("ls " + json.dumps({"path": device})) == shell.structured(f"ls {device}")
-        assert shell.structured('ls {"path":"/_hosts"}') == shell.structured("ls /_hosts")
+        assert shell.structured('ls {"path":"/_users/me"}') == shell.structured("ls /_users/me")
         status, _, message = shell.request("tools/call", {"name":"shell", "arguments":{"command":"ls /"},
                                                        "_meta":{"ssmcp.dev/terminal":"text"}})
         compact = message["result"]
         assert status == 200 and "structuredContent" not in compact
-        assert "_hosts/" in compact["content"][0]["text"].splitlines(), compact
+        assert "_users/" in compact["content"][0]["text"].splitlines(), compact
         assert shell.structured("ls /")["entries"]
-        assert shell.shell('ls {"path":"/_hosts","unexpected":true}')["isError"]
+        assert shell.shell('ls {"path":"/_users/me","unexpected":true}')["isError"]
         note = f"{device}/native-files/device notes.txt"
         for verb, fields, status in (
             ("create", {"text": "first"}, "created"),
@@ -1027,13 +1027,13 @@ public_url = "https://localhost:{tls_port}"
         return oauth_fixture_connection(upstream_connect(), token_key, origin)
 
     def wait_for_account_publisher(process, token, prefix="/mcp"):
-        expected = "/_hosts/default" if prefix == "/mcp" else prefix.removeprefix("/mcp")
+        expected = "/_users/me/default" if prefix == "/mcp" else prefix.removeprefix("/mcp")
         deadline = time.monotonic() + 5
         catalog = Meta(connect, token)
         try:
             while process.poll() is None and time.monotonic() < deadline:
                 if any(entry.get("path") == expected
-                       for entry in catalog.structured("ls /_hosts")["entries"]):
+                       for entry in catalog.structured("ls /_users/me")["entries"]):
                     return
                 time.sleep(0.03)
             raise AssertionError("account publisher unavailable")
@@ -1132,7 +1132,7 @@ public_url = "https://localhost:{tls_port}"
             wait_for_listener(process, tls_port)
             assert request(connect(), "GET", "/mcp")[0] == 401
             offline = Meta(connect, token)
-            assert offline.structured("ls /_hosts")["entries"] == []
+            assert offline.structured("ls /_users/me")["entries"] == []
             assert offline.shell("read /AGENTS.md")["isError"]
             assert offline.shell("read /SKILLS.md")["isError"]
             assert offline.shell("read /_users/me/AGENTS.md")["isError"]
@@ -1147,10 +1147,10 @@ public_url = "https://localhost:{tls_port}"
             assert rejected.returncode and b"403" in rejected.stderr
             with running([client, "-F", publisher_file, "dev"], publisher_env) as (publisher, _):
                 wait_for_account_publisher(publisher, token)
-                verify_agent_mail(connect, token, "/_hosts/default")
+                verify_agent_mail(connect, token, "/_users/me/default")
                 with contextlib.closing(Meta(connect, token)) as shell:
                     assert shell.shell("read /AGENTS.md")["isError"]
-                    assert shell.shell("read /_hosts/default/AGENTS.md")["isError"]
+                    assert shell.shell("read /_users/me/default/AGENTS.md")["isError"]
                     assert shell.shell("read /_users/me/AGENTS.md")["isError"]
                     assert shell.shell("ls /_skills")["isError"]
                 verify_mount(connect, token, "/mcp/notes", 128)
@@ -1160,8 +1160,8 @@ public_url = "https://localhost:{tls_port}"
                     verify_mount(connect, token, f"{edge_endpoint}/notes", 128)
                     account_root = Meta(connect, token)
                     try:
-                        assert {entry["path"] for entry in account_root.structured("ls /_hosts")["entries"]} == {
-                            "/_hosts/default", edge_endpoint.removeprefix("/mcp"),
+                        assert {entry["path"] for entry in account_root.structured("ls /_users/me")["entries"]} == {
+                            "/_users/me/default", edge_endpoint.removeprefix("/mcp"),
                         }
                     finally:
                         account_root.close()
@@ -1191,7 +1191,7 @@ public_url = "https://localhost:{tls_port}"
                                         devices.enter_context(running([client, "-F", one, "dev"], own_env))
                                         for _ in range(8)
                                     ]
-                                    catalog = Meta(connect, own_token, "/mcp/_hosts")
+                                    catalog = Meta(connect, own_token, "/mcp/_users/me")
                                     devices.callback(catalog.close)
                                     deadline = time.monotonic() + 10
                                     for extra, logs in extras:
@@ -1413,7 +1413,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
         assert exchange(connect(), "GET", "/mcp/other", headers=with_token)[0] == 401
         assert exchange(connect(), "GET", "/tunnel/fixture-admin", headers=with_token)[0] == 401
         current = Meta(connect, issued["access_token"])
-        assert current.structured("ls /_hosts")["entries"] == []
+        assert current.structured("ls /_users/me")["entries"] == []
         current.close()
 
         values = {"grant_type": "refresh_token", "refresh_token": issued["refresh_token"], "resource": resource}
@@ -1427,7 +1427,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
         assert json.loads(body)["refresh_token"] != issued["refresh_token"]
         failed(token(values), "invalid_grant")
         refreshed = Meta(connect, json.loads(body)["access_token"])
-        assert refreshed.structured("ls /_hosts")["entries"] == []
+        assert refreshed.structured("ls /_users/me")["entries"] == []
         refreshed.close()
 
     legacy = {"grant_type": "refresh_token", "client_id": old_client,
@@ -1440,7 +1440,7 @@ def verify_mcp_oauth(connect, local, origin, web, old_client, old_refresh):
     assert 0 < migrated["expires_in"] <= 400
     assert form("/oauth/token", legacy)[0] == 400
     restored = Meta(connect, migrated["access_token"])
-    assert restored.structured("ls /_hosts")["entries"] == []
+    assert restored.structured("ls /_users/me")["entries"] == []
     restored.close()
     assert form("/oauth/token", dict(legacy, refresh_token=migrated["refresh_token"]))[0] == 200
 
@@ -2401,7 +2401,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             # Raw mount URLs never become a second MCP endpoint, online or offline.
             assert request("GET", "/mcp/notes", headers=bearer(alice))[0] == 404
             deadline = time.monotonic() + 5
-            while offline.structured("ls /_hosts")["entries"]:
+            while offline.structured("ls /_users/me")["entries"]:
                 assert time.monotonic() < deadline, "publisher stayed in the root catalog after exit"
                 time.sleep(0.03)
             assert offline.shell("stat /notes")["isError"]
@@ -2521,14 +2521,14 @@ ca_file = {json.dumps(str(cert.resolve()))}
                 with running([client, "-F", meta_config, "dev"], meta_env) as (secondary, _):
                     endpoint = automatic_endpoint(connect, secondary, alice)
                     wait_for_publisher(connect, secondary, alice, endpoint)
-                    assert "_hosts" in [entry["name"] for entry in initial.structured("ls /")["entries"]]
-                    devices = initial.structured("ls /_hosts")["entries"]
+                    assert "_users" in [entry["name"] for entry in initial.structured("ls /")["entries"]]
+                    devices = initial.structured("ls /_users/me")["entries"]
                     assert {entry["path"] for entry in devices} == {
-                        "/_hosts/default", endpoint.removeprefix("/mcp"),
+                        "/_users/me/default", endpoint.removeprefix("/mcp"),
                     }
                     isolated = Meta(connect, bob)
                     try:
-                        assert isolated.structured("ls /_hosts")["entries"] == []
+                        assert isolated.structured("ls /_users/me")["entries"] == []
                         assert isolated.shell(f"exec {endpoint.removeprefix('/mcp')}/meta/cat/http")["isError"]
                         assert isolated.shell(f"read {endpoint.removeprefix('/mcp')}/SKILLS.md")["isError"]
                         assert isolated.shell(f"read {endpoint.removeprefix('/mcp')}/_skills/ssmcp/SKILL.md")["isError"]
@@ -2609,7 +2609,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         f"resume {root_context} cd /meta/cat/http"
                     )["context"] == root_context
                     with running([client, "-F", meta_config, "dev"], meta_env) as (replacement, _):
-                        wait_for_publisher(connect, replacement, alice, "/mcp/_hosts/default")
+                        wait_for_publisher(connect, replacement, alice, "/mcp/_users/me/default")
                         assert session.request("tools/list")[0] == 200
                         with contextlib.closing(Meta(connect, alice)) as fresh:
                             fresh_context = fresh.structured("cd /meta/cat/http")["context"]

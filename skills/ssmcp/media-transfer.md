@@ -4,7 +4,7 @@ Choose a mounted final path when possible. On Android the native publisher reque
 
 ## Transfer large files
 
-For a ChatGPT conversation or Library file, call `receive_file` at the authenticated account root with `file` and an explicit mounted `destination`. If only `shell` exposes a file input, pass `file` alongside `command` and use a command such as `receive_file {"destination":"/_hosts/PHONE/files/video.mp4"}`. Replace the example device and path with an existing writable mount.
+For a ChatGPT conversation or Library file, call `receive_file` at the authenticated account root with `file` and an explicit mounted `destination`. If only `shell` exposes a file input, pass `file` alongside `command` and use a command such as `receive_file {"destination":"/_users/<owner>/PHONE/files/video.mp4"}`. Replace the example device and path with an existing writable mount.
 
 Follow the client’s advertised file input. For an absolute path, materialize the file and pass its existing path. For a file picker, select the file. The `openai/fileParams` adapter expands the selection into a file object. The receiver fetches the bytes and forwards them over the authorized device connection.
 
@@ -19,8 +19,8 @@ A network-enabled Python 3 sandbox with an already-authorized consumer token and
 For a file already on one of your connected devices, use `transfer` to copy it to another configured native mount:
 
 ```text
-transfer /_hosts/PHONE/transfers/video.mp4 /_hosts/COMPUTER/transfers/video.mp4
-transfer {"source":"/_hosts/COMPUTER/transfers/演示 视频.mp4","destination":"/_hosts/PHONE/transfers/演示 视频.mp4","overwrite":false}
+transfer /_users/<owner>/PHONE/transfers/video.mp4 /_users/<owner>/COMPUTER/transfers/video.mp4
+transfer {"source":"/_users/<owner>/COMPUTER/transfers/演示 视频.mp4","destination":"/_users/<owner>/PHONE/transfers/演示 视频.mp4","overwrite":false}
 transfer status ID
 transfer list
 transfer resume ID
@@ -34,8 +34,8 @@ For a file on the HTTP client's machine, use a transfer URL for screenshots, rec
 Call these commands at the root shell with your own device's absolute mounted path:
 
 ```text
-upload {"path":"/_hosts/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
-download {"path":"/_hosts/DEVICE/files/archive.bin"}
+upload {"path":"/_users/<owner>/DEVICE/files/archive.bin","size":17825792,"sha256":"<64 lowercase hexadecimal characters>","overwrite":false}
+download {"path":"/_users/<owner>/DEVICE/files/archive.bin"}
 ```
 
 Use the exact `url` returned in `structuredContent`. Upload raw bytes with HTTP PUT and a known Content-Length; download with GET. These temporary URLs authorize one file and direction, expire within 15 minutes, and must be kept private. They do not disclose the original bearer token. If the result contains `requires_authorization: true`, every GET, PUT, HEAD, or DELETE must include `Authorization: Bearer <the token that created the URL>`; this applies to WAG workload transfers, and a renewed token requires a new URL. Transfers support files up to 8 GiB; original credentials, access permissions, and mount restrictions remain enforced.

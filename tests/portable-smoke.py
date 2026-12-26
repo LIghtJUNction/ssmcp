@@ -215,7 +215,7 @@ def verify_shell_scripts(connect, token, shell):
     script = """for word in one two; do
     if [ "$word" = two ]; then printf '%s' "$word"; fi
 done | tr a-z A-Z"""
-    for path in ("/sh", "/_hosts/default/sh"):
+    for path in ("/sh", "/_users/me/default/sh"):
         result = shell.structured(f"exec {path} -- {script}")
         assert result == {"stdout": "TWO", "stderr": "", "exitCode": 0}, result
 
@@ -228,10 +228,10 @@ done | tr a-z A-Z"""
 
     piped = shell.structured("read /note | exec /sh -- tr a-z A-Z")
     assert piped["stdout"] == "NATIVE NOTE\n" and piped["exitCode"] == 0, piped
-    qualified = shell.structured("read /_hosts/default/note | exec /_hosts/default/sh -- tr a-z A-Z")
+    qualified = shell.structured("read /_users/me/default/note | exec /_users/me/default/sh -- tr a-z A-Z")
     assert qualified == piped, qualified
-    assert shell.structured("ls /_hosts | exec /sh -- grep -c default")["stdout"] == "1\n"
-    assert shell.structured("ls / | exec /sh -- grep -c _hosts")["stdout"] == "1\n"
+    assert shell.structured("ls /_users/me | exec /sh -- grep -c default")["stdout"] == "1\n"
+    assert shell.structured("ls / | exec /sh -- grep -c _users")["stdout"] == "1\n"
     fallback = shell.shell("stat /missing || read /note")
     assert not fallback.get("isError") and fallback["structuredContent"]["stdout"] == "native note\n", fallback
 
@@ -242,13 +242,13 @@ done | tr a-z A-Z"""
     source = "exec /sh " + json.dumps({"args": ["-c", "printf '%0196608d' 1"]})
     assert shell.structured(source + " | exec /sh -- head -c 1")["stdout"] == "0"
     with contextlib.closing(Meta(connect, token)) as other:
-        saved = other.structured("cd /_hosts/default/files")["context"]
+        saved = other.structured("cd /_users/me/default/files")["context"]
         failed = shell.shell(f"resume {saved} stat missing && read note.txt")
         assert failed["isError"] and failed["structuredContent"]["exitCode"] != 0, failed
         context = other.structured("cd /files")["context"]
     with contextlib.closing(Meta(connect, token, "/mcp/files")) as confined:
         assert confined.shell("read note.txt | exec /sh -- cat")["isError"]
-        assert confined.shell("read note.txt | exec /_hosts/default/sh -- cat")["isError"]
+        assert confined.shell("read note.txt | exec /_users/me/default/sh -- cat")["isError"]
     resumed = shell.structured(f"resume {context} exec /sh -- cat note.txt")
     assert resumed["stdout"] == "native note\n" and resumed["exitCode"] == 0, resumed
 
@@ -526,11 +526,11 @@ ca_file = "cert.pem"
                     if name == "from-pipe":
                         launched.stdin.write(direct.encode())
                     launched.stdin.close()
-                    endpoint = "/mcp/_hosts/" + name
+                    endpoint = "/mcp/_users/me/" + name
                     FIXTURE["wait_for_publisher"](connect, launched, token, endpoint)
                     with contextlib.closing(Meta(connect, token)) as device:
-                        assert device.structured(f"read /_hosts/{name}/sample")["text"] == "first"
-                        assert device.shell(f"stat /_hosts/{name}/demo")["isError"]
+                        assert device.structured(f"read /_users/me/{name}/sample")["text"] == "first"
+                        assert device.shell(f"stat /_users/me/{name}/demo")["isError"]
                 finally:
                     if launched.poll() is None:
                         launched.terminate()
@@ -550,7 +550,7 @@ ca_file = "cert.pem"
                 while time.monotonic() < deadline:
                     assert local.poll() is None
                     with contextlib.closing(Meta(connect, token)) as catalog:
-                        names = {entry["name"] for entry in catalog.structured("ls /_hosts")["entries"]}
+                        names = {entry["name"] for entry in catalog.structured("ls /_users/me")["entries"]}
                         candidates = {n for n in names if n.lower() == socket.gethostname().lower() or re.fullmatch(r"device-[0-9a-f]{32}", n)}
                         if len(candidates) == 1:
                             name = candidates.pop()
@@ -558,7 +558,7 @@ ca_file = "cert.pem"
                             if reported is not None:
                                 assert name == reported
                             reported = name
-                            assert catalog.structured(f"read /_hosts/{name}/sample")["text"] == "first"
+                            assert catalog.structured(f"read /_users/me/{name}/sample")["text"] == "first"
                             break
                     time.sleep(0.1)
                 else:

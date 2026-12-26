@@ -11,7 +11,7 @@ Users choose their own device-root-relative mount keys; configured sources are e
 | Path | Meaning |
 |---|---|
 | `/path` | Current device-relative mount key |
-| `/_hosts/<device>/path`, `/_users/<account>/~<device>/path` | Current canonical access paths |
+| `/_users/<owner>/<device>/path`, `/_users/<account>/~<device>/path` | Current canonical access paths |
 | `/mnt/<device>/path` | Negotiated FHS read-only preview of the same resource |
 | `/home/<account>` | Privacy-filtered preview; device-qualified references require existing access |
 | User-chosen publication prefix | Proposed primary display route; no fixed category or device-name prefix required |

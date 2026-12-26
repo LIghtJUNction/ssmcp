@@ -37,7 +37,7 @@ pub(crate) fn tool() -> Value {
                 "interpreter": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Mounted executable path (e.g. /_users/OWNER/phone/bash; legacy /_hosts/phone/bash is deprecated). Runs command verbatim with -c on that device."
+                    "description": "Mounted executable path (e.g. /_users/OWNER/phone/bash). Runs command verbatim with -c on that device."
                 },
                 "path": {
                     "type": "string",
@@ -486,13 +486,13 @@ mod tests {
         assert!(Request::parse(&json!({"timeout_ms": 999_999})).is_err());
         assert!(Request::parse(&json!({"poll_interval_ms": 10})).is_err());
 
-        let req = Request::parse(&json!({"path": "/_hosts/phone/a", "mode": "read"})).unwrap();
+        let req = Request::parse(&json!({"path": "/_users/me/phone/a", "mode": "read"})).unwrap();
         assert_eq!(req.trigger, Trigger::Change);
         assert!(req.probe_command.unwrap().starts_with("read "));
 
         let req = Request::parse(&json!({
             "command": "echo hi",
-            "interpreter": "/_hosts/light/bash"
+            "interpreter": "/_users/me/light/bash"
         }))
         .unwrap();
         assert_eq!(req.trigger, Trigger::NonEmpty);
@@ -528,7 +528,7 @@ mod tests {
     #[tokio::test]
     async fn triggers_on_change_with_auto_baseline() {
         let req = Request::parse(&json!({
-            "path": "/_hosts/phone/inbox",
+            "path": "/_users/me/phone/inbox",
             "timeout_ms": 2000,
             "poll_interval_ms": 100
         }))

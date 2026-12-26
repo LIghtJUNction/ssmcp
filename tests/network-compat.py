@@ -60,8 +60,8 @@ def pair(client, daemon, root, expect_network):
         publisher, _ = stack.enter_context(FX["running"]([client, "-F", config, "--background", "fixture"], env))
         FX["wait_for_publisher"](connection, publisher, "fixture-oauth:1")
         with contextlib.closing(CompatMeta(connection, "fixture-oauth:1")) as meta:
-            assert "compat" in {v["name"] for v in meta.structured("ls /_hosts")["entries"]}
-            response = meta.shell("read /_hosts/compat/files/compat.txt")
+            assert "compat" in {v["name"] for v in meta.structured("ls /_users/me")["entries"]}
+            response = meta.shell("read /_users/me/compat/files/compat.txt")
             # v0.20's separate filesystem grammar/catalog change requires a
             # paired receiver/publisher upgrade. Mixed catalogs must fail closed;
             # never reinterpret legacy tool execution as native file execution.
@@ -75,7 +75,7 @@ def pair(client, daemon, root, expect_network):
                 assert result["structuredContent"]["exits"][0]["available"] is False, result
             else:
                 assert result.get("isError"), result
-            response = meta.shell('write {"path":"/_hosts/compat/files/compat.txt","text":"compatible write"}')
+            response = meta.shell('write {"path":"/_users/me/compat/files/compat.txt","text":"compatible write"}')
             if expect_network:
                 assert response.get("isError") and "catalog" in json.dumps(response), response
                 assert (files / "compat.txt").read_text() == "ordinary mounts still work\n"

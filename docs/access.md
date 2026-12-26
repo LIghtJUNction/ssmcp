@@ -12,18 +12,18 @@ SSMCP 对外只提供一个 shell，以及由文件、目录和权限位组成�
 | `/_users/` | 当前账号自己，以及主动公开连接名的用户。 | 现行 |
 | `/_users/lightjunction/` | `lightjunction` 的设备列表（目标规范：统一只放设备目录，不再平铺默认设备根目录）。 | 目标规范 |
 | `/_users/lightjunction/light/notes` | `lightjunction` 的 `light` 设备上的 `/notes` 挂载（无 `_hosts`、无 `~` 前缀）。 | 目标规范 |
-| `/_hosts/`、`/_hosts/light/notes` | 旧版当前账号设备列表与挂载入口。 | **待淘汰（兼容层）** |
+| `/_users/<owner>/`、`/_users/<owner>/light/notes` | 旧版当前账号设备列表与挂载入口。 | **待淘汰（兼容层）** |
 | `/_host/` | 旧版当前会话默认设备入口。 | **待淘汰（兼容层）** |
 | `/_users/lightjunction/~light/notes` | 旧版用 `~` 区分设备名与默认设备一级目录的共享路径。 | **待淘汰（兼容层）** |
 
-> **迁移说明（淘汰 `/_host`、`/_hosts` 与 `~` 前缀）**：新客户端与新文档统一使用 **`/_users/<owner>/<device>/<mount>`**。`/_hosts/`、`/_host/` 与 `~<device>` 仅在服务端过渡期保留兼容，待现有调用方切换完毕后从路由中移除。
+> **迁移说明（淘汰 `/_host`、`/_users` 与 `~` 前缀）**：新客户端与新文档统一使用 **`/_users/<owner>/<device>/<mount>`**。`/_users/<owner>/`、`/_host/` 与 `~<device>` 仅在服务端过渡期保留兼容，待现有调用方切换完毕后从路由中移除。
 
 用户投影隐藏根下 `_` 开头的特殊入口，并拒绝通过这些路径进入其他命名空间。资源本身仍须经过访问权限和口令锁检查。
 
 用户的连接名默认不在其他人的 `ls /_users` 结果中列出。公开连接名只允许别人看见名称；进入目录、列举子项、读取文件和执行文件需要各自的权限。隐藏连接名后，已经获得指定资源授权的接收人仍可使用完整共享路径访问。
 
 ```text
-ls /_hosts
+ls /_users
 ls /_host
 ls /_users
 ls /_users/lightjunction/~light/notes
@@ -53,31 +53,31 @@ ls /_users/lightjunction/~light/notes
 模型和命令行使用相同的文件路径。`stat` 返回 `kind` 和四位八进制 `mode`；`kind` 只有 `file`、`directory`。 MCP 可执行文件的参数说明通过 `read` 读取，受文件 `r` 控制；无读取权限时，`stat` 和 `ls` 不返回其描述或输入输出 schema。`ls` 列出目录，或返回指定文件自身的元数据。
 
 ```text
-ls /_hosts/light
-stat /_hosts/light/bin/report
-read /_hosts/light/tools/build
-exec /_hosts/light/tools/build {"target":"test"}
-exec /_hosts/light/bin/report {"args":["--format","json"]}
+ls /_users/light
+stat /_users/<owner>/light/bin/report
+read /_users/<owner>/light/tools/build
+exec /_users/<owner>/light/tools/build {"target":"test"}
+exec /_users/<owner>/light/bin/report {"args":["--format","json"]}
 ```
 
 `exec PATH JSON` 直接执行文件。MCP 文件接收该工具的 JSON 参数对象；本机程序接收 `{"args":["参数1","参数2"]}`。路径含空格时使用 `exec {"path":"/路径/程序","args":{...}}`。不需要先选择 MCP，也没有 `enter` 或 `call` 状态。
 
 ```text
-cd /_hosts/light/notes
+cd /_users/<owner>/light/notes
 pwd
 read readme.txt
-chroot /_hosts/light/notes
+chroot /_users/<owner>/light/notes
 pwd
 read /readme.txt
 ```
 
-`cd` 改变当前目录，`chroot` 收窄本会话可解析的路径根。上述 `pwd` 返回全局 `root` 为 `/_hosts/light/notes`、相对当前根的 `cwd` 为 `/`。绝对路径从当前根解释，`..` 不能越过它；需要更大的根时建立新会话。
+`cd` 改变当前目录，`chroot` 收窄本会话可解析的路径根。上述 `pwd` 返回全局 `root` 为 `/_users/<owner>/light/notes`、相对当前根的 `cwd` 为 `/`。绝对路径从当前根解释，`..` 不能越过它；需要更大的根时建立新会话。
 
 导航结果中的 `context` 可用于 `resume CONTEXT COMMAND`。恢复上下文只能保持或收窄当前根，不能恢复更大范围或另一分支。该命令借用保存的目录会话执行一次，不把当前 MCP 会话重新绑定到它。保存的目录会话仍绑定账号和客户端，后续操作重新检查权限。同一设备上执行本机文件时会使用当前原生目录；跨设备执行不会携带另一设备的工作目录。
 
 这里的 `chroot` 是文件树会话的路径根。被执行程序仍以发布进程的身份运行，其参数和实际操作范围由程序实现决定；文件执行权限不会另外建立一个操作系统沙箱。
 
-公开 MCP 入口只列出 `shell`。子目录和可执行文件不再提供独立的原始 MCP 透传端点。使用 `/_hosts/...` 或 `/_users/...` 路径操作它们；底层 MCP 连接由发布端内部处理。
+公开 MCP 入口只列出 `shell`。子目录和可执行文件不再提供独立的原始 MCP 透传端点。使用 `/_users/<owner>/...` 或 `/_users/...` 路径操作它们；底层 MCP 连接由发布端内部处理。
 
 ## 权限如何判断
 
@@ -100,8 +100,8 @@ read /readme.txt
 接收端的路径策略可由后代继承，也可以在具体文件上覆盖。子路径 `chmod` 的组权限位同时限制从祖先继承的命名共享权限；因此对子文件收紧权限会立即限制已有目录共享。再次明确 `share` 可以在该节点恢复指定用户的授权。所有操作仍要穿过可访问的祖先，并满足其口令锁。
 
 ```text
-chmod {"path":"/_hosts/light/notes","mode":"0750","group":["alice"]}
-chmod {"path":"/_hosts/light/tools/build","mode":"0500"}
+chmod {"path":"/_users/<owner>/light/notes","mode":"0750","group":["alice"]}
+chmod {"path":"/_users/<owner>/light/tools/build","mode":"0500"}
 ```
 
 这些命令生成具体的人工确认链接，由所有者批准。`0500` 文件可读、可执行；`0400` 文件可读、不可执行。调整权限或撤销共享后，现有会话的下一次操作使用新权限。
@@ -129,7 +129,7 @@ chmod {"path":"/_hosts/light/tools/build","mode":"0500"}
 分享请求必须明确资源、接收人和权限。下面的命令请求把 `light` 设备上的 `/notes` 以读取和查找权限共享给 `alice`，有效期为批准后的 7 天：
 
 ```text
-share {"path":"/_hosts/light/notes","user":"alice","permissions":"r-x","expires_in":604800}
+share {"path":"/_users/<owner>/light/notes","user":"alice","permissions":"r-x","expires_in":604800}
 ```
 
 服务器会返回类似结果；其中 ID、URL 和时间由服务器生成：
@@ -158,7 +158,7 @@ read /_users/lightjunction/~light/notes/readme.txt
 撤销授权同样通过人确认：
 
 ```text
-access {"kind":"revoke","path":"/_hosts/light/notes","user":"alice"}
+access {"kind":"revoke","path":"/_users/<owner>/light/notes","user":"alice"}
 ```
 
 ## 分享原生文件与目录
@@ -174,14 +174,14 @@ access {"kind":"revoke","path":"/_hosts/light/notes","user":"alice"}
 在根 MCP shell 中，每次执行一条命令。例如把文件分享一天，或把一个目录公开一周。
 
 ```text
-share {"path":"/_hosts/light/transfers/report.pdf","visibility":"unlisted","expires_in":86400}
-share {"path":"/_hosts/light/Public","visibility":"public","expires_in":604800}
+share {"path":"/_users/<owner>/light/transfers/report.pdf","visibility":"unlisted","expires_in":86400}
+share {"path":"/_users/<owner>/light/Public","visibility":"public","expires_in":604800}
 ```
 
 返回的第一个 URL 供所有者确认。批准页面会显示下载地址。发起者也可运行 `action 动作ID` 取得 `url` 和 `share_id`。保管好完整链接，转发链接会一并转交访问权。下载支持 GET、HEAD 和单段 Range，单个文件上限 8 GiB。访客不能通过下载链接取消授权。
 
 ```text
-access {"kind":"revoke_link","path":"/_hosts/light/transfers/report.pdf","share_id":"创建时返回的编号"}
+access {"kind":"revoke_link","path":"/_users/<owner>/light/transfers/report.pdf","share_id":"创建时返回的编号"}
 ```
 
 上面的新分享默认有效 24 小时，有限授权最长一年。显式指定 `expires_in: 0` 表示持续到撤销。默认使用实时分享，授权绑定设备和挂载路径。用同名文件替换原文件后，链接会提供新内容。目录包含以后新增的可读子项。建议使用专门的发布目录。设备必须在线，文件下载流量计入资源所有者的账户，跨站调用还受接收站的常规用量策略约束。
@@ -193,8 +193,8 @@ access {"kind":"revoke_link","path":"/_hosts/light/transfers/report.pdf","share_
 临时交付一份固定版本时，在“分享链接”中选择“离线快照”，或在命令中加 `"snapshot":true`。来源设备在批准时须在线。上传成功后，设备离线、原文件更新或删除都不会改变已发布的内容。存放副本的私有对象存储和原站中继仍需在线。
 
 ```text
-share {"path":"/_hosts/light/transfers/report.pdf","visibility":"unlisted","snapshot":true,"expires_in":86400}
-share {"path":"/_hosts/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","snapshot":true,"expires_in":3600}
+share {"path":"/_users/<owner>/light/transfers/report.pdf","visibility":"unlisted","snapshot":true,"expires_in":86400}
+share {"path":"/_users/<owner>/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","snapshot":true,"expires_in":3600}
 ```
 
 每份快照限一个普通文件，最大 32 MiB。可选择 `public`、`unlisted`，或给跨站账号授予 `r--`。目录、覆盖和执行使用实时分享。审批成功后 `action ID` 返回 `snapshot` 和 `size`。上传失败不会发布链接，也不会改为实时分享。文件传入中继的流量按段计入账户，存储写入失败时已计入的流量仍会保留。下载也计入资源所有者的用量。
@@ -206,8 +206,8 @@ share {"path":"/_hosts/light/transfers/report.pdf","user":"alice@b.example","per
 两站管理员需先配置相互信任。假设资源在 a.example，接收人在 b.example。接收人可在本站公开连接名供精确解析，也可以提供本站稳定的账号 ID。发起分享时，单文件用 `r--`，目录用 `r-x`。这两种授权只允许查找、列举、读文件和查询元数据。旧授权继续按原范围生效。
 
 ```text
-share {"path":"/_hosts/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","expires_in":86400}
-share {"path":"/_hosts/light/Public","user":"alice@b.example","permissions":"r-x","expires_in":604800}
+share {"path":"/_users/<owner>/light/transfers/report.pdf","user":"alice@b.example","permissions":"r--","expires_in":86400}
+share {"path":"/_users/<owner>/light/Public","user":"alice@b.example","permissions":"r-x","expires_in":604800}
 ```
 
 所有者核对确认页上的站点和接收账号 ID 后批准。接收人在自己的中继执行下列命令。第一条列出本站配置的中继，第二条才会向对端查询当前账号收到的分享。可直接使用条目的 `path`，也可使用 `source` 中标明的具名路径。
@@ -223,7 +223,7 @@ read guide.txt
 每次操作都回到来源站核对当前权限。跨站不支持二次转发授权和 WAG。大文件使用 `read` 的 `offset` 与 `limit` 分段读取，每次上限 256 KiB，二进制内容使用 `encoding: "base64"`。原站可以按分享 ID 撤销，也可以按接收人撤销对应的授权。
 
 ```text
-access {"kind":"revoke","path":"/_hosts/light/Public","user":"alice@b.example"}
+access {"kind":"revoke","path":"/_users/<owner>/light/Public","user":"alice@b.example"}
 ```
 
 ### 覆盖单个文件或执行固定程序
@@ -231,8 +231,8 @@ access {"kind":"revoke","path":"/_hosts/light/Public","user":"alice@b.example"}
 所有者在“权限”中选择“跨站写入或执行”，或对一个明确挂载的路径提交申请。确认页列出接收站点、账号 ID、操作和有效期。同一接收人和同一路径的新授权会替换旧授权。对方获得的路径以审批结果为准。
 
 ```text
-share {"path":"/_hosts/light/docs/note.txt","user":"alice@b.example","permissions":"rw-","expires_in":3600}
-share {"path":"/_hosts/light/report-status","user":"alice@b.example","permissions":"--x","expires_in":600}
+share {"path":"/_users/<owner>/light/docs/note.txt","user":"alice@b.example","permissions":"rw-","expires_in":3600}
+share {"path":"/_users/<owner>/light/report-status","user":"alice@b.example","permissions":"--x","expires_in":600}
 ```
 
 接收人在 b.example 上可以分别运行以下命令。示例假设来源账号为 `light`。
@@ -295,7 +295,7 @@ python3 tests/snapshot-e2e.py --bin-dir target/debug --meter ../meter/target/deb
 设置口令时，agent 提交资源路径，服务器返回一个人工页面。口令由人直接在该页面输入：
 
 ```text
-lock {"path":"/_hosts/light/notes"}
+lock {"path":"/_users/<owner>/light/notes"}
 ```
 
 浏览挂载页面会显示小锁或访问管理入口。所有者可以设置、修改、重置或移除口令锁；已获授权的访问者可以为发起请求的客户端解锁。口令不会出现在 MCP 请求参数、动作状态或 agent 收到的完成结果中。
@@ -309,9 +309,9 @@ lock {"path":"/_hosts/light/notes"}
 | 解锁 | `unlock` | 有资源权限的访问者输入口令。 |
 
 ```text
-access {"kind":"change_password","path":"/_hosts/light/notes"}
-access {"kind":"reset_password","path":"/_hosts/light/notes"}
-access {"kind":"remove_password","path":"/_hosts/light/notes"}
+access {"kind":"change_password","path":"/_users/<owner>/light/notes"}
+access {"kind":"reset_password","path":"/_users/<owner>/light/notes"}
+access {"kind":"remove_password","path":"/_users/<owner>/light/notes"}
 ```
 
 访问锁住的资源时，服务器也会自动返回解锁请求链接。完成解锁后，在原客户端重试刚才的操作即可。解锁状态绑定发起请求的账号、客户端授权、资源与锁版本，最长持续 30 分钟，并受客户端授权本身的有效期限制。
@@ -373,8 +373,8 @@ action 服务器返回的动作ID
 下面的过程把一个目录共享给指定用户，再增加口令锁：
 
 1. 发布端将 `/srv/notes` 挂载为 `/notes`，按需要设置目录和文件的权限位。
-2. 所有者的 agent 执行 `share {"path":"/_hosts/light/notes","user":"alice","permissions":"r-x","expires_in":604800}`，把返回链接交给所有者确认。
-3. 所有者的 agent 执行 `lock {"path":"/_hosts/light/notes"}`，所有者在第二个链接中设置口令。
+2. 所有者的 agent 执行 `share {"path":"/_users/<owner>/light/notes","user":"alice","permissions":"r-x","expires_in":604800}`，把返回链接交给所有者确认。
+3. 所有者的 agent 执行 `lock {"path":"/_users/<owner>/light/notes"}`，所有者在第二个链接中设置口令。
 4. `alice` 使用 `/_users/lightjunction/~light/notes` 访问。遇到锁时，由对应的人打开服务器返回的链接并输入口令，再由原客户端重试。
 5. 所有者需要结束共享时，发起 `revoke` 并确认。接收人的后续操作随即重新检查授权。
 
@@ -412,9 +412,9 @@ request {"path":"/_users/alice","select":true,"permissions":"r--"}
 `invite` 由所有者确认后送达对方，接收人接受后才授予权限。原有 `share` 继续用于所有者直接授权。目录授权会覆盖子项。只想分享文件时写明完整文件路径，授予执行权限前请核对程序可执行的操作。
 
 ```text
-invite {"path":"/_hosts/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
+invite {"path":"/_users/<owner>/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
 cancel ID
-access {"kind":"revoke","path":"/_hosts/light/docs/a.txt","user":"bob"}
+access {"kind":"revoke","path":"/_users/<owner>/light/docs/a.txt","user":"bob"}
 ```
 
 `cancel` 撤回尚未完成的申请或邀请。授权生效后，所有者使用 `revoke`，接收人使用 `release`。撤销会影响下一次访问，包括从已保存目录恢复的操作。已执行的命令和已取得的数据无法追回。其他独立授权或组权限仍可能允许访问。
@@ -422,9 +422,9 @@ access {"kind":"revoke","path":"/_hosts/light/docs/a.txt","user":"bob"}
 测试用户只能验证本次邀请的精确路径，不获得账号、文件内容或终端。默认 `probe` 调用发布端的 `stat`。如需验证真实读取，在邀请中显式加入 `"read_sample":true`，使用无敏感内容、没有执行位的测试文件。确认后执行 `probe`，由中继请求首个字节并丢弃结果，只报告操作是否成功。
 
 ```text
-invite {"path":"/_hosts/light/docs/a.txt","user":"@demo","permissions":"r--","read_sample":true}
-probe {"path":"/_hosts/light/docs/a.txt","user":"@demo"}
-access {"kind":"revoke","path":"/_hosts/light/docs/a.txt","user":"@demo"}
+invite {"path":"/_users/<owner>/light/docs/a.txt","user":"@demo","permissions":"r--","read_sample":true}
+probe {"path":"/_users/<owner>/light/docs/a.txt","user":"@demo"}
+access {"kind":"revoke","path":"/_users/<owner>/light/docs/a.txt","user":"@demo"}
 ```
 
 ## 团队目录

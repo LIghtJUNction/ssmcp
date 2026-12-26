@@ -42,7 +42,7 @@ workspace = "example-workspace"
 [[providers.permissions]]
 # The exact named publisher belonging to owner. No device wildcard.
 device = "docs-host"
-# Publisher-local virtual path, not /_hosts/docs-host/docs/reference.
+# Publisher-local virtual path, not /_users/<owner>/docs-host/docs/reference.
 # This grant covers the path and its descendants at segment boundaries.
 path = "/docs/reference"
 operations = ["list", "inspect", "traverse", "read"]

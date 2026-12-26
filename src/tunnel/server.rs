@@ -48,7 +48,7 @@ use tokio_tungstenite::{
 
 use super::{
     Codec, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, PUBLISHER_ERROR, PUBLISHER_HEADER, PUBLISHERS_DIR,
-    RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER, WireStats, WireTap,
+    RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER, USERS_DIR, WireStats, WireTap,
     auth::{Credentials, Scope},
     bridge_with_stats, compression,
     meter::{Meter, MeterConfig},
@@ -196,16 +196,12 @@ fn internal_mount(path: &str) -> bool {
     let mut segments = path.split('/').skip(1);
     match segments.next() {
         Some("_") => true,
-        Some("_hosts") => {
-            let _ = segments.next();
-            segments.next() == Some("_")
-        }
         Some("_users") => {
             let _ = segments.next();
             match segments.next() {
-                Some(device) if device.starts_with('~') => segments.next() == Some("_"),
                 Some("_") => true,
-                _ => false,
+                Some(_) => segments.next() == Some("_"),
+                None => false,
             }
         }
         _ => false,
@@ -1133,11 +1129,16 @@ impl Relay {
                 let publisher = get(name);
                 *request.uri_mut() = uri;
                 (publisher, None)
-            } else if path == PUBLISHERS_DIR
+            } else if path == USERS_DIR
+                || path == PUBLISHERS_DIR
                 || (path == "/" && (primary.is_none() || is_catalog_session))
             {
                 let mut mounts = Mounts::from([("/".to_owned(), Mount::Directory)]);
-                if path == PUBLISHERS_DIR {
+                if path == USERS_DIR {
+                    mounts.insert(USERS_DIR.to_owned(), Mount::Directory);
+                    mounts.insert(PUBLISHERS_DIR.to_owned(), Mount::Directory);
+                } else if path == PUBLISHERS_DIR {
+                    mounts.insert(USERS_DIR.to_owned(), Mount::Directory);
                     mounts.insert(PUBLISHERS_DIR.to_owned(), Mount::Directory);
                     mounts.extend(
                         peers
@@ -1449,13 +1450,13 @@ mod tests {
             "/mcp/_/",
             "/mcp/_/meta",
             "/mcp/_/meta?view=1",
-            "/mcp/_hosts/laptop/_",
-            "/mcp/_hosts/laptop/_/meta/",
+            "/mcp/_users/me/laptop/_",
+            "/mcp/_users/me/laptop/_/meta/",
             "/mcp/_users/alice/_/meta",
             "/mcp/_users/alice/~laptop/_/meta",
             "/mcp/%5f/meta",
-            "/mcp/_hosts/laptop/%5f/meta",
-            "/mcp/_hosts/laptop/./_/meta",
+            "/mcp/_users/me/laptop/%5f/meta",
+            "/mcp/_users/me/laptop/./_/meta",
             "/mcp/_users/alice//_/meta",
         ] {
             for method in [Method::GET, Method::POST, Method::DELETE, Method::OPTIONS] {
@@ -1474,11 +1475,11 @@ mod tests {
             "/mcp/",
             "/mcp/docs/_/meta",
             "/mcp/_notes",
-            "/mcp/_hosts",
-            "/mcp/_hosts/laptop/docs",
-            "/mcp/_hosts/laptop/_notes",
+            "/mcp/_users/me",
+            "/mcp/_users/me/laptop/docs",
+            "/mcp/_users/me/laptop/_notes",
             "/mcp/_users/alice",
-            "/mcp/_users/alice/docs/_/meta",
+            "/mcp/_users/alice/laptop/docs/_/meta",
             "/mcp/_users/alice/~laptop/docs",
             "/mcp/_users/alice/~laptop/_notes",
         ] {

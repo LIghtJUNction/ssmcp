@@ -71,7 +71,7 @@ def quick_start(name):
         "transfer status ID",
     ):
         assert command in lines, (name, command)
-    assert {"ls /_hosts", "read /_hosts/laptop/hello.txt"} <= inline, name
+    assert {"ls /_users", "read /_users/<owner>/laptop/hello.txt"} <= inline, name
     assert {"transfer status ID", "preparing", "running", "cancelling"} <= inline, name
     assert {"paused", "failed", "cancelled", "complete"} <= inline, name
     # Check the Android release links remain present and consistent across locales.

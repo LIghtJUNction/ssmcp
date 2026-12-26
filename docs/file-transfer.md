@@ -50,7 +50,7 @@ Create the directory on the publisher and add it to that publisher's configurati
 "/files" = { source = "~/Transfers", mode = "0700" }
 ```
 
-The directory must already exist. Use `ls /_users/<owner>` to find your device and its actual mount name. Transfer commands require an absolute path under your own `/_users/<owner>/<device>/...` namespace (legacy `/_hosts/DEVICE/...` is deprecated) and must be called from the root shell. Relative paths, root-context `resume CONTEXT ...` wrappers, cross-account `/_users` paths, and sub-root MCP endpoints are not supported.
+The directory must already exist. Use `ls /_users/<owner>` to find your device and its actual mount name. Transfer commands require an absolute path under your own `/_users/<owner>/<device>/...` namespace (legacy `/_users/<owner>/DEVICE/...` is deprecated) and must be called from the root shell. Relative paths, root-context `resume CONTEXT ...` wrappers, cross-account `/_users` paths, and sub-root MCP endpoints are not supported.
 
 Source files need read permission. Uploads require the corresponding file permission and parent directory write/search permission. Existing file access rules, password locks, and traffic accounting still apply. A successful request to create a URL does not freeze those permissions; they are checked again when the URL is used.
 

@@ -174,7 +174,7 @@ def verify(bindir, root):
         with contextlib.closing(FIXTURE["Meta"](connect, "fixture-oauth:1")) as meta:
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
-                names = {v["name"] for v in meta.structured("ls /_hosts")["entries"]}
+                names = {v["name"] for v in meta.structured("ls /_users/me")["entries"]}
                 if len(names) == 4:
                     break
                 time.sleep(0.05)
@@ -428,7 +428,7 @@ def verify(bindir, root):
             denied("test", via="exit", target=f"127.0.0.1:{echo_port}")
             closed(permission_lease)
             checks.append("removing the local network resource execute bit denies egress even when sharing remains enabled")
-            assert "source" in {v["name"] for v in meta.structured("ls /_hosts")["entries"]}
+            assert "source" in {v["name"] for v in meta.structured("ls /_users/me")["entries"]}
             checks.append("ordinary MCP device discovery remains compatible after all network operations")
         diagnostics.seek(0)
         log = diagnostics.read().decode()

@@ -242,15 +242,15 @@ def verify(client, daemon, root):
         for publisher, device in zip(publishers, ("source", "destination")):
             for sub in ("1", "2"):
                 fixture["wait_for_publisher"](account_connection, publisher, f"fixture-oauth:{sub}",
-                                              f"/mcp/_hosts/{device}", wait_seconds=15)
-        src, dst = "/_hosts/source/files/file.bin", "/_hosts/destination/files/file.bin"
+                                              f"/mcp/_users/me/{device}", wait_seconds=15)
+        src, dst = "/_users/me/source/files/file.bin", "/_users/me/destination/files/file.bin"
         # Each batch uses the original authenticated MCP session's account.
         # Same publisher names across accounts must never combine their files.
         with contextlib.closing(fixture["Meta"](account_connection, "fixture-oauth:1")) as alice, contextlib.closing(fixture["Meta"](account_connection, "fixture-oauth:2")) as bob:
             def batch(meta, *commands):
                 return meta.shell("batch " + json.dumps({"commands": commands}))
             for meta, expected in ((alice, "account-0"), (bob, "account-1")):
-                commands = ("stat " + src, "read " + src, "ls /_hosts/destination/files")
+                commands = ("stat " + src, "read " + src, "ls /_users/me/destination/files")
                 before = meta.next_id
                 individual = [meta.structured(command) for command in commands]
                 assert meta.next_id - before == 3
@@ -262,7 +262,7 @@ def verify(client, daemon, root):
                 assert data["attempted"] == 3 and data["remaining"] == 0, data
                 assert [row["result"]["structuredContent"] for row in data["results"]] == individual
                 assert data["results"][1]["result"]["structuredContent"]["text"] == expected
-            new_file = "/_hosts/destination/files/batch-proof.txt"
+            new_file = "/_users/me/destination/files/batch-proof.txt"
             create = "create " + json.dumps({"path": new_file, "text": "alice only"})
             result = batch(alice, create, "read " + new_file)
             assert result.get("isError") is False, result
@@ -291,7 +291,7 @@ def verify(client, daemon, root):
                 'read {"path":"/valid","path":"/other"}',
                 'read {"path":"/valid","target":"/other"}',
                 'stat {"path":"/valid","offset":1}',
-                "read /_hosts/destination/_teams/secret",
+                "read /_users/me/destination/_teams/secret",
                 'write {"path":"/valid","base64":"not valid *"}',
                 'read {"path":"/valid","limit":0}',
                 'read {"path":"/valid","limit":262145}',
@@ -304,7 +304,7 @@ def verify(client, daemon, root):
                 assert rejected.get("isError") is True, rejected
                 assert (root/"destination-0"/"batch-proof.txt").read_text() == "alice only"
             # A valid saved context and narrowed root cannot rebase batch paths.
-            saved = alice.structured("cd /_hosts/source/files")["context"]
+            saved = alice.structured("cd /_users/me/source/files")["context"]
             bad = alice.shell("resume " + saved + " batch " + json.dumps({"commands":["stat /"]}))
             assert bad.get("isError") is True, bad
             bob_bad = bob.shell("resume " + saved + " batch " + json.dumps({"commands":["stat /"]}))

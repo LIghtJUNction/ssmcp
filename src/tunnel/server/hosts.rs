@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{
     ASSIGN_TIMEOUT, DEFAULT_PUBLISHER, MAX_ROOT_SESSIONS, MCP_SESSION_HEADER, Meter,
-    PUBLISHERS_DIR, Publisher, ROOT_SESSION_IDLE, Relay, RootSession, public_response,
+    PUBLISHERS_DIR, Publisher, ROOT_SESSION_IDLE, Relay, RootSession, USERS_DIR, public_response,
     send_to_publisher, valid_publisher,
 };
 use crate::proxy::{
@@ -123,7 +123,7 @@ impl Decoration {
                 Self::RootListing if rpc["result"]["structuredContent"]["path"] == "/" => {
                     let data = &mut rpc["result"]["structuredContent"];
                     if let Some(entries) = data["entries"].as_array_mut() {
-                        entries.push(device_entry(PUBLISHERS_DIR, "_hosts"));
+                        entries.push(device_entry(USERS_DIR, "_users"));
                         let mut listing = output(data.take());
                         if rpc["result"]["resultType"] == "complete" {
                             listing["resultType"] = json!("complete");
@@ -390,7 +390,7 @@ impl Relay {
         }
         // Once chroot narrows the original session, all paths and commands
         // must be resolved by that same shell. In particular, do not intercept
-        // /_hosts, qualified resume, network, or transfer into a fresh root.
+        // /_users, qualified resume, network, or transfer into a fresh root.
         if restricted {
             return ShellDispatch::Forward(context_command(command).then_some(Decoration::Context));
         }
@@ -435,9 +435,10 @@ impl Relay {
             let response = mcp::success(&rpc, result);
             return ShellDispatch::Respond(public_response(response, billing.clone()).await);
         }
-        let target = match routing::route(command) {
-            Route::Catalog => None,
-            Route::Device(host, command) => Some((host, command)),
+        let (users_catalog, target) = match routing::route(command) {
+            Route::UsersCatalog => (true, None),
+            Route::Catalog => (false, None),
+            Route::Device(host, command) => (false, Some((host, command))),
             Route::Local { root_listing } => {
                 return ShellDispatch::Forward(match (verb, argument) {
                     _ if root_listing => Some(Decoration::RootListing),
@@ -483,6 +484,7 @@ impl Relay {
                     };
                     routing::qualify(&host, &command, result)
                 }
+                None if users_catalog => routing::users_catalog(),
                 None => routing::catalog(self.connected_devices(key).map(|(name, _)| name)),
             };
             let response = mcp::success(&rpc, response);
@@ -959,7 +961,7 @@ fn device_request(
     request
 }
 
-// Ordinary lists run on their publisher. The relay handles /_hosts itself,
+// Ordinary lists run on their publisher. The relay handles /_users itself,
 // since each stage can refer to a different publisher or the virtual catalog.
 pub(super) fn device_program(
     headers: &HeaderMap,

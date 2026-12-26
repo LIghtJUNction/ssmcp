@@ -71,7 +71,7 @@ ssmcp transfer /_users/<owner>/laptop/files/demo.mp4 /_users/<owner>/phone/files
 
 `route` is read-only. Each candidate reports eligibility, route type and latency. `transfer` submits exactly one job and prints its ID and selected relay. This is **not** proof of completion. On that receiver's root MCP shell use `transfer status JOB_ID` or `transfer list`; only `complete` confirms SHA-256, length and atomic publication.
 
-The CLI checks each configured receiver's TLS identity, MCP consumer authorization and visible `/_hosts` entries. Both source and destination must be online there. If `prefer_lan` is true, an explicitly configured `.local` receiver with an actual private/local peer IP wins; otherwise the shortest successful authenticated probe wins. Ties are deterministic. Unavailable or unauthorized candidates are omitted. Each invocation checks at most 12 targets.
+The CLI checks each configured receiver's TLS identity, MCP consumer authorization and visible `/_users` entries. Both source and destination must be online there. If `prefer_lan` is true, an explicitly configured `.local` receiver with an actual private/local peer IP wins; otherwise the shortest successful authenticated probe wins. Ties are deterministic. Unavailable or unauthorized candidates are omitted. Each invocation checks at most 12 targets.
 
 If a receiver fails after a transfer may have started, **do not blindly replay the command** on another receiver. Query the original receiver's job list first. Authorization, overwrite restrictions, path permissions and quotas are checked again at delivery.
 

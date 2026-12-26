@@ -1,5 +1,5 @@
 //! Device-qualified shell routing shared by ssmcpd transports.
-use super::{DEFAULT_PUBLISHER, PUBLISHERS_DIR, valid_publisher};
+use super::{DEFAULT_PUBLISHER, PUBLISHERS_DIR, USERS_DIR, valid_publisher};
 use serde_json::{Value, json};
 
 pub(super) fn split(value: &str) -> (&str, &str) {
@@ -17,6 +17,7 @@ pub(super) fn valid_context(context: &str) -> bool {
 }
 
 pub(super) enum Route {
+    UsersCatalog,
     Catalog,
     Device(String, String),
     Local { root_listing: bool },
@@ -32,13 +33,14 @@ pub(super) fn route(command: &str) -> Route {
         .as_ref()
         .and_then(|arguments| arguments["path"].as_str())
         .unwrap_or(argument);
-    let catalog = verb == "ls"
-        && path.trim_end_matches('/') == PUBLISHERS_DIR
+    let plain_ls = verb == "ls"
         && path_argument.as_ref().is_none_or(|arguments| {
             arguments
                 .as_object()
                 .is_some_and(|fields| fields.len() == 1)
         });
+    let users_catalog = plain_ls && path.trim_end_matches('/') == USERS_DIR;
+    let catalog = plain_ls && path.trim_end_matches('/') == PUBLISHERS_DIR;
     let target = if verb == "resume" {
         let (context, tail) = split(argument);
         context.split_once(':').and_then(|(host, context)| {
@@ -49,7 +51,7 @@ pub(super) fn route(command: &str) -> Route {
         verb,
         "stat" | "ls" | "read" | "edit" | "write" | "create" | "append" | "cd" | "chroot" | "exec"
     ) {
-        path.strip_prefix("/_hosts/").and_then(|path| {
+        path.strip_prefix("/_users/me/").and_then(|path| {
             let (host, mount) = path.split_once('/').unwrap_or((path, ""));
             valid_device(host).then(|| {
                 let path = format!("/{mount}");
@@ -67,7 +69,9 @@ pub(super) fn route(command: &str) -> Route {
     } else {
         None
     };
-    if catalog {
+    if users_catalog {
+        Route::UsersCatalog
+    } else if catalog {
         Route::Catalog
     } else if let Some((host, command)) = target {
         Route::Device(host, command)
@@ -115,6 +119,12 @@ pub(super) fn qualify(host: &str, command: &str, mut result: Value) -> Value {
         }
     }
     result
+}
+
+pub(super) fn users_catalog() -> Value {
+    output(
+        json!({"path":USERS_DIR,"kind":"directory","mode":"0555","entries":[device_entry(PUBLISHERS_DIR, "me")]}),
+    )
 }
 
 pub(super) fn catalog(names: impl Iterator<Item = String>) -> Value {

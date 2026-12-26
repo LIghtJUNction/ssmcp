@@ -15,7 +15,7 @@ from unittest.mock import patch
 SDK = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/ssmcp_upload.py"))
 Uploader, UploadError = SDK["Uploader"], SDK["UploadError"]
 ENDPOINT = "https://receiver.example/mcp"
-DEST = "/_hosts/test/files/archive.bin"
+DEST = "/_users/me/test/files/archive.bin"
 PAYLOAD = b"test fixture bytes"
 SHA = hashlib.sha256(PAYLOAD).hexdigest()
 TICKET = "https://receiver.example/mcp/_transfer/" + "a" * 64
@@ -152,7 +152,7 @@ class Contract(unittest.TestCase):
 
     def test_bad_local_input_never_requests_ticket(self):
         client = TestUploader()
-        for path in ("invalid", "/_hosts/test/files/../escape", "/_users/test/files/archive.bin"):
+        for path in ("invalid", "/_users/me/test/files/../escape", "/_users/test/files/archive.bin"):
             with self.assertRaises(UploadError):
                 client.upload_file(self.source, path)
         with self.assertRaises(UploadError):

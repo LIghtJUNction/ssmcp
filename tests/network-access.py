@@ -95,7 +95,7 @@ def main():
                 stream = NET["socks_channel"](stable, "127.0.0.1", echo_port)
                 stream.sendall(b"before ACL")
                 assert NET["read_exact"](stream, 10) == b"before ACL"
-                fx.configure(owner, "/_hosts/light/network", mode="0400")
+                fx.configure(owner, "/_users/alice-e2e/light/network", mode="0400")
                 stream.settimeout(8)
                 try:
                     assert not stream.recv(1)

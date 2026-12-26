@@ -1,6 +1,6 @@
 ## Control an already connected Android phone
 
-Execute the phone's listed shell file directly, for example exec /_hosts/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
+Execute the phone's listed shell file directly, for example exec /_users/<owner>/PHK110/bin/sh with an args array. Use the actual discovered device and path. Confirm the model with `getprop ro.product.model` and inspect a screenshot or UI dump before acting. Once the phone entry is known, do not search a different computer for ADB.
 
 On SSMCP Android modules from 0.27.2, keep temporary root files in the command's own `$TMPDIR`. Expand it inside the privileged shell. For work that must survive a publisher restart, run the module's `control.sh update-begin`, save the returned absolute path and keep the candidate, rollback files and logs there. After verifying success or recovery, run `control.sh update-finish "$work"` with that exact path. Resolve a pending update before starting another. Never create ad hoc backup directories in `/data/adb`, the module state root or the system temporary directory. See [Android maintenance](packaging/magisk/README.md#maintenance-files).
 

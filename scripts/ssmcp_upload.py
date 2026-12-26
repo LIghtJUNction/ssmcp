@@ -58,11 +58,11 @@ def destination_path(path):
     if not isinstance(path, str):
         raise UploadError("destination must be a mounted file path")
     parts = path.split("/")
-    if (len(parts) < 5 or parts[:2] != ["", "_hosts"]
+    if (len(parts) < 6 or parts[:2] != ["", "_users"] or parts[2].startswith("_")
             or len(path.encode()) > 4096
             or any(part in ("", ".", "..") or "\x00" in part or "\\" in part
                    for part in parts[2:])):
-        raise UploadError("destination must be /_hosts/DEVICE/MOUNT/FILE")
+        raise UploadError("destination must be /_users/<owner>/DEVICE/MOUNT/FILE")
     return path
 
 
@@ -423,7 +423,7 @@ class Uploader:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="local sandbox file path")
-    parser.add_argument("destination", help="/_hosts/DEVICE/MOUNT/FILE")
+    parser.add_argument("destination", help="/_users/<owner>/DEVICE/MOUNT/FILE")
     parser.add_argument("--remote", required=True, help="HTTPS account root MCP endpoint")
     parser.add_argument("--token-env", default="SSMCP_MCP_TOKEN",
                         help="name of environment variable containing consumer token")

@@ -11,7 +11,7 @@
 | 路径 | 含义 |
 |---|---|
 | `/path` | 当前设备根相对挂载键 |
-| `/_hosts/<device>/path`、`/_users/<account>/~<device>/path` | 当前规范访问路径 |
+| `/_users/<owner>/<device>/path`、`/_users/<account>/~<device>/path` | 当前规范访问路径 |
 | `/mnt/<device>/path` | 同一资源的协商 FHS 只读预览 |
 | `/home/<account>` | 隐私过滤预览；明确设备的引用仍需原有授权 |
 | 自选发布前缀 | 规划中的主要显示路径，自选前缀，设备名及分类目录均非必需 |

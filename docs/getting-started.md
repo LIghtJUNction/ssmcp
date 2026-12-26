@@ -164,7 +164,7 @@ Use the configuration containing that target, or an explicit `user@server`. `log
 
 ## Read the published tree from an MCP client
 
-Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server and authorize the account that may consume this tree. Use the `command` argument of the `shell` tool. On a hosted relay, run `ls /_users/<owner>` first (legacy `ls /_hosts` is deprecated). Substitute the listed device name for `laptop` in `read /_users/<owner>/laptop/demo/hello.txt` and prefix the other demo paths the same way. See [hosted discovery](../README.ai.md#discover-the-device).
+Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server and authorize the account that may consume this tree. Use the `command` argument of the `shell` tool. On a hosted relay, run `ls /_users/<owner>` first (legacy `ls /_users` is deprecated). Substitute the listed device name for `laptop` in `read /_users/<owner>/laptop/demo/hello.txt` and prefix the other demo paths the same way. See [hosted discovery](../README.ai.md#discover-the-device).
 
 For a single publisher with the demo tree at `/`, send this request.
 
@@ -233,7 +233,7 @@ The receiver's `SSMCP_TOKEN_KEY` stays on the server. Upstream MCP credentials b
 | Trusted server identities | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | Home used for `~/` | `HOME` | `USERPROFILE` |
 
-The system service, receiver and Magisk module use different paths; see the [path table](configuration.d.md#paths-and-loading-order). A remote `/_users/<owner>/DEVICE/MOUNT` path (legacy `/_hosts/DEVICE/MOUNT`) is not an operating-system path on that device.
+The system service, receiver and Magisk module use different paths; see the [path table](configuration.d.md#paths-and-loading-order). A remote `/_users/<owner>/DEVICE/MOUNT` path (legacy `/_users/<owner>/DEVICE/MOUNT`) is not an operating-system path on that device.
 
 `-F FILE` selects a configuration explicitly. A nonempty `XDG_CONFIG_HOME` changes the default to `ssmcp/config.toml` below that directory. An absolute `XDG_STATE_HOME` places authorization in `ssmcp/oauth` and server trust in `ssmcp/known_servers.json` below it. Windows configuration is under `.config`; the default authorization state is under `AppData\Local`.
 

@@ -176,7 +176,7 @@ pub(super) fn share(path: &Path, files: Vec<Request>) -> Result<serde_json::Valu
         }
         let mut paths: Vec<_> = devices
             .into_iter()
-            .map(|device| format!("/_hosts/{device}{alias}"))
+            .map(|device| format!("/_users/me/{device}{alias}"))
             .collect();
         if paths.is_empty() {
             paths.push(alias.clone());
@@ -231,8 +231,8 @@ mod tests {
         let alias = result["files"][0]["path"].as_str().unwrap();
         assert!(alias.ends_with("a_20b.txt"));
         let paths = result["files"][0]["references"].as_array().unwrap();
-        assert!(paths.contains(&serde_json::json!(format!("/_hosts/phone{alias}"))));
-        assert!(paths.contains(&serde_json::json!(format!("/_hosts/my-phone{alias}"))));
+        assert!(paths.contains(&serde_json::json!(format!("/_users/me/phone{alias}"))));
+        assert!(paths.contains(&serde_json::json!(format!("/_users/me/my-phone{alias}"))));
         let snapshot = Snapshot::read(&config).unwrap();
         let (fragment, content) = &snapshot.fragments[0];
         let mut doc: Fragment = toml::from_str(content).unwrap();

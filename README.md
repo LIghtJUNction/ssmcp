@@ -61,7 +61,7 @@ ssmcp plugin disable desktop-commander
 
 For a previously reviewed preset, one command installs and enables the configuration: `ssmcp plugin install p2mcp --enable`.
 
-An installation is disabled by default. Review the exact command, endpoint and mount before enabling; a running publisher can reload enabled fragments. Start/install the upstream dependency separately as described in the [plugin guide](docs/plugins.md). Use the existing resource tree (for example `/_hosts/<device>/desktop-commander`) to discover its tools. `plugin update` and `plugin remove` manage the same fragment.
+An installation is disabled by default. Review the exact command, endpoint and mount before enabling; a running publisher can reload enabled fragments. Start/install the upstream dependency separately as described in the [plugin guide](docs/plugins.md). Use the existing resource tree (for example `/_users/<owner>/<device>/desktop-commander`) to discover its tools. `plugin update` and `plugin remove` manage the same fragment.
 
 **Create and publish a plugin:** run `ssmcp plugin init my-plugin` to generate a manifest template, fill in its JSON, then run `ssmcp plugin validate ./ssmcp-plugin.json` and `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` to prepare a validated registry entry (local output only). Distribute the reviewed manifest with your project; users can install it from a local file. Submit a pull request to the [official registry](plugins/registry.json) with its source and manifest for review. The bundled registry tracks reviewed presets as SSMCP is updated; it does not execute installation scripts or silently fetch arbitrary plugins.
 
@@ -134,7 +134,7 @@ Requires Orca 1.4.276 or newer:
    https://github.com/LIghtJUNction/ssmcp-orca.git#RELEASE_TAG
    ```
 2. Approve the declared Streamable HTTP MCP server. In **Settings → MCP servers → From plugins**, select SSMCP, complete OAuth sign-in, and choose the agents/workspaces that should have access.
-3. Publish the resources you intend to share using [the SSMCP setup wizard](#set-up-your-first-relay). Start a new Orca agent session and ask it to list the authorized devices with `ls /_hosts`.
+3. Publish the resources you intend to share using [the SSMCP setup wizard](#set-up-your-first-relay). Start a new Orca agent session and ask it to list the authorized devices with `ls /_users`.
 
 v0.2.x runs as a `trusted-worker` plugin with configurable multi-relay switching (`ssmcp` and `ssmcp-api` built in), a **SSMCP Relays** sidebar panel, status-bar latency cycling, and live health checks. Add or manage custom self-hosted HTTPS `/mcp` relays directly in the sidebar panel or in **Settings → Plugins → SSMCP**.
 
@@ -178,7 +178,7 @@ ssmcp setup
 2. Confirm the device name. On Linux and Android, choose a shell such as `bash` and a free path such as `/bash`, or press Enter to skip. **A shell can run arbitrary commands as the publisher and reach files outside mounted folders.** New shells get execute-only mode `0100` on the selected relay. Active publishers may reload the change immediately.
 3. Choose your login method and review the mounts. Select **1** to sign in, save and publish in this terminal, or **2** to save without starting another publisher. Verify the TLS fingerprint with the operator before typing `yes`. Confirm the device code on a signed-in device or authorize in your browser. Keep the publishing terminal open. Ctrl-C stops publishing.
 4. Copy the printed **MCP Server URL**. In [ChatGPT Plugins](https://developers.openai.com/plugins/deploy/connect-chatgpt), choose **+ → Add custom MCP server**, enter a name and description, paste the URL, select OAuth and review permissions. Create and install the plugin, then select it with `@` in a new chat. Your workspace must permit custom servers and the HTTPS endpoint must be reachable. For other agents choose **Streamable HTTP** and authorize separately. Keep publisher credentials private.
-5. Ask the agent to run `ls /_hosts` with its MCP `shell` tool. For a device named `laptop` with Bash at `/bash`, try `exec /_hosts/laptop/bash -- echo SSMCP_OK`. The wizard prints commands for your configuration, including Codex CLI and how to reconnect.
+5. Ask the agent to run `ls /_users` with its MCP `shell` tool. For a device named `laptop` with Bash at `/bash`, try `exec /_users/<owner>/laptop/bash -- echo SSMCP_OK`. The wizard prints commands for your configuration, including Codex CLI and how to reconnect.
 
 Run `ssmcp setup` again to reuse valid credentials, device names and existing shells. It preserves other relays and configuration fragments, skips unchanged writes and never installs a service. The first relay becomes the background target if none exists. Use `ssmcp -F ./work.toml setup` for a separate file or `ssmcp --interactive --lang zh-CN` for Chinese.
 
@@ -205,9 +205,9 @@ The updater verifies the release, replaces only the selected executable, and ret
 **Both devices say OK. Which one answered?** Two stations expose `status`. Both can reply `OK`. The operator wants station two, published as `lab`. Here is what the agent sends through the relay’s MCP `shell`.
 
 ```text
-read /_hosts/lab/snapshot.txt
-read /_hosts/lab/station/reading
-exec /_hosts/lab/station/status {}
+read /_users/<owner>/lab/snapshot.txt
+read /_users/<owner>/lab/station/reading
+exec /_users/<owner>/lab/station/status {}
 ```
 
 The first line reads a saved file, the second gets a live reading, and the third runs a check. **The standout design choice is that the path names both the device and the resource.** Each station keeps its own tool names. An operator can check the request against the work order, then compare the station label in the reply.
@@ -248,7 +248,7 @@ prefix = "${HOSTNAME}"
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` starts at that publisher’s own virtual root: on a device named `laptop` it is exposed at `/_hosts/laptop/hello.txt` (default view) or `/mnt/laptop/hello.txt` (negotiated read-only FHS view). Keep the device name and consumer prefix out of the configuration key. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
+`${HOSTNAME}` resolves to the current machine hostname when publishing. Generic or invalid hostnames (such as `localhost`) use a stable random alias stored locally; an explicit device name overrides it. `/hello.txt` starts at that publisher’s own virtual root: on a device named `laptop` it is exposed at `/_users/<owner>/laptop/hello.txt` (default view) or `/mnt/laptop/hello.txt` (negotiated read-only FHS view). Keep the device name and consumer prefix out of the configuration key. The `source` path points to the file beside `config.toml`, and `0400` allows reading only. Change `source` to share a different file.
 
 In your terminal, switch to that folder and test it offline.
 
@@ -281,7 +281,7 @@ for host scopes, fragments, permission modes, and resource declarations.
 
 ## Read it from your AI
 
-<a href="docs/getting-started.md#read-the-published-tree-from-an-mcp-client"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="The AI reads /_hosts/laptop/hello.txt and gets the file contents. Open the MCP connection guide." width="100%" /></a>
+<a href="docs/getting-started.md#read-the-published-tree-from-an-mcp-client"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="The AI reads /_users/<owner>/laptop/hello.txt and gets the file contents. Open the MCP connection guide." width="100%" /></a>
 
 Replace `alice` with your connection name and `mcp.example.com` with your relay domain throughout the examples. Run this in the same folder.
 
@@ -291,8 +291,8 @@ ssmcp -F ./config.toml alice@mcp.example.com
 
 1. Check the server fingerprint with the relay operator before typing `yes`. Follow the sign-in prompt and leave the terminal running.
 2. Add `https://mcp.example.com/mcp` as a Streamable HTTP MCP server in your AI client. Authorize access to the device.
-3. Ask your AI to run `ls /_hosts` in the relay’s MCP `shell`. This shows which devices are visible. If yours is missing, check that the publisher is running.
-4. Use the exact device name in place of `laptop`. List its mounts with `ls /_hosts/laptop`, then run `read /_hosts/laptop/hello.txt`. Receiving `Hello, SSMCP!` confirms that the AI can read that file.
+3. Ask your AI to run `ls /_users` in the relay’s MCP `shell`. This shows which devices are visible. If yours is missing, check that the publisher is running.
+4. Use the exact device name in place of `laptop`. List its mounts with `ls /_users/laptop`, then run `read /_users/<owner>/laptop/hello.txt`. Receiving `Hello, SSMCP!` confirms that the AI can read that file.
 
 ## Coordinate agents
 
@@ -302,10 +302,10 @@ Run `agent whoami` in the relay's root shell to get your own inbox address. Use 
 
 Keep the laptop online. Connect a second device to the same relay under the same account. Use native mounts for both the readable source file and the writable destination directory. The Android service extension’s template mounts `shared` at `/files`.
 
-In the relay’s root MCP `shell`, list the second device’s mounts with `ls /_hosts/my-phone`. Substitute the actual device and mount names and choose an unused filename. Replace `ID` with the job ID from the first command.
+In the relay’s root MCP `shell`, list the second device’s mounts with `ls /_users/my-phone`. Substitute the actual device and mount names and choose an unused filename. Replace `ID` with the job ID from the first command.
 
 ```text
-transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
+transfer /_users/<owner>/laptop/hello.txt /_users/<owner>/my-phone/files/hello.txt
 transfer status ID
 ```
 
@@ -315,7 +315,7 @@ A job ID means the relay accepted the request. Each `transfer status ID` call sh
 
 - If the job is `paused`, [check for a scheduled retry or resume the copy](docs/file-transfer.md#resume-or-cancel-a-device-copy).
 - If the status is `failed`, [check the error and fix the cause](docs/file-transfer.md#copy-between-connected-devices) before starting a new copy. A `cancelled` job ended without publishing the file.
-- Even at 100%, the file may still be temporary. Only `complete` confirms that the destination verified the size and SHA-256 and published the file. If the destination is readable, check the contents with `read /_hosts/my-phone/files/hello.txt`.
+- Even at 100%, the file may still be temporary. Only `complete` confirms that the destination verified the size and SHA-256 and published the file. If the destination is readable, check the contents with `read /_users/<owner>/my-phone/files/hello.txt`.
 
 ## Stop or restart sharing
 

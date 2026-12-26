@@ -22,7 +22,7 @@ from urllib.parse import quote, urlsplit
 
 fx = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("resource-access-e2e.py"))))
 require = fx.require
-DIR = "/_hosts/light/docs/shared"
+DIR = "/_users/alice-e2e/light/docs/shared"
 FILE = DIR + "/report.txt"
 INDEX = "/mcp/_shares/"
 
@@ -307,10 +307,10 @@ def active_shares(owner, guest, other, checks):
     require(file.read_text() == "restored", "revocation failed")
     checks.append("exact named writes through both paths, binary bound, no create or execute, revocation")
 
-    tool = "/_hosts/light/tool"
+    tool = "/_users/alice-e2e/light/tool"
     remote = source + "/tool"
     rejected(tool, user=recipient, permissions="--x")
-    rejected("/_hosts/light/sh", user=recipient, permissions="--x")
+    rejected("/_users/alice-e2e/light/sh", user=recipient, permissions="--x")
     # Replace only the isolated fixture's executable name, leaving its other
     # hard links untouched. Neither helper accepts input from the remote user.
     binary = site.root / "fixture-cli"
@@ -326,7 +326,7 @@ def active_shares(owner, guest, other, checks):
     nested.write_bytes(binary.read_bytes())
     nested.chmod(0o500)
     rejected(DIR + "/nested-program", user=recipient, permissions="--x")
-    rejected("/_hosts/light/tool-ro", user=recipient, permissions="--x")
+    rejected("/_users/alice-e2e/light/tool-ro", user=recipient, permissions="--x")
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     rejected(tool, visibility="unlisted", permissions="--x", sha256=digest)
     rejected(tool, user=recipient, permissions="--x", sha256="0" * 64)

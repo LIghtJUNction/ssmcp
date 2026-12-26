@@ -520,7 +520,7 @@ ca_file = {json.dumps(str(self.cert))}
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             require(all(process.poll() is None for process in self.publishers), "a fixture publisher exited")
-            listing = owner_session.structured("ls /_hosts")
+            listing = owner_session.structured("ls /_users/alice-e2e")
             if {"default", "light"}.issubset({entry["name"] for entry in listing["entries"]}):
                 return
             time.sleep(0.1)
@@ -555,7 +555,7 @@ ca_file = {json.dumps(str(self.cert))}
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             require(process.poll() is None, "forged-root fixture publisher exited")
-            if "forged" in {entry["name"] for entry in owner_session.structured("ls /_hosts")["entries"]}:
+            if "forged" in {entry["name"] for entry in owner_session.structured("ls /_users/alice-e2e")["entries"]}:
                 return
             time.sleep(0.05)
         raise Failure("forged-root fixture publisher did not register")
@@ -738,17 +738,17 @@ def check_stateless(site, owner, guest, checks):
 
     require(version in rpc(owner, "server/discover")["supportedVersions"], "no modern MCP discovery")
     require(rpc(owner, "tools/list")["cacheScope"] == "private", "public tools cache")
-    compact = rpc(owner, "tools/call", "ls /_hosts", terminal=True)
+    compact = rpc(owner, "tools/call", "ls /_users/alice-e2e", terminal=True)
     require("structuredContent" not in compact and "light/" in compact["content"][0]["text"].splitlines(),
             "interactive shell returned directory metadata")
-    require(rpc(owner, "tools/call", "ls /_hosts")["structuredContent"]["entries"],
+    require(rpc(owner, "tools/call", "ls /_users/alice-e2e")["structuredContent"]["entries"],
             "terminal preference leaked into the next request")
     status, _, message = owner.rpc("tools/call", {"name": "shell", "arguments": {"command": "pwd"},
                                                "_meta": {"ssmcp.dev/terminal": "text"}})
     require(status == 200 and "structuredContent" not in message["result"]
             and message["result"]["content"][0]["text"].startswith("/"), "legacy terminal pwd")
     checks.append("metered terminal output in both protocols and full structured browsing")
-    cd = rpc(owner, "tools/call", "cd /_hosts/light/docs/shared")
+    cd = rpc(owner, "tools/call", "cd /_users/alice-e2e/light/docs/shared")
     context = cd["structuredContent"]["context"]
     require(rpc(owner, "tools/call", "pwd")["structuredContent"]["cwd"] == "/", "cwd leaked across requests")
     command = f"resume {context} read report.txt"
@@ -770,7 +770,7 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     denied(guest.command(f"read /_users/{OWNER_NAME}/~light/docs/shared/report.txt"), "ungranted cross-user file")
     expected = REPORT
     for path in ("/docs/shared/report.txt",
-                 "/_hosts/light/docs/shared/report.txt", f"/_users/{OWNER_NAME}/docs/shared/report.txt",
+                 "/_users/alice-e2e/light/docs/shared/report.txt", f"/_users/{OWNER_NAME}/docs/shared/report.txt",
                  f"/_users/{OWNER_NAME}/~light/docs/shared/report.txt"):
         require(owner.read(path) == expected, "owner resource aliases disagree")
     projected = owner.structured("ls /_users/" + OWNER_NAME)["entries"]
@@ -782,35 +782,35 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     require(not {"SKILLS.md", "AGENTS.md", "$$skills", "_skills"} & {entry["name"] for entry in device},
             "publisher context leaked into shared device listing")
     require(not any(entry["name"].startswith("_") for entry in projected), "user projection exposed a reserved namespace")
-    broader_context = owner.structured("cd /_hosts/light")["context"]
+    broader_context = owner.structured("cd /_users/alice-e2e/light")["context"]
     scoped = Mcp(site, OWNER, token=owner.token)
     stack.callback(scoped.close)
-    scoped.structured("chroot /_hosts/light")
+    scoped.structured("chroot /_users/alice-e2e/light")
     require(scoped.read("/docs/shared/report.txt") == REPORT, "filesystem chroot added a duplicate prefix")
     require(scoped.read("/device-name") == "light\n", "filesystem root selected another publisher")
-    require(scoped.structured("pwd") == {"root": "/_hosts/light", "cwd": "/"},
+    require(scoped.structured("pwd") == {"root": "/_users/alice-e2e/light", "cwd": "/"},
             "pwd did not report the cwd relative to its filesystem root")
     denied(scoped.command("exit"), "removed root-expanding exit")
-    denied(scoped.command(f"resume {broader_context} read /_hosts/default/device-name"),
+    denied(scoped.command(f"resume {broader_context} read /_users/alice-e2e/default/device-name"),
            "resume of a larger filesystem root")
     require(scoped.read("/../device-name") == "light\n", "dot-dot escaped the filesystem root")
-    denied(scoped.command("read /_hosts/default/device-name"), "absolute path outside chroot")
+    denied(scoped.command("read /_users/alice-e2e/default/device-name"), "absolute path outside chroot")
 
     child = Mcp(site, OWNER, token=owner.token)
     stack.callback(child.close)
-    child.structured("chroot /_hosts/light/docs")
+    child.structured("chroot /_users/alice-e2e/light/docs")
     narrower_context = child.structured("cd /shared")["context"]
     require(scoped.structured(f"resume {narrower_context} read report.txt")["text"] == REPORT,
             "resume did not preserve the saved relative cwd")
-    require(scoped.structured("pwd") == {"root": "/_hosts/light", "cwd": "/"},
+    require(scoped.structured("pwd") == {"root": "/_users/alice-e2e/light", "cwd": "/"},
             "resume rebound the originating MCP session")
     sibling = Mcp(site, OWNER, token=owner.token)
     stack.callback(sibling.close)
-    sibling_context = sibling.structured("chroot /_hosts/default")["context"]
+    sibling_context = sibling.structured("chroot /_users/alice-e2e/default")["context"]
     denied(scoped.command(f"resume {sibling_context} read /device-name"),
            "resume of a sibling filesystem root")
     require(owner.structured("pwd")["root"] == "/", "separate root session was narrowed")
-    append_path = "/_hosts/light/docs/shared/report.txt"
+    append_path = "/_users/alice-e2e/light/docs/shared/report.txt"
     marker = "B: owner append\n"
     receipt = owner.structured("append " + json.dumps({"path": append_path, "text": marker}))
     require(receipt["status"] == "appended" and receipt["bytes_written"] == len(marker.encode()),
@@ -818,19 +818,19 @@ def check_names_and_routes(site, owner, guest, stack, checks):
     page = owner.structured("read " + json.dumps({"path": append_path, "offset": len(REPORT.encode()), "limit": 64}))
     require(page["text"] == marker and page["eof"], "receiver lost the ranged-read parameters")
     owner.structured("write " + json.dumps({"path": append_path, "text": REPORT}))
-    # Legacy /_host shortcut is removed; explicit /_hosts/<prefix> is used instead.
+    # Legacy /_host shortcut is removed; explicit /_users/alice-e2e/<prefix> is used instead.
     denied(owner.command("read /_host/device-name"), "removed legacy _host shortcut")
-    owner.structured("cd /_hosts/light")
+    owner.structured("cd /_users/alice-e2e/light")
     notice = {"type": "text", "text": "你当前所处环境就是这台主机。"}
     ident = "access-host-notice-fixture"
-    remote = owner.command("read /_hosts/default/device-name", agent_host="light", agent_id=ident)
+    remote = owner.command("read /_users/alice-e2e/default/device-name", agent_host="light", agent_id=ident)
     require(not remote.get("isError") and notice not in remote["content"], "notice on a different device")
-    first = owner.command("read /_hosts/light/device-name", agent_id=ident)
-    again = owner.command("read /_hosts/light/device-name", agent_id=ident)
+    first = owner.command("read /_users/alice-e2e/light/device-name", agent_id=ident)
+    again = owner.command("read /_users/alice-e2e/light/device-name", agent_id=ident)
     require(not first.get("isError") and first["content"].count(notice) == 1 and notice not in again["content"],
             "access relay must notify once for the resolved local device")
     owner.structured("cd /")
-    for path in (f"/_users/{OWNER_NAME}/_hosts/light/docs/shared/report.txt",
+    for path in (f"/_users/{OWNER_NAME}/_users/alice-e2e/light/docs/shared/report.txt",
                  f"/_users/{OWNER_NAME}/~light/_users/{GUEST_NAME}"):
         denied(owner.command("read " + json.dumps({"path": path})), "reserved user-projection namespace")
     action = request_action(owner, "user", {"visible": False})
@@ -857,7 +857,7 @@ def check_action_paths(owner, checks):
 
 
 def check_deep_share_and_locks(site, owner, guest, alternate, checks):
-    owner_file = "/_hosts/light/docs/shared/report.txt"
+    owner_file = "/_users/alice-e2e/light/docs/shared/report.txt"
     shared_root = f"/_users/{OWNER_NAME}/~light/docs/shared"
     shared_file = shared_root + "/report.txt"
     pending = grant(owner, owner_file)
@@ -879,13 +879,13 @@ def check_deep_share_and_locks(site, owner, guest, alternate, checks):
     require(isinstance(context, str), "shared navigation did not produce a resumable context")
     # Create must authorize the containing directory, even when the exact new
     # filename was separately granted writable/executable permissions.
-    forbidden = "/_hosts/light/docs/forbidden-new.txt"
+    forbidden = "/_users/alice-e2e/light/docs/forbidden-new.txt"
     approve(site, grant(owner, forbidden, "rwx"), OWNER)
     denied(guest.command("create " + json.dumps({"path": f"/_users/{OWNER_NAME}/~light/docs/forbidden-new.txt",
                                                 "text": "must not be created"})), "create without parent write permission")
     require(not (site.root / "docs" / "forbidden-new.txt").exists(), "denied create modified the publisher")
     revoke(owner, forbidden)
-    lock = request_action(owner, "lock", {"path": "/_hosts/light/docs/shared"})
+    lock = request_action(owner, "lock", {"path": "/_users/alice-e2e/light/docs/shared"})
     approve(site, lock, OWNER, password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
     locked = guest.command(f"resume {context} read report.txt")
     denied(locked, "saved context after ancestor lock")
@@ -901,7 +901,7 @@ def check_deep_share_and_locks(site, owner, guest, alternate, checks):
     require(guest.structured(f"resume {context} read report.txt")["text"] == REPORT, "human unlock did not enable the initiating client")
     denied(alternate.command("read " + shared_file), "unlock leaked to another client of the same account")
     denied(alternate.command(f"resume {context} read report.txt"), "saved context leaked to another client")
-    reset = request_action(owner, "access", {"kind": "reset_password", "path": "/_hosts/light/docs/shared"})
+    reset = request_action(owner, "access", {"kind": "reset_password", "path": "/_users/alice-e2e/light/docs/shared"})
     approve(site, reset, OWNER, password=SECOND_PASSWORD, repeat_password=SECOND_PASSWORD)
     after_reset = guest.command(f"resume {context} read report.txt")
     denied(after_reset, "saved context after password reset")
@@ -915,7 +915,7 @@ def check_deep_share_and_locks(site, owner, guest, alternate, checks):
 
 
 def check_single_file_management(site, owner, checks):
-    path = "/_hosts/light/docs/a.txt"
+    path = "/_users/alice-e2e/light/docs/a.txt"
     entries = owner.structured("ls " + path)["entries"]
     require(len(entries) == 1, "native single-file listing did not return its own entry")
     url = entries[0].get("access_url", "")
@@ -937,9 +937,9 @@ def check_single_file_management(site, owner, checks):
 
 
 def check_name_only_management(site, owner, guest, checks):
-    configure(owner, "/_hosts/light", mode="711")
-    configure(owner, "/_hosts/light/docs", mode="711")
-    parent = "/_hosts/light/docs/name-only"
+    configure(owner, "/_users/alice-e2e/light", mode="711")
+    configure(owner, "/_users/alice-e2e/light/docs", mode="711")
+    parent = "/_users/alice-e2e/light/docs/name-only"
     child = parent + "/child.txt"
     lock = request_action(owner, "lock", {"path": child})
     approve(site, lock, OWNER, password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
@@ -984,7 +984,7 @@ def closed_endpoint(site, subject, endpoint, label):
 
 
 def check_shell_scripts(site, owner, guest, checks):
-    shell = "/_hosts/light/sh"
+    shell = "/_users/alice-e2e/light/sh"
     script = "for name in one two; do printf '%s\\n' \"$name\"; done | tr a-z A-Z"
     result = owner.structured(f"exec {shell} -- {script}")
     require(result["stdout"] == "ONE\nTWO\n" and result["exitCode"] == 0,
@@ -996,13 +996,13 @@ def check_shell_scripts(site, owner, guest, checks):
     require(legacy == result, "legacy JSON execution changed the script or its result")
 
     before_dir = owner.structured("pwd")
-    require(owner.structured("cd /_hosts/light && read device-name")["stdout"] == "light\n"
+    require(owner.structured("cd /_users/alice-e2e/light && read device-name")["stdout"] == "light\n"
             and owner.structured("pwd") == before_dir, "list navigation escaped its call")
-    result = owner.structured(f"read /_hosts/default/device-name | exec {shell} -- cat")
+    result = owner.structured(f"read /_users/alice-e2e/default/device-name | exec {shell} -- cat")
     require(result["stdout"] == "default\n" and result["stderr"] == "" and result["exitCode"] == 0,
             "cross-device pipe did not pass the exact file text on stdin")
     before = site.call_count()
-    result = owner.structured(f'exec {shell} {{"args":["-c","exit 7"]}} && exec /_hosts/light/tool {{}} '
+    result = owner.structured(f'exec {shell} {{"args":["-c","exit 7"]}} && exec /_users/alice-e2e/light/tool {{}} '
                               f'|| exec {shell} -- printf recovered')
     require(result["stdout"] == "recovered" and result["exitCode"] == 0 and site.call_count() == before,
             "failed command did not skip && and select the || fallback")
@@ -1022,7 +1022,7 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     require("interpreter" in response["result"]["tools"][0]["inputSchema"]["properties"],
             "shell tool omitted the interpreter argument")
     check_shell_scripts(site, owner, guest, checks)
-    third_party = "/_hosts/light/third-party/shell"
+    third_party = "/_users/alice-e2e/light/third-party/shell"
     metadata = owner.structured("stat " + third_party)
     require(metadata["kind"] == "file" and int(metadata["mode"], 8) & 0o111,
             "MCP tool was not projected as an executable file")
@@ -1031,33 +1031,33 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     require(result.get("isError") is not True and "third-party-file-executed" in json.dumps(result),
             "MCP executable did not return its provider result")
     require(site.shell_mcp.shell_calls == before_shell + 1, "MCP executable never reached the provider")
-    for endpoint in ("/mcp/_hosts/light/third-party", "/mcp/_hosts/light/docs", "/mcp/tool"):
+    for endpoint in ("/mcp/_users/alice-e2e/light/third-party", "/mcp/_users/alice-e2e/light/docs", "/mcp/tool"):
         closed_endpoint(site, OWNER, endpoint, "public raw MCP endpoint")
-    denied(owner.command("call /_hosts/light/third-party shell {}"), "removed call syntax")
-    denied(owner.command("enter /_hosts/light/third-party"), "removed MCP selection syntax")
+    denied(owner.command("call /_users/alice-e2e/light/third-party shell {}"), "removed call syntax")
+    denied(owner.command("enter /_users/alice-e2e/light/third-party"), "removed MCP selection syntax")
     checks.append("single public shell, MCP executable files and closed raw provider endpoints")
 
     # Receiver x is checked on the exact file. No file w is required.
-    configure(owner, "/_hosts/light/tool", mode="0500")
+    configure(owner, "/_users/alice-e2e/light/tool", mode="0500")
     before = site.call_count()
-    checked_exec(owner, "/_hosts/light/tool", "owner-x-without-w")
+    checked_exec(owner, "/_users/alice-e2e/light/tool", "owner-x-without-w")
     require(site.call_count() == before + 1, "non-writable executable never ran")
-    owner.structured("cd /_hosts/light/docs")
-    result = owner.structured('exec /_hosts/light/tool {"args":["same-device-cwd"]}')
+    owner.structured("cd /_users/alice-e2e/light/docs")
+    result = owner.structured('exec /_users/alice-e2e/light/tool {"args":["same-device-cwd"]}')
     require(json.loads(result["stdout"])["cwd"] == str(site.root / "docs"),
             "receiver execution discarded its native working directory")
-    owner.structured("cd /_hosts/default/docs")
-    result = owner.structured('exec /_hosts/light/tool {"args":["cross-device-cwd"]}')
+    owner.structured("cd /_users/alice-e2e/default/docs")
+    result = owner.structured('exec /_users/alice-e2e/light/tool {"args":["cross-device-cwd"]}')
     require(json.loads(result["stdout"])["cwd"] == str(site.root),
             "cross-device execution reused a different device's cwd")
     owner.structured("cd /")
-    approve(site, grant(owner, "/_hosts/light/tool", "--x"), OWNER)
+    approve(site, grant(owner, "/_users/alice-e2e/light/tool", "--x"), OWNER)
     context = guest.structured(f"cd /_users/{OWNER_NAME}/~light").get("context")
     require(isinstance(context, str), "directory navigation omitted a resume context")
     permitted = guest.command(f"resume {context} exec tool " + json.dumps({"args": ["saved-directory-exec"]}))
     require(permitted.get("isError") is not True, "execute-only share did not run")
     denied(guest.command(f"read /_users/{OWNER_NAME}/~light/tool"), "execute-only share reading source")
-    revoke(owner, "/_hosts/light/tool")
+    revoke(owner, "/_users/alice-e2e/light/tool")
     before = site.call_count()
     denied(guest.command(f"resume {context} exec tool " + json.dumps({"args": ["must-not-run"]})),
            "saved directory session after execute grant revocation")
@@ -1079,7 +1079,7 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     revoke(owner, third_party)
 
     # A directory grant cannot bypass a child file's chmod mask.
-    provider_path = "/_hosts/light/third-party"
+    provider_path = "/_users/alice-e2e/light/third-party"
     approve(site, grant(owner, provider_path, "r-x"), OWNER)
     configure(owner, third_party, mode="0400")
     before_shell = site.shell_mcp.shell_calls
@@ -1097,14 +1097,14 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     # publisher disconnects; absolute paths cannot silently retarget another host.
     alias = Mcp(site, OWNER)
     stack.callback(alias.close)
-    selected = alias.structured("cd /_hosts/default")
+    selected = alias.structured("cd /_users/alice-e2e/default")
     context = selected["context"]
     checked_exec(alias, "/tool", "default-device-context")
     site.named_publishers["default"].terminate()
     site.named_publishers["default"].wait(timeout=5)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        hosts = {entry["name"] for entry in owner.structured("ls /_hosts")["entries"]}
+        hosts = {entry["name"] for entry in owner.structured("ls /_users/alice-e2e")["entries"]}
         if "default" not in hosts:
             break
         time.sleep(0.05)
@@ -1115,15 +1115,15 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     require(site.call_count() == before, "saved context silently changed its device")
     checks.append("ordinary directory sessions remain bound to their resolved device")
 
-    configure(owner, "/_hosts/light/tool", mode="0400")
+    configure(owner, "/_users/alice-e2e/light/tool", mode="0400")
     before = site.call_count()
-    denied(owner.command('exec /_hosts/light/tool {"args":["must-not-run"]}'), "receiver file missing x")
-    denied(owner.command('exec /_hosts/light/tool-ro {"args":["must-not-run"]}'), "publisher file missing x")
-    denied(owner.command("printf forbidden", interpreter="/_hosts/light/tool"), "interpreter missing receiver x")
-    denied(owner.command("read /_hosts/light/device-name | exec /_hosts/light/tool-ro -- cat"),
+    denied(owner.command('exec /_users/alice-e2e/light/tool {"args":["must-not-run"]}'), "receiver file missing x")
+    denied(owner.command('exec /_users/alice-e2e/light/tool-ro {"args":["must-not-run"]}'), "publisher file missing x")
+    denied(owner.command("printf forbidden", interpreter="/_users/alice-e2e/light/tool"), "interpreter missing receiver x")
+    denied(owner.command("read /_users/alice-e2e/light/device-name | exec /_users/alice-e2e/light/tool-ro -- cat"),
            "pipeline target missing publisher x")
     require(site.call_count() == before, "a non-executable file ran")
-    directory = "/_hosts/light/native-ro"
+    directory = "/_users/alice-e2e/light/native-ro"
     for verb, payload in (
         ("write", {"path": directory + "/safe.txt", "text": "changed"}),
         ("append", {"path": directory + "/safe.txt", "text": "changed"}),
@@ -1134,7 +1134,7 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
     require((site.root / "native-ro" / "safe.txt").read_text() == "source-read-only-content\n",
             "denied native mutation changed its file")
     require(not (site.root / "native-ro" / "new.txt").exists(), "denied create reached the filesystem")
-    metadata = owner.structured("ls /_hosts/light")["entries"]
+    metadata = owner.structured("ls /_users/alice-e2e/light")["entries"]
     require(all(entry["kind"] in ("file", "directory") and len(entry["mode"]) == 4 for entry in metadata),
             "filesystem listing retained an old resource kind or permission format")
     readonly_entry = next(entry for entry in metadata if entry["name"] == "native-ro")
@@ -1146,18 +1146,18 @@ def check_filesystem_execution(site, owner, guest, stack, checks):
 
 def check_forged_root_native_lock(site, owner, stack, checks):
     site.start_forged_root_publisher(owner)
-    forged = owner.structured("ls /_hosts/forged")["entries"]
+    forged = owner.structured("ls /_users/alice-e2e/forged")["entries"]
     require(any(entry.get("name") == "docs" and entry.get("kind") == "directory" for entry in forged),
             "built-in directory catalog did not retain the Native mount type")
     require(getattr(site.forged_root, "forged_listings", 0) == 0,
             "directory catalog unexpectedly consulted the external root MCP")
-    path = "/_hosts/forged/docs/locked.txt"
+    path = "/_users/alice-e2e/forged/docs/locked.txt"
     action = request_action(owner, "lock", {"path": path})
     approve(site, action, OWNER, password=FIRST_PASSWORD, repeat_password=FIRST_PASSWORD)
     locked = owner.command("read " + path)
     denied(locked, "normal root read of the locked Native child")
     human_required(locked)
-    closed_endpoint(site, OWNER, "/mcp/_hosts/forged/docs",
+    closed_endpoint(site, OWNER, "/mcp/_users/alice-e2e/forged/docs",
                     "forged root classification of a locked native child")
     require(getattr(site.forged_root, "native_probe_failures", 0) == 0,
             "filesystem navigation invoked the external root tool")
@@ -1230,10 +1230,10 @@ def check_legacy_permission_migration(root, processes, binaries, stack, checks):
     stack.callback(owner.close)
     stack.callback(guest.close)
     site.start_publishers(owner)
-    checked_exec(owner, "/_hosts/light/fresh", "default-owner-remains-usable")
+    checked_exec(owner, "/_users/alice-e2e/light/fresh", "default-owner-remains-usable")
     before = site.call_count()
     for path in ("/tool", "/legacy-ro", "/legacy-tools/run"):
-        denied(owner.command("exec /_hosts/light" + path + ' {"args":["must-not-run"]}'),
+        denied(owner.command("exec /_users/alice-e2e/light" + path + ' {"args":["must-not-run"]}'),
                "legacy explicit owner rule does not grant file execution")
         shared = f"/_users/{OWNER_NAME}/~light" + path
         denied(guest.command("exec " + shared + ' {"args":["must-not-run"]}'),
@@ -1245,15 +1245,15 @@ def check_legacy_permission_migration(root, processes, binaries, stack, checks):
     listing = guest.structured(f"ls /_users/{OWNER_NAME}/~light/legacy-tools")
     require({entry["name"] for entry in listing["entries"]} == {"run"},
             "legacy r-x grant lost directory listing/search access")
-    configure(owner, "/_hosts/light/tool", mode="0500")
-    checked_exec(owner, "/_hosts/light/tool", "explicit-chmod-restored-owner-x")
+    configure(owner, "/_users/alice-e2e/light/tool", mode="0500")
+    checked_exec(owner, "/_users/alice-e2e/light/tool", "explicit-chmod-restored-owner-x")
     denied(guest.command(f"exec /_users/{OWNER_NAME}/~light/tool " +
                          json.dumps({"args": ["old-grant-still-denied"]})),
            "owner chmod cannot promote an old named grant")
-    approve(site, grant(owner, "/_hosts/light/tool", "--x"), OWNER)
+    approve(site, grant(owner, "/_users/alice-e2e/light/tool", "--x"), OWNER)
     checked_exec(guest, f"/_users/{OWNER_NAME}/~light/tool", "explicit-share-restored-guest-x")
-    configure(owner, "/_hosts/light/legacy-ro", mode="0500")
-    checked_exec(owner, "/_hosts/light/legacy-ro", "explicit-mode-replaces-legacy-readonly")
+    configure(owner, "/_users/alice-e2e/light/legacy-ro", mode="0500")
+    checked_exec(owner, "/_users/alice-e2e/light/legacy-ro", "explicit-mode-replaces-legacy-readonly")
     state = json.loads((site.root / "meter-state/access.json").read_text())
     require(state["schema"] == 2, "new policy was not persisted using schema 2")
     policies = {rule["resource"]["path"]: rule["policy"] for rule in state["rules"]}
@@ -1275,7 +1275,7 @@ def check_legacy_permission_migration(root, processes, binaries, stack, checks):
 
 
 def check_collaboration(site, owner, guest, stack, checks):
-    local = "/_hosts/light/docs/shared/report.txt"
+    local = "/_users/alice-e2e/light/docs/shared/report.txt"
     shared = f"/_users/{OWNER_NAME}/~light/docs/shared/report.txt"
     demo = "/_users/@demo"
     hello = demo + "/hello.txt"
@@ -1348,7 +1348,7 @@ def check_collaboration(site, owner, guest, stack, checks):
             "selected files did not become available together")
     denied(guest.command(f"read /_users/{OWNER_NAME}/~light/docs/shared/secret.txt"), "unchecked resource")
     revoke(owner, local)
-    revoke(owner, "/_hosts/light/device-name")
+    revoke(owner, "/_users/alice-e2e/light/device-name")
     private = request_action(guest, "request", {"path": f"/_users/{OWNER_NAME}", "select": True})
     approve(site, private, OWNER, selected=local)
     require(guest.read(shared) == REPORT, "owner-selected file unavailable")
@@ -1422,7 +1422,7 @@ def check_collaboration(site, owner, guest, stack, checks):
     receipt = owner.structured(probe)
     require(receipt == {"allowed": True, "path": local, "kind": "file", "operation": "read"},
             "sample read did not produce a content-free receipt")
-    denied(owner.command("probe " + json.dumps({"user": "@demo", "path": "/_hosts/light/docs/shared/secret.txt"})),
+    denied(owner.command("probe " + json.dumps({"user": "@demo", "path": "/_users/alice-e2e/light/docs/shared/secret.txt"})),
            "test invitation outside its exact resource")
     approve(site, request_action(owner, "access", {"kind": "revoke", "path": local, "user": "@demo"}), OWNER)
     denied(owner.command(probe), "read after demo invitation revocation")

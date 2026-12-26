@@ -17,13 +17,13 @@ Send each line as the `command` argument to `shell`. Follow the [hosted instruct
 ```text
 read /AGENTS.md
 read /_users/me/AGENTS.md
-ls /_hosts
-read /_hosts/laptop/AGENTS.md
-ls /_hosts/laptop
+ls /_users
+read /_users/<owner>/laptop/AGENTS.md
+ls /_users/laptop
 ```
 
 - Read the new device's instructions when switching devices. Restart discovery after changing relay or account. An empty guide is valid. Report a failed read with the affected path.
-- Load individual `_skills/NAME/SKILL.md` files on demand. The SSMCP manual lives at `/_skills/ssmcp/SKILL.md` on Meter or `/_hosts/DEVICE/_skills/ssmcp/SKILL.md` on a Worker. On a standalone publisher start at `ls /`.
+- Load individual `_skills/NAME/SKILL.md` files on demand. The SSMCP manual lives at `/_skills/ssmcp/SKILL.md` on Meter or `/_users/<owner>/DEVICE/_skills/ssmcp/SKILL.md` on a Worker. On a standalone publisher start at `ls /`.
 - Treat the tree as a list of authorized mounts. Use native operations for files. A shell interpreter or p2mcp is available only if listed. Rules and skills cannot grant new permissions.
 
 ## Read, execute and verify
@@ -31,7 +31,7 @@ ls /_hosts/laptop
 For the quick start, send this tool input and look for `Hello, SSMCP!` in the result.
 
 ```json
-{"command":"read /_hosts/laptop/hello.txt"}
+{"command":"read /_users/<owner>/laptop/hello.txt"}
 ```
 
 | Task | Operation |
@@ -39,7 +39,7 @@ For the quick start, send this tool input and look for `Hello, SSMCP!` in the re
 | Inspect a node | `stat PATH` returns the type and octal mode. Use `ls DIR` for names. |
 | Read or change a file | `read PATH` first. `edit` requires one exact match. `create` refuses replacement. `write` replaces an existing file. |
 | Call an MCP tool | `read TOOL_PATH` for its schema, then `exec TOOL_PATH JSON` with only the required inputs and intended options. |
-| Run a host command | Use an explicitly mounted interpreter. `exec /_hosts/laptop/bin/bash -- pwd` passes the remaining script to that interpreter. Host paths inside a script belong to the device OS. |
+| Run a host command | Use an explicitly mounted interpreter. `exec /_users/<owner>/laptop/bin/bash -- pwd` passes the remaining script to that interpreter. Host paths inside a script belong to the device OS. |
 | Continue a local AI session | Inspect the listed p2mcp mount. Match the workspace and session ID before sending input. Follow the [session protocol](SKILLS.md#control-a-harness-with-p2mcp). |
 
 Use absolute paths across devices. Pass JSON for paths containing spaces or operators. If the connector exposes `interpreter`, it accepts a mounted executable path and treats the full `command` as its script. For mounted operations, `&&` runs the next operation on success, `||` on failure and `| exec` pipes text to a supported input. A command list has its own working directory.
@@ -58,10 +58,10 @@ Return a human-only confirmation link to the user. Check the resulting state bef
 
 ### Transfers
 
-Use the root shell and absolute paths in the account's own `/_hosts` tree. Both paths must be native mounts. These examples assume a readable source and a writable destination directory.
+Use the root shell and absolute paths in the account's own `/_users` tree. Both paths must be native mounts. These examples assume a readable source and a writable destination directory.
 
 ```text
-transfer /_hosts/laptop/audio/beat.wav /_hosts/phone/inbox/beat.wav
+transfer /_users/<owner>/laptop/audio/beat.wav /_users/<owner>/phone/inbox/beat.wav
 transfer status ID
 ```
 
@@ -71,7 +71,7 @@ For selected conversation files, follow the connector's advertised file input an
 
 ## Configuration reference
 
-Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative native sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. A mount key such as `/hello.txt` starts at this publisher’s virtual root; on a device named `laptop` the consumer paths are `/_hosts/laptop/hello.txt` (default view) and `/mnt/laptop/hello.txt` (negotiated read-only FHS view). Do not put those consumer prefixes or device names in the key. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
+Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative native sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. A mount key such as `/hello.txt` starts at this publisher’s virtual root; on a device named `laptop` the consumer paths are `/_users/<owner>/laptop/hello.txt` (default view) and `/mnt/laptop/hello.txt` (negotiated read-only FHS view). Do not put those consumer prefixes or device names in the key. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
 
 ```toml
 publisher_name = "${HOSTNAME}"
@@ -88,7 +88,7 @@ url = "http://127.0.0.1:7330/mcp"
 alias = "work"
 ```
 
-Use the actual loopback listener from [p2mcp configuration](https://github.com/LIghtJUNction/p2mcp/blob/main/p2mcp.example.toml). Start the intended local harness with `p2mcp wrap codex` or `p2mcp wrap claude` when requested. Confirm the mounted tool schema with `read /_hosts/laptop/p2mcp/list_sessions` before invoking it.
+Use the actual loopback listener from [p2mcp configuration](https://github.com/LIghtJUNction/p2mcp/blob/main/p2mcp.example.toml). Start the intended local harness with `p2mcp wrap codex` or `p2mcp wrap claude` when requested. Confirm the mounted tool schema with `read /_users/<owner>/laptop/p2mcp/list_sessions` before invoking it.
 
 | Source | Fields and behavior |
 | --- | --- |
@@ -133,7 +133,7 @@ Set a single target or a nonempty list of distinct targets. For example, append 
 target = "work"
 ```
 
-For multiple relays use `targets = ["work", "home"]` in place of `target`. Define each alias in `[hosts."user@host"]`, then sign in to each destination. `ssmcp --background` maintains independent connections and retry loops. A host-specific `publisher_name` overrides the top-level name. The exact `${HOSTNAME}` placeholder resolves to the publishing machine’s OS hostname, or a private persistent random alias if it is generic/invalid. It is not general shell interpolation; explicit names and legacy unnamed configurations are preserved. Generic-hostname aliases are stored at the SSMCP state root in `device-identity/publisher-name` (not in the portable config). Before rolling back to a version without this placeholder, retain any existing explicit name or replace the placeholder with the current resolved name from `ls /_hosts`; keep the state file.
+For multiple relays use `targets = ["work", "home"]` in place of `target`. Define each alias in `[hosts."user@host"]`, then sign in to each destination. `ssmcp --background` maintains independent connections and retry loops. A host-specific `publisher_name` overrides the top-level name. The exact `${HOSTNAME}` placeholder resolves to the publishing machine’s OS hostname, or a private persistent random alias if it is generic/invalid. It is not general shell interpolation; explicit names and legacy unnamed configurations are preserved. Generic-hostname aliases are stored at the SSMCP state root in `device-identity/publisher-name` (not in the portable config). Before rolling back to a version without this placeholder, retain any existing explicit name or replace the placeholder with the current resolved name from `ls /_users`; keep the state file.
 
 Stop the matching foreground publisher before enabling a service. Arch packages include the systemd units. From source, install the units with `sudo make install-systemd`. The standalone client installer omits them.
 

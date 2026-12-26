@@ -136,15 +136,15 @@ def guided_setup(client, root, env, origin, port, connect, secrets):
     assert not path.exists(), "failed discovery wrote an executable mount"
     with wizard(["--interactive", "--lang", "zh-CN"],
                 ["lab", "guide", "sh", "/taken", "/test-sh", "", "1"]) as process:
-        fixture.wait_for_publisher(connect, process, "fixture-oauth:1", "/mcp/_hosts/guide")
+        fixture.wait_for_publisher(connect, process, "fixture-oauth:1", "/mcp/_users/me/guide")
         with contextlib.closing(fixture.Meta(connect, "fixture-oauth:1")) as meta:
-            result = meta.structured("exec /_hosts/guide/test-sh -- echo SSMCP_OK")
+            result = meta.structured("exec /_users/me/guide/test-sh -- echo SSMCP_OK")
             assert result["exitCode"] == 0 and result["stdout"].strip() == "SSMCP_OK"
         process.send_signal(signal.SIGINT)
         assert process.wait(timeout=8) == 0
     assert "路径已占用" in process.transcript and "已登录" in process.transcript
     assert origin + "/mcp" in process.transcript and "ChatGPT" in process.transcript
-    assert "exec /_hosts/guide/test-sh -- echo SSMCP_OK" in process.transcript
+    assert "exec /_users/me/guide/test-sh -- echo SSMCP_OK" in process.transcript
     stat = path.stat()
     assert stat.st_mode & 0o077 == 0
     contents = path.read_bytes()
@@ -287,7 +287,7 @@ def main():
             guided_setup(client, root, env, origin, port, connect, secrets)
             assert [json.loads(path.read_text()) for path in paths] == snapshots
 
-        prefix = "/mcp/_hosts/auth-cli"
+        prefix = "/mcp/_users/me/auth-cli"
 
         def ready(process, index):
             fixture.wait_for_publisher(connect, process, f"fixture-oauth:{index + 1}", prefix)

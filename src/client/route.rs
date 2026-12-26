@@ -30,27 +30,32 @@ const MAX_CANDIDATES: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Endpoint {
+    owner: String,
     device: String,
 }
 
 fn parse_path(path: &str) -> Result<Endpoint> {
     let parts: Vec<_> = path.split('/').collect();
-    if parts.len() < 5
+    if parts.len() < 6
         || !parts[0].is_empty()
-        || parts[1] != "_hosts"
+        || parts[1] != "_users"
         || parts[2].is_empty()
+        || parts[2].starts_with('_')
         || parts[3].is_empty()
+        || parts[4].is_empty()
         || parts[2..]
             .iter()
             .any(|s| *s == "." || *s == ".." || s.is_empty())
         || path.len() > 4096
     {
         return Err(
-            "transfer requires an absolute /_hosts/DEVICE/MOUNT/FILE path without traversal".into(),
+            "transfer requires an absolute /_users/OWNER/DEVICE/MOUNT/FILE path without traversal"
+                .into(),
         );
     }
     Ok(Endpoint {
-        device: parts[2].to_owned(),
+        owner: parts[2].to_owned(),
+        device: parts[3].to_owned(),
     })
 }
 
@@ -195,14 +200,26 @@ async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) ->
         reject_ambiguous_default(config, relay, host)?;
         let session = Session::for_root(relay, host, None).await?;
         observed_origin = Some(session.consumer_origin());
-        let (data, address, elapsed) = shell(&session, host, "ls /_hosts").await?;
-        let names: BTreeSet<_> = data["entries"]
-            .as_array()
-            .ok_or("missing device listing")?
-            .iter()
-            .filter(|entry| entry["kind"] == "directory")
-            .filter_map(|entry| entry["name"].as_str())
-            .collect();
+        let list_devices = |data: &Value| -> Result<BTreeSet<String>> {
+            Ok(data["entries"]
+                .as_array()
+                .ok_or("missing device listing")?
+                .iter()
+                .filter(|entry| entry["kind"] == "directory")
+                .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
+                .collect())
+        };
+        let (src_data, address, elapsed) =
+            shell(&session, host, &format!("ls /_users/{}", src.owner)).await?;
+        let src_names = list_devices(&src_data)?;
+        let dst_present = if dst.owner == src.owner {
+            src_names.contains(dst.device.as_str())
+        } else {
+            let (dst_data, _, _) =
+                shell(&session, host, &format!("ls /_users/{}", dst.owner)).await?;
+            list_devices(&dst_data)?.contains(dst.device.as_str())
+        };
+        let online = src_names.contains(src.device.as_str()) && dst_present;
         let lan = host.lan_token_file.is_some()
             && crate::config::split_destination(relay)
                 .is_some_and(|(_, host)| host.ends_with(".local"))
@@ -212,10 +229,10 @@ async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) ->
             relay: relay.to_owned(),
             origin: Some(session.consumer_origin()),
             identity: session.consumer_pin()?,
-            online: names.contains(src.device.as_str()) && names.contains(dst.device.as_str()),
+            online,
             lan,
             latency: elapsed,
-            error: if !names.contains(src.device.as_str()) || !names.contains(dst.device.as_str()) {
+            error: if !online {
                 Some("both devices are not available on this relay".to_owned())
             } else {
                 None
@@ -752,16 +769,19 @@ mod tests {
     #[test]
     fn validate_paths_and_modes() {
         assert_eq!(
-            parse_path("/_hosts/phone/files/video.mp4").unwrap().device,
+            parse_path("/_users/me/phone/files/video.mp4")
+                .unwrap()
+                .device,
             "phone"
         );
         for p in [
             "/",
-            "/_hosts/x",
-            "/_hosts/x/file",
-            "/_hosts/x/../file",
-            "/_hosts//file/a",
-            "/_hosts/x/files/",
+            "/_users/me/x",
+            "/_users/me/x/file",
+            "/_users/me/x/../file",
+            "/_users/me//file/a",
+            "/_users/me/x/files/",
+            "/_hosts/phone/files/video.mp4",
             "foo",
         ] {
             assert!(parse_path(p).is_err(), "{p}");

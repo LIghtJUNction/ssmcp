@@ -166,7 +166,7 @@ ssmcp -F ./config.toml auth forget your-name@mcp.example.com
 
 ## 从 MCP 客户端读取已发布的树
 
-添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp`，授权能够消费这棵树的账号。把命令放在 `shell` 工具的 `command` 参数里。使用托管中继时，先运行 `ls /_users/<owner>`（旧 `ls /_hosts` 已弃用），把 `read /_users/<owner>/laptop/demo/hello.txt` 中的 `laptop` 换成实际设备名。下面其他演示路径也要加上同样的设备前缀。详见[设备发现](../README.ai.md#discover-the-device)。
+添加 Streamable HTTP MCP 地址 `https://mcp.example.com/mcp`，授权能够消费这棵树的账号。把命令放在 `shell` 工具的 `command` 参数里。使用托管中继时，先运行 `ls /_users/<owner>`（旧 `ls /_users` 已弃用），把 `read /_users/<owner>/laptop/demo/hello.txt` 中的 `laptop` 换成实际设备名。下面其他演示路径也要加上同样的设备前缀。详见[设备发现](../README.ai.md#discover-the-device)。
 
 如果直接连接单个发布端，演示文件树就在根目录，使用下面的请求。
 
@@ -235,7 +235,7 @@ Windows TOML 路径可使用正斜杠，例如 `"C:/Users/Alice/Documents"`，�
 | 受信任的服务器身份 | `$HOME/.local/state/ssmcp/known_servers.json` | `%USERPROFILE%\AppData\Local\ssmcp\known_servers.json` |
 | `~/` 使用的家目录 | `HOME` | `USERPROFILE` |
 
-系统服务、接收端、Magisk 的位置与桌面用户配置不同，请查[路径对照](configuration.d.md#paths-and-loading-order)。远程 `/_users/<owner>/DEVICE/挂载名`（旧 `/_hosts/DEVICE/挂载名`）不是该设备的系统绝对路径。
+系统服务、接收端、Magisk 的位置与桌面用户配置不同，请查[路径对照](configuration.d.md#paths-and-loading-order)。远程 `/_users/<owner>/DEVICE/挂载名`（旧 `/_users/<owner>/DEVICE/挂载名`）不是该设备的系统绝对路径。
 
 `-F FILE` 明确指定配置文件。非空的 `XDG_CONFIG_HOME` 会把默认配置改为该目录下的 `ssmcp/config.toml`。绝对路径的 `XDG_STATE_HOME` 会把授权状态和服务器信任分别放在该目录下的 `ssmcp/oauth` 与 `ssmcp/known_servers.json`。Windows 默认配置在 `.config`，默认授权状态在 `AppData\Local`。
 

@@ -61,7 +61,7 @@ ssmcp plugin disable desktop-commander
 
 已审核的预设可一键导入并启用配置：`ssmcp plugin install p2mcp --enable`。
 
-安装默认为禁用。启用前请查看实际启动命令、端点和挂载；在线发布端可能自动重新加载启用的配置。按[插件使用指南](docs/plugins.zh-CN.md)独立安装或启动上游依赖，之后从 `/_hosts/<设备名>/desktop-commander` 等路径发现工具。使用 `plugin update` 和 `plugin remove` 管理同一个片段。
+安装默认为禁用。启用前请查看实际启动命令、端点和挂载；在线发布端可能自动重新加载启用的配置。按[插件使用指南](docs/plugins.zh-CN.md)独立安装或启动上游依赖，之后从 `/_users/<owner>/<设备名>/desktop-commander` 等路径发现工具。使用 `plugin update` 和 `plugin remove` 管理同一个片段。
 
 **开发与上传插件：** 运行 `ssmcp plugin init my-plugin` 生成清单模板，编辑 JSON，再用 `ssmcp plugin validate ./ssmcp-plugin.json` 验证，并运行 `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` 输出审核用注册条目（仅生成本地数据）。清单可以随项目发布，用户下载后直接导入；也可向[官方插件注册表](plugins/registry.json)提交包含源码来源与清单的 PR，由维护者审核。内置注册表随 SSMCP 版本更新，不自动执行安装脚本或静默拉取任意插件。
 
@@ -134,7 +134,7 @@ SSMCP 原生命令行客户端需 Linux 内核 5.8+ 和 glibc 2.35+，或 macOS 
    https://github.com/LIghtJUNction/ssmcp-orca.git#RELEASE_TAG
    ```
 2. 确认插件声明的 Streamable HTTP MCP 服务。在 **Settings → MCP servers → From plugins** 找到 SSMCP，完成 OAuth 登录，并选择允许访问的智能体和工作区。
-3. 使用 [SSMCP 配置向导](#首次登录与配置) 发布你愿意共享的资源。新建 Orca 智能体会话，让它通过 `ls /_hosts` 查看已授权设备。
+3. 使用 [SSMCP 配置向导](#首次登录与配置) 发布你愿意共享的资源。新建 Orca 智能体会话，让它通过 `ls /_users` 查看已授权设备。
 
 v0.2.x 采用 `trusted-worker` 运行模式，内置 `ssmcp` 与 `ssmcp-api` 双中继并支持可配置多中继列表、**SSMCP Relays** 侧边栏切换面板、状态栏延迟轮切与健康检查；可在侧边栏面板或 **设置 → 插件 → SSMCP** 中直接添加自建 HTTPS `/mcp` 中继。
 
@@ -178,7 +178,7 @@ ssmcp setup --lang zh-CN
 2. 确认设备名。在 Linux 或 Android 上，可选择 `bash` 等 Shell 并确认挂载路径，例如 `/bash`。默认 `skip` 跳过。**Shell 能以发布进程的身份执行任意命令，还能访问挂载目录外的文件。** 新挂载仅对所选中继生效，权限为只执行 `0100`。已有发布进程可能立即加载它。
 3. 选择登录方式，核对中继和挂载清单。选 **1** 登录、保存并在当前终端发布，已有发布进程时可选 **2** 仅登录和保存。首次连接先向管理员核对 TLS 指纹，再输入 `yes`。在已登录的设备上核对设备码，或在浏览器中完成授权。发布期间保持终端打开，按 Ctrl-C 停止。
 4. 复制登录后显示的 **MCP Server URL**。在 [ChatGPT 插件](https://developers.openai.com/plugins/deploy/connect-chatgpt) 中点 **+ → 添加自定义 MCP 服务器**，填写名称和描述，粘贴地址，选择 OAuth，核对权限后创建并安装。在新对话中用 `@` 选择插件。工作区须允许自定义服务器，ChatGPT 也要能访问该 HTTPS 地址。其他智能体选择 **Streamable HTTP** 并单独授权，请勿粘贴发布端令牌。
-5. 让智能体用 MCP 的 `shell` 工具执行 `ls /_hosts`。如果设备名是 `laptop`，挂载路径是 `/bash`，可用 `exec /_hosts/laptop/bash -- echo SSMCP_OK` 验证。向导会按你的实际配置打印验证命令、Codex CLI 接入命令和下次启动命令。
+5. 让智能体用 MCP 的 `shell` 工具执行 `ls /_users`。如果设备名是 `laptop`，挂载路径是 `/bash`，可用 `exec /_users/<owner>/laptop/bash -- echo SSMCP_OK` 验证。向导会按你的实际配置打印验证命令、Codex CLI 接入命令和下次启动命令。
 
 重复运行会复用有效授权、设备名和已有 Shell。配置相同时不重写文件，保留其他中继和配置片段。没有后台目标时会记下第一个中继，向导不会安装系统服务。可用 `ssmcp -F ./work.toml setup` 指定配置文件，或用 `ssmcp --interactive` 启动相同向导。
 
@@ -205,9 +205,9 @@ ssmcpd update
 **两台设备都回答“正常”，查的是哪一台？** 两台采集机都提供 `status`，也都可能返回 `OK`。值班员要查二号站。假设二号站的设备名是 `lab`，在中继的 MCP `shell` 里，三个动作可以这样写。
 
 ```text
-read /_hosts/lab/snapshot.txt
-read /_hosts/lab/station/reading
-exec /_hosts/lab/station/status {}
+read /_users/<owner>/lab/snapshot.txt
+read /_users/<owner>/lab/station/reading
+exec /_users/<owner>/lab/station/status {}
 ```
 
 第一行读上次保存的文件，第二行取服务的实时读数，第三行请站点执行检查。**SSMCP 最巧妙的地方，是用一条路径同时指明设备和资源。** 两个站点可以保留各自的工具名。值班员能从请求中直接核对智能体选了哪个站，再从实验服务返回的站点标记核对答复的来源。
@@ -248,7 +248,7 @@ prefix = "${HOSTNAME}"
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 ```
 
-`${HOSTNAME}` 在发布时解析当前机器的主机名。通用或无效主机名（如 `localhost`）使用本地持久保存的随机别名；也可显式填写设备名。左边的 `/hello.txt` 从本设备的虚拟挂载根目录开始：设备名为 `laptop` 时，默认访问路径是 `/_hosts/laptop/hello.txt`，协商启用只读 FHS 视图后为 `/mnt/laptop/hello.txt`。配置键只写设备内路径，不要写设备名或消费者前缀。`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
+`${HOSTNAME}` 在发布时解析当前机器的主机名。通用或无效主机名（如 `localhost`）使用本地持久保存的随机别名；也可显式填写设备名。左边的 `/hello.txt` 从本设备的虚拟挂载根目录开始：设备名为 `laptop` 时，默认访问路径是 `/_users/<owner>/laptop/hello.txt`，协商启用只读 FHS 视图后为 `/mnt/laptop/hello.txt`。配置键只写设备内路径，不要写设备名或消费者前缀。`source` 指向配置文件旁边的原文件，`0400` 只允许读取。要换文件，改 `source` 即可。
 
 在终端里进入这个文件夹，先离线试读。
 
@@ -280,7 +280,7 @@ ssmcp mount remove /notes
 
 ## 让 AI 读到这个文件
 
-<a href="docs/getting-started.zh-CN.md#从-mcp-客户端读取已发布的树"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="AI 读取 /_hosts/laptop/hello.txt，收到文件内容。点击查看 MCP 接入示例。" width="100%" /></a>
+<a href="docs/getting-started.zh-CN.md#从-mcp-客户端读取已发布的树"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-read.gif" alt="AI 读取 /_users/<owner>/laptop/hello.txt，收到文件内容。点击查看 MCP 接入示例。" width="100%" /></a>
 
 把 `alice` 换成你的连接名，把下列示例里的 `mcp.example.com` 都换成中继域名。在刚才的目录运行下面的命令。
 
@@ -290,8 +290,8 @@ ssmcp -F ./config.toml alice@mcp.example.com
 
 1. 首次连接时，向中继管理员核对服务器指纹，确认一致后输入 `yes`。按终端提示完成授权，保持终端运行。
 2. 在 AI 客户端添加 Streamable HTTP 类型的 MCP 服务，地址填 `https://mcp.example.com/mcp`，再授权它访问这个设备。
-3. 让 AI 在中继的 MCP `shell` 中运行 `ls /_hosts`，查看当前可见的设备。如果找不到设备，先确认发布命令仍在运行。
-4. 把 `laptop` 换成实际设备名。用 `ls /_hosts/laptop` 查看挂载点，再运行 `read /_hosts/laptop/hello.txt`。收到 `Hello, SSMCP!` 才能确认 AI 读到了这个文件。
+3. 让 AI 在中继的 MCP `shell` 中运行 `ls /_users`，查看当前可见的设备。如果找不到设备，先确认发布命令仍在运行。
+4. 把 `laptop` 换成实际设备名。用 `ls /_users/laptop` 查看挂载点，再运行 `read /_users/<owner>/laptop/hello.txt`。收到 `Hello, SSMCP!` 才能确认 AI 读到了这个文件。
 
 ## 让多个 Agent 协作
 
@@ -301,10 +301,10 @@ ssmcp -F ./config.toml alice@mcp.example.com
 
 电脑保持在线，用同一账号把第二台设备连到同一中继。两端都要使用原生文件系统挂载，源文件要可读，目标目录要可写。Android 服务扩展的配置模板将 `shared` 挂载到 `/files`。
 
-在中继的 MCP 根 `shell` 中用 `ls /_hosts/my-phone` 查看目标设备的挂载点。请按实际设备名和挂载路径替换示例中的名称，选择尚未使用的目标文件名，再把第二条命令中的 `ID` 换成第一条返回的任务编号。
+在中继的 MCP 根 `shell` 中用 `ls /_users/my-phone` 查看目标设备的挂载点。请按实际设备名和挂载路径替换示例中的名称，选择尚未使用的目标文件名，再把第二条命令中的 `ID` 换成第一条返回的任务编号。
 
 ```text
-transfer /_hosts/laptop/hello.txt /_hosts/my-phone/files/hello.txt
+transfer /_users/<owner>/laptop/hello.txt /_users/<owner>/my-phone/files/hello.txt
 transfer status ID
 ```
 
@@ -314,7 +314,7 @@ transfer status ID
 
 - 如果状态为 `paused`，请[查看是否已安排自动重试，或手动续传](docs/file-transfer.md#resume-or-cancel-a-device-copy)。
 - 如果状态为 `failed`，请先[根据报错解决问题](docs/file-transfer.md#copy-between-connected-devices)，再重新发起复制。`cancelled` 表示任务已取消，文件未发布。
-- 即使进度达到 100%，也可能只写入了临时文件。只有 `complete` 才能确认目标端已核对文件大小和 SHA-256，并将文件写入目标路径。如果目标可读，可用 `read /_hosts/my-phone/files/hello.txt` 核对内容。
+- 即使进度达到 100%，也可能只写入了临时文件。只有 `complete` 才能确认目标端已核对文件大小和 SHA-256，并将文件写入目标路径。如果目标可读，可用 `read /_users/<owner>/my-phone/files/hello.txt` 核对内容。
 
 ## 停止或重新开始共享
 

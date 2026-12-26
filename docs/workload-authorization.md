@@ -96,7 +96,7 @@ required_claims 用于额外声明，不接受 iss、sub、aud、exp、iat、nbf
 
 ### 设备与路径权限
 
-SSMCP 对外只提供一个 `shell`。文件树的节点只有文件和目录，权限用四位八进制 `mode` 表示；MCP 工具是可执行文件，技能是普通目录。工作负载在根 MCP 入口中发送文件路径，例如 `exec /_users/<owner>/build-host/tools/build {"target":"test"}`（旧 `/_hosts/...` 已弃用）。底层 MCP 连接由发布端内部处理，没有公开的原始子 MCP 透传入口。
+SSMCP 对外只提供一个 `shell`。文件树的节点只有文件和目录，权限用四位八进制 `mode` 表示；MCP 工具是可执行文件，技能是普通目录。工作负载在根 MCP 入口中发送文件路径，例如 `exec /_users/<owner>/build-host/tools/build {"target":"test"}`（旧 `/_users/<owner>/...` 已弃用）。底层 MCP 连接由发布端内部处理，没有公开的原始子 MCP 透传入口。
 
 `permissions` 中的 `device` 是 owner 名下的确切发布设备名；`path` 是该设备上的虚拟文件路径。例如，对 `/_users/<owner>/docs-host/docs/reference` 的授权写成 `device = "docs-host"`、`path = "/docs/reference"`。`resources` 使用受保护资源元数据提供的根入口 URL，例如 `https://mcp.example.test/mcp`。
 

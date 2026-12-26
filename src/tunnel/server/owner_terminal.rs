@@ -123,6 +123,152 @@ impl Relay {
             Err(status) => status.into_response(),
         }
     }
+
+    pub(super) async fn owner_terminal_exec_for_shell(
+        &self,
+        publisher: &Publisher,
+        consumer_bearer: Option<&HeaderValue>,
+        terminal: protocol::Terminal,
+        args: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, serde_json::Value> {
+        use super::hosts::tool_error;
+        if !matches!(self.credentials, Credentials::OAuth(_)) || !self.owner_terminal_enabled() {
+            return Err(tool_error("Owner terminal is not enabled on this relay"));
+        }
+        let (Some(binding), Some(proof)) = (
+            publisher.tunnel(),
+            publisher.owner_terminal.get().and_then(Option::as_ref),
+        ) else {
+            return Err(tool_error(
+                "Device has not enabled Windows terminal execution",
+            ));
+        };
+        let normalized = normalize_shell_args(terminal, args).ok_or_else(|| {
+            tool_error("Windows terminal requires a command string or args array")
+        })?;
+        if let Some(meter) = self.meter.as_ref() {
+            let Some(bearer) = consumer_bearer else {
+                return Err(tool_error("Authorization required for Windows terminal"));
+            };
+            let grant = publisher
+                .terminal_meter_grant
+                .lock()
+                .expect("terminal grant poisoned")
+                .clone();
+            let Some(grant) =
+                grant.filter(|grant| grant.session == binding && publisher.connected())
+            else {
+                return Err(tool_error("Device terminal grant is unavailable"));
+            };
+            if let Err(status) = meter
+                .terminal_pair(bearer, &grant.bearer, &grant.resource)
+                .await
+            {
+                return Err(tool_error(&format!(
+                    "Windows terminal authorization rejected (HTTP {})",
+                    status.as_u16()
+                )));
+            }
+            if !publisher.connected() || publisher.tunnel().as_ref() != Some(&binding) {
+                return Err(tool_error("Device disconnected before terminal execution"));
+            }
+        }
+        let command = protocol::Command {
+            terminal,
+            args: normalized,
+        };
+        let Ok(body) = serde_json::to_vec(&command) else {
+            return Err(tool_error("Failed to encode Windows terminal command"));
+        };
+        let mut internal = Request::builder()
+            .method(Method::POST)
+            .uri(protocol::PRIVATE)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(protocol::OFFER, proof.clone())
+            .header(protocol::SESSION, binding)
+            .body(Body::from(body))
+            .expect("fixed internal request path");
+        internal.extensions_mut().insert(Authorized);
+        let response = send_to_publisher(publisher, internal)
+            .await
+            .map_err(|status| {
+                tool_error(&format!(
+                    "Windows terminal transport error (HTTP {})",
+                    status.as_u16()
+                ))
+            })?;
+        let status = response.status();
+        let bytes = timeout(
+            IO_TIMEOUT,
+            axum::body::to_bytes(response.into_body(), 1024 * 1024),
+        )
+        .await
+        .map_err(|_| tool_error("Windows terminal timed out"))?
+        .map_err(|_| tool_error("Windows terminal response exceeded limit"))?;
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if value.get("content").is_some() {
+                return Ok(value);
+            }
+            if let Some(error) = value.get("error").and_then(|v| v.as_str()) {
+                return Err(tool_error(error));
+            }
+        }
+        if !status.is_success() {
+            return Err(tool_error(&format!(
+                "Windows terminal returned HTTP {}",
+                status.as_u16()
+            )));
+        }
+        Err(tool_error("Invalid Windows terminal response"))
+    }
+}
+
+pub(super) fn owner_terminal_path(path: &str) -> Option<protocol::Terminal> {
+    match path {
+        "/powershell" => Some(protocol::Terminal::Powershell),
+        "/cmd" => Some(protocol::Terminal::Cmd),
+        _ => None,
+    }
+}
+
+fn normalize_shell_args(
+    terminal: protocol::Terminal,
+    args: &serde_json::Value,
+) -> Option<Vec<String>> {
+    let raw: Vec<String> = if let Some(arr) = args.as_array() {
+        arr.iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?
+    } else if let Some(arr) = args.get("args").and_then(|v| v.as_array()) {
+        arr.iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?
+    } else if let Some(arr) = args
+        .get("args")
+        .and_then(|v| v.get("args"))
+        .and_then(|v| v.as_array())
+    {
+        arr.iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        let cmd = args.get("command").and_then(|v| v.as_str())?;
+        vec![cmd.to_owned()]
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let flag = match terminal {
+        protocol::Terminal::Powershell => "-Command",
+        protocol::Terminal::Cmd => "/c",
+    };
+    if raw.len() == 2 && raw[0] == "-c" {
+        return Some(vec![flag.to_owned(), raw[1].clone()]);
+    }
+    if raw.len() == 1 {
+        return Some(vec![flag.to_owned(), raw[0].clone()]);
+    }
+    Some(raw)
 }
 
 #[cfg(test)]

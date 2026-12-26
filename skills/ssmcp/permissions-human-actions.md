@@ -1,6 +1,6 @@
 ## Users, access permissions, and human actions
 
-On an account receiver with its access service enabled, `/_host` selects this session's own device and `/_hosts` lists your connected devices. `/_users` lists your own account and users who explicitly made their connection name public. A visible name does not grant access to its resources.
+On an account receiver with its access service enabled, `/_host` selects this session's own device and `/_users` lists your connected devices. `/_users` lists your own account and users who explicitly made their connection name public. A visible name does not grant access to its resources.
 
 `/_users/NAME/` is the permitted projection of that user's ordinary mount root. Root entries beginning with `_` are excluded, and reserved namespaces cannot be entered through this projection. Use `/_users/NAME/~DEVICE/PATH` when sharing or accessing a specific device. These paths describe SSMCP mounts; local filesystem paths must first be explicitly mounted.
 
@@ -20,13 +20,13 @@ The receiver uses owner/group/other permissions, explicit shares, lock condition
 Use human-confirmed permission commands:
 
 ```text
-chmod {"path":"/_hosts/DEVICE/notes","mode":"0750","group":["alice"]}
-share {"path":"/_hosts/DEVICE/notes","user":"alice","permissions":"r-x","expires_in":604800}
-lock {"path":"/_hosts/DEVICE/notes"}
-access {"kind":"change_password","path":"/_hosts/DEVICE/notes"}
-access {"kind":"reset_password","path":"/_hosts/DEVICE/notes"}
-access {"kind":"remove_password","path":"/_hosts/DEVICE/notes"}
-access {"kind":"revoke","path":"/_hosts/DEVICE/notes","user":"alice"}
+chmod {"path":"/_users/<owner>/DEVICE/notes","mode":"0750","group":["alice"]}
+share {"path":"/_users/<owner>/DEVICE/notes","user":"alice","permissions":"r-x","expires_in":604800}
+lock {"path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"change_password","path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"reset_password","path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"remove_password","path":"/_users/<owner>/DEVICE/notes"}
+access {"kind":"revoke","path":"/_users/<owner>/DEVICE/notes","user":"alice"}
 user {"visible":true}
 ```
 
@@ -53,7 +53,7 @@ On a multi-user receiver with Meter, run `inbox` to see collaboration requests. 
 ```text
 request {"path":"/_users/alice","select":true,"permissions":"r--"}
 request {"path":"/_users/alice/~light","paths":["/docs/a.txt","/docs/b.txt"],"permissions":"r--"}
-invite {"path":"/_hosts/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
+invite {"path":"/_users/<owner>/light/docs/a.txt","user":"bob","permissions":"r--","expires_in":600}
 access {"kind":"release","path":"/_users/alice/~light/docs/a.txt"}
 team {"kind":"create","team":"studio"}
 team {"kind":"add","team":"studio","user":"bob","role":"writer"}

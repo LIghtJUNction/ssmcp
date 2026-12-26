@@ -159,11 +159,11 @@ tunnel_connect = {{address = "127.0.0.1:{ports[2]}"}}
             process, _ = stack.enter_context(FIXTURE["running"]([client, "-F", config, "--background"], env))
             for number, token in enumerate(accounts):
                 FIXTURE["wait_for_publisher"](lambda number=number: connect(number),
-                    process, token, prefix="/mcp/_hosts/" + config.parent.name)
+                    process, token, prefix="/mcp/_users/me/" + config.parent.name)
             FIXTURE["wait_for_publisher"](public_connect, process, root_token,
-                    prefix="/mcp/_hosts/" + config.parent.name)
-        src = "/_hosts/source/files/file.bin"
-        dst = "/_hosts/destination/files/copied.bin"
+                    prefix="/mcp/_users/me/" + config.parent.name)
+        src = "/_users/me/source/files/file.bin"
+        dst = "/_users/me/destination/files/copied.bin"
         view = json.loads(cli("route", src, dst).stdout)
         assert view["selected"] in targets[:2] and view["route"] == "lan-relay", view
         assert all(p["eligible"] for p in view["candidates"]), view
@@ -187,7 +187,7 @@ tunnel_connect = {{address = "127.0.0.1:{ports[2]}"}}
         daemons[number].terminate()
         daemons[number].wait(timeout=10)
         other = 1 - number
-        view = json.loads(cli("route", src, "/_hosts/destination/files/new.bin").stdout)
+        view = json.loads(cli("route", src, "/_users/me/destination/files/new.bin").stdout)
         assert view["selected"] == targets[other] and view["route"] == "lan-relay", view
         assert sum(p["eligible"] for p in view["candidates"]) == 2, view
 
@@ -197,15 +197,15 @@ tunnel_connect = {{address = "127.0.0.1:{ports[2]}"}}
         root_file.unlink()
         daemons[other].terminate()
         daemons[other].wait(timeout=10)
-        no_consumer = cli("route", src, "/_hosts/destination/files/new.bin", check=False)
+        no_consumer = cli("route", src, "/_users/me/destination/files/new.bin", check=False)
         assert no_consumer.returncode != 0, no_consumer.stdout
         assert json.loads(no_consumer.stdout)["selected"] is None
         root_file.write_text(json.dumps({"client_id": "fixture", "refresh_token": "fixture",
                                          "access_token": root_token, "expires": int(time.time()) + 600}))
         root_file.chmod(0o600)
-        view = json.loads(cli("route", src, "/_hosts/destination/files/new.bin").stdout)
+        view = json.loads(cli("route", src, "/_users/me/destination/files/new.bin").stdout)
         assert view["selected"] == targets[2] and view["route"] == "relay", view
-        selected = json.loads(cli("transfer", src, "/_hosts/destination/files/new.bin").stdout)
+        selected = json.loads(cli("transfer", src, "/_users/me/destination/files/new.bin").stdout)
         assert selected["relay"] == targets[2], selected
         with contextlib.closing(FIXTURE["Meta"](public_connect, root_token)) as meta:
             end = time.monotonic() + 25
@@ -217,10 +217,10 @@ tunnel_connect = {{address = "127.0.0.1:{ports[2]}"}}
             assert status["status"] == "complete" and status["sha256"] == digest, status
         assert (destination / "new.bin").read_bytes() == data
 
-        refused = cli("route", "/_hosts/not-connected/files/a", dst, check=False)
+        refused = cli("route", "/_users/me/not-connected/files/a", dst, check=False)
         assert refused.returncode != 0
         assert json.loads(refused.stdout)["selected"] is None
-        rejected = cli("transfer", "/_hosts/not-connected/files/a", dst, check=False)
+        rejected = cli("transfer", "/_users/me/not-connected/files/a", dst, check=False)
         assert rejected.returncode != 0
         assert (destination / "new.bin").read_bytes() == data
 

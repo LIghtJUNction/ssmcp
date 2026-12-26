@@ -128,7 +128,7 @@ ssmcp --check-config
 ssmcp shell 'ls /p2mcp'
 ```
 
-An enabled publisher's reload timing follows [ordinary fragment behavior](configuration.d.md#apply-changes); the command does not guarantee that a service whose config changed has already reloaded. Check the actual device mount using `ls /_users/<owner>` (legacy `ls /_hosts` is deprecated) and the selected device name.
+An enabled publisher's reload timing follows [ordinary fragment behavior](configuration.d.md#apply-changes); the command does not guarantee that a service whose config changed has already reloaded. Check the actual device mount using `ls /_users/<owner>` (legacy `ls /_users` is deprecated) and the selected device name.
 
 ## Develop a plugin
 

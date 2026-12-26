@@ -36,7 +36,7 @@ use session::{OWNER_SESSION_LIMIT, resumable};
 mod collaboration;
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_hosts                   (deprecated) List your connected prefixes\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/DEVICE       Browse a user's device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/DEVICE       Browse a user's device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
 
 #[derive(Clone, Copy)]
 pub(super) struct TransferTarget<'a> {
@@ -208,9 +208,6 @@ impl Relay {
                 return Err(tool_error("reserved directories are outside user projections").into());
             }
             (Some(name.to_owned()), device, format!("/{tail}"), true)
-        } else if let Some(rest) = display.strip_prefix("/_hosts/") {
-            let (device, tail) = rest.split_once('/').unwrap_or((rest, ""));
-            (None, Some(device.to_owned()), format!("/{tail}"), false)
         } else {
             if display
                 .split('/')
@@ -293,6 +290,41 @@ impl Relay {
         }
     }
 
+    async fn owned_device_target(
+        &self,
+        key: &str,
+        bearer: &HeaderValue,
+        client: &str,
+        device: &str,
+        path: &str,
+    ) -> Result<Target, AccessError> {
+        let path = public_target_path(path).map_err(tool_error)?;
+        let identity = self
+            .access_query(bearer, json!({"op":"resolve","owner":null}), client)
+            .await
+            .map_err(|status| {
+                AccessError::service(status, "user unavailable or access service unavailable")
+            })?;
+        let owner_key = identity["owner_key"]
+            .as_str()
+            .ok_or_else(|| tool_error("invalid account identity"))?
+            .to_owned();
+        if owner_key != key {
+            return Err(tool_error("account identity mismatch").into());
+        }
+        if !(device == DEFAULT_PUBLISHER || crate::config::valid_publisher(device)) {
+            return Err(tool_error("invalid device name").into());
+        }
+        Ok(Target {
+            owner: None,
+            key: owner_key,
+            device: device.to_owned(),
+            display: path.clone(),
+            path,
+            projection: false,
+        })
+    }
+
     pub(super) async fn network_access_check(
         &self,
         key: &str,
@@ -302,14 +334,9 @@ impl Relay {
         permission: &str,
     ) -> Result<(), Value> {
         let target = self
-            .access_target(
-                key,
-                bearer,
-                client,
-                &format!("/_hosts/{device}/network"),
-                None,
-            )
-            .await?;
+            .owned_device_target(key, bearer, client, device, "/network")
+            .await
+            .map_err(|error| error.response)?;
         if target.key != key || target.device != device || target.path != "/network" {
             return Err(tool_error("Network target changed"));
         }
@@ -340,13 +367,17 @@ impl Relay {
         if !matches!(permission, "read" | "write" | "create") {
             return Err(tool_error("Invalid transfer permission").into());
         }
-        let display = match requested.owner {
-            Some(owner) => format!("/_users/{owner}/{}{}", requested.device, requested.path),
-            None => format!("/_hosts/{}{}", requested.device, requested.path),
+        let target = match requested.owner {
+            Some(owner) => {
+                let display = format!("/_users/{owner}/{}{}", requested.device, requested.path);
+                self.access_target_typed(key, bearer, client, &display, None)
+                    .await?
+            }
+            None => {
+                self.owned_device_target(key, bearer, client, requested.device, requested.path)
+                    .await?
+            }
         };
-        let target = self
-            .access_target_typed(key, bearer, client, &display, None)
-            .await?;
         let owner_matches = match requested.owner {
             Some(owner) => target.owner.as_deref() == Some(owner),
             None => target.owner.is_none(),
@@ -390,6 +421,22 @@ impl Relay {
     }
 
     async fn publisher_stat(&self, target: &Target) -> Result<Value, Value> {
+        if !target.projection
+            && self.owner_terminal_enabled()
+            && super::owner_terminal::owner_terminal_path(&target.path).is_some()
+            && self
+                .access_peer(target)
+                .await
+                .ok()
+                .is_some_and(|peer| peer.owner_terminal.get().and_then(Option::as_ref).is_some())
+        {
+            return Ok(json!({
+                "kind": "file",
+                "mode": "0500",
+                "name": target.path.trim_start_matches('/'),
+                "path": target.path,
+            }));
+        }
         let result = self
             .access_send(target, &format!("stat {}", json!({"path":target.path})))
             .await?;
@@ -410,6 +457,22 @@ impl Relay {
         target: &Target,
     ) -> Result<Value, Value> {
         self.access_check(bearer, client, target, "inspect").await?;
+        if !target.projection
+            && self.owner_terminal_enabled()
+            && super::owner_terminal::owner_terminal_path(&target.path).is_some()
+            && self
+                .access_peer(target)
+                .await
+                .ok()
+                .is_some_and(|peer| peer.owner_terminal.get().and_then(Option::as_ref).is_some())
+        {
+            return Ok(json!({
+                "kind": "file",
+                "mode": "0500",
+                "name": target.path.trim_start_matches('/'),
+                "path": target.display,
+            }));
+        }
         let mut node = self.publisher_stat(target).await?;
         node["name"] = json!(
             target
@@ -527,9 +590,31 @@ impl Relay {
 
             entry["path"] = json!(path);
         }
+        if !target.projection
+            && target.path == "/"
+            && self.owner_terminal_enabled()
+            && self
+                .access_peer(target)
+                .await
+                .ok()
+                .is_some_and(|peer| peer.owner_terminal.get().and_then(Option::as_ref).is_some())
+        {
+            for name in ["powershell", "cmd"] {
+                if !entries
+                    .iter()
+                    .any(|entry| entry["name"].as_str() == Some(name))
+                {
+                    entries.push(json!({
+                        "kind": "file",
+                        "mode": "0500",
+                        "name": name,
+                        "path": child(&target.display, name),
+                    }));
+                }
+            }
+        }
         if target.display == "/" {
             entries.extend([
-                directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
                 directory_entry("_teams", "/_teams"),
                 directory_entry("_shared", "/_shared"),
@@ -638,8 +723,9 @@ impl Relay {
         }
         let new_session = || {
             let home = endpoint
-                .strip_prefix("/_hosts/")
-                .and_then(|tail| tail.split('/').next())
+                .strip_prefix("/_users/")
+                .and_then(|tail| tail.split('/').nth(1))
+                .map(|name| name.strip_prefix('~').unwrap_or(name))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
                 .or_else(|| self.primary_device(key));
@@ -1269,8 +1355,8 @@ impl Relay {
                 .collaboration_fs(bearer, client, shell, verb, &path, json_args)
                 .await;
         }
-        let virtual_directory = matches!(path.as_str(), "/_hosts" | "/_users")
-            || (path == "/" && self.primary_device(key).is_none());
+        let virtual_directory =
+            path == "/_users" || (path == "/" && self.primary_device(key).is_none());
         if virtual_directory && verb == "stat" {
             return Ok(output(
                 json!({"path":path,"kind":"directory","mode":"0555"}),
@@ -1278,31 +1364,11 @@ impl Relay {
         }
         if verb == "ls" && path == "/" && self.primary_device(key).is_none() {
             let mut entries = vec![
-                directory_entry("_hosts", "/_hosts"),
                 directory_entry("_users", "/_users"),
                 directory_entry("_teams", "/_teams"),
                 directory_entry("_shared", "/_shared"),
             ];
             self.admin_listing(bearer, client, &mut entries).await;
-            return Ok(output(
-                json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
-            ));
-        }
-        if verb == "ls" && path == "/_hosts" {
-            let mut entries = Vec::new();
-            for (name, _) in self.connected_devices(key) {
-                let decision = self
-                    .access_query(
-                        bearer,
-                        json!({"op":"check","device":name,"path":"/","permission":"inspect"}),
-                        client,
-                    )
-                    .await
-                    .map_err(|_| tool_error("Access service unavailable"))?;
-                if decision["allowed"] == true {
-                    entries.push(directory_entry(&name, &child("/_hosts", &name)));
-                }
-            }
             return Ok(output(
                 json!({"path":path,"kind":"directory","mode":"0555","entries":entries}),
             ));
@@ -1467,7 +1533,7 @@ impl Relay {
                     .strip_prefix("/_users/")
                     .and_then(|r| r.split('/').next())
                     .is_some_and(|n| n.contains('@'))
-                || matches!(shell.cwd.as_str(), "/_hosts" | "/_users")
+                || shell.cwd == "/_users"
                 || (shell.cwd == "/" && self.primary_device(key).is_none())
             {
                 None
@@ -1489,6 +1555,16 @@ impl Relay {
                 }
             };
             let peer = self.access_peer(&target).await?;
+            if !target.projection
+                && target.key == key
+                && self.owner_terminal_enabled()
+                && let Some(terminal) = super::owner_terminal::owner_terminal_path(&target.path)
+                && peer.owner_terminal.get().and_then(Option::as_ref).is_some()
+            {
+                return self
+                    .owner_terminal_exec_for_shell(&peer, Some(bearer), terminal, &args)
+                    .await;
+            }
             let command = format!("exec {}", json!({"path":target.path,"args":args}));
             return send_shell_in(
                 &peer,
@@ -1909,7 +1985,7 @@ mod tests {
         assert!(!is_user_root_display("/_users/alice/phk110"));
         assert!(!is_user_root_display("/_users/alice/phk110/docs"));
         assert!(!is_user_root_display("/_users/alice/~phk110"));
-        assert!(!is_user_root_display("/_hosts/phk110"));
+        assert!(!is_user_root_display("/_users/alice/phk110"));
     }
 
     #[test]

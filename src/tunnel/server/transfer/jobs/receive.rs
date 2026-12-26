@@ -40,7 +40,7 @@ pub(in crate::tunnel::server) fn descriptor() -> Value {
                     "mime_type":{"type":"string"},
                     "file_name":{"type":"string"}
                 },"required":["download_url","file_id"]},
-                "destination":{"type":"string","description":"Explicit native mounted file path: /_users/OWNER/DEVICE/MOUNT/filename (legacy /_hosts/DEVICE/MOUNT/filename is deprecated)."},
+                "destination":{"type":"string","description":"Explicit native mounted file path: /_users/OWNER/DEVICE/MOUNT/filename."},
                 "expected_size":{"type":"integer","minimum":0,"maximum":MAX_FILE_SIZE},
                 "expected_sha256":{"type":"string","pattern":"^[0-9a-fA-F]{64}$"},
                 "overwrite":{"type":"boolean","default":false}
@@ -954,7 +954,7 @@ mod tests {
             json!({"download_url":"https://example.com/file?signature=private","file_id":17}),
         ] {
             let error = parse_input(json!({
-                "file":file,"destination":"/_hosts/light/files/exact.bin"
+                "file":file,"destination":"/_users/me/light/files/exact.bin"
             }))
             .err()
             .unwrap();
@@ -962,7 +962,7 @@ mod tests {
             assert!(!error.contains("private"));
         }
         assert_eq!(
-            parse_input(json!({"destination":"/_hosts/light/files/exact.bin"}))
+            parse_input(json!({"destination":"/_users/me/light/files/exact.bin"}))
                 .err()
                 .unwrap(),
             "Missing file input. Select a file through the client before calling receive_file."
@@ -980,7 +980,7 @@ mod tests {
         ] {
             let (input, _) = parse_input(json!({
                 "file":{"download_url":"https://example.com/file?signature=private","file_id":file_id},
-                "destination":"/_hosts/light/files/exact.bin"
+                "destination":"/_users/me/light/files/exact.bin"
             }))
             .unwrap();
             let label = source_label(&input.file.file_id);
@@ -997,7 +997,7 @@ mod tests {
     fn oversized_file_identifiers_are_rejected_without_echoing_input() {
         let error = parse_input(json!({
             "file":{"download_url":"https://example.com/file?signature=private","file_id":"private".repeat(MAX_FILE_ID_BYTES)},
-            "destination":"/_hosts/light/files/exact.bin"
+            "destination":"/_users/me/light/files/exact.bin"
         }))
         .err()
         .unwrap();
@@ -1007,15 +1007,15 @@ mod tests {
     #[test]
     fn receive_input_never_uses_file_name_as_a_path() {
         let value = json!({"file":{"download_url":"https://example.com/x","file_id":"file_123","file_name":"../../bad","mime_type":"video/mp4"},
-            "destination":"/_hosts/light/files/exact.bin","expected_size":0,
+            "destination":"/_users/me/light/files/exact.bin","expected_size":0,
             "expected_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"});
         let (input, _) = parse_input(value).unwrap();
-        assert_eq!(input.destination, "/_hosts/light/files/exact.bin");
+        assert_eq!(input.destination, "/_users/me/light/files/exact.bin");
         assert_eq!(
             input.expected_sha256.as_deref(),
             Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         );
-        assert!(parse_input(json!({"file":{"download_url":"https://example.com/x","file_id":"file_123"},"destination":"/_hosts/light/files/../x"})).is_err());
+        assert!(parse_input(json!({"file":{"download_url":"https://example.com/x","file_id":"file_123"},"destination":"/_users/me/light/files/../x"})).is_err());
     }
 
     #[test]
@@ -1037,7 +1037,7 @@ mod tests {
             bearer: HeaderValue::from_static("Bearer test"),
             audience: "https://example.test/mcp".to_owned(),
             source: "file:test".to_owned(),
-            destination: "/_hosts/light/files/test.bin".to_owned(),
+            destination: "/_users/me/light/files/test.bin".to_owned(),
             overwrite: false,
             created: now,
             streaming: false,
