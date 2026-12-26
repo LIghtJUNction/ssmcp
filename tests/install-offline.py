@@ -132,7 +132,8 @@ cp "$FIXTURES/$asset" "$output"
         result, contents, payload = self.run_install(default=True, path_mode='ready')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(contents, payload)
-        self.assertIn('then run: ssmcp', result.stdout)
+        self.assertIn('SSMCP Installed — Quickstart', result.stdout)
+        self.assertIn('ssmcp rescue', result.stdout)
         self.assertNotIn('add this directory to PATH', result.stdout)
 
     def test_pipeline_does_not_replace_a_shadowing_legacy_copy(self):
