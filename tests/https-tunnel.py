@@ -965,7 +965,7 @@ def verify_cli(connect, token, request, programs):
     assert caller.shell(f"resume {context} exit")["isError"]
     assert caller.shell(f"resume {'0'*32} {command}")["isError"]
     nested = Meta(connect, token, "/mcp/meta/cat")
-    assert nested.shell(f"resume {context} {command}")["isError"]
+    assert nested.shell(f"resume {context} {command}")["structuredContent"]["stdout"] == "cli;$HOME"
     nested.close()
     caller.close()
 
