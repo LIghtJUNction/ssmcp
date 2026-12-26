@@ -185,8 +185,15 @@ cp "$UPDATE_FIXTURE/$asset" "$output"
     for program in programs:
         backup = program.with_name("." + program.name + "-previous")
         def run(*args, check=True):
-            return subprocess.run([program, "update", *args], env=fixture_env,
-                                  check=check, capture_output=True, timeout=60)
+            result = subprocess.run([program, "update", *args], env=fixture_env,
+                                    capture_output=True, text=True, timeout=60)
+            if check and result.returncode != 0:
+                raise AssertionError(
+                    f"{program.name} update {' '.join(args)} failed (rc={result.returncode}, "
+                    f"archive={archive.stat().st_size} bytes):\n"
+                    f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+                )
+            return result
         run("--check")
         assert program.read_bytes() == before[program] and not backup.exists()
         checksum.write_text("0" * 64 + f"  ssmcp-{target}.tar.gz\n")
