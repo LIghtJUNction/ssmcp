@@ -181,35 +181,29 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
     def meta_http(self, request):
         method = request["method"]
-        modern = self.path == "/codex"
-        if modern or method == "server/discover":
-            assert self.headers["MCP-Protocol-Version"] == MODERN
-            assert self.headers["Mcp-Method"] == method and "Mcp-Session-Id" not in self.headers
-            meta = request["params"]["_meta"]
-            assert meta[VERSION] == MODERN and meta[CAPABILITIES] == {}
-            if method == "tools/call":
-                assert self.headers["Mcp-Name"] == "echo" and self.headers["Mcp-Param-Hold"] == "false"
-        if not modern and method == "server/discover":
-            self.send_response(400)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
+        modern = True
+        strict_hold = self.path == "/codex"
+        assert self.headers["MCP-Protocol-Version"] == MODERN
+        assert self.headers["Mcp-Method"] == method and "Mcp-Session-Id" not in self.headers
+        meta = request["params"]["_meta"]
+        assert meta[VERSION] == MODERN and meta[CAPABILITIES] == {}
+        if strict_hold and method == "tools/call":
+            assert self.headers["Mcp-Name"] == "echo" and self.headers["Mcp-Param-Hold"] == "false"
         if method == "notifications/initialized":
-            assert self.headers["Mcp-Session-Id"] == "meta-http"
-            assert self.headers["MCP-Protocol-Version"] == "2025-06-18"
-            self.send_response(202)
+            self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
         if method == "server/discover":
             result = {"supportedVersions": [MODERN], "capabilities": {"tools": {}}}
         elif method == "initialize":
-            result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         elif method == "tools/list":
-            if not modern:
-                assert self.headers["Mcp-Session-Id"] == "meta-http"
             schema = {"type": "object"}
-            if modern:
+            if strict_hold:
                 schema["properties"] = {"hold": {"type": "boolean", "x-mcp-header": "Hold"}}
             result = {"tools": [{"name": "echo", "inputSchema": schema}]}
         else:
