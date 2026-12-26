@@ -4,6 +4,16 @@
 
 插件就是一个有名称、有版本的 SSMCP 配置片段。它使用现有发布端的挂载、资源和权限规则，将本地 MCP 服务接入统一文件树，无需另造一套插件通信协议。
 
+## 插件体系总览
+
+SSMCP 将扩展能力清晰划分为三类，各自拥有独立的边界与规范：
+
+| 类别 | 载体与运行位置 | 规范与入口 | 隔离与边界 |
+| --- | --- | --- | --- |
+| **发布端配置插件**（本文） | 本机 `config.d/plugin-<id>.toml`（禁用为 `.toml.disabled`） | Schema v1（[manifest.schema.json](../plugins/manifest.schema.json)），内置注册表 [registry.json](../plugins/registry.json) | 纯配置声明，不装包、不跑安装脚本；`stdio` 进程以发布账号权限运行、非沙箱 |
+| **服务端 `wasmcp` 插件** | 中继 `ssmcpd` 的 `[[tools.wasm]]`（`wasm32-wasip2` 组件） | Schema v1（[wasmcp-manifest.schema.json](../plugins/wasmcp-manifest.schema.json)）+ WIT `wasmcp:mcp-v20251125/tools@0.1.1` | 默认拒绝 Wasmtime 沙箱（无宿主文件/网络/环境变量，限内存、燃料、超时、并发与 SHA-256），见[服务端 wasmcp 插件](wasmcp-plugins.zh-CN.md) |
+| **本机运行环境** | 平台独立伴侣包（如 Android `ssmcp-unix` Magisk/KernelSU 模块） | `ssmcp plugin runtimes` 只读探测状态 | 沿用平台包管理器的验证与更新流程，不套用 MCP 清单生命周期 |
+
 ## 插件管理统一术语
 
 管理器区分 **MCP 资源**（schema-1 受管配置片段）和 **本机运行环境**（如 Android UNIX 工具等平台独立软件包）。清单版本与程序或配套包版本分别显示，无法确认时标明未知。配置已启用仅代表受审核片段启用，服务是否实际运行或消费者是否具有访问权限仍需验证。
@@ -140,12 +150,13 @@ ssmcp plugin init notes > notes.json
 
 请将示例主页替换为项目真实的公开源码或文档网址。示例的 notes 服务只是演示配置格式，需要先在指定回环地址运行实际兼容的 MCP 服务。
 
-[JSON Schema](../plugins/manifest.schema.json) 描述清单外层格式，CLI 是最终校验依据（包括字节大小和命名空间等约束），同时校验嵌入的 TOML：
+[JSON Schema](../plugins/manifest.schema.json) 描述清单外层格式，CLI（[src/config/plugin.rs](../src/config/plugin.rs)）是最终校验依据（包括字节大小和命名空间等约束），同时校验嵌入的 TOML：
 
-- `schema_version` 固定为 `1`；`id` 是唯一插件标识，最多 64 个字符，以小写 ASCII 字母开头，仅含小写 ASCII 字母、数字和连字符，末尾不能是连字符，用作受管理的文件和路径前缀。
-- `name`、`version`、`description`、`homepage` 说明插件名称、清单版本、作用和来源。`version` 用于清单更新，独立于程序版本。
-- `config` 是完整的 TOML 片段，仅允许 `[mounts]` 与 `[resources]`，两者路径均属于插件自己的 `/<id>` 命名空间或子路径。挂载必须引用同一插件拥有的资源。
-- 支持 stdio MCP 服务器的程序和参数，或本地 Streamable HTTP 资源。清单不含安装钩子、任意本地文件挂载、中继配置、认证凭据、环境值注入、请求头辅助程序、凭据引用。额外需求通过用户审核的普通发布端配置处理。
+- `schema_version` 固定为 `1`；`id` 是唯一插件标识，最多 64 个字符，以小写 ASCII 字母开头，仅含小写 ASCII 字母、数字和连字符，末尾不能是连字符，用作受管理的文件名（`plugin-<id>.toml`）和路径前缀（`/<id>`）。
+- `name`（1–128 字符）、`version`（1–64 字符，允许字母数字及 `.` `-` `+`）、`description`（1–4096 字符）、`homepage`（无凭据的 `https://` URL，≤ 2048 字符）为必填项，`author` 与 `license` 可选。`version` 用于清单更新，独立于程序版本。
+- `config` 是完整的 TOML 片段（≤ 64 KiB；含首行 `# ssmcp-plugin-v1 <JSON>` 元数据注释后的整条受管片段 ≤ 128 KiB），**仅允许** `[mounts]` 与 `[resources]` 两个非空顶层表；两者路径均必须属于 `/<id>` 或其子路径，挂载项之间不得嵌套重叠，且必须与同一清单内的 `resource:/<id>...` 一一对应。
+- 资源仅支持 `type = "stdio"`（仅允许 `type`、`command`、`args`）或本地回环 `type = "streamable-http"` / `"http"`（仅允许 `type`、`url`）。禁止安装钩子、任意本地文件或原生命令挂载、中继/host 配置、`env` / `env_vars` / `cwd` / `headers` / `bearer_token_*`、`${VAR}` 环境变量插值及控制字符。额外需求通过用户审核的普通发布端配置处理。
+- 受管片段落盘时会附加 `# ssmcp-plugin-v1 <JSON>` 首行注释并要求归属当前用户、权限不开放组/其他（`0600`）、非符号链接且单硬链接；若手工改动正文导致与元数据不一致，插件管理器会拒绝覆盖。
 - 清单通过校验不等于 stdio 程序值得信任。审核实际来源、命令参数与权限范围；操作系统层面的隔离需要单独配置。
 
 ```sh

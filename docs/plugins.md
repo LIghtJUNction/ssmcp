@@ -4,6 +4,16 @@
 
 A plugin is a named, versioned SSMCP configuration fragment. It contributes its own mounts and local MCP resources to the existing publisher filesystem. Plugins use the same resource model and permissions as ordinary SSMCP configuration; there is no separate plugin process protocol.
 
+## Plugin architecture at a glance
+
+SSMCP separates extensibility into three distinct mechanisms with clear boundaries:
+
+| Mechanism | Packaging and runtime | Specification and entry point | Isolation and boundary |
+| --- | --- | --- | --- |
+| **Publisher config plugins** (this guide) | Managed fragment `config.d/plugin-<id>.toml` (or `.toml.disabled`) on the publisher | Schema v1 ([manifest.schema.json](../plugins/manifest.schema.json)), bundled [registry.json](../plugins/registry.json) | Configuration-only: never installs packages or runs install scripts; `stdio` children run as the publisher user (unsandboxed) |
+| **Server-side `wasmcp` plugins** | `[[tools.wasm]]` (`wasm32-wasip2` components) hosted inside `ssmcpd` | Schema v1 ([wasmcp-manifest.schema.json](../plugins/wasmcp-manifest.schema.json)) + WIT `wasmcp:mcp-v20251125/tools@0.1.1` | Default-deny Wasmtime sandbox (no host FS/network/env; bounded memory, fuel, timeout, concurrency, and SHA-256 pinning); see [Server-side wasmcp plugins](wasmcp-plugins.md) |
+| **Local runtimes** | Platform-specific companion packages (e.g. Android `ssmcp-unix` Magisk/KernelSU module) | Read-only discovery via `ssmcp plugin runtimes` | Keeps native package-manager verification and updates; separate from the MCP manifest lifecycle |
+
 ## Plugin manager vocabulary
 
 The manager distinguishes **MCP resources** (schema-1 managed fragments) from **local runtimes** (platform-specific companion packages, such as Android UNIX tools). Show the ID and manifest revision separately from the executable or companion version; use unknown when it cannot be verified. Configuration enabled means the reviewed fragment is enabled, not that its upstream service is running or the consumer has access.
@@ -144,12 +154,13 @@ A complete schema-version-1 manifest:
 
 Replace the demonstration homepage with your project's actual public source or documentation. The server in this example is not included in SSMCP; run a compatible service at that local address to use its tools.
 
-The [JSON Schema](../plugins/manifest.schema.json) describes the manifest envelope. The CLI is authoritative, including byte-size and ownership checks, and validates the embedded TOML:
+The [JSON Schema](../plugins/manifest.schema.json) describes the manifest envelope. The CLI ([src/config/plugin.rs](../src/config/plugin.rs)) is authoritative, including byte-size and ownership checks, and validates the embedded TOML:
 
-- `schema_version` is exactly `1`; `id` is a unique identifier of at most 64 characters, beginning with a lowercase ASCII letter and containing only lowercase ASCII letters, digits and hyphens (no final hyphen). It is also used as the managed fragment name and path prefix.
-- `name`, `version`, `description`, and `homepage` identify the manifest and its origin; `version` is a manifest revision, not an executable installation instruction.
-- `config` is a complete TOML fragment. It may use only `[mounts]` and `[resources]`, and paths must be owned by the plugin: `/<id>` or its descendants. Mount sources must refer to resources owned by that same plugin.
-- Only stdio MCP command/arguments and local Streamable HTTP resources are supported. No installation hooks, arbitrary filesystem source mounts, relay configuration, auth credentials, injected environment values, header helpers, or credential references belong in the manifest. For additional requirements, use explicitly reviewed ordinary publisher configuration.
+- `schema_version` is exactly `1`; `id` is a unique identifier of at most 64 characters, beginning with a lowercase ASCII letter and containing only lowercase ASCII letters, digits and hyphens (no final hyphen). It determines both the managed fragment name (`plugin-<id>.toml`) and the path root (`/<id>`).
+- Required metadata fields are `name` (1–128 chars), `version` (1–64 chars of ASCII alphanumerics and `.` `-` `+`), `description` (1–4096 chars), and `homepage` (`https://` URL without credentials, ≤ 2048 chars); `author` and `license` are optional. `version` is a manifest revision, not an executable installation instruction.
+- `config` is a complete TOML fragment (≤ 64 KiB; the full serialized fragment including its `# ssmcp-plugin-v1 <JSON>` header line must be ≤ 128 KiB). It may contain **only** nonempty `[mounts]` and `[resources]` top-level tables; all paths must stay within `/<id>` or its descendants, mounts must not overlap each other, and mounts must reference resources declared in the same manifest (`resource:/<id>...`) with every resource mounted.
+- Only `type = "stdio"` (fields: `type`, `command`, `args`) and loopback `type = "streamable-http"` / `"http"` (fields: `type`, `url`) resources are permitted. Installation hooks, arbitrary local file or command mounts, relay/host settings, `env` / `env_vars` / `cwd` / `headers` / `bearer_token_*`, `${VAR}` environment interpolation, and control characters are rejected. For additional requirements, use explicitly reviewed ordinary publisher configuration.
+- Managed fragments store `# ssmcp-plugin-v1 <JSON>` on line 1 and require caller ownership, private permissions (`0600`), no symlink, and a single hard link; if the TOML body is hand-edited so it no longer matches the header, the plugin manager refuses to overwrite it.
 - A stdio command is not automatically trustworthy just because its manifest is valid. Review its origin, command arguments, and potential access. Any OS isolation must be configured separately.
 
 ```sh

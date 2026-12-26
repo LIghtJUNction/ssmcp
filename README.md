@@ -9,7 +9,7 @@
 
 <div align="center">
 
-**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca) · [Plugins](#plugins-and-registry)
+**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca) · [Plugins](#plugins-and-registry) · [Explore further](#explore-further)
 
 *SSMCP Shares Mounted Capabilities with Permission.*
 
@@ -40,7 +40,10 @@ Neither system inherently sandboxes arbitrary commands: an executable shell moun
 
 ## Plugins and registry
 
-Extend SSMCP with independent MCP servers without changing the core. Plugins use the same resource and mount model as ordinary configuration. Managed fragments live beside the main config in `config.d/plugin-<id>.toml` (or `.toml.disabled` while disabled), and the existing publisher loads enabled fragments.
+Extend SSMCP without modifying its core through two separate, explicit extension points (plus read-only discovery of platform runtimes such as Android `ssmcp-unix` via `ssmcp plugin runtimes`):
+
+- **Publisher config plugins (`ssmcp`)**: named, versioned JSON manifests that install a namespaced TOML fragment in `config.d/plugin-<id>.toml` (or `.toml.disabled` while disabled), reusing the normal `[mounts]` / `[resources]` model and live reload with no install scripts or separate plugin protocol.
+- **Server-side `wasmcp` plugins (`ssmcpd`)**: sandboxed `wasm32-wasip2` WebAssembly Components configured under `[[tools.wasm]]`, implementing `wasmcp:mcp-v20251125/tools@0.1.1` in a default-deny Wasmtime sandbox (no host FS/network/env; bounded memory, fuel, timeout, concurrency, and SHA-256 pinning).
 
 | Official preset | What it connects |
 | --- | --- |
@@ -62,7 +65,7 @@ An installation is disabled by default. Review the exact command, endpoint and m
 
 **Create and publish a plugin:** run `ssmcp plugin init my-plugin` to generate a manifest template, fill in its JSON, then run `ssmcp plugin validate ./ssmcp-plugin.json` and `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` to prepare a validated registry entry (local output only). Distribute the reviewed manifest with your project; users can install it from a local file. Submit a pull request to the [official registry](plugins/registry.json) with its source and manifest for review. The bundled registry tracks reviewed presets as SSMCP is updated; it does not execute installation scripts or silently fetch arbitrary plugins.
 
-[Plugin management, manifest specification and registry submission](docs/plugins.md) · [Server-side wasmcp plugins](docs/wasmcp-plugins.md) · [Registry](plugins/registry.json).
+[Plugin guide & manifest spec](docs/plugins.md) · [Publisher schema](plugins/manifest.schema.json) · [Server-side wasmcp plugins](docs/wasmcp-plugins.md) · [wasmcp schema](plugins/wasmcp-manifest.schema.json) · [Registry](plugins/registry.json).
 
 ## Download and install
 
@@ -211,6 +214,19 @@ The first line reads a saved file, the second gets a live reading, and the third
 
 **The gateway keeps the interface small by exposing resources as mounts.** A single mount entry can share a read-only snapshot. You can put an existing file to work without writing an MCP server for it. Data collection and decisions stay at the station. An agent uses one MCP endpoint, and an existing Linux script can read the same file through a local [mcpfs](docs/mcpfs.md) directory. [Device routing](src/tunnel/server/hosts/routing.rs) · [Permission checks](src/proxy/filesystem.rs)
 
+**One in-process core, two parallel views.** The publisher builds a single `PublisherProxy` from `config.toml` and `config.d/*.toml` (including enabled plugin fragments), then serves the remote HTTPS tunnel and an optional local Linux `mcpfs` FUSE mount side by side. Publishing never depends on FUSE, and `mcpfs` projects that same live tree rather than acting as its upstream source:
+
+```text
+config.toml + config.d/*.toml
+             │
+             ▼
+      PublisherProxy
+        ├── tunnel::Client ──▶ HTTPS tunnel ──▶ ssmcpd ──▶ MCP shell
+        └── mcpfs::Service ──▶ Linux FUSE   ──▶ ~/MCP (optional)
+```
+
+[Publisher wiring](src/client.rs) · [Shared proxy](src/proxy.rs) · [Local/remote mcpfs](src/client/mcpfs.rs)
+
 [![Featured on Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="A laptop sends a copy of beat.wav through a relay to a phone. Open the file transfer and resume guide." width="100%" /></a>
@@ -313,6 +329,19 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 `login` saves authorization and exits without publishing. `--background` reuses saved trust and authorization without prompting. It keeps running in this terminal. For automatic startup, use the service instructions below with the same configuration, OS account and state directory.
 
 [Run in the background](docs/getting-started.md#run-in-the-background) · [Sign in or out](docs/cli-management.md) · [Android guide](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [Resonance film](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+
+## Explore further
+
+Use this index to dive into SSMCP's architecture, specifications, and source code:
+
+| Area | Guides & specifications | Key source files |
+| --- | --- | --- |
+| **Getting started & CLI** | [Getting started](docs/getting-started.md) · [CLI & config management](docs/cli-management.md) · [Modular `.d/` config](docs/configuration.d.md) | [src/config.rs](src/config.rs) · [src/client.rs](src/client.rs) |
+| **Unified filesystem & mcpfs** | [Filesystem & permissions](docs/filesystem.md) · [Local & remote mcpfs FUSE](docs/mcpfs.md) | [src/proxy.rs](src/proxy.rs) · [src/client/mcpfs.rs](src/client/mcpfs.rs) |
+| **Plugins & extensibility** | [Publisher plugins & manifest spec](docs/plugins.md) · [Server-side `wasmcp` plugins](docs/wasmcp-plugins.md) · [WIT interface](wit/wasmcp/world.wit) | [src/config/plugin.rs](src/config/plugin.rs) · [plugins/registry.json](plugins/registry.json) |
+| **Transfers, routing & network** | [File transfer & resume](docs/file-transfer.md) · [Automatic relay routing](docs/routing.md) · [Network Fabric](docs/network-fabric.md) | [src/proxy/transfer.rs](src/proxy/transfer.rs) |
+| **Access & multi-account** | [Sharing & access control](docs/access.md) · [Workload authorization (WAG)](docs/workload-authorization.md) | [src/tunnel/server/hosts/routing.rs](src/tunnel/server/hosts/routing.rs) |
+| **AI agent reference** | [Agent & relay operator reference](README.ai.md) · [Full command & recovery manual](SKILLS.md) | [examples/modular.toml](examples/modular.toml) |
 
 ## Author recommendations
 

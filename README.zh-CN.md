@@ -9,7 +9,7 @@
 
 <div align="center">
 
-[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca) · [插件与注册表](#插件与注册表)
+[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca) · [插件与注册表](#插件与注册表) · [深入探索](#深入探索)
 
 *SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
@@ -40,7 +40,10 @@
 
 ## 插件与注册表
 
-无需修改 SSMCP 核心，即可将独立 MCP 服务接入统一的资源树。插件配置保存在主配置同级的 `config.d/plugin-<id>.toml`；禁用时使用 `.toml.disabled` 后缀，继续复用配置片段加载机制。
+无需修改 SSMCP 核心，即可通过两套边界清晰的扩展机制按需扩展（平台独立运行环境如 Android `ssmcp-unix` 则通过 `ssmcp plugin runtimes` 只读探测）：
+
+- **发布端配置插件（`ssmcp`）**：有名称、有版本的 JSON 清单，落盘为主配置同级的 `config.d/plugin-<id>.toml`（禁用为 `.toml.disabled`），直接复用 `[mounts]` / `[resources]` 与热重载，无安装脚本、不另造插件进程协议。
+- **服务端 `wasmcp` 插件（`ssmcpd`）**：在 `[[tools.wasm]]` 中加载 `wasm32-wasip2` WebAssembly 组件，实现 `wasmcp:mcp-v20251125/tools@0.1.1`，运行于默认拒绝的 Wasmtime 沙箱（无宿主文件/网络/环境变量，限内存、燃料、超时、并发与 SHA-256 钉扎）。
 
 | 官方预设 | 接入能力 |
 | --- | --- |
@@ -62,7 +65,7 @@ ssmcp plugin disable desktop-commander
 
 **开发与上传插件：** 运行 `ssmcp plugin init my-plugin` 生成清单模板，编辑 JSON，再用 `ssmcp plugin validate ./ssmcp-plugin.json` 验证，并运行 `ssmcp plugin publish ./ssmcp-plugin.json > registry-entry.json` 输出审核用注册条目（仅生成本地数据）。清单可以随项目发布，用户下载后直接导入；也可向[官方插件注册表](plugins/registry.json)提交包含源码来源与清单的 PR，由维护者审核。内置注册表随 SSMCP 版本更新，不自动执行安装脚本或静默拉取任意插件。
 
-[插件管理、插件规范与注册流程](docs/plugins.zh-CN.md) · [服务端 wasmcp 插件](docs/wasmcp-plugins.zh-CN.md) · [官方注册表](plugins/registry.json)。
+[插件管理与清单规范](docs/plugins.zh-CN.md) · [发布端 Schema](plugins/manifest.schema.json) · [服务端 wasmcp 插件](docs/wasmcp-plugins.zh-CN.md) · [wasmcp Schema](plugins/wasmcp-manifest.schema.json) · [官方注册表](plugins/registry.json)。
 
 ## 下载与安装
 
@@ -211,6 +214,19 @@ exec /_hosts/lab/station/status {}
 
 **这套接口之所以简洁，关键在于网关只管挂载。** 只想分享快照时，一行挂载配置就够了，无须为文件另写 MCP 服务。采集程序和判断规则仍留在现场。智能体用一个 MCP 入口，已有的 Linux 脚本还能通过 [mcpfs](docs/mcpfs.zh-CN.md) 从本地目录读同一份文件。[设备路由源码](src/tunnel/server/hosts/routing.rs) · [权限检查源码](src/proxy/filesystem.rs)
 
+**同一个内存核心，两个并行出口。** 发布端由 `config.toml` 与 `config.d/*.toml`（含已启用插件）构造唯一的 `PublisherProxy`，再同时供给远端 HTTPS 隧道与可选的本机 Linux `mcpfs` FUSE 挂载。远端发布并不依赖 FUSE，`mcpfs` 只是同一棵实时文件树的本机投影，而非发布上游：
+
+```text
+config.toml + config.d/*.toml
+             │
+             ▼
+      PublisherProxy
+        ├── tunnel::Client ──▶ HTTPS tunnel ──▶ ssmcpd ──▶ MCP shell
+        └── mcpfs::Service ──▶ Linux FUSE   ──▶ ~/MCP (optional)
+```
+
+[发布端装配源码](src/client.rs) · [共享代理核心](src/proxy.rs) · [本地/远端 mcpfs](src/client/mcpfs.rs)
+
 [![收录于 Origin Tech](https://origintech.live/badge.svg)](https://origintech.live/products/ssmcp)
 
 <a href="docs/file-transfer.md"><img src="https://github.com/LIghtJUNction/ssmcp/releases/download/readme-guide-2026-12-11/ssmcp-transfer.gif" alt="电脑上的 beat.wav 通过中继传到手机，电脑保留原文件。点击查看传输和断点续传示例。" width="100%" /></a>
@@ -312,6 +328,19 @@ ssmcp -F ./config.toml --background alice@mcp.example.com
 `login` 只保存授权，随后退出，不开始共享。`--background` 复用已保存的服务器信任和授权，不再交互询问，进程仍占用当前终端。要自动启动，按下方服务说明配置，并使用相同的配置文件、操作系统账号和状态目录。
 
 [后台运行](docs/getting-started.zh-CN.md#后台运行) · [登录与退出](docs/cli-management.zh-CN.md) · [Android 使用指南](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [《共振》短片](https://github.com/LIghtJUNction/ssmcp/releases/tag/promo-resonance-2026-12-10) · [MIT](LICENSE)
+
+## 深入探索
+
+按主题查阅 SSMCP 的架构说明、协议规范与关键源码入口：
+
+| 主题 | 文档与规范 | 核心源码入口 |
+| --- | --- | --- |
+| **入门与 CLI 管理** | [入门指南](docs/getting-started.zh-CN.md) · [CLI 与配置管理](docs/cli-management.zh-CN.md) · [模块化 `.d/` 配置](docs/configuration.d.md) | [src/config.rs](src/config.rs) · [src/client.rs](src/client.rs) |
+| **统一文件树与 mcpfs** | [文件系统与权限](docs/filesystem.zh-CN.md) · [本地与远端 mcpfs 挂载](docs/mcpfs.zh-CN.md) | [src/proxy.rs](src/proxy.rs) · [src/client/mcpfs.rs](src/client/mcpfs.rs) |
+| **插件与扩展规范** | [发布端插件与清单规范](docs/plugins.zh-CN.md) · [服务端 `wasmcp` 插件](docs/wasmcp-plugins.zh-CN.md) · [WIT 接口定义](wit/wasmcp/world.wit) | [src/config/plugin.rs](src/config/plugin.rs) · [plugins/registry.json](plugins/registry.json) |
+| **文件传输、选路与网络** | [跨设备传输与续传](docs/file-transfer.md) · [命令行自动选路](docs/routing.md) · [Network Fabric](docs/network-fabric.zh-CN.md) | [src/proxy/transfer.rs](src/proxy/transfer.rs) |
+| **权限与多账号授权** | [共享与访问控制](docs/access.md) · [工作负载授权（WAG）](docs/workload-authorization.md) | [src/tunnel/server/hosts/routing.rs](src/tunnel/server/hosts/routing.rs) |
+| **AI 代理参考手册** | [AI 与中继运维参考](README.ai.md) · [完整命令与恢复手册](SKILLS.md) | [examples/modular.toml](examples/modular.toml) |
 
 ## 作者推荐
 

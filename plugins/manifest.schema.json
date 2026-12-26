@@ -46,6 +46,18 @@
       "description": "Project source or maintained public documentation.",
       "maxLength": 2048
     },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Optional maintainer or publisher name."
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Optional SPDX license identifier or license name."
+    },
     "config": {
       "type": "string",
       "minLength": 1,
