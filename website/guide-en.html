@@ -7,6 +7,14 @@
 <h3>Windows PowerShell</h3><pre><code>$install_windows</code></pre>
 <p><a href="$repo/blob/main/docs/getting-started.md">More installation options</a> · <a href="https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md">Android setup</a></p>
 </section>
+<section id="rescue">
+<h2>One-line rescue mode &amp; zero-config startup</h2>
+<p>Start a foreground rescue session with only the relay address and no config file. SSMCP automatically discovers and mounts available shells across Linux, macOS, Windows and Android, and displays the verification link, authorization code and terminal QR code (scannable with SSMCP Android).</p>
+<pre><code>ssmcp rescue mcp.example.com</code></pre>
+<p>To also initialize and save <code>config.toml</code> with this relay and discovered shells, add <code>--init</code>:</p>
+<pre><code>ssmcp rescue mcp.example.com --init</code></pre>
+<p>Usernames are now optional (e.g. <code>ssmcp mcp.example.com</code>); specify <code>user@server</code> only when signing into multiple accounts on the same server simultaneously.</p>
+</section>
 <section id="publish">
 <h2>How do I share just one file?</h2>
 <p>In an empty folder, save <code>Hello, SSMCP!</code> in <code>note.txt</code>. Save this configuration as <code>config.toml</code> beside it.</p>

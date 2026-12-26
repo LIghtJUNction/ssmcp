@@ -4,12 +4,12 @@ use std::{ffi::OsString, fs::TryLockError, io::Write, process::ExitCode};
 
 const HELP: &str = "\
 Usage: ssmcp [-F FILE] auth <login | logout | list | forget> [OPTIONS]
-       ssmcp [-F FILE] login <user@host | alias> [--device-code | --mobile | --browser] [--json]
-       ssmcp [-F FILE] logout <user@host | alias> [--json]
+       ssmcp [-F FILE] login <host | user@host | alias> [--device-code | --mobile | --browser] [--json]
+       ssmcp [-F FILE] logout <host | user@host | alias> [--json]
        ssmcp logout --id ID [--json]
        ssmcp logout --all [--json]
        ssmcp auth list [--json]
-       ssmcp [-F FILE] auth forget <user@host | alias> [--json]
+       ssmcp [-F FILE] auth forget <host | user@host | alias> [--json]
        ssmcp auth forget <--id ID | --all> [--json]
 
 login saves authorization and exits without starting a publisher.
@@ -339,11 +339,15 @@ fn resolve(target: &str, explicit: Option<&Path>) -> Result<(String, Host)> {
 }
 
 fn requested(target: &str, host: &Host) -> Result<Url> {
-    let (username, hostname) = target.split_once('@').ok_or("expected user@server")?;
-    Ok(Url::parse(&format!(
-        "https://{hostname}:{}/tunnel/{username}",
-        host.server_port
-    ))?)
+    let (username, hostname) =
+        crate::config::split_destination(target).ok_or("expected server or user@server")?;
+    Ok(match username {
+        Some(username) => Url::parse(&format!(
+            "https://{hostname}:{}/tunnel/{username}",
+            host.server_port
+        ))?,
+        None => Url::parse(&format!("https://{hostname}:{}/tunnel", host.server_port))?,
+    })
 }
 
 enum Selector {

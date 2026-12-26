@@ -7,6 +7,14 @@
 <h3>Windows PowerShell</h3><pre><code>$install_windows</code></pre>
 <p><a href="$repo/blob/main/docs/getting-started.md">其他安装方式</a> · <a href="https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md">Android 设置</a></p>
 </section>
+<section id="rescue">
+<h2>一行命令救援模式与零配置启动</h2>
+<p>无需任何配置文件，仅需输入目标中继地址即可在前台启动救援模式。客户端会自动发现并挂载当前系统的可用 Shell（Linux / macOS / Windows / Android），并同时展示授权链接、授权码与终端二维码，支持使用 SSMCP 安卓版直接扫码授权。</p>
+<pre><code>ssmcp rescue mcp.example.com</code></pre>
+<p>如需同时将此中继与自动发现的 Shell 保存为本地配置文件，只需追加 <code>--init</code>：</p>
+<pre><code>ssmcp rescue mcp.example.com --init</code></pre>
+<p>用户名现在为可选项，直接输入服务器地址即可登录（如 <code>ssmcp mcp.example.com</code>）；仅在同一服务器同时登录多个用户名时才需要写 <code>用户名@服务器</code>。</p>
+</section>
 <section id="publish">
 <h2>怎样只分享一个文件？</h2>
 <p>在空目录中新建 <code>note.txt</code>，写入 <code>Hello, SSMCP!</code>。在同一目录保存以下配置为 <code>config.toml</code>。</p>

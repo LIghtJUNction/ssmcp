@@ -25,6 +25,10 @@ Requires an interactive terminal. Review changes before saving. Ctrl-C cancels."
 
 tokio::task_local! { static CHINESE: bool; }
 
+pub(crate) async fn with_locale<F: std::future::Future>(zh: bool, f: F) -> F::Output {
+    CHINESE.scope(zh, f).await
+}
+
 // Only the setup task localizes the shared trust and authorization prompts.
 pub(crate) fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
     if CHINESE.try_with(|v| *v).unwrap_or(false) {
@@ -153,12 +157,15 @@ fn select_relay(draft: &Draft) -> Result<(String, Option<u16>)> {
                 Some(value) => value.to_owned(),
                 None => ask(
                     tr(
-                        "Connection name on this relay (not your password)",
-                        "此中继上的连接名（请勿输入密码）",
+                        "Username on this relay (optional; press Enter to skip unless using multiple accounts on this server)",
+                        "此中继上的用户名（可选；直接回车跳过，仅同一服务器多账号时必填）",
                     ),
                     "",
                 )?,
             };
+            if user.is_empty() && config::valid_destination(host) {
+                return Ok((host.to_owned(), port));
+            }
             if config::valid_name(&user) {
                 return Ok((format!("{user}@{host}"), port));
             }

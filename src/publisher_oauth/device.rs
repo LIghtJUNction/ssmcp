@@ -190,15 +190,28 @@ pub(super) async fn authorize(
         } else {
             use crate::client::setup::tr;
             eprintln!(
-                "{}: {relay}\n{}: {}\n{}\n{}\n{} {} {}",
+                "{}: {relay}\n{}: {}\n{}: {}",
                 tr("Relay", "中继"),
-                tr("Device code", "设备码"),
+                tr("Device code", "授权码"),
                 authorization.user_code,
-                tr(
-                    "Open this link and confirm the code and device:",
-                    "打开此链接，核对设备码和设备后确认登录："
-                ),
+                tr("Verification link", "授权链接"),
                 link,
+            );
+            if let Some(qr) = crate::qr::render_terminal(link.as_str()) {
+                eprintln!(
+                    "{}:\n{qr}",
+                    tr(
+                        "Scan QR code (SSMCP Android or camera)",
+                        "扫描二维码授权（支持 SSMCP 安卓版扫码）"
+                    )
+                );
+            }
+            eprintln!(
+                "{}\n{} {} {}",
+                tr(
+                    "Open the link or scan the QR code, then confirm the code and device:",
+                    "打开链接或使用 SSMCP 安卓版扫码，核对授权码与设备后确认登录："
+                ),
                 tr("Expires in", "有效期"),
                 authorization.expires_in,
                 tr("seconds.", "秒。")

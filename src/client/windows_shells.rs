@@ -95,12 +95,9 @@ pub(super) fn foreground(args: &[std::ffi::OsString]) -> Result<(&str, Browser)>
     let target = target
         .to_str()
         .filter(|target| !target.starts_with('-'))
-        .ok_or("Windows shells require an explicit user@server")?;
-    let (user, server) = target
-        .split_once('@')
-        .ok_or("Windows shells require an explicit user@server")?;
-    if user.is_empty() || server.is_empty() || server.contains('@') {
-        return Err("Windows shells require an explicit user@server".into());
+        .ok_or("Windows shells require an explicit server or user@server")?;
+    if crate::config::split_destination(target).is_none() {
+        return Err("Windows shells require an explicit server or user@server".into());
     }
     Ok((target, browser))
 }
