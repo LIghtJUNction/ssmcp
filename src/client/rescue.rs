@@ -151,8 +151,11 @@ pub(crate) fn discover_shells() -> Vec<DiscoveredShell> {
             if !candidate.is_file() {
                 continue;
             }
-            let executable = config::native::NativeMount::open_auto(&candidate)
-                .is_ok_and(|m| m.info("").is_ok_and(|info| info.mode() & 0o100 != 0));
+            let executable = {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::metadata(&candidate)
+                    .is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
+            };
             if !executable {
                 continue;
             }
