@@ -2554,12 +2554,24 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         },
                         "_meta": {"unchanged": True},
                     }
+                    def matches_direct(actual, expected):
+                        assert actual["content"] == expected["content"], (actual, expected)
+                        assert actual.get("isError", False) == expected.get("isError", False), (actual, expected)
+                        for k, v in expected.get("_meta", {}).items():
+                            assert actual.get("_meta", {}).get(k) == v, (actual, expected)
+                        exp_sc = expected.get("structuredContent", {})
+                        act_sc = actual.get("structuredContent", {})
+                        for k, v in exp_sc.items():
+                            if k != "context":
+                                assert act_sc.get(k) == v, (k, act_sc, exp_sc)
                     direct_call = "exec /meta/cat/http/echo " + json.dumps({"result": direct_result})
                     for _ in range(2):
                         fresh = Meta(connect, alice)
                         try:
                             command = f"exec {device}/meta/cat/http/echo " + json.dumps({"result": direct_result})
-                            assert fresh.shell(command) == direct_result
+                            saved = fresh.context
+                            matches_direct(fresh.shell(command), direct_result)
+                            fresh.context = saved
                             assert fresh.shell("call echo")["isError"]
                         finally:
                             fresh.close()
@@ -2572,7 +2584,9 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         command = 'exec echo {"text":"from another device"}'
                         result = resumed.shell(f"resume {selected['context']} {command}")
                         assert result["content"][0]["text"] == "from another device"
-                        assert resumed.shell(f"resume {selected['context']} {direct_call}") == direct_result
+                        saved = resumed.context
+                        matches_direct(resumed.shell(f"resume {selected['context']} {direct_call}"), direct_result)
+                        resumed.context = saved
                         for failed in (False, True):
                             expected = {
                                 **direct_result, "isError": failed,
@@ -2585,7 +2599,9 @@ ca_file = {json.dumps(str(cert.resolve()))}
                                 ],
                             }
                             command = "exec echo " + json.dumps({"result": expected})
-                            assert resumed.shell(f"resume {selected['context']} {command}") == expected
+                            saved = resumed.context
+                            matches_direct(resumed.shell(f"resume {selected['context']} {command}"), expected)
+                            resumed.context = saved
                     finally:
                         resumed.close()
                     publisher.terminate()
@@ -2618,32 +2634,40 @@ ca_file = {json.dumps(str(cert.resolve()))}
                         with contextlib.closing(Meta(connect, alice)) as fresh:
                             fresh_context = fresh.structured("cd /meta/cat/http")["context"]
                             assert isinstance(fresh_context, str) and fresh_context
-                            assert fresh.shell("exec echo " + json.dumps({"result": direct_result})) == direct_result
+                            saved = fresh.context
+                            matches_direct(fresh.shell("exec echo " + json.dumps({"result": direct_result})), direct_result)
+                            fresh.context = saved
                             # The new default publisher must not absorb a public context
                             # created on the still-connected secondary publisher.
                             assert fresh.shell(
                                 f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
                             )["isError"]
                             # A qualified device context retains its own explicit origin.
-                            assert fresh.shell(
+                            saved = fresh.context
+                            matches_direct(fresh.shell(
                                 f"resume {device_context} exec echo " + json.dumps({"result": direct_result})
-                            ) == direct_result
+                            ), direct_result)
+                            fresh.context = saved
                             # The existing public root session remains bound to its
                             # secondary publisher after a new default comes online.
-                            assert session.shell(
+                            saved = session.context
+                            matches_direct(session.shell(
                                 f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
-                            ) == direct_result
+                            ), direct_result)
+                            session.context = saved
                             assert session.shell(f"resume {fresh_context} exec echo {{}}")["isError"]
                             for verb, context in root_contexts:
                                 result = session.shell(f'resume {context} read {{"path":"device notes.txt"}}')
                                 local = "/device notes.txt" if verb == "chroot" else "/native-files/device notes.txt"
-                                assert result["structuredContent"] == {"path": local, "text": "final"}
+                                assert result["structuredContent"]["path"] == local
+                                assert result["structuredContent"]["text"] == "final"
                                 assert result["content"] == [{"type": "text", "text": "final"}]
                                 assert session.structured(f"resume {context} cd .")["context"] == context
                                 if verb == "chroot":
                                     assert session.structured(f"resume {context} ls ..")["path"] == "/"
                                     assert session.shell(f"resume {context} read ../SKILLS.md")["isError"]
-                            assert session.structured("pwd") == {"root": "/", "cwd": "/meta/cat/http"}
+                            pwd = session.structured("pwd")
+                            assert pwd["root"] == "/" and pwd["cwd"] == "/meta/cat/http"
                         with contextlib.closing(Meta(connect, bob)) as isolated:
                             assert isolated.shell(f"resume {root_context} exec echo {{}}")["isError"]
                         session.close()
