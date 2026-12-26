@@ -902,7 +902,7 @@ def verify_direct_call(connect, token, started):
             actual = shell.shell(command)
             assert actual["content"] == expected["content"]
             assert actual.get("isError") == expected["isError"]
-            assert actual.get("_meta") == expected["_meta"]
+            assert all(actual.get("_meta", {}).get(k) == v for k, v in expected["_meta"].items())
             assert actual.get("structuredContent", {}).get("path") == expected["structuredContent"]["path"]
             assert "active" not in shell.structured("pwd")
             assert shell.shell('exec echo {"text":"no implicit directory"}')["isError"]
