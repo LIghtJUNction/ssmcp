@@ -12,6 +12,12 @@ pub(super) const FRAME_SIZE_64K: &str = "65536";
 pub(super) const LZ4_START: &str = "ssmcp-connect-lz4-v1";
 const MIN_BLOCK: usize = 1024;
 const MAX_BLOCK: usize = CHUNK_SIZE - 1;
+const INITIAL_SKIP: u8 = 7;
+const MAX_SKIP_SHIFT: u8 = 3;
+
+fn incompressible_skip(streak: u8) -> u8 {
+    ((INITIAL_SKIP + 1) << streak.min(MAX_SKIP_SHIFT)) - 1
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Codec {
@@ -62,15 +68,25 @@ impl Codec {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn decode<'a>(self, frame: &'a [u8], scratch: &'a mut Vec<u8>) -> Result<&'a [u8]> {
-        if self == Self::Raw {
+        self.decode_with_limit(frame, scratch, MAX_BLOCK)
+    }
+
+    pub(super) fn decode_with_limit<'a>(
+        self,
+        frame: &'a [u8],
+        scratch: &'a mut Vec<u8>,
+        limit: usize,
+    ) -> Result<&'a [u8]> {
+        if !self.is_lz4() {
             return Ok(frame);
         }
         match frame {
-            [0, bytes @ ..] if !bytes.is_empty() && bytes.len() <= MAX_BLOCK => Ok(bytes),
+            [0, bytes @ ..] if !bytes.is_empty() && bytes.len() <= limit => Ok(bytes),
             [1, hi, lo, bytes @ ..] => {
                 let len = u16::from_be_bytes([*hi, *lo]) as usize;
-                if len > MAX_BLOCK || bytes.len() + 3 >= len {
+                if len > limit || bytes.len() + 3 >= len {
                     return Err("invalid transfer block length".into());
                 }
                 scratch.resize(len, 0);
@@ -89,6 +105,7 @@ pub(super) struct Encoder {
     #[cfg(any(test, target_arch = "wasm32"))]
     scratch: Vec<u8>,
     skip: u8,
+    incompressible_streak: u8,
 }
 
 impl Encoder {
@@ -96,16 +113,22 @@ impl Encoder {
         debug_assert!(bytes.len() <= MAX_BLOCK);
         if bytes.len() < MIN_BLOCK {
             self.skip = 0;
+            self.incompressible_streak = 0;
         } else if self.skip == 0 {
             let size = block::compress_into(bytes, &mut out[3..])? + 3;
             // Require at least 5% savings including the compressed header.
             if size * 100 <= bytes.len() * 95 {
+                self.incompressible_streak = 0;
                 out[0] = 1;
                 out[1..3].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
                 return Ok(Some(size));
             }
-            // Already compressed media needs only an occasional probe.
-            self.skip = 7;
+            // Already compressed media backs off probes exponentially (7 -> 15 -> 31 -> 63).
+            self.skip = incompressible_skip(self.incompressible_streak);
+            self.incompressible_streak = self
+                .incompressible_streak
+                .saturating_add(1)
+                .min(MAX_SKIP_SHIFT);
         } else {
             self.skip -= 1;
         }
@@ -224,5 +247,44 @@ mod tests {
         frame.truncate(frame.len() / 2);
         assert!(Codec::Lz4.decode(&frame, &mut scratch).is_err());
         assert!(scratch.len() <= MAX_BLOCK);
+    }
+
+    #[test]
+    fn incompressible_streams_back_off_probes_and_reset_on_compressible_data() {
+        let mut encoder = Encoder::default();
+        let mut scratch = Vec::new();
+        let mut seed = 456_u32;
+        let noise: Vec<u8> = (0..MAX_BLOCK)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        let text = vec![b'z'; MAX_BLOCK];
+        for expected_skip in [7_usize, 15, 31, 63] {
+            let probe = encoder.encode(Codec::Lz4, &noise).unwrap();
+            assert_eq!(probe[0], 0);
+            assert_eq!(Codec::Lz4.decode(&probe, &mut scratch).unwrap(), noise);
+            for _ in 0..expected_skip {
+                let skipped = encoder.encode(Codec::Lz4, &text).unwrap();
+                assert_eq!(skipped[0], 0);
+                assert_eq!(Codec::Lz4.decode(&skipped, &mut scratch).unwrap(), text);
+            }
+        }
+        // Next probe sees compressible data and resets the backoff streak to 0.
+        let compressed = encoder.encode(Codec::Lz4, &text).unwrap();
+        assert_eq!(compressed[0], 1);
+        assert_eq!(Codec::Lz4.decode(&compressed, &mut scratch).unwrap(), text);
+
+        // A subsequent incompressible block starts back at the initial 7-block window.
+        let probe = encoder.encode(Codec::Lz4, &noise).unwrap();
+        assert_eq!(probe[0], 0);
+        for _ in 0..7 {
+            let skipped = encoder.encode(Codec::Lz4, &text).unwrap();
+            assert_eq!(skipped[0], 0);
+        }
+        let recovered = encoder.encode(Codec::Lz4, &text).unwrap();
+        assert_eq!(recovered[0], 1);
+        assert_eq!(Codec::Lz4.decode(&recovered, &mut scratch).unwrap(), text);
     }
 }

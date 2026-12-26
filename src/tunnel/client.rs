@@ -14,7 +14,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::{
     io::duplex,
     net::{TcpSocket, TcpStream},
-    task::JoinSet,
+    task::{AbortHandle, JoinSet},
     time::{Instant, interval_at, sleep, timeout},
 };
 use tokio_tungstenite::{
@@ -39,9 +39,17 @@ struct Channel {
     #[cfg(target_os = "android")]
     _status: Option<crate::client::android::Connection>,
 }
-const IDLE_CONNECTIONS: usize = 8;
+const MIN_IDLE_CONNECTIONS: usize = 2;
+const MAX_IDLE_CONNECTIONS: usize = 8;
+const IDLE_SCALE_DOWN_AFTER: Duration = Duration::from_secs(60);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const CONFLICT_RETRY_DELAY: Duration = Duration::from_secs(120);
+
+fn desired_idle_connections(active: usize) -> usize {
+    active
+        .saturating_add(MIN_IDLE_CONNECTIONS)
+        .min(MAX_IDLE_CONNECTIONS)
+}
 
 fn retry_delay(failures: u32) -> Duration {
     (RETRY_DELAY * (1 << failures.min(3))).min(Duration::from_secs(15))
@@ -476,15 +484,19 @@ impl Client {
         ready(first.publisher_name.as_deref());
 
         let mut waiting = JoinSet::new();
+        let mut waiting_handles: Vec<AbortHandle> = Vec::with_capacity(MAX_IDLE_CONNECTIONS);
         let mut active = JoinSet::new();
-        waiting.spawn(self.clone().connect_and_wait(Some(first)));
-        for _ in 1..IDLE_CONNECTIONS {
-            waiting.spawn(self.clone().connect_and_wait(None));
+        waiting_handles.push(waiting.spawn(self.clone().connect_and_wait(Some(first))));
+        for _ in 1..MIN_IDLE_CONNECTIONS {
+            waiting_handles.push(waiting.spawn(self.clone().connect_and_wait(None)));
         }
         let mut authorization_check = interval_at(
             Instant::now() + Duration::from_millis(500),
             Duration::from_millis(500),
         );
+        let scale_down = sleep(IDLE_SCALE_DOWN_AFTER);
+        tokio::pin!(scale_down);
+        let mut scale_down_armed = false;
         loop {
             tokio::select! {
                 _ = authorization_check.tick() => {
@@ -496,8 +508,26 @@ impl Client {
                         return Err(error);
                     }
                 }
+                _ = &mut scale_down, if scale_down_armed => {
+                    scale_down_armed = false;
+                    if active.is_empty() {
+                        waiting_handles.retain(|handle| !handle.is_finished());
+                        if waiting_handles.len() > MIN_IDLE_CONNECTIONS {
+                            for handle in waiting_handles.drain(MIN_IDLE_CONNECTIONS..) {
+                                handle.abort();
+                            }
+                        }
+                    }
+                }
                 Some(result) = waiting.join_next() => {
-                    let channel = result?;
+                    let channel = match result {
+                        Ok(channel) => channel,
+                        Err(error) if error.is_cancelled() => {
+                            waiting_handles.retain(|handle| !handle.is_finished());
+                            continue;
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                     if active.len() < MAX_CONNECTIONS {
                         let proxy = self.proxy.clone();
                         let owner_terminal = self.owner_terminal.clone();
@@ -522,11 +552,23 @@ impl Client {
                             }
                         });
                     }
-                    waiting.spawn(self.clone().connect_and_wait(None));
+                    scale_down_armed = false;
+                    waiting_handles.retain(|handle| !handle.is_finished());
+                    let target = desired_idle_connections(active.len());
+                    while waiting_handles.len() < target {
+                        waiting_handles.push(waiting.spawn(self.clone().connect_and_wait(None)));
+                    }
                 }
                 Some(result) = active.join_next() => {
                     if let Err(error) = result? {
                         eprintln!("ssmcp stream {}: {error}", self.relay_authority());
+                    }
+                    if active.is_empty() {
+                        waiting_handles.retain(|handle| !handle.is_finished());
+                        if waiting_handles.len() > MIN_IDLE_CONNECTIONS {
+                            scale_down.as_mut().reset(Instant::now() + IDLE_SCALE_DOWN_AFTER);
+                            scale_down_armed = true;
+                        }
                     }
                 }
             }
@@ -714,6 +756,18 @@ mod tests {
         assert!(!error_is_publisher_conflict(&std::io::Error::other(
             "timeout"
         )));
+    }
+
+    #[test]
+    fn idle_pool_scales_with_active_channels_within_bounds() {
+        assert_eq!(desired_idle_connections(0), MIN_IDLE_CONNECTIONS);
+        assert_eq!(desired_idle_connections(1), MIN_IDLE_CONNECTIONS + 1);
+        assert_eq!(
+            desired_idle_connections(MAX_IDLE_CONNECTIONS - MIN_IDLE_CONNECTIONS),
+            MAX_IDLE_CONNECTIONS
+        );
+        assert_eq!(desired_idle_connections(64), MAX_IDLE_CONNECTIONS);
+        assert_eq!(desired_idle_connections(usize::MAX), MAX_IDLE_CONNECTIONS);
     }
 }
 

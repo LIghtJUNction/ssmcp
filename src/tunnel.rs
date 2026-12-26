@@ -110,8 +110,9 @@ async fn read_frame<R: AsyncRead + Unpin>(
     encoder: &mut Encoder,
     codec: Codec,
 ) -> Result<(Bytes, usize)> {
+    let chunk_size = codec.chunk_size();
     buffer.clear();
-    buffer.reserve(codec.chunk_size());
+    buffer.reserve(chunk_size);
     if codec.is_lz4() {
         buffer.put_u8(0);
     }
@@ -119,7 +120,7 @@ async fn read_frame<R: AsyncRead + Unpin>(
     if count == 0 {
         return Ok((Bytes::new(), 0));
     }
-    if codec == Codec::Lz4
+    if codec.is_lz4()
         && let Some(frame) = encoder.compress_bytes(&buffer[1..], compressed)?
     {
         return Ok((frame, count));
@@ -206,7 +207,7 @@ where
                                 received_fin = true;
                             } else {
                                 if let Some(meter) = &meter { meter(false, bytes.len()); }
-                                let data = codec.decode(&bytes, &mut scratch)?;
+                                let data = codec.decode_with_limit(&bytes, &mut scratch, codec.capacity())?;
                                 if let Some(leg) = wire.as_ref().and_then(|tap| tap.leg(false)) {
                                     leg.record(bytes.len(), data.len());
                                 }
