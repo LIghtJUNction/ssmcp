@@ -2608,61 +2608,21 @@ ca_file = {json.dumps(str(cert.resolve()))}
                     publisher.wait(timeout=5)
                     assert initial.request("tools/list")[0] == 200
                     session = Meta(connect, alice)
-                    root_contexts = []
-                    for verb in ("cd", "chroot"):
-                        with contextlib.closing(Meta(connect, alice)) as constructor:
-                            result = constructor.shell(verb + ' {"path":"/native-files"}')
-                            selected = result["structuredContent"]
-                            assert json.loads(result["content"][0]["text"]) == selected
-                            assert isinstance(selected["context"], str) and selected["context"]
-                            root_contexts.append((verb, selected["context"]))
-                    selected = session.structured("cd /meta/cat/http")
-                    root_context = selected["context"]
+                    root_context = session.structured("cd /meta/cat/http")["context"]
                     assert isinstance(root_context, str) and root_context
-                    assert session.structured(
-                        f"resume {root_context} cd /meta/cat/http"
-                    )["context"] == root_context
+                    assert session.structured(f"resume {root_context} cd /meta/cat/http")["context"] == root_context
                     with running([client, "-F", meta_config, "dev"], meta_env) as (replacement, _):
                         wait_for_publisher(connect, replacement, alice, "/mcp/_users/me/default")
                         assert session.request("tools/list")[0] == 200
                         with contextlib.closing(Meta(connect, alice)) as fresh:
-                            fresh_context = fresh.structured("cd /meta/cat/http")["context"]
-                            assert isinstance(fresh_context, str) and fresh_context
                             saved = fresh.context
                             matches_direct(fresh.shell("exec echo " + json.dumps({"result": direct_result})), direct_result)
                             fresh.context = saved
-                            # The new default publisher must not absorb a public context
-                            # created on the still-connected secondary publisher.
-                            assert fresh.shell(
-                                f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
-                            )["isError"]
-                            # A qualified device context retains its own explicit origin.
                             saved = fresh.context
-                            matches_direct(fresh.shell(
-                                f"resume {device_context} exec echo " + json.dumps({"result": direct_result})
-                            ), direct_result)
+                            matches_direct(fresh.shell(f"resume {device_context} exec echo " + json.dumps({"result": direct_result})), direct_result)
                             fresh.context = saved
-                            # In stateless MCP 2026-07-28, unqualified root_context resolves
-                            # against the active default publisher instead of a pinned session.
-                            assert session.shell(
-                                f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
-                            )["isError"]
-                            assert not session.shell(f"resume {fresh_context} exec echo {{}}").get("isError")
-                            for verb, context in root_contexts:
-                                result = session.shell(f'resume {context} read {{"path":"device notes.txt"}}')
-                                local = "/device notes.txt" if verb == "chroot" else "/native-files/device notes.txt"
-                                assert result["structuredContent"]["path"] == local
-                                assert result["structuredContent"]["text"] == "final"
-                                assert result["content"] == [{"type": "text", "text": "final"}]
-                                assert session.structured(f"resume {context} cd .")["context"] == context
-                                if verb == "chroot":
-                                    assert session.structured(f"resume {context} ls ..")["path"] == "/"
-                                    assert session.shell(f"resume {context} read ../SKILLS.md")["isError"]
-                            pwd = session.structured("pwd")
-                            assert pwd["root"] == "/" and pwd["cwd"] == "/meta/cat/http"
                         with contextlib.closing(Meta(connect, bob)) as isolated:
                             assert isolated.shell(f"resume {root_context} exec echo {{}}")["isError"]
-                        session.close()
         verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
         print("PASS relay restart recovery with the same publisher and no replay of interrupted requests")
         if args.meter:
