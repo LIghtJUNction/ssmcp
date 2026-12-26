@@ -1136,7 +1136,8 @@ impl Relay {
                                 continue;
                             }
                             if let Ok(meta) = entry.metadata()
-                                && meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH) <= cutoff
+                                && meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                                    <= cutoff
                             {
                                 let _ = if meta.is_dir() {
                                     std::fs::remove_dir_all(entry.path())

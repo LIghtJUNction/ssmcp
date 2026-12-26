@@ -136,7 +136,9 @@ fn parse(input: &str) -> Result<(String, Input)> {
         i += 1;
         let arg = words.get(i).ok_or("missing network option value")?;
         value[&name] = match name.as_str() {
-            "ttl" | "max_bytes" | "connections" | "idle" | "port" | "listen_port" => json!(arg.parse::<u64>()?),
+            "ttl" | "max_bytes" | "connections" | "idle" | "port" | "listen_port" => {
+                json!(arg.parse::<u64>()?)
+            }
             "hosts" => json!(arg.split(',').collect::<Vec<_>>()),
             "ports" => json!(
                 arg.split(',')
@@ -547,7 +549,10 @@ impl Relay {
             }
             return Ok(json!({"leases":values}));
         }
-        if !matches!(verb.as_str(), "open" | "forward" | "map" | "run" | "test" | "dns" | "fetch") {
+        if !matches!(
+            verb.as_str(),
+            "open" | "forward" | "map" | "run" | "test" | "dns" | "fetch"
+        ) {
             return Err("unknown network command; use net help".into());
         }
         let is_forward = matches!(verb.as_str(), "forward" | "map");
@@ -775,14 +780,19 @@ mod tests {
         assert_eq!(listen_port(&input).unwrap(), 18080);
         assert_eq!(target(&input).unwrap(), ("127.0.0.1".into(), 8080));
 
-        let (verb, input) = parse("map {\"host\":\"a\",\"via\":\"b\",\"listen_port\":9090,\"target\":\"127.0.0.1:8080\"}").unwrap();
+        let (verb, input) = parse(
+            "map {\"host\":\"a\",\"via\":\"b\",\"listen_port\":9090,\"target\":\"127.0.0.1:8080\"}",
+        )
+        .unwrap();
         assert_eq!(verb, "map");
         assert_eq!(listen_port(&input).unwrap(), 9090);
 
         let (_, input) = parse("forward --listen 0.0.0.0:18080 --target 127.0.0.1:8080").unwrap();
         assert!(listen_port(&input).is_err());
 
-        let (_, input) = parse("forward --listen 127.0.0.1:18080 --listen-port 18081 --target 127.0.0.1:8080").unwrap();
+        let (_, input) =
+            parse("forward --listen 127.0.0.1:18080 --listen-port 18081 --target 127.0.0.1:8080")
+                .unwrap();
         assert!(listen_port(&input).is_err());
     }
 }

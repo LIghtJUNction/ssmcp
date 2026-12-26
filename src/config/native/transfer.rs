@@ -1,6 +1,10 @@
 //! Disk-backed transfer staging. Final names are published only after verification.
 use super::*;
-use std::{fs, path::PathBuf, time::{Duration, SystemTime}};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 #[cfg(windows)]
 mod windows;
@@ -59,7 +63,6 @@ impl Drop for StagedUpload {
     }
 }
 
-
 /// Default retention duration for temporary staging artifacts in transfer directories.
 pub(crate) const DEFAULT_STAGING_TTL_SECS: u64 = 3600;
 
@@ -81,7 +84,9 @@ pub(crate) fn cleanup_staging_dir(dir: &Path, max_age: Duration) -> io::Result<u
     let Ok(entries) = fs::read_dir(dir) else {
         return Ok(0);
     };
-    let cutoff = SystemTime::now().checked_sub(max_age).unwrap_or(SystemTime::UNIX_EPOCH);
+    let cutoff = SystemTime::now()
+        .checked_sub(max_age)
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     let mut removed = 0usize;
     for entry in entries.flatten() {
         let name = entry.file_name();

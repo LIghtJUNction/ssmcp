@@ -621,7 +621,10 @@ mod tests {
 
     #[test]
     fn reconnect_delay_spreads_normal_and_caps_conflict_jitter() {
-        assert_eq!(reconnect_delay(RETRY_DELAY, false, 0), Duration::from_secs(2));
+        assert_eq!(
+            reconnect_delay(RETRY_DELAY, false, 0),
+            Duration::from_secs(2)
+        );
         assert_eq!(
             reconnect_delay(RETRY_DELAY, false, 1_999),
             Duration::from_millis(3_999)
