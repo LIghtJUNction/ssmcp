@@ -15,7 +15,7 @@ use super::{
 };
 use crate::proxy::{
     INTERNAL_FILESYSTEM_ENDPOINT, MOUNT_CATALOG_MEDIA_TYPE,
-    mcp::{self, PROTOCOL_HEADER, PROTOCOLS, reply, request_id, valid_protocol_header},
+    mcp::{self, PROTOCOL_HEADER, reply, request_id, valid_protocol_header},
 };
 use axum::{
     body::Body,
@@ -51,7 +51,7 @@ pub(super) struct RootScope {
 
 #[derive(Default)]
 pub(super) struct RootScopes {
-    contexts: Mutex<HashMap<(String, HeaderValue, String), SavedScope>>,
+    contexts: Mutex<HashMap<(String, String), SavedScope>>,
 }
 
 impl RootScopes {
@@ -179,7 +179,6 @@ impl Relay {
                 contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
                 let Some(saved) = contexts.get_mut(&(
                     key.to_owned(),
-                    session.publisher.clone(),
                     context.to_owned(),
                 )) else {
                     return Err(Box::new(reply(
@@ -256,7 +255,6 @@ impl Relay {
                     contexts.insert(
                         (
                             key.to_owned(),
-                            session.publisher.clone(),
                             context.to_owned(),
                         ),
                         SavedScope {
@@ -335,7 +333,7 @@ impl Relay {
                     .headers()
                     .get(mcp::PROTOCOL_HEADER)
                     .and_then(|v| v.to_str().ok())
-                    .unwrap_or("2025-11-25")
+                    .unwrap_or(mcp::MODERN)
                     .to_owned();
                 self.tools
                     .call_wasm(
@@ -839,7 +837,7 @@ async fn send_shell_at(
             None,
             Some(&json!({
                 "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {"protocolVersion": PROTOCOLS[0], "capabilities": {},
+                "params": {"protocolVersion": mcp::MODERN, "capabilities": {},
                     "clientInfo": {"name": "ssmcp-relay", "version": env!("CARGO_PKG_VERSION")}}
             })),
         ),
@@ -863,7 +861,7 @@ async fn send_shell_at(
     if initialized_result["id"] != 1
         || !initialized_result["result"]["protocolVersion"]
             .as_str()
-            .is_some_and(|version| PROTOCOLS.contains(&version))
+            .is_some_and(|version| version == mcp::MODERN)
     {
         return Err("Device did not negotiate a supported MCP protocol");
     }
@@ -949,7 +947,7 @@ fn device_request(
         .method(method)
         .uri(endpoint)
         .header(header::CONTENT_TYPE, "application/json")
-        .header(PROTOCOL_HEADER, PROTOCOLS[0])
+        .header(PROTOCOL_HEADER, mcp::MODERN)
         .header(header::ACCEPT, "application/json, text/event-stream")
         .body(rpc.map_or_else(Body::empty, |rpc| Body::from(rpc.to_string())))
         .expect("valid internal publisher request");
@@ -1174,7 +1172,7 @@ mod tests {
             .method(Method::POST)
             .uri("/")
             .header(header::CONTENT_TYPE, "application/json")
-            .header(PROTOCOL_HEADER, PROTOCOLS[0])
+            .header(PROTOCOL_HEADER, mcp::MODERN)
             .header(MCP_SESSION_HEADER, "test-session")
             .body(Body::from(rpc.to_string()))
             .unwrap();
