@@ -27,9 +27,8 @@ for line in sys.stdin:
     if "id" not in req:
         continue
     method=req["method"]
-    if method=="initialize":
-        result={"protocolVersion":req["params"]["protocolVersion"],
-                "capabilities":{"tools":{}}, "serverInfo":{"name":"fixture","version":"1.0.0"}}
+    if method=="server/discover":
+        result={"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"resultType":"complete"}
     elif method=="tools/list":
         result={"tools":[{"name":"echo","description":"Synthetic echo",
                 "inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}

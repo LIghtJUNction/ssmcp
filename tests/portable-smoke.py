@@ -342,9 +342,9 @@ for line in sys.stdin:
     if "id" not in request:
         continue
     method = request["method"]
-    if method == "initialize":
-        result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "native-fixture", "version": "1"}}
+    if method == "server/discover":
+        result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+                  "resultType": "complete"}
     elif method == "tools/list":
         result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
     else:
