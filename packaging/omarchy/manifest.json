@@ -5,7 +5,7 @@
   "version": "0.30.68",
   "author": "LIghtJUNction",
   "license": "MIT",
-  "description": "Manage the SSMCP publisher, local resources, mounts and reviewed plugin configuration.",
+  "description": "Manage SSMCP systemd services, view logs, and edit configuration files.",
   "kinds": [
     "bar-widget"
   ],

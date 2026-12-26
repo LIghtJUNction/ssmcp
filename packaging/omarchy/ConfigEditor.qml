@@ -11,7 +11,6 @@ import "ConfigSyntax.js" as Syntax
 FocusScope {
   id: root
   signal backRequested()
-  signal pluginsRequested()
   readonly property alias focusItem: input
 
   property string scope: "user"
@@ -177,13 +176,6 @@ FocusScope {
         }
       }
 
-      Ui.Button {
-        text: strings.t("plugins")
-        focusable: true
-        enabled: !root.operation && !root.dirty
-        opacity: enabled ? 1 : 0.45
-        onClicked: root.pluginsRequested()
-      }
     }
 
     Rectangle {

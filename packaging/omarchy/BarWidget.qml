@@ -7,8 +7,6 @@ Ui.BarWidget {
   id: root
   moduleName: "io.github.lightjunction.ssmcp"
   property bool editing: false
-  property bool showingToml: false
-  property bool showingPlugins: false
   property bool logging: false
   property string logScope: "user"
   property string logUnit: ""
@@ -31,50 +29,28 @@ Ui.BarWidget {
 
   readonly property bool opened: panel.open
 
-  function showMounts(unit) {
-    root.editing = true
-    root.showingToml = false
-    root.showingPlugins = false
-    root.logging = false
-    mountTree.openFor(unit.scope, unit.customUnit)
-  }
-
-  function showPlugins(unit) {
-    root.editing = true
-    root.showingToml = false
-    root.showingPlugins = true
-    root.logging = false
-    plugins.openFor(unit.scope, unit.customUnit)
-  }
-
   function showConfig(unit) {
     root.editing = true
-    root.showingToml = true
-    root.showingPlugins = false
     root.logging = false
     editor.openFor(unit.scope, unit.customUnit)
   }
 
+  function showLogs(unit) {
+    root.logScope = unit.scope
+    root.logUnit = unit.name
+    root.editing = false
+    root.logging = true
+  }
+
   function open() {
-    if (panel.open && root.editing) return
-    showMounts(userUnit)
+    root.editing = false
+    root.logging = false
     panel.open = true
     refresh()
   }
 
   function close() {
     panel.open = false
-  }
-
-  function showServices() {
-    if (panel.open && !root.editing && !root.logging) {
-      close()
-      return
-    }
-    root.editing = false
-    root.logging = false
-    panel.open = true
-    refresh()
   }
 
   Component.onCompleted: refresh()
@@ -96,11 +72,9 @@ Ui.BarWidget {
       .arg(strings.t("system")).arg(strings.t("state." + (systemUnit.activeState || "unknown")))
       .arg(strings.t("user")).arg(strings.t("state." + (userUnit.activeState || "unknown")))
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.LeftButton) {
-        if (panel.open && root.editing) root.close()
+      if (mouseButton === Qt.LeftButton || mouseButton === Qt.RightButton) {
+        if (panel.open && !root.editing && !root.logging) root.close()
         else root.open()
-      } else if (mouseButton === Qt.RightButton) {
-        root.showServices()
       }
     }
   }
@@ -111,15 +85,22 @@ Ui.BarWidget {
     owner: root
     bar: root.bar
     centerOnBar: root.editing || root.logging
-    // Keep the manager's outline neutral without changing the user's shell theme.
-    borderSpec: root.editing && !root.showingToml && !root.showingPlugins
-      ? Commons.Border.flat(Qt.alpha(Commons.Color.foreground, 0.18), 1)
-      : Commons.Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Commons.Style.space(2)))
-    focusTarget: root.editing ? (root.showingToml ? editor.focusItem : root.showingPlugins ? plugins.focusItem : mountTree.focusItem) : root.logging ? serviceLog : body
-    contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 840 : 540))
+    borderSpec: Commons.Border.surfaceSpec(
+      "popups",
+      "border",
+      Commons.Color.popups.border,
+      Math.max(1, Commons.Style.space(2))
+    )
+    focusTarget: root.editing ? editor.focusItem : root.logging ? serviceLog : body
+    contentWidth: fittedContentWidth(Commons.Style.space(root.editing || root.logging ? 840 : 500))
     contentHeight: fittedContentHeight(root.editing || root.logging
       ? Commons.Style.space(610) : body.implicitHeight)
-    onOpenChanged: if (!open) root.logging = false
+    onOpenChanged: {
+      if (!open) {
+        root.editing = false
+        root.logging = false
+      }
+    }
 
     ColumnLayout {
       id: body
@@ -148,52 +129,12 @@ Ui.BarWidget {
       }
     }
 
-    MountTree {
-      id: mountTree
-      anchors.fill: parent
-      visible: root.editing && !root.showingToml && !root.showingPlugins
-      Keys.onEscapePressed: root.editing = false
-      onBackRequested: root.editing = false
-      onPluginsRequested: {
-        root.showingPlugins = true
-        plugins.openFor(mountTree.scope, mountTree.customUnit)
-      }
-      onTextRequested: {
-        root.showingToml = true
-        editor.openFor(mountTree.scope, mountTree.customUnit)
-      }
-    }
-
-    PluginManager {
-      id: plugins
-      anchors.fill: parent
-      visible: root.editing && root.showingPlugins
-      Keys.onEscapePressed: if (!plugins.operation) plugins.backRequested()
-      onBackRequested: {
-        root.showingPlugins = false
-        mountTree.openFor(plugins.scope, plugins.customUnit)
-      }
-      onConfigRequested: {
-        root.showingPlugins = false
-        root.showingToml = true
-        editor.openFor(plugins.scope, plugins.customUnit)
-      }
-    }
-
     ConfigEditor {
       id: editor
       anchors.fill: parent
-      visible: root.editing && root.showingToml
+      visible: root.editing
       Keys.onEscapePressed: editor.back()
-      onBackRequested: {
-        root.showingToml = false
-        mountTree.openFor(editor.scope, editor.customUnit)
-      }
-      onPluginsRequested: {
-        root.showingToml = false
-        root.showingPlugins = true
-        plugins.openFor(editor.scope, editor.customUnit)
-      }
+      onBackRequested: root.editing = false
     }
 
     ServiceLog {
@@ -239,18 +180,6 @@ Ui.BarWidget {
       }
 
       Ui.Button {
-        text: strings.t("mountTree")
-        focusable: true
-        onClicked: root.showMounts(row.unit)
-      }
-
-      Ui.Button {
-        text: strings.t("plugins")
-        focusable: true
-        onClicked: root.showPlugins(row.unit)
-      }
-
-      Ui.Button {
         text: strings.t("tomlEditor")
         focusable: true
         onClicked: root.showConfig(row.unit)
@@ -259,11 +188,7 @@ Ui.BarWidget {
       Ui.Button {
         text: strings.t("journal")
         focusable: true
-        onClicked: {
-          root.logScope = row.unit.scope
-          root.logUnit = row.unit.name
-          root.logging = true
-        }
+        onClicked: root.showLogs(row.unit)
       }
 
       Ui.Button {
