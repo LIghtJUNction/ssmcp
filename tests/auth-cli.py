@@ -144,7 +144,7 @@ def guided_setup(client, root, env, origin, port, connect, secrets):
         assert process.wait(timeout=8) == 0
     assert "路径已占用" in process.transcript and "已登录" in process.transcript
     assert origin + "/mcp" in process.transcript and "ChatGPT" in process.transcript
-    assert "exec /_users/me/guide/test-sh -- echo SSMCP_OK" in process.transcript
+    assert "exec /_users/<owner>/guide/test-sh -- echo SSMCP_OK" in process.transcript
     stat = path.stat()
     assert stat.st_mode & 0o077 == 0
     contents = path.read_bytes()
