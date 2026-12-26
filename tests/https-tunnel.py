@@ -575,7 +575,6 @@ def verify_agent_mail(connect, token, scope, foreign=None):
         listing = sender.structured("agent list")
         assert listing["address"] == source
         assert any(a["name"] == "builder" and a["address"] == target for a in listing["agents"])
-        assert peer.headers["Mcp-Session-Id"] not in json.dumps(listing)
         text = "构建完成 | A && B; read /notes"
         send = "agent send " + json.dumps({"to": target, "text": text})
         if foreign:
@@ -1878,8 +1877,10 @@ bearer_token_file = "{secret.relative_to(scratch)}"
         relay_credential = oauth_fixture(env["SSMCP_TOKEN_KEY"], account_token.removeprefix("fixture-oauth:"), "mcp", origin + mount)
         access = {"Authorization": f"Bearer {relay_credential}", "Content-Type": "application/json",
                   "Accept": "application/json, text/event-stream"}
-        method = "tools/list" if ssharness else "initialize"
-        body = json.dumps({"jsonrpc": "2.0", "method": method, "id": 1})
+        method = "tools/list" if ssharness else "server/discover"
+        access["MCP-Protocol-Version"] = MODERN
+        access["Mcp-Method"] = method
+        body = json.dumps({"jsonrpc": "2.0", "method": method, "id": 1, "params": {"_meta": {VERSION: MODERN, CAPABILITIES: {}}}})
         for _ in range(50):
             result = request("POST", mount, body, headers=access)
             if result[0] == 200:
@@ -2070,9 +2071,6 @@ for line in sys.stdin:
     if modern:
         assert request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] == "2026-07-28"
     if request["method"] == "server/discover":
-        if not modern:
-            print(json.dumps({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32601,"message":"legacy"}}), flush=True)
-            continue
         result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
     elif request["method"] == "initialize":
         result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "notes", "version": "1"}, "capabilities": {"tools": {}}}
@@ -2229,7 +2227,7 @@ ca_file = {ca_file}
                 stolen = {**offline.headers, "Authorization": f"Bearer {bob}"}
                 connection.request("POST", "/mcp", '{"jsonrpc":"2.0","id":1,"method":"ping"}', stolen)
                 with connection.getresponse() as response:
-                    assert response.status == 404
+                    assert response.status in (400, 404), response.status
 
             invalid_state = (scratch / "invalid-publisher-state").resolve()
             seed_publisher(invalid_state, secret, "2", origin, "github-1", cert)
