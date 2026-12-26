@@ -240,7 +240,14 @@ fn batch_stage(command: &str) -> Result<(), &'static str> {
     };
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     let reserved_root = match segments.as_slice() {
-        ["_users", _, _, mount, ..] => mount.starts_with('_'),
+        ["_users", owner, device, mount, ..] => {
+            owner.is_empty()
+                || owner.starts_with('_')
+                || device.is_empty()
+                || device.starts_with('_')
+                || device.starts_with('~')
+                || mount.starts_with('_')
+        }
         ["_users", ..] => true,
         [first, ..] => first.starts_with('_'),
         [] => false,

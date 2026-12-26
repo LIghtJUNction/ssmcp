@@ -1,7 +1,7 @@
 [prop]
 id = "ssmcp"
 name = "SSMCP"
-version = "v0.30.43"
+version = "v0.30.44"
 versionCode = 3043
 author = "LIghtJUNction"
 description = "安全资源共享 · 已停止 | MCP gateway · stopped | https://github.com/LIghtJUNction/ssmcp"

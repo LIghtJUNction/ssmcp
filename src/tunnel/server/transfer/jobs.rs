@@ -382,7 +382,7 @@ impl Relay {
         let streaming = self.transfers.policy.streaming_sha256 && {
             let accounts = self.accounts.lock().expect("accounts poisoned");
             [&args.source, &args.destination].into_iter().all(|path| {
-                let name = path.split('/').nth(2).expect("validated device");
+                let name = path.split('/').nth(3).expect("validated device");
                 accounts
                     .get(key)
                     .and_then(|p| p.get(name))
@@ -878,7 +878,7 @@ impl Relay {
             upload.expect("prepared upload"),
         );
         let allow_lan = self.transfers.policy.lan_direct
-            && job.source.split('/').nth(2) != job.destination.split('/').nth(2)
+            && job.source.split('/').nth(3) != job.destination.split('/').nth(3)
             && [&download, &upload].iter().all(|token| {
                 self.transfers
                     .get(token)
