@@ -416,6 +416,9 @@ impl Program {
                     | "create"
                     | "edit"
                     | "append"
+                    | "mkdir"
+                    | "mv"
+                    | "rm"
                     | "exec"
             ) {
                 return Err(
@@ -464,8 +467,12 @@ impl Program {
                 .as_ref()
                 .and_then(|v| v["path"].as_str())
                 .unwrap_or_else(|| split(input).0);
+            let target = object.as_ref().and_then(|v| v["to"].as_str());
             path == "/_hosts"
                 || path.starts_with("/_hosts/")
+                || path == "/_users"
+                || path.starts_with("/_users/")
+                || target.is_some_and(|p| p.starts_with("/_hosts/") || p.starts_with("/_users/"))
                 || (decorate_root && verb == "ls" && matches!(path, "/" | ""))
         })
     }
@@ -910,5 +917,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn compound_operations_support_mkdir_mv_and_rm() {
+        let mut program = Program::parse(
+            r#"mkdir /transfers/a && mkdir /transfers/a/sub && mv {"path":"/transfers/a/x","to":"/transfers/a/sub/y"} ; rm {"path":"/transfers/a","recursive":true}"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(program.next_command().unwrap().as_deref(), Some("mkdir /transfers/a"));
+        program.record("mkdir /transfers/a", json!({"structuredContent":{"status":"created"}})).unwrap();
+        assert_eq!(program.next_command().unwrap().as_deref(), Some("mkdir /transfers/a/sub"));
+        program.record("mkdir /transfers/a/sub", json!({"structuredContent":{"status":"created"}})).unwrap();
+        assert_eq!(
+            program.next_command().unwrap().as_deref(),
+            Some(r#"mv {"path":"/transfers/a/x","to":"/transfers/a/sub/y"}"#)
+        );
+        program.record("mv", json!({"structuredContent":{"status":"renamed"}})).unwrap();
+        assert_eq!(
+            program.next_command().unwrap().as_deref(),
+            Some(r#"rm {"path":"/transfers/a","recursive":true}"#)
+        );
+
+        let remote_mv = Program::parse(
+            r#"mv {"path":"/_users/alice/dev/a","to":"/_users/alice/dev/b"} && stat /_users/alice/dev/b"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(remote_mv.needs_relay());
     }
 }

@@ -230,6 +230,16 @@ impl Request {
     }
 }
 
+fn extract_probe_output(result: &Value) -> String {
+    if let Some(structured) = result.get("structuredContent")
+        && structured.get("exitCode").is_some()
+        && let Some(stdout) = structured.get("stdout").and_then(Value::as_str)
+    {
+        return stdout.to_owned();
+    }
+    extract_text(result)
+}
+
 fn extract_text(result: &Value) -> String {
     if let Some(items) = result["content"].as_array() {
         let mut parts = Vec::new();
@@ -360,7 +370,7 @@ where
                 }
             }
             Ok(result) => {
-                let text = extract_text(&result);
+                let text = extract_probe_output(&result);
                 last_error = None;
                 match &request.trigger {
                     Trigger::NonEmpty => {
@@ -633,5 +643,63 @@ mod tests {
                 .unwrap()
                 < 1000
         );
+    }
+
+    #[tokio::test]
+    async fn interpreter_equals_and_non_empty_inspect_stdout_not_exit_wrapper() {
+        let req_eq = Request::parse(&json!({
+            "command": "echo ok-42",
+            "interpreter": "/bash",
+            "trigger": "equals",
+            "match_text": "ok-42",
+            "timeout_ms": 1000,
+            "poll_interval_ms": 100
+        }))
+        .unwrap();
+        let res_eq = run(req_eq, |_| async {
+            Ok(json!({
+                "content": [{"type": "text", "text": "Exit status: exit status: 0
+
+stdout:
+ok-42
+
+
+stderr:
+"}],
+                "structuredContent": {"exitCode": 0, "stdout": "ok-42
+", "stderr": ""},
+                "isError": false
+            }))
+        })
+        .await;
+        assert_eq!(res_eq["structuredContent"]["triggered"], true);
+        assert_eq!(res_eq["structuredContent"]["reason"], "matched");
+        assert_eq!(res_eq["structuredContent"]["output"], "ok-42
+");
+
+        let req_ne = Request::parse(&json!({
+            "command": "true",
+            "interpreter": "/bash",
+            "trigger": "non_empty",
+            "timeout_ms": 220,
+            "poll_interval_ms": 100
+        }))
+        .unwrap();
+        let res_ne = run(req_ne, |_| async {
+            Ok(json!({
+                "content": [{"type": "text", "text": "Exit status: exit status: 0
+
+stdout:
+
+
+stderr:
+"}],
+                "structuredContent": {"exitCode": 0, "stdout": "", "stderr": ""},
+                "isError": false
+            }))
+        })
+        .await;
+        assert_eq!(res_ne["structuredContent"]["triggered"], false);
+        assert_eq!(res_ne["structuredContent"]["reason"], "timeout");
     }
 }
