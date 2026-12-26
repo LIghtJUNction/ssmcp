@@ -1,4 +1,4 @@
-# Install the native Windows client from a verified GitHub Release archive.
+﻿# Install the native Windows client from a verified GitHub Release archive.
 # Supports interactive first-time setup (relay server, Windows shell publishing, usage guide)
 # while staying fully non-interactive in CI or with -NoInit / -NonInteractive.
 [CmdletBinding()]
