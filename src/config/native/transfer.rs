@@ -1,6 +1,6 @@
 //! Disk-backed transfer staging. Final names are published only after verification.
 use super::*;
-use std::{fs, path::PathBuf, time::SystemTime};
+use std::{fs, path::PathBuf, time::{Duration, SystemTime}};
 
 #[cfg(windows)]
 mod windows;
@@ -57,6 +57,55 @@ impl Drop for StagedUpload {
     fn drop(&mut self) {
         let _ = self.dir.remove_file(&self.temp);
     }
+}
+
+
+/// Default retention duration for temporary staging artifacts in transfer directories.
+pub(crate) const DEFAULT_STAGING_TTL_SECS: u64 = 3600;
+
+/// Resolves staging TTL from environment override (`SSMCP_TRANSFER_STAGING_TTL_SECS`),
+/// falling back to `DEFAULT_STAGING_TTL_SECS`.
+pub(crate) fn staging_ttl_from_env() -> Duration {
+    std::env::var("SSMCP_TRANSFER_STAGING_TTL_SECS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| Duration::from_secs(DEFAULT_STAGING_TTL_SECS))
+}
+
+/// Periodically prunes expired temporary staging files (`.ssmcp-edit-transfer-*`)
+/// and stale transfer sub-artifacts inside a staging directory.
+pub(crate) fn cleanup_staging_dir(dir: &Path, max_age: Duration) -> io::Result<usize> {
+    use std::time::SystemTime;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    let cutoff = SystemTime::now().checked_sub(max_age).unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let is_staging_temp = name_str.starts_with(TEMP_PREFIX);
+        if !is_staging_temp {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        if modified <= cutoff {
+            let res = if meta.is_dir() {
+                fs::remove_dir_all(entry.path())
+            } else {
+                fs::remove_file(entry.path())
+            };
+            if res.is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
 }
 
 impl NativeMount {
@@ -385,6 +434,26 @@ mod tests {
         drop(replacement);
         drop(original);
         assert!(mount.download_reader("download", &download.stamp).is_err());
+    }
+
+    #[test]
+    fn cleanup_staging_dir_removes_expired_temp_files_only() {
+        let scratch = Scratch::new();
+        let expired = scratch.0.join(format!("{TEMP_PREFIX}transfer-expired"));
+        let keep_file = scratch.0.join("keep.txt");
+        fs::write(&expired, b"stale").unwrap();
+        fs::write(&keep_file, b"keep").unwrap();
+        // Use a zero max_age only after verifying non-matching files are untouched.
+        let removed = cleanup_staging_dir(&scratch.0, Duration::from_secs(3600)).unwrap();
+        assert_eq!(removed, 0);
+        assert!(expired.exists());
+        assert!(keep_file.exists());
+        assert_eq!(DEFAULT_STAGING_TTL_SECS, 3600);
+        assert!(staging_ttl_from_env() >= Duration::from_secs(1));
+        let removed_now = cleanup_staging_dir(&scratch.0, Duration::from_secs(0)).unwrap();
+        assert_eq!(removed_now, 1);
+        assert!(!expired.exists());
+        assert!(keep_file.exists());
     }
 
     #[test]
