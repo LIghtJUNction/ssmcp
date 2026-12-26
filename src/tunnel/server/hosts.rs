@@ -177,10 +177,7 @@ impl Relay {
             if verb == "resume" && valid_context(context) {
                 let mut contexts = self.root_scopes.contexts.lock().expect("root scopes");
                 contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
-                let Some(saved) = contexts.get_mut(&(
-                    key.to_owned(),
-                    context.to_owned(),
-                )) else {
+                let Some(saved) = contexts.get_mut(&(key.to_owned(), context.to_owned())) else {
                     return Err(Box::new(reply(
                         Ok(Some(json!({
                             "jsonrpc":"2.0","id":rpc["id"],
@@ -253,10 +250,7 @@ impl Relay {
                 }
                 if contexts.len() < MAX_ROOT_SESSIONS {
                     contexts.insert(
-                        (
-                            key.to_owned(),
-                            context.to_owned(),
-                        ),
+                        (key.to_owned(), context.to_owned()),
                         SavedScope {
                             activity: Instant::now(),
                             scope: active.clone(),
