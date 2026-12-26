@@ -73,7 +73,7 @@ fn slow_device(relay: &Relay) -> (Device, Arc<SlowCall>) {
                                 "initialize" => reply(
                                     Ok(Some(json!({
                                         "jsonrpc": "2.0", "id": rpc["id"], "result": {
-                                            "protocolVersion": PROTOCOLS[0], "capabilities": {},
+                                            "protocolVersion": mcp::MODERN, "capabilities": {},
                                             "serverInfo": {"name": "slow-test", "version": "1"}
                                         }
                                     }))),

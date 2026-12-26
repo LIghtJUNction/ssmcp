@@ -16,7 +16,7 @@ use tokio::{task::JoinHandle, time::timeout};
 
 use super::super::{
     Proxy, Transports,
-    mcp::{self, MODERN, PROTOCOL_HEADER, PROTOCOLS, SESSION_HEADER},
+    mcp::{self, MODERN, PROTOCOL_HEADER, SESSION_HEADER},
     upstream,
 };
 use crate::{Result, config::Mount};
@@ -108,7 +108,7 @@ impl Downstream {
         let result = response_result(response, id, "initialize").await?;
         let version = result["protocolVersion"]
             .as_str()
-            .filter(|version| PROTOCOLS.contains(version))
+            .filter(|version| *version == MODERN)
             .ok_or("upstream did not negotiate a supported MCP protocol version")?;
         self.version = Some(HeaderValue::from_str(version)?);
         self.has_tools = result["capabilities"].get("tools").is_some();
@@ -355,16 +355,16 @@ fn common_legacy(versions: &Value) -> Result<Negotiated> {
     let list = versions
         .as_array()
         .ok_or("missing supported MCP versions")?;
-    PROTOCOLS
-        .into_iter()
-        .find(|v| list.iter().any(|s| s == v))
-        .map(Negotiated::Legacy)
-        .ok_or_else(|| "no mutually supported MCP version".into())
+    if list.iter().any(|s| s == MODERN) {
+        Ok(Negotiated::Legacy(MODERN))
+    } else {
+        Err("downstream does not support stateless MCP 2026-07-28".into())
+    }
 }
 
 async fn negotiate(response: Response, id: u64, stdio: bool) -> Result<Negotiated> {
     let status = response.status();
-    let fallback = || Ok(Negotiated::Legacy(PROTOCOLS[0]));
+    let fallback = || Ok(Negotiated::Legacy(MODERN));
     if stdio
         && matches!(
             status,

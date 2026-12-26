@@ -452,7 +452,7 @@ mod tests {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": {"protocolVersion": crate::proxy::mcp::PROTOCOLS[0]}
+            "params": {"protocolVersion": crate::proxy::mcp::MODERN}
         })
         .to_string();
 
@@ -637,7 +637,7 @@ mod tests {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": {"protocolVersion": crate::proxy::mcp::PROTOCOLS[0]}
+            "params": {"protocolVersion": crate::proxy::mcp::MODERN}
         })
         .to_string();
         let mut conn = tokio::net::UnixStream::connect(&sock_path).await.unwrap();
