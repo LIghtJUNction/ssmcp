@@ -148,7 +148,7 @@ def verify_modern(connect, token):
         assert "structuredContent" not in compact and compact["content"] == [{"type":"text", "text":lines}], compact
     assert request("tools/call", args)["structuredContent"]["entries"]
     discovery = request("server/discover")
-    assert discovery["supportedVersions"] == [MODERN]
+    assert discovery["supportedVersions"] == [MODERN, "2025-11-25", "2025-06-18", "2025-03-26"]
     assert [tool["name"] for tool in request("tools/list")["tools"]] == ["shell", "receive_file", "wait_event"]
     direct = {"name": "receive_file", "arguments": {}}
     bad = request("tools/call", direct, headers={"Mcp-Name": "receive_file"})
