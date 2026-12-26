@@ -744,7 +744,11 @@ impl Relay {
         reply
     }
 
-    async fn wait_for_publisher(&self, key: &str, tunnel: &HeaderValue) -> Option<Arc<Publisher>> {
+    async fn wait_for_publisher_matching(
+        &self,
+        key: &str,
+        find: impl Fn(&BTreeMap<String, Weak<Publisher>>) -> Option<Arc<Publisher>>,
+    ) -> Option<Arc<Publisher>> {
         timeout(ASSIGN_TIMEOUT, async {
             loop {
                 let changed = self.publishers_changed.notified();
@@ -755,10 +759,7 @@ impl Relay {
                     .lock()
                     .expect("accounts poisoned")
                     .get(key)
-                    .into_iter()
-                    .flat_map(BTreeMap::values)
-                    .filter_map(Weak::upgrade)
-                    .find(|peer| peer.connected() && peer.accepts(tunnel));
+                    .and_then(&find);
                 if let Some(publisher) = publisher {
                     return publisher;
                 }
@@ -767,6 +768,36 @@ impl Relay {
         })
         .await
         .ok()
+    }
+
+    async fn wait_for_publisher(&self, key: &str, tunnel: &HeaderValue) -> Option<Arc<Publisher>> {
+        self.wait_for_publisher_matching(key, |publishers| {
+            publishers
+                .values()
+                .filter_map(Weak::upgrade)
+                .find(|peer| peer.connected() && peer.accepts(tunnel))
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_relay(public_url: &str, secret: &[u8]) -> Arc<Self> {
+        Arc::new(Self {
+            credentials: Credentials::OAuth(ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret)),
+            meter: None,
+            native_owner_terminal: false,
+            public_url: public_url.to_owned(),
+            accounts: Default::default(),
+            publishers_changed: Default::default(),
+            root_sessions: Default::default(),
+            root_scopes: Default::default(),
+            empty_meta: crate::proxy::Proxy::empty_meta(),
+            access_sessions: Default::default(),
+            mailboxes: Default::default(),
+            transfers: transfer::Transfers::default(),
+            networks: network::Networks::default(),
+            tools: Arc::new(tools::ToolRegistry::default()),
+        })
     }
 
     async fn forward(

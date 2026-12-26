@@ -48,6 +48,15 @@ const COMMITTING: u8 = 1;
 const COMPLETE: u8 = 2;
 const CANCELLED: u8 = 3;
 
+fn has_capacity(entries: &HashMap<String, Arc<Entry>>, upload: bool, size: u64) -> bool {
+    let reserved: u64 = entries
+        .values()
+        .filter(|entry| entry.upload)
+        .map(|entry| entry.size)
+        .sum();
+    entries.len() < MAX_ENTRIES && (!upload || reserved.saturating_add(size) <= MAX_RESERVED)
+}
+
 pub(super) struct Transfers {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     preparing: Semaphore,
@@ -587,13 +596,7 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             .entries
             .lock()
             .expect("transfer registry poisoned");
-        let reserved: u64 = entries
-            .values()
-            .filter(|entry| entry.upload)
-            .map(|entry| entry.size)
-            .sum();
-        if entries.len() >= MAX_ENTRIES || (upload && reserved.saturating_add(size) > MAX_RESERVED)
-        {
+        if !has_capacity(&entries, upload, size) {
             return failure(
                 StatusCode::TOO_MANY_REQUESTS,
                 "publisher transfer capacity reached",
@@ -684,13 +687,7 @@ async fn prepare(proxy: &Arc<Proxy>, request: Request) -> Response {
             .entries
             .lock()
             .expect("transfer registry poisoned");
-        let reserved: u64 = entries
-            .values()
-            .filter(|entry| entry.upload)
-            .map(|entry| entry.size)
-            .sum();
-        if entries.len() >= MAX_ENTRIES || (upload && reserved.saturating_add(size) > MAX_RESERVED)
-        {
+        if !has_capacity(&entries, upload, size) {
             return failure(
                 StatusCode::TOO_MANY_REQUESTS,
                 "publisher transfer capacity reached",

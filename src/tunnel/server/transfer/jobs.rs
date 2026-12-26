@@ -493,6 +493,42 @@ impl Relay {
         });
     }
 
+    async fn put_upload_chunk(
+        &self,
+        job: &Job,
+        token: &str,
+        count: u64,
+        offset: u64,
+        body: Body,
+    ) -> Result<Response, Failure> {
+        let response = self
+            .job_request(
+                job,
+                token,
+                Method::PUT,
+                &[
+                    ("content-length", count.to_string()),
+                    ("upload-offset", offset.to_string()),
+                    ("content-type", "application/octet-stream".to_owned()),
+                ],
+                body,
+            )
+            .await;
+        if !response.status().is_success() {
+            let mut failure = response_error(response, "Destination write").await;
+            // A body can end prematurely when a tunnel drops. The retained
+            // publisher offset, not this HTTP response, governs its retry.
+            if failure.message.contains("stream")
+                || failure.message.contains("body")
+                || failure.message.contains("interrupted")
+            {
+                failure.retryable = true;
+            }
+            return Err(failure);
+        }
+        Ok(response)
+    }
+
     async fn job_request(
         &self,
         job: &Job,
@@ -1004,30 +1040,8 @@ impl Relay {
                 )
             };
             let response = self
-                .job_request(
-                    job,
-                    &upload,
-                    Method::PUT,
-                    &[
-                        ("content-length", count.to_string()),
-                        ("upload-offset", offset.to_string()),
-                        ("content-type", "application/octet-stream".to_owned()),
-                    ],
-                    body,
-                )
-                .await;
-            if !response.status().is_success() {
-                let mut failure = response_error(response, "Destination write").await;
-                // A body can end prematurely when a tunnel drops. The retained
-                // publisher offset, not this HTTP response, governs its retry.
-                if failure.message.contains("stream")
-                    || failure.message.contains("body")
-                    || failure.message.contains("interrupted")
-                {
-                    failure.retryable = true;
-                }
-                return Err(failure);
-            }
+                .put_upload_chunk(job, &upload, count, offset, body)
+                .await?;
             let bytes = control_bytes(response.into_body(), CONTROL_LIMIT)
                 .await
                 .map_err(|_| {

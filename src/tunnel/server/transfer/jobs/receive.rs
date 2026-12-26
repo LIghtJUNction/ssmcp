@@ -823,28 +823,8 @@ impl Relay {
                 },
             ));
             let response = self
-                .job_request(
-                    job,
-                    &upload,
-                    Method::PUT,
-                    &[
-                        ("content-length", count.to_string()),
-                        ("upload-offset", offset.to_string()),
-                        ("content-type", "application/octet-stream".to_owned()),
-                    ],
-                    body,
-                )
-                .await;
-            if !response.status().is_success() {
-                let mut error = response_error(response, "Destination write").await;
-                if error.message.contains("body")
-                    || error.message.contains("stream")
-                    || error.message.contains("interrupted")
-                {
-                    error.retryable = true;
-                }
-                return Err(error);
-            }
+                .put_upload_chunk(job, &upload, count, offset, body)
+                .await?;
             let bytes = control_bytes(response.into_body(), CONTROL_LIMIT).await?;
             let receipt: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| Failure::terminal("Invalid destination receipt"))?;

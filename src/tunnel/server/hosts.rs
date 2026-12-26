@@ -211,7 +211,7 @@ impl Relay {
     pub(super) async fn record_root_context(
         &self,
         key: &str,
-        session: &RootSession,
+        _session: &RootSession,
         active: &Arc<RootScope>,
         response: Response,
     ) -> Response {
@@ -612,27 +612,13 @@ impl Relay {
         key: &str,
         name: &str,
     ) -> Option<Arc<Publisher>> {
-        timeout(ASSIGN_TIMEOUT, async {
-            loop {
-                let changed = self.publishers_changed.notified();
-                tokio::pin!(changed);
-                changed.as_mut().enable();
-                let publisher = self
-                    .accounts
-                    .lock()
-                    .expect("accounts poisoned")
-                    .get(key)
-                    .and_then(|publishers| publishers.get(name))
-                    .and_then(|publisher| publisher.upgrade())
-                    .filter(|publisher| publisher.connected());
-                if let Some(publisher) = publisher {
-                    return publisher;
-                }
-                changed.await;
-            }
+        self.wait_for_publisher_matching(key, |publishers| {
+            publishers
+                .get(name)
+                .and_then(std::sync::Weak::upgrade)
+                .filter(|publisher| publisher.connected())
         })
         .await
-        .ok()
     }
 
     pub(super) fn connected_devices(
@@ -1065,25 +1051,7 @@ mod tests {
     };
 
     fn test_relay() -> Arc<Relay> {
-        Arc::new(Relay {
-            credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
-                ring::hmac::HMAC_SHA256,
-                b"host-shell-test",
-            )),
-            meter: None,
-            native_owner_terminal: false,
-            public_url: "https://relay.test".to_owned(),
-            accounts: Default::default(),
-            publishers_changed: Default::default(),
-            root_sessions: Default::default(),
-            root_scopes: Default::default(),
-            empty_meta: crate::proxy::Proxy::empty_meta(),
-            access_sessions: Default::default(),
-            mailboxes: Default::default(),
-            transfers: crate::tunnel::server::transfer::Transfers::default(),
-            networks: crate::tunnel::server::network::Networks::default(),
-            tools: std::sync::Arc::new(crate::tunnel::server::tools::ToolRegistry::default()),
-        })
+        Relay::test_relay("https://relay.test", b"host-shell-test")
     }
 
     fn register_publisher(relay: &Relay, account: &str, name: &str, publisher: &Arc<Publisher>) {

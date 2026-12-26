@@ -28,7 +28,7 @@ use url::Url;
 use super::owner_terminal;
 use super::{
     Codec, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
-    PUBLISHER_HEADER, SESSION_HEADER, START, compression, websocket_config,
+    PUBLISHER_HEADER, SESSION_HEADER, compression,
 };
 
 struct Channel {

@@ -6,36 +6,13 @@ use crate::{
     config::{Mount, Mounts},
     proxy::PublisherProxy,
 };
-use std::time::Duration;
-use tokio::{
-    task::{JoinHandle, JoinSet},
-    time::{Instant, advance},
-};
+use tokio::task::{JoinHandle, JoinSet};
 
 fn relay() -> Arc<Relay> {
-    Arc::new(Relay {
-        credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
-            ring::hmac::HMAC_SHA256,
-            b"legacy-session-activity-test",
-        )),
-        meter: None,
-        native_owner_terminal: false,
-        public_url: "https://receiver.test".into(),
-        accounts: Default::default(),
-        publishers_changed: Default::default(),
-        root_sessions: Default::default(),
-        root_scopes: Default::default(),
-        empty_meta: crate::proxy::Proxy::empty_meta(),
-        access_sessions: Default::default(),
-        mailboxes: Default::default(),
-        transfers: crate::tunnel::server::transfer::Transfers::default(),
-        networks: crate::tunnel::server::network::Networks::default(),
-        tools: std::sync::Arc::new(crate::tunnel::server::tools::ToolRegistry::default()),
-    })
+    Relay::test_relay("https://receiver.test", b"legacy-session-activity-test")
 }
 
 struct Device {
-    publisher: Arc<Publisher>,
     _lease: super::super::Lease,
     driver: JoinHandle<()>,
 }
@@ -62,7 +39,6 @@ impl Device {
             }
         });
         Self {
-            publisher,
             _lease: lease,
             driver,
         }

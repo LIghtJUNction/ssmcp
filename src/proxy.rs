@@ -742,30 +742,6 @@ mod tests {
         }
     }
 
-    fn publisher_rpc_request(
-        endpoint: &str,
-        session: Option<&HeaderValue>,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Request {
-        let mut builder = Request::builder()
-            .method(Method::POST)
-            .uri(endpoint)
-            .header(header::HOST, RELAY_HOST)
-            .header(header::CONTENT_TYPE, "application/json");
-        if let Some(session) = session {
-            builder = builder.header("Mcp-Session-Id", session);
-        }
-        builder
-            .body(Body::from(
-                serde_json::json!({
-                    "jsonrpc":"2.0", "id":1, "method":method, "params":params
-                })
-                .to_string(),
-            ))
-            .unwrap()
-    }
-
     #[tokio::test]
     async fn internal_meta_keeps_its_endpoint_and_uses_the_virtual_root() {
         use crate::config::native::NativeMount;

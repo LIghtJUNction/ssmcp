@@ -296,7 +296,7 @@ where
     let mut polls: u64 = 0;
     let mut baseline = request.baseline.clone();
     let mut last_output: Option<String> = None;
-    let mut last_error: Option<String>;
+    let mut last_error: Option<String> = None;
 
     loop {
         let remaining_before_probe = request.timeout.saturating_sub(start.elapsed());
@@ -331,115 +331,77 @@ where
                 return format_response(payload, false);
             }
         };
-        match probed {
+        let probe_error = match probed {
             Ok(result) if result["isError"] == true => {
                 let err_text = extract_text(&result);
-                last_error = Some(if err_text.is_empty() {
+                Some(if err_text.is_empty() {
                     "probe returned tool error".to_owned()
                 } else {
                     err_text
-                });
-                if request.return_on_error {
-                    return format_response(
-                        json!({
-                            "triggered": false,
-                            "reason": "error",
-                            "trigger": request.trigger.as_str(),
-                            "elapsed_ms": start.elapsed().as_millis() as u64,
-                            "polls": polls,
-                            "error": last_error
-                        }),
-                        true,
-                    );
-                }
+                })
             }
-            Err(err) => {
-                last_error = Some(err);
-                if request.return_on_error {
-                    return format_response(
-                        json!({
-                            "triggered": false,
-                            "reason": "error",
-                            "trigger": request.trigger.as_str(),
-                            "elapsed_ms": start.elapsed().as_millis() as u64,
-                            "polls": polls,
-                            "error": last_error
-                        }),
-                        true,
-                    );
-                }
-            }
+            Err(err) => Some(err),
             Ok(result) => {
                 let text = extract_probe_output(&result);
                 last_error = None;
-                match &request.trigger {
-                    Trigger::NonEmpty => {
-                        if !text.trim().is_empty() {
+                let matched_reason = match &request.trigger {
+                    Trigger::NonEmpty if !text.trim().is_empty() => Some("non_empty"),
+                    Trigger::Contains(needle) if text.contains(needle.as_str()) => Some("matched"),
+                    Trigger::Equals(expected) if text.trim() == expected.trim() => Some("matched"),
+                    Trigger::Change => match &baseline {
+                        Some(prev) if prev.as_str() != text.as_str() => {
                             return format_response(
                                 json!({
                                     "triggered": true,
-                                    "reason": "non_empty",
-                                    "trigger": "non_empty",
+                                    "reason": "changed",
+                                    "trigger": "change",
                                     "elapsed_ms": start.elapsed().as_millis() as u64,
                                     "polls": polls,
+                                    "previous_output": prev,
                                     "output": text
                                 }),
                                 false,
                             );
                         }
-                    }
-                    Trigger::Contains(needle) => {
-                        if text.contains(needle.as_str()) {
-                            return format_response(
-                                json!({
-                                    "triggered": true,
-                                    "reason": "matched",
-                                    "trigger": "contains",
-                                    "elapsed_ms": start.elapsed().as_millis() as u64,
-                                    "polls": polls,
-                                    "output": text
-                                }),
-                                false,
-                            );
-                        }
-                    }
-                    Trigger::Equals(expected) => {
-                        if text.trim() == expected.trim() {
-                            return format_response(
-                                json!({
-                                    "triggered": true,
-                                    "reason": "matched",
-                                    "trigger": "equals",
-                                    "elapsed_ms": start.elapsed().as_millis() as u64,
-                                    "polls": polls,
-                                    "output": text
-                                }),
-                                false,
-                            );
-                        }
-                    }
-                    Trigger::Change => {
-                        if let Some(prev) = &baseline {
-                            if prev.as_str() != text.as_str() {
-                                return format_response(
-                                    json!({
-                                        "triggered": true,
-                                        "reason": "changed",
-                                        "trigger": "change",
-                                        "elapsed_ms": start.elapsed().as_millis() as u64,
-                                        "polls": polls,
-                                        "previous_output": prev,
-                                        "output": text
-                                    }),
-                                    false,
-                                );
-                            }
-                        } else {
+                        Some(_) => None,
+                        None => {
                             baseline = Some(text.clone());
+                            None
                         }
-                    }
+                    },
+                    _ => None,
+                };
+                if let Some(reason) = matched_reason {
+                    return format_response(
+                        json!({
+                            "triggered": true,
+                            "reason": reason,
+                            "trigger": request.trigger.as_str(),
+                            "elapsed_ms": start.elapsed().as_millis() as u64,
+                            "polls": polls,
+                            "output": text
+                        }),
+                        false,
+                    );
                 }
                 last_output = Some(text);
+                None
+            }
+        };
+        if let Some(err) = probe_error {
+            last_error = Some(err);
+            if request.return_on_error {
+                return format_response(
+                    json!({
+                        "triggered": false,
+                        "reason": "error",
+                        "trigger": request.trigger.as_str(),
+                        "elapsed_ms": start.elapsed().as_millis() as u64,
+                        "polls": polls,
+                        "error": last_error
+                    }),
+                    true,
+                );
             }
         }
 

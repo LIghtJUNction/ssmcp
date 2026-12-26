@@ -27,10 +27,10 @@ use protocol::{
 };
 pub(super) use session::AccessSessions;
 use session::{
-    CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location, make_session_room,
+    CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location,
 };
 #[cfg(test)]
-use session::{OWNER_SESSION_LIMIT, resumable};
+use session::{OWNER_SESSION_LIMIT, make_session_room, resumable};
 
 #[path = "collaboration.rs"]
 mod collaboration;
@@ -420,7 +420,7 @@ impl Relay {
             .map_err(tool_error)
     }
 
-    async fn publisher_stat(&self, target: &Target) -> Result<Value, Value> {
+    async fn owner_terminal_stat(&self, target: &Target, path: &str) -> Option<Value> {
         if !target.projection
             && self.owner_terminal_enabled()
             && super::owner_terminal::owner_terminal_path(&target.path).is_some()
@@ -430,12 +430,20 @@ impl Relay {
                 .ok()
                 .is_some_and(|peer| peer.owner_terminal.get().and_then(Option::as_ref).is_some())
         {
-            return Ok(json!({
+            Some(json!({
                 "kind": "file",
                 "mode": "0500",
                 "name": target.path.trim_start_matches('/'),
-                "path": target.path,
-            }));
+                "path": path,
+            }))
+        } else {
+            None
+        }
+    }
+
+    async fn publisher_stat(&self, target: &Target) -> Result<Value, Value> {
+        if let Some(node) = self.owner_terminal_stat(target, &target.path).await {
+            return Ok(node);
         }
         let result = self
             .access_send(target, &format!("stat {}", json!({"path":target.path})))
@@ -457,21 +465,8 @@ impl Relay {
         target: &Target,
     ) -> Result<Value, Value> {
         self.access_check(bearer, client, target, "inspect").await?;
-        if !target.projection
-            && self.owner_terminal_enabled()
-            && super::owner_terminal::owner_terminal_path(&target.path).is_some()
-            && self
-                .access_peer(target)
-                .await
-                .ok()
-                .is_some_and(|peer| peer.owner_terminal.get().and_then(Option::as_ref).is_some())
-        {
-            return Ok(json!({
-                "kind": "file",
-                "mode": "0500",
-                "name": target.path.trim_start_matches('/'),
-                "path": target.display,
-            }));
+        if let Some(node) = self.owner_terminal_stat(target, &target.display).await {
+            return Ok(node);
         }
         let mut node = self.publisher_stat(target).await?;
         node["name"] = json!(
@@ -1603,25 +1598,7 @@ mod tests {
 
     #[tokio::test]
     async fn batch_rejects_metered_projection_root_before_access_service() {
-        let relay = Relay {
-            credentials: super::super::Credentials::OAuth(ring::hmac::Key::new(
-                ring::hmac::HMAC_SHA256,
-                b"batch-access-test",
-            )),
-            meter: None,
-            native_owner_terminal: false,
-            public_url: "https://fixture.invalid".into(),
-            accounts: Default::default(),
-            publishers_changed: Default::default(),
-            root_sessions: Default::default(),
-            root_scopes: Default::default(),
-            empty_meta: crate::proxy::Proxy::empty_meta(),
-            access_sessions: Default::default(),
-            mailboxes: Default::default(),
-            transfers: crate::tunnel::server::transfer::Transfers::default(),
-            networks: crate::tunnel::server::network::Networks::default(),
-            tools: std::sync::Arc::new(crate::tunnel::server::tools::ToolRegistry::default()),
-        };
+        let relay = Relay::test_relay("https://fixture.invalid", b"batch-access-test");
         for (owner, root) in [
             ("alice", "/_users/bob/~device/docs"),
             ("bob", "/_users/alice/~device/docs"),
