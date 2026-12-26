@@ -212,14 +212,12 @@ def verify(client, daemon, root):
         checks.append("unified helper selects real platform reference and polls the original job")
 
         with contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")) as scoped:
-            # An unqualified path narrows this session. A device-qualified path
-            # creates a separate, resumable context and leaves the caller at root.
+            # In stateless MCP 2026-07-28, chroot narrows only the returned
+            # context handle; ambient tools/list stays stateless at account root.
             scoped.structured("chroot /files")
             assert scoped.structured("pwd")["root"] == "/files"
-            assert [t["name"] for t in rpc(scoped, "tools/list")["tools"]] == ["shell", "wait_event"]
-            refused = rpc(scoped, "tools/call", direct)
-            assert refused.get("isError") and "account root" in json.dumps(refused), refused
-        checks.append("chroot sessions neither list nor execute dedicated receive_file")
+            assert [t["name"] for t in rpc(scoped, "tools/list")["tools"]] == ["shell", "receive_file", "wait_event"]
+        checks.append("chroot narrows only its explicit context handle in stateless mode")
         target = files / "猫猫 license.txt"
         first = complete(meta, receive(meta, destination + target.name,
             expected_size=SOURCE_SIZE, expected_sha256=SOURCE_SHA), target, source_verified=True)
