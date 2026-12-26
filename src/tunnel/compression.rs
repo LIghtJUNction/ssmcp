@@ -120,7 +120,7 @@ pub(super) struct Encoder {
 
 impl Encoder {
     fn compress_into(&mut self, bytes: &[u8], out: &mut [u8]) -> Result<Option<usize>> {
-        debug_assert!(bytes.len() <= MAX_BLOCK);
+        debug_assert!(bytes.len() <= super::LARGE_CHUNK_SIZE - 1);
         if bytes.len() < MIN_BLOCK {
             self.skip = 0;
             self.incompressible_streak = 0;
@@ -149,7 +149,7 @@ impl Encoder {
     fn compress(&mut self, bytes: &[u8]) -> Result<Option<&[u8]>> {
         let mut scratch = std::mem::take(&mut self.scratch);
         if bytes.len() >= MIN_BLOCK && self.skip == 0 {
-            scratch.resize(block::get_maximum_output_size(MAX_BLOCK) + 3, 0);
+            scratch.resize(block::get_maximum_output_size(bytes.len()) + 3, 0);
         }
         let result = self.compress_into(bytes, &mut scratch)?;
         self.scratch = scratch;
@@ -175,7 +175,7 @@ impl Encoder {
     // The Worker receiver shares this file and needs an owned, contiguous block.
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn encode(&mut self, codec: Codec, bytes: &[u8]) -> Result<Vec<u8>> {
-        if codec == Codec::Raw || bytes.is_empty() {
+        if !codec.is_lz4() || bytes.is_empty() {
             return Ok(bytes.to_vec());
         }
         if let Some(frame) = self.compress(bytes)? {
