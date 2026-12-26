@@ -98,6 +98,85 @@ pub(crate) fn client_tls(config: &Host) -> Result<ClientConfig> {
     )
 }
 
+#[cfg(target_os = "linux")]
+fn is_virtual_interface_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), "lo" | "mihomo" | "meta")
+        || lower.starts_with("tun")
+        || lower.starts_with("tap")
+        || lower.starts_with("utun")
+        || lower.starts_with("wg")
+        || lower.starts_with("tailscale")
+        || lower.starts_with("zt")
+        || lower.starts_with("docker")
+        || lower.starts_with("br-")
+        || lower.starts_with("veth")
+        || lower.starts_with("virbr")
+}
+
+#[cfg(target_os = "linux")]
+fn is_interface_fallback_error(err: &std::io::Error) -> bool {
+    // ENODEV=19, ENETDOWN=100, ENETUNREACH=101, EHOSTUNREACH=113
+    matches!(err.raw_os_error(), Some(19 | 100 | 101 | 113))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_default_route_uplinks(route_table: &str, skip: &str) -> Vec<(u32, String)> {
+    let mut candidates = Vec::new();
+    for line in route_table.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 8 {
+            continue;
+        }
+        let iface = cols[0];
+        let dest = cols[1];
+        let flags = u32::from_str_radix(cols[3], 16).unwrap_or(0);
+        let metric = cols[6].parse::<u32>().unwrap_or(u32::MAX);
+        if dest != "00000000" || (flags & 0x1) == 0 {
+            continue;
+        }
+        if iface == skip || is_virtual_interface_name(iface) {
+            continue;
+        }
+        candidates.push((metric, iface.to_string()));
+    }
+    candidates.sort_by_key(|(metric, name)| (*metric, name.clone()));
+    candidates.dedup_by(|a, b| a.1 == b.1);
+    candidates
+}
+
+#[cfg(target_os = "linux")]
+fn detect_physical_uplink(skip: &str) -> Option<String> {
+    let route_table = std::fs::read_to_string("/proc/net/route").ok()?;
+    for (_, iface) in parse_default_route_uplinks(&route_table, skip) {
+        let state_path = format!("/sys/class/net/{iface}/operstate");
+        if let Ok(state) = std::fs::read_to_string(state_path)
+            && state.trim().eq_ignore_ascii_case("up")
+        {
+            return Some(iface);
+        }
+    }
+    None
+}
+
+async fn connect_via_address(
+    address: std::net::SocketAddr,
+    interface: Option<&str>,
+) -> std::io::Result<TcpStream> {
+    let socket = if address.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(interface) = interface {
+        socket.bind_device(Some(interface.as_bytes()))?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = interface;
+    socket.connect(address).await
+}
+
 pub(crate) async fn connect_tls(
     tls: &Arc<ClientConfig>,
     url: &Url,
@@ -114,16 +193,41 @@ pub(crate) async fn connect_tls(
     let port = url.port_or_known_default().ok_or("missing tunnel port")?;
     timeout(IO_TIMEOUT, async {
         let stream = if let Some(connection) = connection {
-            let socket = if connection.address.is_ipv4() {
-                TcpSocket::new_v4()?
-            } else {
-                TcpSocket::new_v6()?
-            };
-            #[cfg(target_os = "linux")]
-            if let Some(interface) = &connection.interface {
-                socket.bind_device(Some(interface.as_bytes()))?;
+            let iface = connection.interface.as_deref();
+            match connect_via_address(connection.address, iface).await {
+                Ok(stream) => stream,
+                #[cfg(target_os = "linux")]
+                Err(err) if iface.is_some() && is_interface_fallback_error(&err) => {
+                    let configured = iface.unwrap_or_default();
+                    let mut connected = None;
+                    if let Some(fallback_iface) = detect_physical_uplink(configured) {
+                        eprintln!(
+                            "ssmcp: tunnel_connect.interface '{configured}' unavailable ({err}); trying active uplink '{fallback_iface}'"
+                        );
+                        if let Ok(stream) =
+                            connect_via_address(connection.address, Some(&fallback_iface)).await
+                        {
+                            connected = Some(stream);
+                        }
+                    }
+                    if let Some(stream) = connected {
+                        stream
+                    } else {
+                        eprintln!(
+                            "ssmcp: tunnel_connect.interface '{configured}' unavailable ({err}); falling back to default route"
+                        );
+                        match connect_via_address(connection.address, None).await {
+                            Ok(stream) => stream,
+                            Err(_) => TcpStream::connect((host, port)).await?,
+                        }
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                Err(err) if iface.is_none() && is_interface_fallback_error(&err) => {
+                    TcpStream::connect((host, port)).await?
+                }
+                Err(err) => return Err(err.into()),
             }
-            socket.connect(connection.address).await?
         } else {
             TcpStream::connect((host, port)).await?
         };
@@ -569,5 +673,39 @@ mod tests {
         assert!(!error_is_publisher_conflict(&std::io::Error::other(
             "timeout"
         )));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod interface_fallback_tests {
+    use super::{is_interface_fallback_error, parse_default_route_uplinks};
+
+    #[test]
+    fn picks_lowest_metric_non_virtual_default_route() {
+        let table = "\
+Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+Mihomo\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0
+tun0\t00000000\t0100000A\t0003\t0\t0\t5\t00000000\t0\t0\t0
+wlan1\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+enp58s0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
+wlan0\t00000000\t0101A8C0\t0003\t0\t0\t50\t00000000\t0\t0\t0
+";
+        let uplinks = parse_default_route_uplinks(table, "wlan0");
+        assert_eq!(
+            uplinks,
+            vec![(100, "enp58s0".to_string()), (600, "wlan1".to_string())]
+        );
+    }
+
+    #[test]
+    fn recognizes_enodev_and_unreachable_as_fallback_errors() {
+        for code in [19, 100, 101, 113] {
+            assert!(is_interface_fallback_error(
+                &std::io::Error::from_raw_os_error(code)
+            ));
+        }
+        assert!(!is_interface_fallback_error(
+            &std::io::Error::from_raw_os_error(111)
+        ));
     }
 }
