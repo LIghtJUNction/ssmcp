@@ -896,7 +896,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             forward(&proxy, with_session).await.status(),
-            StatusCode::BAD_REQUEST
+            StatusCode::NOT_FOUND
         );
         drop(proxy);
         std::fs::remove_dir_all(directory).unwrap();

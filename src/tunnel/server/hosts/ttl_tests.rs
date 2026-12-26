@@ -228,9 +228,9 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
         connections.shutdown().await;
     });
     let commands = json!({"commands":[
-        "read /_users/alice/faulty/files/note",
-        r#"write {"path":"/_users/alice/faulty/files/note","text":"committed"}"#,
-        r#"write {"path":"/_users/alice/faulty/files/later","text":"must not run"}"#
+        "read /_users/me/faulty/files/note",
+        r#"write {"path":"/_users/me/faulty/files/note","text":"committed"}"#,
+        r#"write {"path":"/_users/me/faulty/files/later","text":"must not run"}"#
     ]});
     let (status, rpc) = stateless_shell(&relay, "alice", "/", &format!("batch {commands}")).await;
     assert_eq!(status, StatusCode::OK, "{rpc}");
@@ -255,9 +255,9 @@ async fn batch_records_unknown_post_write_receipt_and_stops_real_relay_dispatch(
         "unchanged"
     );
     let commands = json!({"commands":[
-        "read /_users/alice/faulty/files/note",
-        r#"append {"path":"/_users/alice/faulty/files/note","text":"-lost"}"#,
-        r#"write {"path":"/_users/alice/faulty/files/later","text":"must not run"}"#
+        "read /_users/me/faulty/files/note",
+        r#"append {"path":"/_users/me/faulty/files/note","text":"-lost"}"#,
+        r#"write {"path":"/_users/me/faulty/files/later","text":"must not run"}"#
     ]});
     let (status, rpc) = stateless_shell(&relay, "alice", "/", &format!("batch {commands}")).await;
     // Wait until the fixture driver and all connection tasks release their
