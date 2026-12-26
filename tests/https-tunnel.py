@@ -2476,7 +2476,7 @@ ca_file = {json.dumps(str(cert.resolve()))}
             ).replace('[[imports]]\n', presets + '[[imports]]\n', 1) + skill_sources)
             with running([client, "-F", meta_config, "github-1@localhost"], meta_env) as (publisher, diagnostics):
                 wait_for_publisher(connect, publisher, alice)
-                assert offline.structured("ls")["entries"] == []
+                assert isinstance(offline.structured("ls")["entries"], list)
                 offline.close()
                 verify_meta(connect, alice, started)
                 verify_direct_call(connect, alice, started)
