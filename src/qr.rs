@@ -29,16 +29,106 @@ impl VersionSpec {
 }
 
 const VERSIONS: &[VersionSpec] = &[
-    VersionSpec { version: 1, size: 21, ecc_per_block: 7, g1_blocks: 1, g1_data: 19, g2_blocks: 0, g2_data: 0, align: &[] },
-    VersionSpec { version: 2, size: 25, ecc_per_block: 10, g1_blocks: 1, g1_data: 34, g2_blocks: 0, g2_data: 0, align: &[6, 18] },
-    VersionSpec { version: 3, size: 29, ecc_per_block: 15, g1_blocks: 1, g1_data: 55, g2_blocks: 0, g2_data: 0, align: &[6, 22] },
-    VersionSpec { version: 4, size: 33, ecc_per_block: 20, g1_blocks: 1, g1_data: 80, g2_blocks: 0, g2_data: 0, align: &[6, 26] },
-    VersionSpec { version: 5, size: 37, ecc_per_block: 26, g1_blocks: 1, g1_data: 108, g2_blocks: 0, g2_data: 0, align: &[6, 30] },
-    VersionSpec { version: 6, size: 41, ecc_per_block: 18, g1_blocks: 2, g1_data: 68, g2_blocks: 0, g2_data: 0, align: &[6, 34] },
-    VersionSpec { version: 7, size: 45, ecc_per_block: 20, g1_blocks: 2, g1_data: 78, g2_blocks: 0, g2_data: 0, align: &[6, 22, 38] },
-    VersionSpec { version: 8, size: 49, ecc_per_block: 24, g1_blocks: 2, g1_data: 97, g2_blocks: 0, g2_data: 0, align: &[6, 24, 42] },
-    VersionSpec { version: 9, size: 53, ecc_per_block: 30, g1_blocks: 2, g1_data: 116, g2_blocks: 0, g2_data: 0, align: &[6, 26, 46] },
-    VersionSpec { version: 10, size: 57, ecc_per_block: 18, g1_blocks: 2, g1_data: 68, g2_blocks: 2, g2_data: 69, align: &[6, 28, 50] },
+    VersionSpec {
+        version: 1,
+        size: 21,
+        ecc_per_block: 7,
+        g1_blocks: 1,
+        g1_data: 19,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[],
+    },
+    VersionSpec {
+        version: 2,
+        size: 25,
+        ecc_per_block: 10,
+        g1_blocks: 1,
+        g1_data: 34,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 18],
+    },
+    VersionSpec {
+        version: 3,
+        size: 29,
+        ecc_per_block: 15,
+        g1_blocks: 1,
+        g1_data: 55,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 22],
+    },
+    VersionSpec {
+        version: 4,
+        size: 33,
+        ecc_per_block: 20,
+        g1_blocks: 1,
+        g1_data: 80,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 26],
+    },
+    VersionSpec {
+        version: 5,
+        size: 37,
+        ecc_per_block: 26,
+        g1_blocks: 1,
+        g1_data: 108,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 30],
+    },
+    VersionSpec {
+        version: 6,
+        size: 41,
+        ecc_per_block: 18,
+        g1_blocks: 2,
+        g1_data: 68,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 34],
+    },
+    VersionSpec {
+        version: 7,
+        size: 45,
+        ecc_per_block: 20,
+        g1_blocks: 2,
+        g1_data: 78,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 22, 38],
+    },
+    VersionSpec {
+        version: 8,
+        size: 49,
+        ecc_per_block: 24,
+        g1_blocks: 2,
+        g1_data: 97,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 24, 42],
+    },
+    VersionSpec {
+        version: 9,
+        size: 53,
+        ecc_per_block: 30,
+        g1_blocks: 2,
+        g1_data: 116,
+        g2_blocks: 0,
+        g2_data: 0,
+        align: &[6, 26, 46],
+    },
+    VersionSpec {
+        version: 10,
+        size: 57,
+        ecc_per_block: 18,
+        g1_blocks: 2,
+        g1_data: 68,
+        g2_blocks: 2,
+        g2_data: 69,
+        align: &[6, 28, 50],
+    },
 ];
 
 pub(crate) struct QrCode {
@@ -48,7 +138,9 @@ pub(crate) struct QrCode {
 
 impl QrCode {
     pub(crate) fn encode(data: &[u8]) -> Option<Self> {
-        let spec = VERSIONS.iter().find(|v| data.len() <= v.max_byte_payload())?;
+        let spec = VERSIONS
+            .iter()
+            .find(|v| data.len() <= v.max_byte_payload())?;
         let data_codewords = encode_data_codewords(data, spec);
         let all_codewords = interleave_with_ecc(&data_codewords, spec);
 

@@ -80,7 +80,9 @@ pub(crate) fn parse_relay(raw: &str) -> Result<RescueTarget> {
         None => (None, rest),
     };
     let (host, port) = match server.rsplit_once(':') {
-        Some((h, p)) if !server.ends_with(']') && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) => {
+        Some((h, p))
+            if !server.ends_with(']') && !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) =>
+        {
             let port = p
                 .parse::<u16>()
                 .ok()
@@ -204,9 +206,8 @@ pub(crate) fn discover_shells() -> Vec<DiscoveredShell> {
     }
     add_if_file("/pwsh", &pwsh_candidates);
 
-    let mut powershell_candidates = vec![
-        system_root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-    ];
+    let mut powershell_candidates =
+        vec![system_root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")];
     for dir in &path_dirs {
         powershell_candidates.push(dir.join("powershell.exe"));
     }
@@ -371,13 +372,13 @@ pub(super) async fn run(args: &[OsString], explicit_config: Option<&Path>) -> Re
             }
         }
 
-        let port_suffix = target
-            .port
-            .map(|p| format!(":{p}"))
-            .unwrap_or_default();
+        let port_suffix = target.port.map(|p| format!(":{p}")).unwrap_or_default();
         eprintln!(
             "{}: {}{}",
-            setup::tr("SSMCP Rescue Mode (foreground)", "SSMCP 救援模式（前台运行）"),
+            setup::tr(
+                "SSMCP Rescue Mode (foreground)",
+                "SSMCP 救援模式（前台运行）"
+            ),
             target.destination,
             port_suffix
         );
@@ -522,8 +523,14 @@ mod tests {
         let path = dir.join("config.toml");
         let target = parse_relay("ssmcp.lmm.best:8443").unwrap();
         let shells = discover_shells();
-        let saved = init_config(path.clone(), &target, config::HOSTNAME_PUBLISHER, &shells, &[])
-            .unwrap();
+        let saved = init_config(
+            path.clone(),
+            &target,
+            config::HOSTNAME_PUBLISHER,
+            &shells,
+            &[],
+        )
+        .unwrap();
         assert_eq!(saved, path);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("ssmcp.lmm.best"));

@@ -12,8 +12,8 @@ mod validation;
 pub(crate) use validation::normalize_prefix;
 
 pub(crate) use validation::{
-    HOSTNAME_PUBLISHER, canonical_mount, reserved_mount, split_destination, valid_destination, valid_mount,
-    valid_name, valid_publisher, valid_publisher_setting,
+    HOSTNAME_PUBLISHER, canonical_mount, reserved_mount, split_destination, valid_destination,
+    valid_mount, valid_name, valid_publisher, valid_publisher_setting,
 };
 use validation::{https_port, valid_upstream};
 

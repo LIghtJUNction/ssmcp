@@ -244,7 +244,8 @@ fn ambiguous_accounts(probes: &[Probe]) -> bool {
 }
 
 fn configured_origin(target: &str, host: &Host) -> Result<String> {
-    let (_, domain) = crate::config::split_destination(target).ok_or("expected relay or user@relay")?;
+    let (_, domain) =
+        crate::config::split_destination(target).ok_or("expected relay or user@relay")?;
     Ok(
         url::Url::parse(&format!("https://{domain}:{}", host.server_port))?
             .origin()

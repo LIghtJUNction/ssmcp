@@ -502,11 +502,9 @@ async fn publish_plan(
     let plan = config.mounts_for(destination, host)?;
     report_mount_diagnostics(&plan);
     let mounts = plan.routes;
-    let (username, _) = config::split_destination(destination)
-        .ok_or("expected server or user@server")?;
-    let user_label = username
-        .map(|u| format!(" ({u})"))
-        .unwrap_or_default();
+    let (username, _) =
+        config::split_destination(destination).ok_or("expected server or user@server")?;
+    let user_label = username.map(|u| format!(" ({u})")).unwrap_or_default();
     let source = hostname::get()
         .ok()
         .filter(|name| !name.is_empty())
