@@ -2642,13 +2642,11 @@ ca_file = {json.dumps(str(cert.resolve()))}
                                 f"resume {device_context} exec echo " + json.dumps({"result": direct_result})
                             ), direct_result)
                             fresh.context = saved
-                            # The existing public root session remains bound to its
-                            # secondary publisher after a new default comes online.
-                            saved = session.context
-                            matches_direct(session.shell(
+                            # In stateless MCP 2026-07-28, unqualified root_context resolves
+                            # against the active default publisher instead of a pinned session.
+                            assert session.shell(
                                 f"resume {root_context} exec echo " + json.dumps({"result": direct_result})
-                            ), direct_result)
-                            session.context = saved
+                            )["isError"]
                             assert session.shell(f"resume {fresh_context} exec echo {{}}")["isError"]
                             for verb, context in root_contexts:
                                 result = session.shell(f'resume {context} read {{"path":"device notes.txt"}}')
