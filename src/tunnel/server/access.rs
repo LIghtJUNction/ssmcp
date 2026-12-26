@@ -26,9 +26,7 @@ use protocol::{
     rpc_result, system_file_error,
 };
 pub(super) use session::AccessSessions;
-use session::{
-    CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location,
-};
+use session::{CONTEXT_IDLE, IDLE, MAX_SESSIONS, Session, Shell, guarded_shell, location};
 #[cfg(test)]
 use session::{OWNER_SESSION_LIMIT, make_session_room, resumable};
 
