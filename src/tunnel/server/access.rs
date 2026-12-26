@@ -1267,6 +1267,7 @@ impl Relay {
             let result=self.access_query(bearer,json!({"op":"action","owner":target.owner,"device":target.device,"path":target.path,"action":action}),client).await.map_err(|status|tool_error(if status==StatusCode::FORBIDDEN{"Permission denied"}else if snapshot {"Snapshot request failed. Check the file, recipient and relay storage configuration."}else{"Action request failed"}))?;
             return Ok(output(result));
         }
+        let verb = if verb == "cat" { "read" } else { verb };
         if verb == "pwd" && arg.is_empty() {
             return Ok(output(location(shell)));
         }

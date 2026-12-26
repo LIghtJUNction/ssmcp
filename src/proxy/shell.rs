@@ -41,7 +41,7 @@ const SESSION_LIMIT: usize = 64;
 const TOTAL_SESSION_LIMIT: usize = 4096;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
-const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread PATH                    Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nmkdir PATH                   Create a new directory inside a writable mount\nmv {\"path\":\"…\",\"to\":\"…\"}     Rename or move a file or directory within a mount\nrm {\"path\":\"…\",\"recursive\":false} Remove a file or directory inside a writable mount\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session";
+const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread/cat PATH                Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nmkdir PATH                   Create a new directory inside a writable mount\nmv {\"path\":\"…\",\"to\":\"…\"}     Rename or move a file or directory within a mount\nrm {\"path\":\"…\",\"recursive\":false} Remove a file or directory inside a writable mount\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session";
 
 pub(super) struct Sessions {
     entries: Mutex<HashMap<String, Entry>>,
@@ -528,11 +528,12 @@ impl Shell {
                 }
                 Ok(output(result))
             }
-            ("read", input) => {
+            ("read" | "cat", input) => {
                 let query = if input.starts_with('{') {
                     serde_json::from_str::<ReadFile>(input)?
                 } else {
-                    ReadFile::plain(input)
+                    let unquoted = crate::shell_program::unquote_path(input)?;
+                    ReadFile::plain(&unquoted)
                 };
                 let path = self.resolve(&query.path)?;
                 let chunk = self
@@ -835,7 +836,7 @@ fn path_arg(input: &str) -> Result<String> {
     if input.starts_with('{') {
         return Ok(serde_json::from_str::<FilePath>(input)?.path);
     }
-    Ok(input.to_owned())
+    Ok(crate::shell_program::unquote_path(input)?.into_owned())
 }
 
 pub(super) use super::filesystem::native_target;

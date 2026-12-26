@@ -5,12 +5,13 @@ use std::{borrow::Cow, collections::VecDeque, time::Duration};
 use serde_json::{Value, json};
 
 pub(crate) const HELP: &str = "\
+cat PATH                     Alias for read PATH
 exec PATH -- SCRIPT          Run the remaining script with a mounted interpreter (-c)
 A shell tool call with interpreter=PATH passes command verbatim as SCRIPT.
 batch {\"commands\":[\"stat /a\",\"read /a\"]} Ordered file operations, indexed receipts, stop on failure.
 Chain mounted operations with &&, ||, ; or newlines. Pipe text with | exec PATH.
-Use JSON for paths containing operators, e.g. read {\"path\":\"/a;b\"}.
-Example: read /notes | exec /bash -- grep -i todo | head";
+Quote paths containing spaces or operators (\"/a;b\" or '/a b'; no $ expansion) or use JSON.
+Example: cat /notes | exec /bash -- grep -i todo | head";
 
 pub(crate) fn tool() -> Value {
     json!({
@@ -35,6 +36,75 @@ fn split(input: &str) -> (&str, &str) {
         .map_or((input, ""), |(word, rest)| (word, rest.trim_start()))
 }
 
+fn quote_end(input: &str) -> Result<usize, &'static str> {
+    let mut chars = input.char_indices();
+    let (_, quote) = chars.next().ok_or("unclosed quote")?;
+    let mut escaped = false;
+    for (idx, ch) in chars {
+        if quote == '"' {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+        }
+        if ch == quote {
+            return Ok(idx + ch.len_utf8());
+        }
+    }
+    Err("unclosed quote")
+}
+
+/// Remove a single pair of shell quotes without performing variable or command expansion.
+pub(crate) fn unquote_path(input: &str) -> Result<Cow<'_, str>, &'static str> {
+    let input = input.trim();
+    let Some(quote) = input.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+        return Ok(Cow::Borrowed(input));
+    };
+    let end = quote_end(input)?;
+    if !input[end..].is_empty() {
+        return Err("unexpected trailing text after quoted path");
+    }
+    let inner = &input[quote.len_utf8()..end - quote.len_utf8()];
+    if quote == '\'' {
+        return Ok(Cow::Borrowed(inner));
+    }
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some(next @ ('"' | '\\')) => out.push(next),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Ok(Cow::Owned(out))
+}
+
+fn split_token(input: &str) -> Result<(&str, &str), &'static str> {
+    let input = input.trim_start();
+    if input.starts_with(['\'', '"']) {
+        let end = quote_end(input)?;
+        if let Some(ch) = input[end..].chars().next()
+            && !ch.is_whitespace()
+        {
+            return Err("unexpected trailing text after quoted path");
+        }
+        return Ok((&input[..end], input[end..].trim_start()));
+    }
+    Ok(split(input))
+}
+
 fn script(path: &str, text: &str) -> String {
     format!(
         "exec {}",
@@ -49,12 +119,17 @@ fn shorthand(command: &str) -> Option<String> {
     if verb != "exec" || tail.starts_with('{') {
         return None;
     }
-    let (path, rest) = split(tail);
-    if path.contains([';', '|', '&']) {
-        return None;
-    }
+    let (raw_path, rest) = split_token(tail).ok()?;
+    let path = if raw_path.starts_with(['\'', '"']) {
+        unquote_path(raw_path).ok()?
+    } else {
+        if raw_path.contains([';', '|', '&']) {
+            return None;
+        }
+        Cow::Borrowed(raw_path)
+    };
     let text = rest.strip_prefix("--")?.strip_prefix(char::is_whitespace)?;
-    Some(script(path, text))
+    Some(script(&path, text))
 }
 
 pub(crate) fn expand(command: &str) -> Cow<'_, str> {
@@ -285,8 +360,40 @@ const MAX_STAGES: usize = 32;
 const MAX_TEXT: usize = 256 * 1024;
 
 fn operator(input: &str) -> Option<usize> {
-    let end = input.find([';', '|', '\n']);
-    input[..end.unwrap_or(input.len())].find("&&").or(end)
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if q == b'"' {
+                if escaped {
+                    escaped = false;
+                    i += 1;
+                    continue;
+                }
+                if b == b'\\' {
+                    escaped = true;
+                    i += 1;
+                    continue;
+                }
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b';' | b'|' | b'\n' => return Some(i),
+            b'&' if bytes.get(i + 1) == Some(&b'&') => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn boundary(input: &str) -> Result<usize, &'static str> {
@@ -297,7 +404,7 @@ fn boundary(input: &str) -> Result<usize, &'static str> {
     // nested arrays, strings, escaped quotes and formatting newlines.
     let (verb, rest) = split(input);
     let arg = if verb == "exec" && !rest.starts_with('{') {
-        split(rest).1
+        split_token(rest).map_or(rest, |(_, tail)| tail)
     } else {
         rest
     };
@@ -332,13 +439,14 @@ pub(crate) fn execution_arguments(input: &str) -> Result<(String, Value), &'stat
             serde_json::from_str(input).map_err(|_| "invalid execution arguments")?;
         (file.path, file.args)
     } else {
-        let (path, data) = split(input);
+        let (raw_path, data) = split_token(input)?;
+        let path = unquote_path(raw_path)?.into_owned();
         let args = if data.is_empty() {
             json!({})
         } else {
             serde_json::from_str(data).map_err(|_| "invalid execution arguments")?
         };
-        (path.to_owned(), args)
+        (path, args)
     };
     if path.is_empty() || !args.is_object() {
         return Err("provide an executable path and a JSON argument object");
@@ -419,6 +527,7 @@ impl Program {
                 "ls" | "stat"
                     | "pwd"
                     | "read"
+                    | "cat"
                     | "cd"
                     | "write"
                     | "create"
@@ -579,7 +688,7 @@ impl Program {
             }
         }
         // One JSON record per line. Preserve file contents and process stdout exactly.
-        if !out.is_empty() && !matches!(verb, "read" | "exec") {
+        if !out.is_empty() && !matches!(verb, "read" | "cat" | "exec") {
             out.push('\n');
         }
         if out.len() > MAX_TEXT || self.stderr.len() > MAX_TEXT {
@@ -970,5 +1079,46 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(remote_mv.needs_relay());
+    }
+
+    #[test]
+    fn quoted_paths_and_cat_alias_behave_like_a_shell_without_eval() {
+        assert_eq!(unquote_path("/plain").unwrap(), "/plain");
+        assert_eq!(unquote_path("\"/a; b && c\"").unwrap(), "/a; b && c");
+        assert_eq!(
+            unquote_path("\"/dir/\\\"q\\\"\\\\x $HOME\"").unwrap(),
+            "/dir/\"q\"\\x $HOME"
+        );
+        assert_eq!(
+            unquote_path("'/a | $(echo no)'").unwrap(),
+            "/a | $(echo no)"
+        );
+        assert!(unquote_path("\"/unclosed").is_err());
+        assert!(unquote_path("'/a'extra").is_err());
+
+        assert!(Program::parse("read \"/a; b | c\"").unwrap().is_none());
+        let mut list = Program::parse(
+            "exec \"/path with spaces/tool\" {\"data\":\"a; b\"} && cat \"/a; b\" | exec \"/path with spaces/sh\" -- head",
+        )
+        .unwrap()
+        .unwrap();
+        let first = list.next_command().unwrap().unwrap();
+        assert_eq!(
+            execution_arguments(split(&first).1).unwrap(),
+            ("/path with spaces/tool".into(), json!({"data":"a; b"}))
+        );
+        list.record(&first, json!({"content":[{"text":"ok"}]}))
+            .unwrap();
+        assert_eq!(
+            list.next_command().unwrap().as_deref(),
+            Some("cat \"/a; b\"")
+        );
+        let raw = "line1\nline2";
+        list.record("cat \"/a; b\"", json!({"content":[{"text":raw}]}))
+            .unwrap();
+        let piped = list.next_command().unwrap().unwrap();
+        let (path, args) = execution_arguments(split(&piped).1).unwrap();
+        assert_eq!(path, "/path with spaces/sh");
+        assert_eq!(args, json!({"args":["-c","head"],"stdin":raw}));
     }
 }

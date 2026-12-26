@@ -65,7 +65,10 @@ pub(super) fn arguments(input: &str) -> Result<(String, Option<Value>), &'static
         let path = object["path"].as_str().ok_or("provide a path")?.to_owned();
         Ok((path, Some(object)))
     } else {
-        Ok((input.to_owned(), None))
+        Ok((
+            crate::shell_program::unquote_path(input)?.into_owned(),
+            None,
+        ))
     }
 }
 
