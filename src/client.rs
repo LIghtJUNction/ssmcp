@@ -8,6 +8,7 @@ pub(crate) mod local;
 #[cfg(target_os = "linux")]
 mod mcpfs;
 mod reload;
+pub(crate) mod rescue;
 mod route;
 pub(crate) mod setup;
 #[cfg(target_os = "linux")]
@@ -23,6 +24,8 @@ use crate::{
 };
 
 const HELP: &str = "Publish local MCP mounts directly to the selected ssmcpd over HTTPS.
+Run ssmcp rescue <relay> for zero-config foreground rescue mode (link, code, QR code, auto-mounted shells; add --init to save config).
+Username is optional (ssmcp <relay>); use user@relay only when logging into multiple accounts on the same server.
 Run ssmcp setup (or --interactive) for guided login, shell mounting and MCP client instructions.
 Use login to save authorization without publishing; auth list shows saved identities and history.
 Use logout to clear one identity, or logout --all for every local OAuth record.
@@ -283,6 +286,9 @@ pub async fn run() -> Result<ExitCode> {
             )
             .await;
         }
+        if command == "rescue" {
+            return Box::pin(rescue::run(rest, launch.persistent()?)).await;
+        }
         if command == "setup" || command == "--interactive" {
             return Box::pin(setup::run(rest, launch.persistent()?)).await;
         }
@@ -496,7 +502,11 @@ async fn publish_plan(
     let plan = config.mounts_for(destination, host)?;
     report_mount_diagnostics(&plan);
     let mounts = plan.routes;
-    let (username, _) = destination.split_once('@').ok_or("expected user@server")?;
+    let (username, _) = config::split_destination(destination)
+        .ok_or("expected server or user@server")?;
+    let user_label = username
+        .map(|u| format!(" ({u})"))
+        .unwrap_or_default();
     let source = hostname::get()
         .ok()
         .filter(|name| !name.is_empty())
@@ -544,7 +554,7 @@ async fn publish_plan(
                 None => tunnel::endpoint("/"),
             };
             eprintln!(
-                "{source} -> https://{authority}{endpoint} ({username}) | \
+                "{source} -> https://{authority}{endpoint}{user_label} | \
                  Files {files} · Directories {directories}"
             );
         }) => result,

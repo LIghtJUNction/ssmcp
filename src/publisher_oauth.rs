@@ -364,9 +364,10 @@ async fn request(
             )
             .header(header::ACCEPT, "application/json")
             .header(header::CONNECTION, "close");
-        if url
-            .path()
-            .starts_with("/.well-known/oauth-protected-resource/tunnel/")
+        if url.path() == "/.well-known/oauth-protected-resource/tunnel"
+            || url
+                .path()
+                .starts_with("/.well-known/oauth-protected-resource/tunnel/")
         {
             builder = builder.header("x-ssmcp-discovery", "2");
         }
@@ -607,11 +608,15 @@ impl Session {
         } else {
             device_identity::resolve(host.publisher_name.as_deref(), &directory)?
         };
-        let (username, hostname) = destination.split_once('@').ok_or("expected user@server")?;
-        let requested = Url::parse(&format!(
-            "https://{hostname}:{}/tunnel/{username}",
-            host.server_port
-        ))?;
+        let (username, hostname) = crate::config::split_destination(destination)
+            .ok_or("expected server or user@server")?;
+        let requested = match username {
+            Some(username) => Url::parse(&format!(
+                "https://{hostname}:{}/tunnel/{username}",
+                host.server_port
+            ))?,
+            None => Url::parse(&format!("https://{hostname}:{}/tunnel", host.server_port))?,
+        };
         let requested = if root && host.lan_token_file.is_none() {
             requested.join("/mcp")?
         } else {
@@ -1254,7 +1259,12 @@ impl Session {
 
     pub(crate) async fn header(&self, browser: Option<Browser>) -> Result<HeaderValue> {
         let token = if let Some(path) = &self.lan_token_file {
-            let username = self.requested.path().trim_start_matches("/tunnel/");
+            let username = self
+                .requested
+                .path()
+                .strip_prefix("/tunnel/")
+                .filter(|u| !u.is_empty())
+                .ok_or("LAN token authentication requires user@server")?;
             tunnel::read_lan_token(path, username)?
         } else {
             let mut saved = self.credentials(browser).await?;

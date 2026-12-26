@@ -200,7 +200,7 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
     let mut hosts = Vec::new();
     for target in targets {
         let (_, host) = config.host(target)?;
-        let (_, hostname) = target.split_once('@').expect("validated destination");
+        let (_, hostname) = crate::config::split_destination(target).expect("validated destination");
         hosts.push(json!({
             "target": target,
             "alias": host.alias,

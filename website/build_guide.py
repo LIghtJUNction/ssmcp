@@ -202,8 +202,10 @@ def homepage_filters(unix: str, windows: str) -> str:
         '<h3>Linux / macOS</h3><pre><code id="install-unix">' + command(unix)
         + '</code></pre><h3>Windows PowerShell</h3><pre><code id="install-windows">'
         + command(windows) + '</code></pre>'
-        '<p class="copy-zh" lang="zh-CN"><a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
-        '<p class="copy-en" lang="en"><a href="/guide/en">Read-only mount guide</a> · <a href="/guide/en#transfer">File transfers</a> · <a href="/guide/en#plugins">Plugin catalog</a> · <a href="/guide/zh">简体中文</a></p>'
+        '<h3><span class="copy-zh" lang="zh-CN">一行救援模式（无需配置，自动挂载 Shell）</span><span class="copy-en" lang="en">One-line rescue mode (zero config, auto-mounts shells)</span></h3>'
+        '<pre><code>ssmcp rescue ssmcp.lmm.best</code></pre>'
+        '<p class="copy-zh" lang="zh-CN"><a href="/guide/zh#rescue">救援模式与扫码授权</a> · <a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
+        '<p class="copy-en" lang="en"><a href="/guide/en#rescue">Rescue mode &amp; QR auth</a> · <a href="/guide/en">Read-only mount guide</a> · <a href="/guide/en#transfer">File transfers</a> · <a href="/guide/en#plugins">Plugin catalog</a> · <a href="/guide/zh">简体中文</a></p>'
         '</section>'
         '<section aria-labelledby="sponsor-title"><h2 id="sponsor-title"><span class="copy-zh" lang="zh-CN">项目赞助</span><span class="copy-en" lang="en">Sponsorship</span></h2>'
         '<p><a href="https://www.cloudns.net/" rel="sponsored">ClouDNS</a>'

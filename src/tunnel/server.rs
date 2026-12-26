@@ -426,8 +426,11 @@ impl Relay {
         if transfer::is_public_path(path) {
             return self.serve_transfer(request).await;
         }
+        if path == "/tunnel" {
+            return self.upgrade(&mut request, None, permit).await;
+        }
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
-            return self.upgrade(&mut request, &username, permit).await;
+            return self.upgrade(&mut request, Some(&username), permit).await;
         }
         if path == "/healthz" && request.method() == Method::GET {
             return "ok\n".into_response();
@@ -559,13 +562,12 @@ impl Relay {
     async fn upgrade(
         &self,
         request: &mut Request,
-        username: &str,
+        username: Option<&str>,
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Response {
         if request.headers().contains_key(header::ORIGIN)
             || request.uri().query().is_some()
-            || !crate::config::valid_name(username)
-            || username.len() > 64
+            || username.is_some_and(|u| !crate::config::valid_name(u) || u.len() > 64)
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
@@ -583,10 +585,18 @@ impl Relay {
                 .headers()
                 .get(header::AUTHORIZATION)
                 .expect("verified bearer");
-            if let Err(status) = meter.authorize_name(bearer, username).await {
+            let check = match username {
+                Some(username) => meter.authorize_name(bearer, username).await,
+                None => meter.authenticate(bearer).await.map(|_| ()),
+            };
+            if let Err(status) = check {
                 return status.into_response();
             }
-        } else if !identity.matches_name(username) {
+        } else if let Some(username) = username {
+            if !identity.matches_name(username) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+        } else if identity.is_workload() {
             return StatusCode::UNAUTHORIZED.into_response();
         }
         let mut names = request.headers().get_all(PUBLISHER_HEADER).iter();

@@ -204,8 +204,7 @@ async fn probe(config: &Config, target: &str, src: &Endpoint, dst: &Endpoint) ->
             .filter_map(|entry| entry["name"].as_str())
             .collect();
         let lan = host.lan_token_file.is_some()
-            && relay
-                .split_once('@')
+            && crate::config::split_destination(relay)
                 .is_some_and(|(_, host)| host.ends_with(".local"))
             && is_private_ip(address.ip());
         Ok::<_, crate::Error>(Probe {
@@ -245,7 +244,7 @@ fn ambiguous_accounts(probes: &[Probe]) -> bool {
 }
 
 fn configured_origin(target: &str, host: &Host) -> Result<String> {
-    let (_, domain) = target.split_once('@').ok_or("expected user@relay")?;
+    let (_, domain) = crate::config::split_destination(target).ok_or("expected relay or user@relay")?;
     Ok(
         url::Url::parse(&format!("https://{domain}:{}", host.server_port))?
             .origin()
