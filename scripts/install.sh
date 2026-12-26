@@ -180,7 +180,7 @@ for download_source in \
     "https://gh-proxy.com/$release_url/$archive"; do
     rm -f "$work_dir/$archive"
     printf 'Downloading public archive: %s\n' "$download_source"
-    if download_url "$download_source" "$work_dir/$archive" 134217728; then
+    if download_url "$download_source" "$work_dir/$archive" 268435456; then
         actual=$(digest_file "$work_dir/$archive")
         if [ "$actual" = "$expected" ]; then
             verified=true

@@ -366,7 +366,7 @@ try {
     foreach ($source in $sources) {
         Write-Host "Downloading public archive: $source"
         try {
-            Invoke-BoundedDownload $source $archivePath 134217728
+            Invoke-BoundedDownload $source $archivePath 268435456
             $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
             if ($actual -ne $expected) { throw 'Checksum mismatch; rejecting this download source.' }
             $verified = $true
