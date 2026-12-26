@@ -28,6 +28,16 @@ pub(super) enum Codec {
 }
 
 impl Codec {
+    pub(super) fn from_start_message(message: &str) -> Option<Self> {
+        match message {
+            super::START => Some(Self::Raw),
+            LZ4_START => Some(Self::Lz4),
+            "ssmcp-connect-64k-v1" => Some(Self::Raw64k),
+            "ssmcp-connect-64k-lz4-v1" => Some(Self::Lz4_64k),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_lz4(self) -> bool {
         matches!(self, Self::Lz4 | Self::Lz4_64k)
     }

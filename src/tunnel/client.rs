@@ -288,6 +288,10 @@ fn offer_transfer(request: &mut Request<()>, transfer: Transfer) {
             HeaderValue::from_static(compression::OFFER),
         );
     }
+    request.headers_mut().insert(
+        compression::FRAME_SIZE_HEADER,
+        HeaderValue::from_static(compression::FRAME_SIZE_64K),
+    );
     if transfer.streaming_sha256 {
         request
             .headers_mut()
@@ -418,7 +422,7 @@ impl Client {
             .verify_tunnel_peer(stream.get_ref().1.peer_certificates(), browser)?;
         // Avoid reporting peer-provided response bodies or headers in diagnostics.
         let (channel, response) = timeout(IO_TIMEOUT,
-            client_async_with_config(request, MaybeTlsStream::Rustls(stream), Some(websocket_config()))
+            client_async_with_config(request, MaybeTlsStream::Rustls(stream), Some(super::websocket_config_for_chunk(super::LARGE_CHUNK_SIZE)))
         ).await?
         .map_err(|error| -> crate::Error {
             match error {
@@ -639,10 +643,14 @@ async fn wait_for_start(mut channel: Channel, compression: Compression) -> Resul
             frame = channel.socket.next() => {
                 peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
                 match frame.transpose()? {
-                    Some(Message::Text(message)) if message == START => return Ok(channel),
-                    Some(Message::Text(message)) if compression == Compression::Auto && message == compression::LZ4_START => {
-                        channel.codec = Codec::Lz4;
-                        return Ok(channel);
+                    Some(Message::Text(message)) => {
+                        if let Some(codec) = Codec::from_start_message(message.as_ref()) {
+                            if codec.is_lz4() && compression != Compression::Auto {
+                                continue;
+                            }
+                            channel.codec = codec;
+                            return Ok(channel);
+                        }
                     }
                     Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.socket.flush()).await??,
                     Some(Message::Pong(_)) => {},
