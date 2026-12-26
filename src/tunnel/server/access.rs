@@ -812,7 +812,7 @@ impl Relay {
                             .headers()
                             .get(mcp::PROTOCOL_HEADER)
                             .and_then(|v| v.to_str().ok())
-                            .unwrap_or("2025-11-25")
+                            .unwrap_or(mcp::MODERN)
                             .to_owned();
                         self.tools
                             .call_wasm(
@@ -1054,7 +1054,7 @@ impl Relay {
                 let Some(requested) = rpc["params"]["protocolVersion"].as_str() else {
                     return rpc_failure(&rpc, "protocolVersion is required");
                 };
-                let version = protocol_version(requested);
+                let version = protocol_version(Some(requested));
                 sessions.insert(id.clone(), new_session());
                 return rpc_result(
                     &rpc,

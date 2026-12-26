@@ -184,7 +184,7 @@ impl Sessions {
             let Some(requested) = message["params"]["protocolVersion"].as_str() else {
                 return rpc_error(id, -32602, "protocolVersion is required");
             };
-            let version = protocol_version(requested);
+            let version = protocol_version(Some(requested));
             let Ok(session) = new_id() else {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             };

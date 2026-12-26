@@ -357,8 +357,8 @@ fn common_legacy(versions: &Value) -> Result<Negotiated> {
         .ok_or("missing supported MCP versions")?;
     PROTOCOLS
         .into_iter()
-        .find(|v| list.iter().any(|s| s == v))
-        .map(Negotiated::Legacy)
+        .find(|v| list.iter().any(|s| s == *v))
+        .map(|v| Negotiated::Legacy(*v))
         .ok_or_else(|| "no mutually supported MCP version".into())
 }
 

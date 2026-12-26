@@ -52,7 +52,6 @@ use super::{
     auth::{Credentials, Scope},
     bridge_with_stats, compression,
     meter::{Meter, MeterConfig},
-    websocket_config,
 };
 use crate::{
     Result,
@@ -730,11 +729,15 @@ impl Relay {
             .headers()
             .get(compression::HEADER)
             .is_some_and(|value| value == compression::OFFER);
+        let allow_64k = request
+            .headers()
+            .get(compression::FRAME_SIZE_HEADER)
+            .is_some_and(|value| value == compression::FRAME_SIZE_64K);
         let upgraded = upgrade::on(request);
         self.publishers_changed.notify_waiters();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) = serve_channel(upgraded, lease, lz4).await {
+            if let Err(error) = serve_channel(upgraded, lease, lz4, allow_64k).await {
                 eprintln!("ssmcp publisher {name}: {error}");
             }
         });
@@ -1386,12 +1389,22 @@ pub(super) fn same_origin(headers: &HeaderMap) -> bool {
             .is_some_and(|host| origin == format!("https://{host}").as_str())
 }
 
-async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease, lz4: bool) -> Result<()> {
+async fn serve_channel(
+    upgraded: upgrade::OnUpgrade,
+    lease: Lease,
+    lz4: bool,
+    allow_64k: bool,
+) -> Result<()> {
     let socket = timeout(IO_TIMEOUT, upgraded).await??;
+    let ws_chunk = if allow_64k {
+        super::LARGE_CHUNK_SIZE
+    } else {
+        super::CHUNK_SIZE
+    };
     let mut channel = WebSocketStream::from_raw_socket(
         TokioIo::new(socket),
         Role::Server,
-        Some(websocket_config()),
+        Some(super::websocket_config_for_chunk(ws_chunk)),
     )
     .await;
     let mut assignment = lease.0.park()?;
@@ -1413,7 +1426,7 @@ async fn serve_channel(upgraded: upgrade::OnUpgrade, lease: Lease, lz4: bool) ->
             }
         }
     };
-    let codec = if lz4 { codec } else { Codec::Raw };
+    let codec = if lz4 { codec } else { Codec::Raw }.with_64k(allow_64k);
     timeout(IO_TIMEOUT, channel.send(Message::text(codec.start()))).await??;
     bridge_with_stats(channel, stream, codec, wire).await
 }

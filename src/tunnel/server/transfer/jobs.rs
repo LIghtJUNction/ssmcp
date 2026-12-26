@@ -1117,6 +1117,38 @@ impl Relay {
             job.finish("complete", None);
             let _ = self.cancel_destination(job).await;
             self.remove_download(job).await;
+            if let Some(parent) = std::path::Path::new(&job.destination).parent() {
+                let ttl_secs = std::env::var("SSMCP_TRANSFER_STAGING_TTL_SECS")
+                    .ok()
+                    .and_then(|raw| raw.trim().parse::<u64>().ok())
+                    .filter(|secs| *secs > 0)
+                    .unwrap_or(3600);
+                let ttl = std::time::Duration::from_secs(ttl_secs);
+                let dir = parent.to_path_buf();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(entries) = std::fs::read_dir(&dir) {
+                        let cutoff = std::time::SystemTime::now()
+                            .checked_sub(ttl)
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        for entry in entries.flatten() {
+                            let name = entry.file_name();
+                            if !name.to_string_lossy().starts_with(".ssmcp-edit-transfer-") {
+                                continue;
+                            }
+                            if let Ok(meta) = entry.metadata()
+                                && meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH) <= cutoff
+                            {
+                                let _ = if meta.is_dir() {
+                                    std::fs::remove_dir_all(entry.path())
+                                } else {
+                                    std::fs::remove_file(entry.path())
+                                };
+                            }
+                        }
+                    }
+                })
+                .await;
+            }
             return;
         }
         let mut failure = result.expect_err("handled success");

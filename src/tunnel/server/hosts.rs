@@ -335,7 +335,7 @@ impl Relay {
                     .headers()
                     .get(mcp::PROTOCOL_HEADER)
                     .and_then(|v| v.to_str().ok())
-                    .unwrap_or("2025-11-25")
+                    .unwrap_or(mcp::MODERN)
                     .to_owned();
                 self.tools
                     .call_wasm(

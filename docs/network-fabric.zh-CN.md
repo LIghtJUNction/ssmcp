@@ -41,6 +41,7 @@ JSON 输入拒绝未知字段；命令行选项支持引号，`--` 后是子命�
 | `net dns --host light --via arch-dmit --target example.com:443` | 在出口解析 DNS，并检查全部地址。 |
 | `net test --host light --via arch-dmit --target example.com:443` | 测量出口 DNS 加 TCP 建连延迟。 |
 | `net open --host light --via arch-dmit` | 在来源设备创建带凭据的本地 SOCKS5 CONNECT 适配器。 |
+| `net forward --host light --via arch-dmit --listen 127.0.0.1:18080 --target 127.0.0.1:8080` | 在任意两台设备间建立固定端口 TCP 映射（别名 `net map`）。 |
 | `net run --host light --via arch-dmit -- git pull` | 在 light 执行命令，网络访问使用 arch-dmit。 |
 | `net fetch --via arch-dmit --url https://example.com/` | 由出口原生获取 HTTP/HTTPS 资源。 |
 | `net status ID` | 查看租约、连接数和入口、出口、中继的流量。 |
@@ -62,7 +63,10 @@ net open {"host":"light","via":"arch-dmit","hosts":["example.com"],"ports":[443]
 
 ```text
 net open {"host":"light","via":"arch-dmit","mode":"tcp","target":"example.com:443","ttl":120}
+net forward --host light --via arch-dmit --listen 127.0.0.1:18080 --target 127.0.0.1:8080 --ttl 600
 ```
+
+`net forward` / `net map` 仅支持 `mode="tcp"` 和回环监听地址（`127.0.0.1:PORT` 或 `listen_port` 数值，省略时分配临时端口），并在未显式传入 `hosts`/`ports` 时自动把临时租约收窄到目标 `host:port`。反向映射只需对调 `host` 与 `via`。
 
 它只监听 `127.0.0.1` 并连接指定目标。固定 TCP 监听不提供本地应用身份验证；多人共用一台机器时，应选择带凭据的 SOCKS5。
 
