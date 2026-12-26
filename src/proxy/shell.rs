@@ -24,10 +24,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
 use super::{
     Proxy,
-    mcp::{
-        self, new_id, protocol_version, reply, request_id, rpc_error, session_id,
-        valid_protocol_header,
-    },
+    mcp::{self, reply, request_id, rpc_error, session_id, valid_protocol_header},
 };
 use crate::{
     Result,
@@ -178,46 +175,10 @@ impl Sessions {
             shell
         };
         let Some(shell) = shell else {
-            if method != "initialize" || rpc_id.is_none() {
-                return StatusCode::BAD_REQUEST.into_response();
-            }
-            let Some(requested) = message["params"]["protocolVersion"].as_str() else {
-                return rpc_error(id, -32602, "protocolVersion is required");
-            };
-            let version = protocol_version(requested);
-            let Ok(session) = new_id() else {
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            };
-            let mut entries = self.entries.lock().expect("shell registry poisoned");
-            self.reap(&mut entries);
-            if entries.len() >= TOTAL_SESSION_LIMIT
-                || entries
-                    .values()
-                    .filter(|entry| entry.owner == owner)
-                    .count()
-                    >= SESSION_LIMIT
-            {
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            }
-            let entry = Entry {
-                owner: owner.to_owned(),
-                shell: Arc::new(AsyncMutex::new(Shell::new(
-                    shell_root.unwrap_or(&path).to_owned(),
-                ))),
-                endpoint: path,
-                activity: Instant::now(),
-            };
-            entries.insert(session.clone(), entry);
-            return reply(
-                Ok(Some(json!({
-                    "jsonrpc": "2.0", "id": id,
-                    "result": {
-                        "protocolVersion": version,
-                        "capabilities": {"tools": {}},
-                        "serverInfo": mcp::server_info(version == "2025-11-25")
-                    }
-                }))),
-                Some(session),
+            return rpc_error(
+                id,
+                -32601,
+                "stateless MCP 2026-07-28 request required; initialize is removed",
             );
         };
 

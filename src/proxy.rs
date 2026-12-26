@@ -790,7 +790,7 @@ mod tests {
                 INTERNAL_FILESYSTEM_ENDPOINT,
                 None,
                 "initialize",
-                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+                serde_json::json!({"protocolVersion":mcp::MODERN}),
             ),
         )
         .await;
@@ -883,7 +883,7 @@ mod tests {
                 "/",
                 None,
                 "initialize",
-                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+                serde_json::json!({"protocolVersion":mcp::MODERN}),
             ),
         )
         .await;
@@ -928,7 +928,7 @@ mod tests {
                 INTERNAL_FILESYSTEM_ENDPOINT,
                 None,
                 "initialize",
-                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+                serde_json::json!({"protocolVersion":mcp::MODERN}),
             ),
         )
         .await;
@@ -966,7 +966,7 @@ mod tests {
                     let message: serde_json::Value = serde_json::from_str(&body).unwrap();
                     let result = match message["method"].as_str().unwrap_or("") {
                         "initialize" => {
-                            serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0],"capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}})
+                            serde_json::json!({"protocolVersion":mcp::MODERN,"capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}})
                         }
                         "tools/list" => {
                             serde_json::json!({"tools":[{"name":"wait","inputSchema":{"type":"object"}}]})
@@ -1008,7 +1008,7 @@ mod tests {
                 "/",
                 None,
                 "initialize",
-                serde_json::json!({"protocolVersion":mcp::PROTOCOLS[0]}),
+                serde_json::json!({"protocolVersion":mcp::MODERN}),
             ),
         )
         .await;

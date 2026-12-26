@@ -11,9 +11,6 @@ use crate::Result;
 
 pub(super) const SESSION_HEADER: &str = "mcp-session-id";
 pub(crate) const PROTOCOL_HEADER: &str = "mcp-protocol-version";
-// Only these revisions use initialize. Never negotiate a stateless revision in a handshake.
-pub(crate) const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-
 pub(crate) const MODERN: &str = "2026-07-28";
 pub(crate) const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 pub(crate) const METHOD: &str = "mcp-method";
@@ -21,7 +18,7 @@ pub(crate) const NAME: &str = "mcp-name";
 const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 
 pub(crate) fn versions() -> Value {
-    json!(std::iter::once(MODERN).chain(PROTOCOLS).collect::<Vec<_>>())
+    json!([MODERN])
 }
 
 pub(crate) fn metadata(client: &str) -> Value {
@@ -107,15 +104,6 @@ fn validate_modern(
 ) -> std::result::Result<bool, Box<Response>> {
     let method = rpc["method"].as_str().unwrap_or_default();
     let meta = &rpc["params"]["_meta"];
-    if method != "server/discover"
-        && !headers.contains_key(METHOD)
-        && !headers.contains_key(NAME)
-        && meta.get(VERSION_KEY).is_none()
-        && meta.get(CAPABILITIES).is_none()
-        && valid_protocol_header(headers)
-    {
-        return Ok(false);
-    }
     let invalid = || failure(rpc, -32602, "Invalid MCP request metadata", None);
     let mismatch = || {
         failure(
@@ -245,17 +233,7 @@ pub(crate) fn success(rpc: &Value, mut result: Value) -> Response {
 
 pub(crate) fn valid_protocol_header(headers: &HeaderMap) -> bool {
     let mut versions = headers.get_all(PROTOCOL_HEADER).iter();
-    versions
-        .next()
-        .is_none_or(|version| PROTOCOLS.iter().any(|supported| version == *supported))
-        && versions.next().is_none()
-}
-
-pub(crate) fn protocol_version(requested: &str) -> &'static str {
-    PROTOCOLS
-        .into_iter()
-        .find(|version| *version == requested)
-        .unwrap_or(PROTOCOLS[0])
+    versions.next().is_some_and(|version| version == MODERN) && versions.next().is_none()
 }
 
 pub(super) fn rpc_error(id: Value, code: i32, message: &str) -> Response {
@@ -379,14 +357,20 @@ mod tests {
     }
 
     #[test]
-    fn legacy_handshake_never_returns_a_stateless_revision() {
-        for version in PROTOCOLS {
-            assert_eq!(protocol_version(version), version);
-        }
-        assert_eq!(protocol_version(MODERN), "2025-11-25");
-        assert_eq!(protocol_version("future"), "2025-11-25");
-        let rpc = json!({"method":"tools/list","params":{"_meta":{"progressToken":123}}});
-        assert!(!modern(&HeaderMap::new(), &rpc).unwrap());
+    fn only_stateless_2026_07_28_is_accepted() {
+        assert_eq!(versions(), json!([MODERN]));
+        let mut headers = HeaderMap::new();
+        headers.insert(PROTOCOL_HEADER, MODERN.parse().unwrap());
+        headers.insert(METHOD, "server/discover".parse().unwrap());
+        let rpc = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "server/discover",
+            "params": {"_meta": {(VERSION_KEY): MODERN, (CAPABILITIES): {}}}
+        });
+        assert!(modern(&headers, &rpc).unwrap());
+        headers.insert(SESSION_HEADER, "legacy-session".parse().unwrap());
+        assert!(modern(&headers, &rpc).is_err());
     }
 
     #[test]

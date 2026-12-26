@@ -372,7 +372,7 @@ mod runtime {
     };
 
     const PIPE_LIMIT_BYTES: usize = 4096;
-    const PROTOCOL_VERSION: &str = "2025-11-25";
+    const PROTOCOL_VERSION: &str = "2026-07-28";
 
     struct SandboxState {
         ctx: WasiCtx,
@@ -1179,7 +1179,7 @@ enabled = false
                 &calc_target,
                 json!({"op": "mul", "a": 6, "b": 7}),
                 Some("sess-1".into()),
-                "2025-11-25".into(),
+                "2026-07-28".into(),
             )
             .await;
         assert_eq!(reply["isError"], false);
@@ -1195,7 +1195,7 @@ enabled = false
                 &json_target,
                 json!({"input": r#"{"user":{"name":"ssmcp"}}"#, "pointer": "/user/name"}),
                 None,
-                "2025-11-25".into(),
+                "2026-07-28".into(),
             )
             .await;
         assert_eq!(extracted["isError"], false);
@@ -1229,7 +1229,7 @@ enabled = false
                     &target,
                     json!({"input": big, "pointer": "/items/0"}),
                     None,
-                    "2025-11-25".into(),
+                    "2026-07-28".into(),
                 )
                 .await;
             assert_eq!(err["isError"], true);

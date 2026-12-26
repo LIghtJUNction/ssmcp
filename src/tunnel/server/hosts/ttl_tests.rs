@@ -97,7 +97,7 @@ async fn initialize(relay: &Arc<Relay>, owner: &str, endpoint: &str) -> HeaderVa
                 None,
                 Some(&json!({
                     "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                    "params": {"protocolVersion": PROTOCOLS[0], "capabilities": {},
+                    "params": {"protocolVersion": mcp::MODERN, "capabilities": {},
                         "clientInfo": {"name": "activity-test", "version": "1"}}
                 })),
             ),
