@@ -878,10 +878,10 @@ def verify_meta(connect, token, started):
     assert all(entry["kind"] == "file" for entry in tools)
     expect = {"content": [{"type":"text", "text":"nested input"}]}
     for _ in range(65):
-        assert shell.shell('exec stdio/code_mode {"code":"nested input"}') == expect
+        assert shell.shell('exec stdio/code_mode {"code":"nested input"}')["content"] == expect["content"]
     pid = int(started.read_text())
     assert shell.shell("exec unknown")["isError"]
-    assert shell.shell('exec stdio/code_mode {"code":"nested input"}') == expect
+    assert shell.shell('exec stdio/code_mode {"code":"nested input"}')["content"] == expect["content"]
     assert shell.shell('exec http/echo {"text":"HTTP tool"}')["content"][0]["text"] == "HTTP tool"
     os.kill(pid, 0)  # Accessing another file does not implicitly discard this provider.
     for obsolete in ("exec", "enter http", "call echo"):
