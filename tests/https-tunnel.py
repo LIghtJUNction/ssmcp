@@ -518,6 +518,7 @@ class Meta:
         }
         self.next_id = 0
         self.context = None
+        self.agent_id = secrets.token_hex(16)
         status, _, payload = self.request("server/discover")
         assert status == 200 and payload["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "ssmcp-filesystem", payload
         verify_brand(payload["result"]["_meta"]["io.modelcontextprotocol/serverInfo"], True)
@@ -550,7 +551,7 @@ class Meta:
         effective = command
         if self.context and not command.lstrip().startswith(("resume ", "context ")):
             effective = f"resume {self.context} {command}"
-        status, _, message = self.request("tools/call", {"name": "shell", "arguments": {"command": effective}})
+        status, _, message = self.request("tools/call", {"name": "shell", "arguments": {"command": effective, "agent_id": self.agent_id}})
         assert status == 200, status
         result = message["result"]
         ctx = (result.get("structuredContent") or {}).get("context")
@@ -584,7 +585,7 @@ def verify_agent_mail(connect, token, scope, foreign=None):
 
         receipt = sender.structured(send)
         assert receipt["queued"] and receipt["to"] == target
-        for method in ("ping", "tools/list"):
+        for method in ("server/discover", "tools/list"):
             status, _, reply = peer.request(method)
             assert status == 200 and "result" in reply and receipt["id"] not in json.dumps(reply) and "content" not in reply["result"]
         delivered = peer.shell("ls /_users/me")
@@ -602,7 +603,7 @@ def verify_agent_mail(connect, token, scope, foreign=None):
         assert not program.get("isError") and "agent_inbox" not in program["structuredContent"]["stdout"]
         assert json.loads(program["content"][1]["text"])["agent_inbox"]["messages"][0]["text"] == text
         sender.structured(send)
-        status, _, failed = peer.request("tools/call", {"name": "receive_file", "arguments": {}})
+        status, _, failed = peer.request("tools/call", {"name": "receive_file", "arguments": {"agent_id": peer.agent_id}})
         assert status == 200 and failed["result"]["isError"], failed
         assert json.loads(failed["result"]["content"][1]["text"])["agent_inbox"]["address"] == target
 
