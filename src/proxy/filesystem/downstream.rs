@@ -623,9 +623,15 @@ mod tests {
                 .unwrap()
         }
         let older = json!({"code":-32022,"data":{"supported":["2025-03-26","2025-06-18"]}});
+        assert!(
+            negotiate(response(400, older), 1, false)
+                .await
+                .is_err()
+        );
+        let modern_fallback = json!({"code":-32022,"data":{"supported":[MODERN]}});
         assert!(matches!(
-            negotiate(response(400, older), 1, false).await.unwrap(),
-            Negotiated::Legacy("2025-06-18")
+            negotiate(response(400, modern_fallback), 1, false).await.unwrap(),
+            Negotiated::Legacy("2026-07-28")
         ));
         let incompatible = json!({"code":-32022,"data":{"supported":["2099-01-01"]}});
         assert!(
@@ -650,7 +656,7 @@ mod tests {
             negotiate(response(200, json!({"code":-32002})), 1, true)
                 .await
                 .unwrap(),
-            Negotiated::Legacy("2025-11-25")
+            Negotiated::Legacy("2026-07-28")
         ));
     }
 

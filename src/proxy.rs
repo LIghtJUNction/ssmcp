@@ -922,27 +922,23 @@ mod tests {
     #[tokio::test]
     async fn internal_meta_can_list_a_root_with_only_an_external_mcp() {
         let proxy = Proxy::new(Mounts::from([("/".into(), Mount::Directory)]));
-        let init = forward(
-            &proxy,
-            publisher_rpc_request(
-                INTERNAL_FILESYSTEM_ENDPOINT,
-                None,
-                "initialize",
-                serde_json::json!({"protocolVersion":mcp::MODERN}),
-            ),
-        )
-        .await;
-        let session = init.headers()["Mcp-Session-Id"].clone();
-        let response = forward(
-            &proxy,
-            publisher_rpc_request(
-                INTERNAL_FILESYSTEM_ENDPOINT,
-                Some(&session),
-                "tools/call",
-                serde_json::json!({"name":"shell", "arguments":{"command":"ls /"}}),
-            ),
-        )
-        .await;
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(INTERNAL_FILESYSTEM_ENDPOINT)
+            .header(header::HOST, RELAY_HOST)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(mcp::PROTOCOL_HEADER, mcp::MODERN)
+            .header(mcp::METHOD, "tools/call")
+            .header(mcp::NAME, "shell")
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc":"2.0", "id":1, "method":"tools/call",
+                    "params":{"_meta":mcp::metadata("test"), "name":"shell", "arguments":{"command":"ls /"}}
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = forward(&proxy, request).await;
         let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_ne!(body["result"]["isError"], true, "{body}");
@@ -1002,21 +998,10 @@ mod tests {
             ),
         ]));
         let state = proxy.current.read().unwrap().clone();
-        let init = forward(
-            &state,
-            publisher_rpc_request(
-                "/",
-                None,
-                "initialize",
-                serde_json::json!({"protocolVersion":mcp::MODERN}),
-            ),
-        )
-        .await;
-        let session = init.headers()["Mcp-Session-Id"].to_str().unwrap();
-        let body=serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell","arguments":{"command":"exec /backend/wait {}"}}}).to_string();
+        let body=serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":mcp::metadata("test"),"name":"shell","arguments":{"command":"exec /backend/wait {}"}}}).to_string();
         let (mut peer, local) = duplex(4096);
         let mut connection = tokio::spawn(proxy.serve(local));
-        peer.write_all(format!("POST / HTTP/1.1\r\nHost: {RELAY_HOST}\r\nMcp-Session-Id: {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        peer.write_all(format!("POST / HTTP/1.1\r\nHost: {RELAY_HOST}\r\nMCP-Protocol-Version: {}\r\nMcp-Method: tools/call\r\nMcp-Name: shell\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",mcp::MODERN,body.len()).as_bytes()).await.unwrap();
         timeout(Duration::from_secs(2), started.notified())
             .await
             .unwrap();
