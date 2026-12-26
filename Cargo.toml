@@ -1,6 +1,6 @@
 [package]
 name = "ssmcp"
-version = "0.30.57"
+version = "0.30.58"
 edition = "2024"
 rust-version = "1.101"
 description = "Share files, directories and executable MCP files over HTTPS"
@@ -132,5 +132,5 @@ tokio = { version = "1.54.1", features = ["test-util"] }
 [profile.release]
 opt-level = "s"
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = "symbols"

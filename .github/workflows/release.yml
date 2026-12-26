@@ -156,13 +156,19 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
           "$python" scripts/release-artifacts.py check-source --tag "$RELEASE_TAG" --source-sha "$SOURCE_SHA"
           [[ $(rustc -vV | sed -n 's/^host: //p' | tr -d '\r') == "$TARGET" ]]
-      - name: Cache public Cargo registry downloads
+      - name: Cache public Cargo registry downloads and compiled dependencies
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: ssmcp-release-public-crates-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+            target/debug/deps
+            target/debug/build
+            target/release/deps
+            target/release/build
+          key: ssmcp-release-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ssmcp-release-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
       - run: cargo test --locked -- --nocapture
       - run: cargo build --locked --release --bins
       - name: Exercise freshly built native binaries

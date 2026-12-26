@@ -899,7 +899,9 @@ def verify_direct_call(connect, token, started):
                 "isError":failed, "_meta":{"unchanged":True},
             }
             command = "exec /meta/cat/http/echo " + json.dumps({"result":expected})
+            saved_context = shell.context
             actual = shell.shell(command)
+            shell.context = saved_context
             assert actual["content"] == expected["content"]
             assert actual.get("isError") == expected["isError"]
             assert all(actual.get("_meta", {}).get(k) == v for k, v in expected["_meta"].items())
