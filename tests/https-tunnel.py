@@ -390,8 +390,8 @@ def verify_reconnect(client, daemon, server, server_env, env, connect, tls_port)
                 self.send_header("Content-Length","0")
                 self.end_headers()
                 return
-            if method == "initialize":
-                result = {"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}
+            if method == "server/discover":
+                result = {"supportedVersions":[MODERN],"capabilities":{"tools":{}},"resultType":"complete"}
             elif method == "tools/list":
                 result = {"tools":[{"name":"record","inputSchema":{"type":"object"}}]}
             else:
