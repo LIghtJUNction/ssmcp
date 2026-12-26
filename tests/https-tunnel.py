@@ -518,7 +518,7 @@ class Meta:
         }
         self.next_id = 0
         self.context = None
-        self.agent_id = secrets.token_hex(16)
+        self.agent_id = os.urandom(16).hex()
         status, _, payload = self.request("server/discover")
         assert status == 200 and payload["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "ssmcp-filesystem", payload
         verify_brand(payload["result"]["_meta"]["io.modelcontextprotocol/serverInfo"], True)
