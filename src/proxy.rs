@@ -784,52 +784,74 @@ mod tests {
                 )),
             ),
         ]));
-        let init = forward(
-            &proxy,
-            publisher_rpc_request(
-                INTERNAL_FILESYSTEM_ENDPOINT,
-                None,
-                "initialize",
-                serde_json::json!({"protocolVersion":mcp::MODERN}),
-            ),
-        )
-        .await;
-        assert_eq!(init.status(), StatusCode::OK);
-        let session = init.headers()["Mcp-Session-Id"].clone();
-        let init_body = to_bytes(init.into_body(), 16 * 1024).await.unwrap();
-        let init_body: serde_json::Value = serde_json::from_slice(&init_body).unwrap();
+        let discover = Request::builder()
+            .method(Method::POST)
+            .uri(INTERNAL_FILESYSTEM_ENDPOINT)
+            .header(header::HOST, RELAY_HOST)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(mcp::PROTOCOL_HEADER, mcp::MODERN)
+            .header(mcp::METHOD, "server/discover")
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc":"2.0", "id":1, "method":"server/discover",
+                    "params":{"_meta":mcp::metadata("test")}
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let discover_res = forward(&proxy, discover).await;
+        assert_eq!(discover_res.status(), StatusCode::OK);
+        let discover_body = to_bytes(discover_res.into_body(), 16 * 1024).await.unwrap();
+        let discover_body: serde_json::Value = serde_json::from_slice(&discover_body).unwrap();
         assert_eq!(
-            init_body["result"]["serverInfo"]["name"],
+            discover_body["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
             "ssmcp-filesystem"
         );
-        assert_eq!(init_body["result"]["serverInfo"], mcp::server_info(true));
+        assert_eq!(
+            discover_body["result"]["_meta"]["io.modelcontextprotocol/serverInfo"],
+            mcp::server_info(true)
+        );
         for version in ["2025-06-18", "2025-03-26"] {
             let response = forward(
                 &proxy,
-                publisher_rpc_request(
-                    INTERNAL_FILESYSTEM_ENDPOINT,
-                    None,
-                    "initialize",
-                    serde_json::json!({"protocolVersion": version}),
-                ),
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(INTERNAL_FILESYSTEM_ENDPOINT)
+                    .header(header::HOST, RELAY_HOST)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(mcp::PROTOCOL_HEADER, version)
+                    .header(mcp::METHOD, "server/discover")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "jsonrpc":"2.0", "id":1, "method":"server/discover",
+                            "params":{"_meta":{"io.modelcontextprotocol/protocolVersion": version}}
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
             )
             .await;
-            assert_eq!(response.status(), StatusCode::OK);
-            let value: serde_json::Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
-                    .unwrap();
-            assert_eq!(value["result"]["protocolVersion"], version);
-            assert_eq!(value["result"]["serverInfo"], mcp::server_info(false));
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{version}");
         }
         for command in ["ls /", "read /docs/note.txt"] {
             let response = forward(
                 &proxy,
-                publisher_rpc_request(
-                    INTERNAL_FILESYSTEM_ENDPOINT,
-                    Some(&session),
-                    "tools/call",
-                    serde_json::json!({"name":"shell", "arguments":{"command":command}}),
-                ),
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(INTERNAL_FILESYSTEM_ENDPOINT)
+                    .header(header::HOST, RELAY_HOST)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(mcp::PROTOCOL_HEADER, mcp::MODERN)
+                    .header(mcp::METHOD, "tools/call")
+                    .header(mcp::NAME, "shell")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "jsonrpc":"2.0", "id":2, "method":"tools/call",
+                            "params":{"_meta":mcp::metadata("test"), "name":"shell", "arguments":{"command":command}}
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
             )
             .await;
             assert_eq!(response.status(), StatusCode::OK);
@@ -854,67 +876,28 @@ mod tests {
                     .contains(directory.to_str().unwrap())
             );
         }
-        // A configuration reload shares the session registry. A newly exposed
-        // public Meta root must still reject private internal sessions, and vice versa.
-        let public_root = Arc::new(Proxy {
-            mounts: Mounts::from([("/".into(), Mount::Directory)]),
-            export_slots: export::slots(),
-            shell_sessions: Arc::clone(&proxy.shell_sessions),
-            filesystem: Arc::clone(&proxy.filesystem),
-            transports: Arc::clone(&proxy.transports),
-        });
-        assert_eq!(
-            forward(
-                &public_root,
-                publisher_rpc_request(
-                    "/",
-                    Some(&session),
-                    "tools/call",
-                    serde_json::json!({"name":"shell", "arguments":{"command":"ls /"}})
-                )
-            )
-            .await
-            .status(),
-            StatusCode::NOT_FOUND
-        );
-        let public_init = forward(
-            &public_root,
-            publisher_rpc_request(
-                "/",
-                None,
-                "initialize",
-                serde_json::json!({"protocolVersion":mcp::MODERN}),
-            ),
-        )
-        .await;
-        assert_eq!(public_init.status(), StatusCode::OK);
-        let public_session = public_init.headers()["Mcp-Session-Id"].clone();
-        assert_eq!(
-            forward(
-                &public_root,
-                publisher_rpc_request(
-                    INTERNAL_FILESYSTEM_ENDPOINT,
-                    Some(&public_session),
-                    "tools/call",
-                    serde_json::json!({"name":"shell", "arguments":{"command":"ls /"}})
-                )
-            )
-            .await
-            .status(),
-            StatusCode::NOT_FOUND
-        );
-        let deletion = Request::builder()
-            .method(Method::DELETE)
+        // Legacy session headers are rejected in pure stateless MCP 2026-07-28.
+        let with_session = Request::builder()
+            .method(Method::POST)
             .uri(INTERNAL_FILESYSTEM_ENDPOINT)
             .header(header::HOST, RELAY_HOST)
-            .header("Mcp-Session-Id", &session)
-            .body(Body::empty())
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(mcp::PROTOCOL_HEADER, mcp::MODERN)
+            .header(mcp::METHOD, "tools/call")
+            .header(mcp::NAME, "shell")
+            .header("Mcp-Session-Id", "legacy-session")
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc":"2.0", "id":3, "method":"tools/call",
+                    "params":{"_meta":mcp::metadata("test"), "name":"shell", "arguments":{"command":"ls /"}}
+                })
+                .to_string(),
+            ))
             .unwrap();
         assert_eq!(
-            forward(&proxy, deletion).await.status(),
-            StatusCode::NO_CONTENT
+            forward(&proxy, with_session).await.status(),
+            StatusCode::BAD_REQUEST
         );
-        drop(public_root);
         drop(proxy);
         std::fs::remove_dir_all(directory).unwrap();
     }
