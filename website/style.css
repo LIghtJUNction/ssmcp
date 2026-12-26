@@ -44,5 +44,65 @@ details + details { margin-top: .6rem; }
 .guide-page .brand-dot { color: var(--accent, currentColor); }
 
 .cmd-wrap { flex: 1 1 auto; min-width: 0; }
-.cmd-wrap pre { margin: 0; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--page); overflow-x: auto; }
-.guide-page .install-card h3 { margin: 1.05rem 0 .45rem; font-size: .92rem; }
+.guide-page .install-card {
+    margin-top: 1.75rem;
+    padding: 1.15rem 1.25rem;
+    border: 1px solid color-mix(in srgb, var(--accent, var(--ink)) 26%, var(--line));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent, var(--ink)) 4%, var(--code));
+}
+.guide-page .install-badge {
+    margin: 0 0 .25rem;
+    font: 600 .72rem/1.2 var(--mono);
+    letter-spacing: .08em;
+    color: var(--accent, var(--muted));
+    text-transform: uppercase;
+}
+.guide-page .install-card h2 { margin: 0 0 .5rem; }
+.guide-page .install-card h3 { margin: 1rem 0 .4rem; font-size: .88rem; color: var(--muted); font-family: var(--mono); }
+.guide-page .install-desc { margin: 0 0 .65rem; font-size: .92rem; color: var(--text); }
+.guide-page .install-meta { margin: .85rem 0 0; font-size: .82rem; color: var(--muted); }
+.guide-page .install-cmd-row {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    padding: .55rem .65rem .55rem .85rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--page);
+}
+.guide-page .install-cmd-row pre {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow-x: auto;
+}
+.guide-page .install-cmd-row pre code {
+    padding: 0;
+    background: transparent;
+    font: 450 .84rem/1.5 var(--mono);
+    white-space: pre;
+    user-select: all;
+}
+body[data-surface="standalone"].guide-page button.copy-btn {
+    flex: 0 0 auto;
+    min-height: 1.9rem;
+    padding: .22rem .75rem;
+    border: 1px solid color-mix(in srgb, var(--accent, var(--ink)) 32%, var(--line));
+    border-radius: 6px;
+    background: transparent;
+    color: var(--accent, var(--ink));
+    font: 600 .78rem/1.2 system-ui, sans-serif;
+    white-space: nowrap;
+}
+body[data-surface="standalone"].guide-page button.copy-btn:hover {
+    background: color-mix(in srgb, var(--accent, var(--ink)) 14%, transparent);
+}
+body[data-surface="standalone"].guide-page button.copy-btn.copied {
+    background: var(--accent, var(--ink));
+    color: var(--accent-ink, var(--page));
+    border-color: var(--accent, var(--ink));
+}
