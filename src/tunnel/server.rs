@@ -67,7 +67,7 @@ const AUTOMATIC_PREFIX: &str = "_auto-";
 const MCP_SESSION_HEADER: &str = "mcp-session-id";
 const ROOT_SESSION_PREFIX: &str = "ssmcp-";
 const ROOT_SESSION_IDLE: Duration = Duration::from_secs(3600);
-const PUBLISHER_RECONNECT_GRACE: Duration = Duration::from_secs(30);
+const PUBLISHER_RECONNECT_GRACE: Duration = Duration::from_secs(120);
 const MAX_ROOT_SESSIONS: usize = 16_384;
 
 #[derive(Clone)]

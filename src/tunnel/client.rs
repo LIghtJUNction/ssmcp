@@ -44,7 +44,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 const CONFLICT_RETRY_DELAY: Duration = Duration::from_secs(120);
 
 fn retry_delay(failures: u32) -> Duration {
-    (RETRY_DELAY * (1 << failures.min(4))).min(Duration::from_secs(30))
+    (RETRY_DELAY * (1 << failures.min(3))).min(Duration::from_secs(15))
 }
 
 fn error_is_publisher_conflict(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -655,8 +655,8 @@ mod tests {
         let delays: Vec<_> = (0..8)
             .map(|failures| retry_delay(failures).as_secs())
             .collect();
-        assert_eq!(delays, [2, 4, 8, 16, 30, 30, 30, 30]);
-        assert_eq!(retry_delay(u32::MAX), Duration::from_secs(30));
+        assert_eq!(delays, [2, 4, 8, 15, 15, 15, 15, 15]);
+        assert_eq!(retry_delay(u32::MAX), Duration::from_secs(15));
         assert_eq!(CONFLICT_RETRY_DELAY, Duration::from_secs(120));
         assert!(error_is_publisher_conflict(&PublisherConflict::NameInUse));
         assert!(error_is_publisher_conflict(

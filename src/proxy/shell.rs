@@ -69,7 +69,7 @@ impl Sessions {
                 .lock()
                 .expect("shell registry poisoned")
                 .get(&id)
-                .is_some_and(|entry| entry.owner == owner)
+                .is_some_and(|entry| entry.owner == owner && live(entry))
         })
     }
 
