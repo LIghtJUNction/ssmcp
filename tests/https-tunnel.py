@@ -2173,8 +2173,8 @@ ca_file = {ca_file}
             )
             assert report.returncode != 0 and message in report.stderr, report.stderr
 
-        denied([], env, "<user@host | alias>")
-        denied(["-F", config], env, "<user@host | alias>")
+        denied([], env, "<host | user@host | alias>")
+        denied(["-F", config], env, "<host | user@host | alias>")
         missing_target = scratch / "foreground-only.toml"
         missing_target.write_text(config.read_text().replace('[background]\ntarget = "dev"\n', ""))
         denied(["-F", missing_target, "--background"], env, "[background]")
