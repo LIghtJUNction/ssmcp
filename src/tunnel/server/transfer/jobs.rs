@@ -41,6 +41,7 @@ const BUSY_DELAY: Duration = Duration::from_millis(100);
 const MAX_PATH_BYTES: usize = 4096;
 const REQUEST_IDLE: Duration = Duration::from_secs(20);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
+const INLINE_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(super) struct Jobs(Mutex<HashMap<String, Arc<Job>>>);
@@ -61,6 +62,7 @@ struct Job {
     streaming: bool,
     wire: crate::tunnel::WireStats,
     retry_now: tokio::sync::Notify,
+    settled: tokio::sync::Notify,
     sent: AtomicU64,
     received: AtomicU64,
     import: Option<receive::Import>,
@@ -307,34 +309,36 @@ impl Relay {
         let (action, argument) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
         if matches!(action, "list" | "status" | "resume" | "cancel") {
             let argument = argument.trim();
-            let mut jobs = self
-                .transfers
-                .jobs
-                .0
-                .lock()
-                .expect("transfer jobs poisoned");
-            jobs.retain(|_, job| job.expires > Instant::now());
-            if action == "list" {
-                if !argument.is_empty() {
-                    return tool_error("usage: transfer list");
+            let job = {
+                let mut jobs = self
+                    .transfers
+                    .jobs
+                    .0
+                    .lock()
+                    .expect("transfer jobs poisoned");
+                jobs.retain(|_, job| job.expires > Instant::now());
+                if action == "list" {
+                    if !argument.is_empty() {
+                        return tool_error("usage: transfer list");
+                    }
+                    let mut own: Vec<_> = jobs
+                        .values()
+                        .filter(|job| job.owner == key && job.client == client)
+                        .collect();
+                    own.sort_by_key(|job| std::cmp::Reverse(job.created));
+                    return output(
+                        json!({"transfers":own.into_iter().map(|job| job.receipt()).collect::<Vec<_>>()}),
+                    );
                 }
-                let mut own: Vec<_> = jobs
-                    .values()
+                let Some(job) = jobs
+                    .get(argument)
                     .filter(|job| job.owner == key && job.client == client)
-                    .collect();
-                own.sort_by_key(|job| std::cmp::Reverse(job.created));
-                return output(
-                    json!({"transfers":own.into_iter().map(|job| job.receipt()).collect::<Vec<_>>()}),
-                );
-            }
-            let Some(job) = jobs
-                .get(argument)
-                .filter(|job| job.owner == key && job.client == client)
-                .cloned()
-            else {
-                return tool_error("Transfer job unavailable or expired for this client");
+                    .cloned()
+                else {
+                    return tool_error("Transfer job unavailable or expired for this client");
+                };
+                job
             };
-            drop(jobs);
             if action == "status" {
                 return output(job.receipt());
             }
@@ -365,7 +369,11 @@ impl Relay {
                 }
             };
             if launch {
+                let notified = job.settled.notified();
                 self.launch_copy(job.clone());
+                if action == "resume" {
+                    let _ = tokio::time::timeout(INLINE_WAIT, notified).await;
+                }
             }
             return output(job.receipt());
         }
@@ -405,6 +413,7 @@ impl Relay {
             expires: now + if streaming { JOB_LIMIT } else { TTL },
             cancel: CancellationToken::new(),
             retry_now: tokio::sync::Notify::new(),
+            settled: tokio::sync::Notify::new(),
             wire: crate::tunnel::WireStats::default(),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
@@ -458,10 +467,12 @@ impl Relay {
             }
             jobs.insert(job.id.clone(), job.clone());
         }
-        // Snapshot before spawn: even a tiny file always gets an immediate start receipt.
-        let receipt = job.receipt();
-        self.launch_copy(job);
-        output(receipt)
+        // Wait briefly for fast/small transfers to settle in a single round-trip;
+        // larger or stalled transfers still return an active receipt after INLINE_WAIT.
+        let notified = job.settled.notified();
+        self.launch_copy(job.clone());
+        let _ = tokio::time::timeout(INLINE_WAIT, notified).await;
+        output(job.receipt())
     }
 
     fn launch_copy(self: &Arc<Self>, job: Arc<Job>) {
@@ -490,6 +501,8 @@ impl Relay {
                 state.spool = None;
                 state.import_permit = None;
             }
+            drop(state);
+            job.settled.notify_waiters();
         });
     }
 
