@@ -16,6 +16,7 @@ import signal
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 
 BASE = runpy.run_path(str(Path(__file__).with_name("file-transfer.py")))
@@ -345,33 +346,60 @@ ca_file = {json.dumps(str(cert))}
 
         if os.name != "nt":
             # Leave time to interrupt after one committed segment even on fast
-            # loopback hosts. SIGSTOP retains this publisher's ticket registry
-            # and control session; only its in-flight data connection times out.
-            resume_payload = bytes(range(256)) * (64 * 1024 * 1024 // 256)
+            # loopback hosts with inline fast-path completion waiting. Use
+            # incompressible bytes and launch start() concurrently so polling
+            # observes mid-transfer progress before INLINE_WAIT settles.
+            # SIGSTOP retains this publisher's ticket registry and control
+            # session; only its in-flight data connection times out.
+            resume_payload = os.urandom(64 * 1024 * 1024)
             (files["source"] / "resume.bin").write_bytes(resume_payload)
-            item = start(meta, source + "resume.bin", destination + "resumed.bin")
+            target_path = destination + "resumed.bin"
+            started, start_err = {}, []
+
+            def run_start():
+                try:
+                    with contextlib.closing(FIXTURE["Meta"](control, "fixture-oauth:1")) as starter_meta:
+                        started["item"] = start(starter_meta, source + "resume.bin", target_path)
+                except BaseException as exc:
+                    start_err.append(exc)
+
+            starter = threading.Thread(target=run_start, daemon=True)
+            starter.start()
+            progress = None
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
-                progress = job(meta, "transfer status " + item["id"])
-                assert progress["status"] not in TERMINAL, ("copy finished before interruption", progress)
-                if progress["status"] == "running" and 0 < progress["offset"] < len(resume_payload):
-                    break
-                time.sleep(0.001)
+                if start_err:
+                    raise start_err[0]
+                matches = [
+                    entry for entry in result(meta, "transfer list")["structuredContent"]["transfers"]
+                    if entry.get("destination") == target_path
+                ]
+                if matches:
+                    progress = matches[0]
+                    assert progress["status"] not in TERMINAL, ("copy finished before interruption", progress)
+                    if progress["status"] == "running" and 0 < progress["offset"] < len(resume_payload):
+                        break
+                time.sleep(0.005)
             else:
                 raise AssertionError(("copy did not expose committed progress", progress))
+            item_id = progress["id"]
             publishers["source"].send_signal(signal.SIGSTOP)
             try:
-                paused = wait_job(meta, item["id"], "paused", seconds=45)
+                paused = wait_job(meta, item_id, "paused", seconds=45)
                 assert progress["offset"] <= paused["offset"] < len(resume_payload), paused
                 assert not (files["destination"] / "resumed.bin").exists()
             finally:
                 publishers["source"].send_signal(signal.SIGCONT)
+            starter.join(timeout=15)
+            assert not starter.is_alive(), "concurrent transfer start did not return"
+            if start_err:
+                raise start_err[0]
             assert paused["retry_in_ms"] is not None, paused
             # No resume command. Let the relay recheck the destination and
             # continue from the accepted offset after the publisher recovers.
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
-                resumed = job(meta, "transfer status " + item["id"])
+                resumed = job(meta, "transfer status " + item_id)
                 if resumed["status"] in TERMINAL:
                     break
                 time.sleep(0.05)
