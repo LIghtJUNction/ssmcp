@@ -2,7 +2,7 @@
 schemaVersion: 1
 id: ssmcp
 name: SSMCP
-summary: 安全共享 Android 设备的受控 MCP 资源，支持多中继与插件管理。 Secure MCP sharing with multi-relay and plugins.
+summary: 连接 SSMCP 中继服务器，让 AI Agent 经由单一 MCP 入口直接操作手机及本机其他 MCP 服务。Connect your phone to an SSMCP relay so AI agents can operate it and its local MCP servers via one MCP endpoint.
 description: packaging/magisk/README.md
 icon: website/ssmcp-icon.png
 license: MIT

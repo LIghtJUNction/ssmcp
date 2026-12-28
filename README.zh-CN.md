@@ -99,7 +99,7 @@ Windows 图形版与独立 CLI / 原生中继各自发版，图形版内置的�
 | Magisk / KernelSU · 仅核心（ARM64、Android 8+） | [最新模块 ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64.zip) | 在 Root 管理器里刷入，重启。 |
 | Magisk / KernelSU · 核心 + 管理应用（ARM64、Android 9+） | [最新模块 + APK ZIP](https://github.com/LIghtJUNction/ssmcp/releases/latest/download/ssmcp-magisk-arm64-with-app.zip) | 刷入完整离线包，重启。 |
 
-[Android 配置指南](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [Android 应用更新源](https://github.com/LIghtJUNction/ssmcp-android/blob/main/update.json) · [Root 模块指南](packaging/magisk/README.md)
+[Android 配置指南](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md) · [Android 应用更新源](https://github.com/LIghtJUNction/ssmcp-android/blob/main/update.json) · [Root 模块指南](packaging/magisk/README.zh-CN.md)
 
 Android 应用独立发版并支持应用内更新。请先查看上方官方 Android 应用更新源中的 `tag`，在 Android 发布列表打开该标签对应的正式版，再从 Assets 下载所需 APK 及匹配的 `.sha256` 文件。不要把最新核心发布中的 APK 当作最新管理应用。
 
