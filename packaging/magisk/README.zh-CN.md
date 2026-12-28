@@ -92,10 +92,10 @@ nopasswd = [
 
 ### 设备名与多中继
 
-新配置默认使用 `publisher_name = "${HOSTNAME}"`，在发布时动态解析主机名；遇到 `localhost` 等通用主机名时会生成并持久化稳定的随机设备名（保存在 `/data/adb/ssmcp/.local/state/ssmcp/device-identity/publisher-name`）。
+新配置默认使用 `prefix = "${HOSTNAME}"`（旧版 `publisher_name` 已弃用，将于 `v0.32.0` / `2027-03-31` 移除），在发布时动态解析主机名；遇到 `localhost` 等通用主机名时会生成并持久化稳定的随机设备名（保存在 `/data/adb/ssmcp/.local/state/ssmcp/device-identity/publisher-name`）。
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [background]
 targets = ["alice@first.example", "alice@second.example", "alice@third.example"]
@@ -105,7 +105,7 @@ targets = ["alice@first.example", "alice@second.example", "alice@third.example"]
 
 ### 分段配置（`config.d`）
 
-模块会自动创建权限为 `0700` 的 `/data/adb/ssmcp/config.d/` 目录并在升级时保留内容。将自定义配置放进 `10-tools.toml` 这类常规 `*.toml` 文件中，按文件名顺序在主 `config.toml` 之后加载；重命名为 `.toml.disabled` 即可停用。挂载变更会自动热重载；连接目标或 `publisher_name` 变更后需重启服务。
+模块会自动创建权限为 `0700` 的 `/data/adb/ssmcp/config.d/` 目录并在升级时保留内容。将自定义配置放进 `10-tools.toml` 这类常规 `*.toml` 文件中，按文件名顺序在主 `config.toml` 之后加载；重命名为 `.toml.disabled` 即可停用。挂载变更会自动热重载；连接目标或 `prefix` 变更后需重启服务。
 
 ```sh
 /data/adb/modules/ssmcp/bin/ssmcp -F /data/adb/ssmcp/config.toml --check-config

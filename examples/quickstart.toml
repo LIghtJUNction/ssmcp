@@ -1,6 +1,6 @@
 # Resolve the publishing machine hostname at publish time; generic names use a private stable alias.
 # Explicit device names are preserved. Only the exact ${HOSTNAME} placeholder is supported.
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 # Mount keys begin at this device's own virtual root (e.g. /demo/shared).
 # Consumer view: /mnt/<registered-device>/demo/shared when read-only FHS is negotiated.

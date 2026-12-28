@@ -39,7 +39,7 @@ bin="$(pwd)/target/debug/ssmcp"
   export HOME="$demo" XDG_CONFIG_HOME="$demo/config" XDG_STATE_HOME="$demo/state"
   printf 'Hello, SSMCP!\n' > "$demo/note.txt"
   cat > "$demo/config.toml" <<'EOF'
-publisher_name = "demo"
+prefix = "/demo"
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }
 EOF

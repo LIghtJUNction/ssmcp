@@ -74,7 +74,7 @@ For selected conversation files, follow the connector's advertised file input an
 Run `ssmcp config path` for the default path, or `ssmcp -F FILE config path` for an explicit file. The sibling fragment directory replaces the extension with `.d`: `config.toml` uses `config.d/`, while `work.toml` uses `work.d/`. Relative native sources and command working directories resolve from the main TOML file’s directory, including when declared in a fragment. A mount key such as `/hello.txt` starts at this publisher’s virtual root; on a device named `laptop` the consumer paths are `/_users/<owner>/laptop/hello.txt` (default view) and `/mnt/laptop/hello.txt` (negotiated read-only FHS view). Do not put those consumer prefixes or device names in the key. Use the [path reference](docs/configuration.d.md#paths-and-loading-order) for system services and Android. Merge keys into existing tables and check the active paths before publishing.
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [mounts]
 "/hello.txt" = { source = "note.txt", mode = "0400" }
@@ -103,7 +103,7 @@ Keep `NAME=value` assignments in `ssmcp.env` next to the selected file. Use mode
 ssmcp -F ./config.toml config list
 ssmcp -F ./config.toml config validate
 ssmcp -F ./config.toml shell 'read /hello.txt'
-ssmcp -F ./config.toml --set publisher_name=lab --check-config
+ssmcp -F ./config.toml --set prefix=/lab --check-config
 ```
 
 `--set KEY=VALUE` overrides a top-level key or JSON Pointer for this process. The last value wins. `-F -` and `--config-toml` accept a complete UTF-8 configuration up to 1 MiB. Both resolve paths from the working directory and skip fragments, file watching and `ssmcp.env`. Use stdin for private input. `config scan` reads local sources. `config generate` emits references with automatic mounting off by default.
@@ -133,7 +133,7 @@ Set a single target or a nonempty list of distinct targets. For example, append 
 target = "work"
 ```
 
-For multiple relays use `targets = ["work", "home"]` in place of `target`. Define each alias in `[hosts."user@host"]`, then sign in to each destination. `ssmcp --background` maintains independent connections and retry loops. A host-specific `publisher_name` overrides the top-level name. The exact `${HOSTNAME}` placeholder resolves to the publishing machine’s OS hostname, or a private persistent random alias if it is generic/invalid. It is not general shell interpolation; explicit names and legacy unnamed configurations are preserved. Generic-hostname aliases are stored at the SSMCP state root in `device-identity/publisher-name` (not in the portable config). Before rolling back to a version without this placeholder, retain any existing explicit name or replace the placeholder with the current resolved name from `ls /_users`; keep the state file.
+For multiple relays use `targets = ["work", "home"]` in place of `target`. Define each alias in `[hosts."user@host"]`, then sign in to each destination. `ssmcp --background` maintains independent connections and retry loops. A host-specific `prefix` overrides the top-level prefix (legacy `publisher_name` is deprecated until `v0.32.0` / `2027-03-31`). The exact `${HOSTNAME}` placeholder resolves to the publishing machine’s OS hostname, or a private persistent random alias if it is generic/invalid. It is not general shell interpolation; explicit names and legacy unnamed configurations are preserved. Generic-hostname aliases are stored at the SSMCP state root in `device-identity/publisher-name` (not in the portable config). Before rolling back to a version without this placeholder, retain any existing explicit name or replace the placeholder with the current resolved name from `ls /_users`; keep the state file.
 
 Stop the matching foreground publisher before enabling a service. Arch packages include the systemd units. From source, install the units with `sudo make install-systemd`. The standalone client installer omits them.
 

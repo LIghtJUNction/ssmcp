@@ -1,7 +1,7 @@
 # Load this file, then modular.d/*.toml in filename order.
 # Use the hostname default or choose an explicit device name; set your receiving account before publishing.
 # Validate without connecting: ssmcp -F examples/modular.toml --check-config
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 # Mount targets begin at this device's root, not the consumer /mnt/<registered-device>/ prefix.
 # Example /tools is projected as /mnt/<registered-device>/tools when FHS is negotiated.
 # ssmcp config layout-check USER@SERVER is a read-only virtual-name preview.

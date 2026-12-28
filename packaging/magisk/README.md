@@ -104,10 +104,10 @@ For a manual update spanning a publisher restart, run `/data/adb/modules/ssmcp/c
 
 ### Device name and multiple receivers
 
-New configurations use `publisher_name = "${HOSTNAME}"`. SSMCP resolves the actual hostname at publish time, not during installation. Generic or invalid hostnames (common on Android, including `localhost`) use a random, stable name stored privately in SSMCP's state directory. No hardware serial or model is used. Explicit names such as `my-phone` remain unchanged on upgrade. If another publisher already uses the name on the same account, choose a distinct explicit name. The fallback is stored in `/data/adb/ssmcp/.local/state/ssmcp/device-identity/publisher-name`; preserve it during upgrades. Before rolling back to a binary without placeholder support, replace only the placeholder with the real device name reported on the relay.
+New configurations use `prefix = "${HOSTNAME}"` (legacy `publisher_name` is deprecated until `v0.32.0` / `2027-03-31`). SSMCP resolves the actual hostname at publish time, not during installation. Generic or invalid hostnames (common on Android, including `localhost`) use a random, stable name stored privately in SSMCP's state directory. No hardware serial or model is used. Explicit names such as `my-phone` remain unchanged on upgrade. If another publisher already uses the name on the same account, choose a distinct explicit name. The fallback is stored in `/data/adb/ssmcp/.local/state/ssmcp/device-identity/publisher-name`; preserve it during upgrades. Before rolling back to a binary without placeholder support, replace only the placeholder with the real device name reported on the relay.
 
 ```toml
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [background]
 targets = ["alice@first.example", "alice@second.example", "alice@third.example"]
@@ -129,7 +129,7 @@ The module creates `/data/adb/ssmcp/config.d/` with mode `0700` and preserves it
 "/phone-files" = { source = "/sdcard/Documents", mode = "0755" }
 ```
 
-Define each setting once. A duplicate key reports both source files. Rename a fragment to `.toml.disabled` to disable it. Mount changes reload after two matching 500 ms observations; invalid fragments leave the last valid mounts active. Restart after changing connection settings or `publisher_name`.
+Define each setting once. A duplicate key reports both source files. Rename a fragment to `.toml.disabled` to disable it. Mount changes reload after two matching 500 ms observations; invalid fragments leave the last valid mounts active. Restart after changing connection settings or `prefix`.
 
 **Edit configuration** continues to edit the main file. Saving validates it together with the fragments and leaves fragment contents untouched. Connection discovery and device naming also use the combined configuration. Changing a fragment invalidates a pending server identity confirmation, just as editing the main file does.
 

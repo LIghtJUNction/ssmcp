@@ -2,7 +2,7 @@
 # Create the dedicated local shared directory and select its ordinary files first.
 # This is not a recursive read-only mount. Choose ordinary non-executable files
 # with native read-only permissions; the directory mode controls only this node.
-publisher_name = "${HOSTNAME}"
+prefix = "${HOSTNAME}"
 
 [mounts]
 "/files" = { source = "shared", mode = "0500" }
