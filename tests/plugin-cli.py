@@ -237,6 +237,75 @@ for line in sys.stdin:
     run("plugin", "disable", "p2mcp")
     run("plugin", "remove", "p2mcp")
     run("config", "validate")
+    # Exercise enhanced search filters, external registry files, SHA-256 pinning, and publish workflows.
+    all_search = json.loads(run("plugin", "search").stdout)
+    assert all_search["source"] == "bundled" and all_search["total"] >= 6
+    http_only = json.loads(run("plugin", "search", "--transport", "streamable-http").stdout)
+    assert [entry["id"] for entry in http_only["plugins"]] == ["p2mcp"]
+    tag_only = json.loads(run("plugin", "search", "--tag", "official").stdout)
+    assert len(tag_only["plugins"]) >= 4
+    multi_token = json.loads(run("plugin", "search", "git stdio").stdout)
+    assert multi_token["plugins"][0]["id"] == "mcp-git"
+    run("plugin", "search", "--transport", "invalid", ok=False)
+
+    pkg = json.loads(run("plugin", "publish", file, "--package").stdout)
+    assert pkg["registry_status"] == "new" and pkg["registry_source"] == "bundled"
+    assert len(pkg["fingerprint"]) == 64 and pkg["transports"] == ["stdio"]
+
+    custom_registry = root / "custom-registry.json"
+    pub1 = json.loads(run("plugin", "publish", file, "--into-registry", custom_registry).stdout)
+    assert pub1["changed"] is True and pub1["count"] == 1 and pub1["previous_version"] is None
+    pub2 = json.loads(run("plugin", "publish", file, "--into-registry", custom_registry).stdout)
+    assert pub2["changed"] is False and pub2["previous_version"] == "1.0.0"
+
+    reg_check = json.loads(run("plugin", "validate", "--registry-file", custom_registry).stdout)
+    assert reg_check["valid"] is True and reg_check["count"] == 1 and reg_check["ids"] == ["fixture"]
+    reg_sha = reg_check["sha256"]
+    ext_search = json.loads(
+        run("plugin", "search", "--registry-file", custom_registry, "--registry-sha256", reg_sha).stdout
+    )
+    assert ext_search["source"] == "file" and [e["id"] for e in ext_search["plugins"]] == ["fixture"]
+    run("plugin", "search", "--registry-file", custom_registry, "--registry-sha256", "0" * 64, ok=False)
+    run("plugin", "search", "--registry-url", "http://example.com/registry.json", ok=False)
+    ext_inspected = json.loads(
+        run("plugin", "inspect", "fixture", "--registry-file", custom_registry).stdout
+    )
+    assert ext_inspected["id"] == "fixture"
+    run("plugin", "install", "fixture", "--registry-file", custom_registry)
+    run("plugin", "remove", "fixture")
+    # Exercise server-side wasmcp plugin manifest, snippet, registry search, and publish flows.
+    dummy_wasm = root / "demo.wasm"
+    dummy_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
+    wasm_init = json.loads(run("plugin", "wasm", "init", "demo-wasm", dummy_wasm).stdout)
+    assert wasm_init["kind"] == "wasmcp-tool" and len(wasm_init["component"]["sha256"]) == 64
+    wasm_manifest_file = root / "demo-wasm.json"
+    wasm_manifest_file.write_text(json.dumps(wasm_init, indent=2), encoding="utf-8")
+
+    wasm_val = json.loads(run("plugin", "wasm", "validate", wasm_manifest_file, "--check-file").stdout)
+    assert wasm_val["valid"] is True and wasm_val["file_checked"] is True
+    snippet = json.loads(run("plugin", "wasm", "snippet", wasm_manifest_file, "--disabled").stdout)
+    assert "[[tools.wasm]]" in snippet["toml"] and "enabled = false" in snippet["toml"]
+
+    wasm_pkg = json.loads(run("plugin", "wasm", "publish", wasm_manifest_file, "--package").stdout)
+    assert wasm_pkg["registry_status"] == "new" and "[[tools.wasm]]" in wasm_pkg["receiver_toml"]
+
+    wasm_registry = root / "wasm-registry.json"
+    wp1 = json.loads(run("plugin", "wasm", "publish", wasm_manifest_file, "--into-registry", wasm_registry).stdout)
+    assert wp1["changed"] is True and wp1["count"] == 1
+    wp2 = json.loads(run("plugin", "wasm", "publish", wasm_manifest_file, "--into-registry", wasm_registry).stdout)
+    assert wp2["changed"] is False
+
+    wcheck = json.loads(run("plugin", "wasm", "validate", "--registry-file", wasm_registry).stdout)
+    assert wcheck["valid"] is True and wcheck["ids"] == ["demo-wasm"]
+    wsearch = json.loads(
+        run("plugin", "wasm", "search", "demo", "--registry-file", wasm_registry, "--registry-sha256", wcheck["sha256"]).stdout
+    )
+    assert wsearch["total"] == 1 and wsearch["plugins"][0]["id"] == "demo-wasm"
+    winspect = json.loads(
+        run("plugin", "wasm", "inspect", "demo-wasm", "--registry-file", wasm_registry, "--fingerprint").stdout
+    )
+    assert winspect["manifest"]["id"] == "demo-wasm" and len(winspect["fingerprint"]) == 64
+
     assert config.read_bytes() == original_config and untouched.read_bytes() == original_fragment
 
 print("PASS plugin registry, manifest validation, lifecycle, conflict isolation, actual stdio tool listing and invocation")

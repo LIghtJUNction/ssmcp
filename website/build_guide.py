@@ -106,6 +106,10 @@ def plugin_cards(language: str) -> str:
     localized = {
         "p2mcp": "将已在本机运行的 p2mcp Streamable HTTP MCP 服务接入 SSMCP。",
         "desktop-commander": "将已独立安装的开源 Desktop Commander stdio MCP 程序接入 SSMCP；预设不会自动下载安装程序。",
+        "mcp-memory": "将已独立安装的官方 MCP 知识图谱记忆服务（mcp-server-memory）接入 SSMCP。",
+        "mcp-sequential-thinking": "将已独立安装的官方 MCP 分步推理服务（mcp-server-sequential-thinking）接入 SSMCP。",
+        "mcp-fetch": "将已独立安装的官方 MCP 网页抓取服务（mcp-server-fetch）接入 SSMCP。",
+        "mcp-git": "将已独立安装的官方 MCP Git 仓库服务（mcp-server-git）接入 SSMCP。",
     }
     cards = []
     ids = set()

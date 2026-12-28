@@ -9,7 +9,13 @@
       "description": "Expose an already running local p2mcp Streamable HTTP MCP server (default 127.0.0.1:7330/mcp).",
       "homepage": "https://github.com/LIghtJUNction/p2mcp",
       "config": "[mounts]\n\"/p2mcp\" = \"resource:/p2mcp\"\n\n[resources.\"/p2mcp\"]\ntype = \"streamable-http\"\nurl = \"http://127.0.0.1:7330/mcp\"\n",
-      "author": "LIghtJUNction"
+      "author": "LIghtJUNction",
+      "tags": [
+        "coding",
+        "harness",
+        "http",
+        "local"
+      ]
     },
     {
       "schema_version": 1,
@@ -19,7 +25,81 @@
       "description": "Mount the locally installed open-source Desktop Commander stdio MCP executable. Install its npm package separately; this preset does not download it.",
       "homepage": "https://github.com/wonderwhy-er/DesktopCommanderMCP",
       "config": "[mounts]\n\"/desktop-commander\" = \"resource:/desktop-commander\"\n\n[resources.\"/desktop-commander\"]\ntype = \"stdio\"\ncommand = \"desktop-commander\"\nargs = []\n",
-      "author": "wonderwhy-er"
+      "author": "wonderwhy-er",
+      "tags": [
+        "desktop",
+        "files",
+        "terminal",
+        "stdio"
+      ]
+    },
+    {
+      "schema_version": 1,
+      "id": "mcp-memory",
+      "name": "MCP Memory",
+      "version": "1.0.0",
+      "description": "Mount the locally installed official Model Context Protocol knowledge-graph memory server (mcp-server-memory). Install @modelcontextprotocol/server-memory separately.",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
+      "config": "[mounts]\n\"/mcp-memory\" = \"resource:/mcp-memory\"\n\n[resources.\"/mcp-memory\"]\ntype = \"stdio\"\ncommand = \"mcp-server-memory\"\nargs = []\n",
+      "author": "modelcontextprotocol",
+      "license": "MIT",
+      "tags": [
+        "memory",
+        "knowledge-graph",
+        "official",
+        "stdio"
+      ]
+    },
+    {
+      "schema_version": 1,
+      "id": "mcp-sequential-thinking",
+      "name": "MCP Sequential Thinking",
+      "version": "1.0.0",
+      "description": "Mount the locally installed official Model Context Protocol sequential-thinking server (mcp-server-sequential-thinking). Install @modelcontextprotocol/server-sequential-thinking separately.",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
+      "config": "[mounts]\n\"/mcp-sequential-thinking\" = \"resource:/mcp-sequential-thinking\"\n\n[resources.\"/mcp-sequential-thinking\"]\ntype = \"stdio\"\ncommand = \"mcp-server-sequential-thinking\"\nargs = []\n",
+      "author": "modelcontextprotocol",
+      "license": "MIT",
+      "tags": [
+        "reasoning",
+        "planning",
+        "official",
+        "stdio"
+      ]
+    },
+    {
+      "schema_version": 1,
+      "id": "mcp-fetch",
+      "name": "MCP Fetch",
+      "version": "1.0.0",
+      "description": "Mount the locally installed official Model Context Protocol web fetch server (mcp-server-fetch). Install mcp-server-fetch separately.",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/fetch",
+      "config": "[mounts]\n\"/mcp-fetch\" = \"resource:/mcp-fetch\"\n\n[resources.\"/mcp-fetch\"]\ntype = \"stdio\"\ncommand = \"mcp-server-fetch\"\nargs = []\n",
+      "author": "modelcontextprotocol",
+      "license": "MIT",
+      "tags": [
+        "web",
+        "fetch",
+        "official",
+        "stdio"
+      ]
+    },
+    {
+      "schema_version": 1,
+      "id": "mcp-git",
+      "name": "MCP Git",
+      "version": "1.0.0",
+      "description": "Mount the locally installed official Model Context Protocol Git server (mcp-server-git). Install mcp-server-git separately.",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/git",
+      "config": "[mounts]\n\"/mcp-git\" = \"resource:/mcp-git\"\n\n[resources.\"/mcp-git\"]\ntype = \"stdio\"\ncommand = \"mcp-server-git\"\nargs = []\n",
+      "author": "modelcontextprotocol",
+      "license": "MIT",
+      "tags": [
+        "git",
+        "coding",
+        "official",
+        "stdio"
+      ]
     }
   ]
 }

@@ -103,7 +103,7 @@ Desktop Commander offers file and terminal tools that execute under the publishe
 | `ssmcp plugin runtimes` | Discover platform-specific runtime companions separately from MCP configuration. |
 | `ssmcp plugin init ID` | Print a starter manifest; save and customize it yourself. |
 | `ssmcp plugin publish FILE` | Print validated manifest JSON for a registry submission; no upload. |
-| `ssmcp plugin validate FILE` | Validate a local manifest without installing it. |
+| `ssmcp plugin validate FILE \| --registry-file REG` | Validate a local manifest or a full registry JSON file (optional `--registry-sha256`). |
 | `ssmcp plugin install ID\|FILE [--enable]` | Install disabled by default, or explicitly enable on install. |
 | `ssmcp plugin enable ID --yes` | Enable a previously reviewed plugin. |
 | `ssmcp plugin enable-exact ID FINGERPRINT --yes` | Atomically enable only the exact installed user-reviewed manifest; unlike the registry-only reviewed action this also supports a locally imported manifest. |

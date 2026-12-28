@@ -4,6 +4,7 @@ pub(crate) mod environment;
 mod imports;
 pub(crate) mod native;
 pub(crate) mod plugin;
+mod plugin_wasm;
 pub(crate) mod sources;
 #[cfg(target_os = "linux")]
 pub(crate) mod system;

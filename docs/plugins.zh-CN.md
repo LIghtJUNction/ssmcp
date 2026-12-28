@@ -43,6 +43,10 @@ ssmcp plugin enable p2mcp --yes
 | --- | --- | --- | --- |
 | `p2mcp` | `/p2mcp` | Streamable HTTP：`http://127.0.0.1:7330/mcp` | 本机 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 已运行并使用默认 MCP 监听地址 |
 | `desktop-commander` | `/desktop-commander` | stdio：`desktop-commander` | 已独立安装和审核 [Desktop Commander 本地 MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP) 的 npm 包，发布端的 PATH 能找到该程序 |
+| `mcp-memory` | `/mcp-memory` | stdio：`mcp-server-memory` | 已独立安装官方 `@modelcontextprotocol/server-memory` |
+| `mcp-sequential-thinking` | `/mcp-sequential-thinking` | stdio：`mcp-server-sequential-thinking` | 已独立安装官方 `@modelcontextprotocol/server-sequential-thinking` |
+| `mcp-fetch` | `/mcp-fetch` | stdio：`mcp-server-fetch` | 已独立安装官方 `mcp-server-fetch` |
+| `mcp-git` | `/mcp-git` | stdio：`mcp-server-git` | 已独立安装官方 `mcp-server-git` |
 
 ### p2mcp
 
@@ -100,13 +104,13 @@ Android 的 UNIX 伴侣 `ssmcp-unix` 是独立 Magisk/KernelSU 运行时模块�
 
 | 命令 | 用途 |
 | --- | --- |
-| `ssmcp plugin search [QUERY]` | 搜索内置注册表。 |
+| `ssmcp plugin search [QUERY] [--transport T] [--tag TAG]` | 搜索内置或外部注册表（支持多词匹配、相关性排序、`--registry-file` / `--registry-url` / `--registry-sha256`）。 |
 | `ssmcp plugin list` | 枚举已安装插件及其启用/禁用状态。 |
 | `ssmcp plugin inspect ID\|FILE` | 按 ID 查看已安装清单，否则查看注册表清单；也可指定本地文件。 |
 | `ssmcp plugin inspect ID --registry` | 预览内置注册表版本，即使已安装另一版本。 |
 | `ssmcp plugin init ID` | 输出初始清单模板，再由开发者保存和编辑。 |
-| `ssmcp plugin publish FILE` | 输出已验证的注册表清单 JSON，不自动上传。 |
-| `ssmcp plugin validate FILE` | 校验本地清单，不安装。 |
+| `ssmcp plugin publish FILE [--package \| --into-registry REG]` | 输出已验证的清单 JSON；`--package` 附带 SHA-256 指纹与注册表差异；`--into-registry` 原子写入/更新本地注册表 JSON（不自动上传）。 |
+| `ssmcp plugin validate FILE \| --registry-file REG` | 校验本地清单或整份注册表 JSON（可配合 `--registry-sha256`），不安装。 |
 | `ssmcp plugin install ID\|FILE [--enable]` | 默认禁用安装；指定参数可显式启用。 |
 | `ssmcp plugin enable ID --yes` | 确认启用审核过的插件。 |
 | `ssmcp plugin disable ID` | 禁用，保留配置。 |

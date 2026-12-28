@@ -7,10 +7,19 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
+    time::Duration,
 };
 
+use axum::body::Body;
+use hyper::{Method, Request, StatusCode, client::conn::http1, header};
+use hyper_util::rt::TokioIo;
+use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use url::Position;
 
 use super::{
     Config, default_path, editor, environment::Environment, imports, sources, valid_mount,
@@ -19,10 +28,13 @@ use crate::Result;
 
 const REGISTRY: &str = include_str!("../../plugins/registry.json");
 const LIMIT: u64 = 128 * 1024;
+const REGISTRY_LIMIT: usize = 1024 * 1024;
+const REGISTRY_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const HEADER: &str = "# ssmcp-plugin-v1 ";
 const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
 
-  search [QUERY]                  Search the bundled, reviewed registry
+  search [QUERY] [--transport T] [--tag TAG]
+                                  Search the bundled or external registry
   list                            List installed plugins and whether enabled
   inspect ID|MANIFEST             Print the full manifest, including commands
   inspect ID --registry           Preview the bundled manifest
@@ -32,7 +44,11 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
   runtimes                        Discover platform-specific runtime companions (no mutation)
   init ID                         Print a developer manifest template
   validate MANIFEST               Validate a manifest (no changes)
+  validate --registry-file FILE   Validate an entire registry JSON file
   publish MANIFEST                Print reviewed registry-ready JSON; no upload
+  publish MANIFEST --package      Print manifest, SHA-256 fingerprint & registry diff
+  publish MANIFEST --into-registry FILE
+                                  Validate and insert/update manifest in a local registry JSON
   install ID|MANIFEST [--enable]   Install disabled unless explicitly enabled
   install-reviewed ID FINGERPRINT     Install disabled only if exact bundled manifest is still current
   enable ID --yes                 Activate after reviewing the manifest
@@ -45,7 +61,11 @@ const HELP: &str = r#"Usage: ssmcp [-F FILE] plugin COMMAND [OPTIONS]
                                   (enabled plugin updates require --yes)
   update-reviewed ID FINGERPRINT [--yes]  Update only if exact planned registry manifest is still current
   remove ID                       Remove the managed fragment
+  wasm COMMAND [OPTIONS]          Manage server-side wasmcp plugin manifests & registries
   --system                        Select /etc/ssmcp/config.toml, not -F FILE
+  --registry-file FILE            Use a local registry JSON file instead of bundled
+  --registry-url HTTPS_URL        Fetch a read-only HTTPS registry JSON (explicit opt-in)
+  --registry-sha256 HEX           Verify SHA-256 of --registry-file or --registry-url
   --json                          Explicitly request normal JSON output
 
 Plugins contain only namespaced mount and MCP resource declarations in a
@@ -72,10 +92,12 @@ struct Manifest {
     author: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     license: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     config: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registry {
     schema_version: u32,
@@ -117,6 +139,25 @@ impl Manifest {
             || self.homepage.len() > 2048
         {
             return Err("plugin homepage must be an HTTPS URL without credentials".into());
+        }
+        for (field, value) in [("author", &self.author), ("license", &self.license)] {
+            if let Some(text) = value
+                && (text.trim().is_empty()
+                    || text.len() > 128
+                    || text.chars().any(char::is_control))
+            {
+                return Err(format!("invalid plugin {field}").into());
+            }
+        }
+        if self.tags.len() > 16 {
+            return Err("plugin may declare at most 16 tags".into());
+        }
+        let mut seen_tags = BTreeSet::new();
+        for tag in &self.tags {
+            check_tag(tag)?;
+            if !seen_tags.insert(tag.as_str()) {
+                return Err(format!("duplicate plugin tag {tag:?}").into());
+            }
         }
         if self.config.is_empty()
             || self.config.len() as u64 > LIMIT / 2
@@ -260,6 +301,21 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn check_tag(tag: &str) -> Result<()> {
+    let bytes = tag.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 32
+        || bytes[0] == b'-'
+        || bytes[bytes.len() - 1] == b'-'
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+    {
+        return Err("plugin tag must be 1-32 lowercase ASCII letters, digits and hyphens".into());
+    }
+    Ok(())
+}
+
 fn descendant(path: &str, root: &str) -> bool {
     path.strip_prefix(root)
         .is_some_and(|suffix| suffix.starts_with('/'))
@@ -334,19 +390,177 @@ fn p2mcp_port(manifest: &Manifest) -> Option<u16> {
     (p2mcp_manifest(port).ok().as_ref() == Some(manifest)).then_some(port)
 }
 
-fn registry() -> Result<BTreeMap<String, Manifest>> {
-    let registry: Registry = serde_json::from_str(REGISTRY)?;
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    data_encoding::HEXLOWER.encode(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}
+
+pub(super) fn verify_sha256(bytes: &[u8], expected: &str) -> Result<String> {
+    let normalized = expected.trim().to_ascii_lowercase();
+    if normalized.len() != 64
+        || !normalized
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err("registry SHA-256 must be a 64-character hex digest".into());
+    }
+    let actual = sha256_hex(bytes);
+    if actual != normalized {
+        return Err(
+            format!("registry SHA-256 mismatch: expected {normalized}, got {actual}").into(),
+        );
+    }
+    Ok(actual)
+}
+
+fn parse_registry_bytes(
+    bytes: &[u8],
+    label: &str,
+) -> Result<(Registry, BTreeMap<String, Manifest>)> {
+    if bytes.len() > REGISTRY_LIMIT {
+        return Err(format!("{label} registry exceeds 1 MiB size limit").into());
+    }
+    let registry: Registry = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid {label} registry JSON: {error}"))?;
     if registry.schema_version != 1 {
-        return Err("unsupported bundled registry schema".into());
+        return Err(format!("unsupported {label} registry schema").into());
     }
     let mut map = BTreeMap::new();
-    for plugin in registry.plugins {
+    for plugin in &registry.plugins {
         plugin.validate()?;
-        if map.insert(plugin.id.clone(), plugin).is_some() {
-            return Err("duplicate plugin id in bundled registry".into());
+        if map.insert(plugin.id.clone(), plugin.clone()).is_some() {
+            return Err(format!("duplicate plugin id {:?} in {label} registry", plugin.id).into());
         }
     }
-    Ok(map)
+    Ok((registry, map))
+}
+
+pub(super) fn read_registry_file_bytes(path: &Path) -> Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() {
+        return Err("registry path must be a regular file, not a symlink or directory".into());
+    }
+    if metadata.len() as usize > REGISTRY_LIMIT {
+        return Err("registry file exceeds 1 MiB size limit".into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(REGISTRY_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > REGISTRY_LIMIT {
+        return Err("registry file exceeds 1 MiB size limit".into());
+    }
+    Ok(bytes)
+}
+
+fn validate_registry_url(raw: &str) -> Result<url::Url> {
+    let parsed = url::Url::parse(raw).map_err(|_| "invalid registry URL")?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || raw.len() > 2048
+    {
+        return Err("registry URL must be an HTTPS URL without credentials".into());
+    }
+    Ok(parsed)
+}
+
+async fn fetch_https_registry_async(raw: &str) -> Result<Vec<u8>> {
+    let parsed = validate_registry_url(raw)?;
+    let host = parsed
+        .host_str()
+        .ok_or("registry URL missing host")?
+        .to_owned();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let stream = TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|error| format!("failed to connect to registry host: {error}"))?;
+    let tls = ClientConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "registry TLS configuration failed")?
+        .with_root_certificates(RootCertStore::from_iter(
+            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+        ))
+        .with_no_client_auth();
+    let server_name = ServerName::try_from(host).map_err(|_| "invalid registry TLS server name")?;
+    let stream = TlsConnector::from(Arc::new(tls))
+        .connect(server_name, stream)
+        .await
+        .map_err(|error| format!("registry TLS verification failed: {error}"))?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|error| format!("registry HTTP handshake failed: {error}"))?;
+    let driver = tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(&parsed[Position::BeforePath..Position::AfterQuery])
+        .header(
+            header::HOST,
+            &parsed[Position::BeforeHost..Position::AfterPort],
+        )
+        .header(header::ACCEPT, "application/json")
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(
+            header::USER_AGENT,
+            format!("ssmcp/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .header(header::CONNECTION, "close")
+        .body(Body::empty())
+        .map_err(|_| "invalid registry HTTP request")?;
+    let response = sender
+        .send_request(request)
+        .await
+        .map_err(|error| format!("registry HTTP request failed: {error}"))?;
+    if response.status().is_redirection() {
+        driver.abort();
+        return Err("registry redirects are not accepted; provide the direct HTTPS URL".into());
+    }
+    if response.status() != StatusCode::OK {
+        driver.abort();
+        return Err(format!("registry returned HTTP {}", response.status().as_u16()).into());
+    }
+    let bytes = axum::body::to_bytes(Body::new(response.into_body()), REGISTRY_LIMIT)
+        .await
+        .map_err(|_| "failed to read registry response or exceeded 1 MiB limit")?;
+    driver.abort();
+    Ok(bytes.to_vec())
+}
+
+pub(super) fn fetch_https_registry(raw: &str) -> Result<Vec<u8>> {
+    validate_registry_url(raw)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        tokio::time::timeout(REGISTRY_FETCH_TIMEOUT, fetch_https_registry_async(raw))
+            .await
+            .map_err(|_| "registry fetch timed out".into())
+            .and_then(|result| result)
+    })
+}
+
+fn registry() -> Result<BTreeMap<String, Manifest>> {
+    Ok(parse_registry_bytes(REGISTRY.as_bytes(), "bundled")?.1)
+}
+
+fn load_registry(options: &Options) -> Result<(BTreeMap<String, Manifest>, &'static str)> {
+    if let Some(path) = &options.registry_file {
+        let bytes = read_registry_file_bytes(Path::new(path))?;
+        if let Some(expected) = &options.registry_sha256 {
+            verify_sha256(&bytes, expected)?;
+        }
+        return Ok((parse_registry_bytes(&bytes, "file")?.1, "file"));
+    }
+    if let Some(url) = &options.registry_url {
+        let bytes = fetch_https_registry(url)?;
+        if let Some(expected) = &options.registry_sha256 {
+            verify_sha256(&bytes, expected)?;
+        }
+        return Ok((parse_registry_bytes(&bytes, "url")?.1, "url"));
+    }
+    Ok((registry()?, "bundled"))
 }
 
 fn read_regular(path: &Path) -> Result<Option<String>> {
@@ -403,11 +617,78 @@ fn declared_mounts(manifest: &Manifest) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn declared_transports(manifest: &Manifest) -> Vec<String> {
+    let mut transports = BTreeSet::new();
+    if let Ok(fields) = toml::from_str::<toml::Table>(&manifest.config)
+        && let Some(resources) = fields.get("resources").and_then(toml::Value::as_table)
+    {
+        for resource in resources.values() {
+            if let Some(kind) = resource.get("type").and_then(toml::Value::as_str) {
+                transports.insert(if kind == "http" {
+                    "streamable-http".to_owned()
+                } else {
+                    kind.to_owned()
+                });
+            }
+        }
+    }
+    transports.into_iter().collect()
+}
+
+fn normalize_transport_filter(raw: &str) -> Result<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "stdio" => Ok("stdio".into()),
+        "streamable-http" | "http" => Ok("streamable-http".into()),
+        _ => Err("unsupported --transport filter (expected stdio or streamable-http)".into()),
+    }
+}
+
+fn search_rank(manifest: &Manifest, query: &str, transports: &[String]) -> Option<u8> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let id = manifest.id.to_ascii_lowercase();
+    let name = manifest.name.to_ascii_lowercase();
+    let description = manifest.description.to_ascii_lowercase();
+    let author = manifest
+        .author
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let tags: Vec<String> = manifest
+        .tags
+        .iter()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let haystack = format!(
+        "{id} {name} {description} {author} {} {}",
+        tags.join(" "),
+        transports.join(" ")
+    );
+    if !query
+        .split_whitespace()
+        .all(|token| haystack.contains(token))
+    {
+        return None;
+    }
+    if id == query {
+        Some(0)
+    } else if id.starts_with(query) {
+        Some(1)
+    } else if name.contains(query) || tags.iter().any(|t| t == query) {
+        Some(2)
+    } else {
+        Some(3)
+    }
+}
+
 fn summary(manifest: &Manifest) -> Value {
     json!({"id":manifest.id, "name":manifest.name, "version":manifest.version,
         "description":manifest.description,"homepage":manifest.homepage,
         "author":manifest.author, "license":manifest.license,
+        "tags":manifest.tags, "transports":declared_transports(manifest),
         "mounts":declared_mounts(manifest),
+        "fingerprint":fingerprint(manifest).ok(),
         "kind":"mcp-resource", "runtime_status":"not_checked",
         "configurable":p2mcp_port(manifest).is_some()})
 }
@@ -831,14 +1112,34 @@ struct Options {
     registry: bool,
     update_preview: bool,
     fingerprint: bool,
+    package: bool,
+    registry_file: Option<String>,
+    registry_url: Option<String>,
+    registry_sha256: Option<String>,
+    transport: Option<String>,
+    tag: Option<String>,
+    into_registry: Option<String>,
     operands: Vec<String>,
+}
+
+pub(super) fn next_flag_value(args: &[OsString], index: &mut usize, flag: &str) -> Result<String> {
+    *index += 1;
+    let value = args
+        .get(*index)
+        .ok_or_else(|| format!("missing value for {flag}"))?
+        .to_str()
+        .ok_or("plugin arguments must be UTF-8")?;
+    Ok(value.to_owned())
 }
 
 fn options(action: &str, args: &[OsString]) -> Result<Options> {
     let mut options = Options::default();
     let mut positional = false;
-    for arg in args {
-        let arg = arg.to_str().ok_or("plugin arguments must be UTF-8")?;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index]
+            .to_str()
+            .ok_or("plugin arguments must be UTF-8")?;
         match arg {
             _ if positional => options.operands.push(arg.to_owned()),
             "--" => positional = true,
@@ -866,22 +1167,84 @@ fn options(action: &str, args: &[OsString]) -> Result<Options> {
             "--update" if action == "inspect" && !options.update_preview && !options.registry => {
                 options.update_preview = true
             }
+            "--registry-file"
+                if matches!(
+                    action,
+                    "search" | "inspect" | "install" | "update" | "publish" | "validate"
+                ) && options.registry_file.is_none()
+                    && options.registry_url.is_none() =>
+            {
+                options.registry_file = Some(next_flag_value(args, &mut index, "--registry-file")?);
+            }
+            "--registry-url"
+                if matches!(
+                    action,
+                    "search" | "inspect" | "install" | "update" | "publish"
+                ) && options.registry_url.is_none()
+                    && options.registry_file.is_none() =>
+            {
+                options.registry_url = Some(next_flag_value(args, &mut index, "--registry-url")?);
+            }
+            "--registry-sha256"
+                if matches!(
+                    action,
+                    "search" | "inspect" | "install" | "update" | "publish" | "validate"
+                ) && options.registry_sha256.is_none() =>
+            {
+                options.registry_sha256 =
+                    Some(next_flag_value(args, &mut index, "--registry-sha256")?);
+            }
+            "--transport" if action == "search" && options.transport.is_none() => {
+                let raw = next_flag_value(args, &mut index, "--transport")?;
+                options.transport = Some(normalize_transport_filter(&raw)?);
+            }
+            "--tag" if action == "search" && options.tag.is_none() => {
+                let raw = next_flag_value(args, &mut index, "--tag")?;
+                let normalized = raw.trim().to_ascii_lowercase();
+                check_tag(&normalized)?;
+                options.tag = Some(normalized);
+            }
+            "--package"
+                if action == "publish" && !options.package && options.into_registry.is_none() =>
+            {
+                options.package = true;
+            }
+            "--into-registry"
+                if action == "publish" && options.into_registry.is_none() && !options.package =>
+            {
+                options.into_registry = Some(next_flag_value(args, &mut index, "--into-registry")?);
+            }
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown plugin option {flag:?}").into());
             }
             operand => options.operands.push(operand.to_owned()),
         }
+        index += 1;
+    }
+    if options.registry_sha256.is_some()
+        && options.registry_file.is_none()
+        && options.registry_url.is_none()
+    {
+        return Err("--registry-sha256 requires --registry-file or --registry-url".into());
     }
     let count = options.operands.len();
     let expected = match action {
         "list" | "runtimes" => count == 0,
         "search" => count <= 1,
+        "validate" => {
+            if options.registry_file.is_some() {
+                count == 0
+            } else {
+                count == 1
+            }
+        }
         "update" => (1..=2).contains(&count),
         "configure-port" => count == 3,
         "configure" => count == 4,
         "enable-reviewed" | "enable-exact" | "install-reviewed" | "update-reviewed" => count == 2,
-        "inspect" | "config" | "init" | "validate" | "publish" | "install" | "enable"
-        | "disable" | "remove" => count == 1,
+        "inspect" | "config" | "init" | "publish" | "install" | "enable" | "disable" | "remove" => {
+            count == 1
+        }
         _ => return Err("unknown plugin command; use ssmcp plugin --help".into()),
     };
     if !expected {
@@ -896,6 +1259,9 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
         return Ok(ExitCode::SUCCESS);
     }
     let action = args[0].to_str().ok_or("plugin command must be UTF-8")?;
+    if action == "wasm" {
+        return super::plugin_wasm::command(&args[1..]);
+    }
     let options = options(action, &args[1..])?;
     if options.system && explicit.is_some() {
         return Err("choose -F FILE or --system".into());
@@ -933,15 +1299,45 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
     {
         return Err("explicit -F FILE must select an existing main configuration file".into());
     }
-    let registry = registry()?;
+    let (registry, registry_source) = if action == "validate" && options.registry_file.is_some() {
+        (BTreeMap::new(), "file")
+    } else {
+        load_registry(&options)?
+    };
     let output = match action {
         "search" => {
             let query = options
                 .operands
                 .first()
-                .map_or(String::new(), |s| s.to_lowercase());
-            json!({"plugins":registry.values().filter(|m| format!("{} {} {}",m.id,m.name,m.description)
-                .to_lowercase().contains(&query)).map(summary).collect::<Vec<_>>()})
+                .map_or(String::new(), |s| s.trim().to_ascii_lowercase());
+            let mut matched: Vec<(u8, &Manifest)> = registry
+                .values()
+                .filter_map(|manifest| {
+                    let transports = declared_transports(manifest);
+                    if let Some(expected) = &options.transport
+                        && !transports.iter().any(|t| t == expected)
+                    {
+                        return None;
+                    }
+                    if let Some(expected_tag) = &options.tag
+                        && !manifest
+                            .tags
+                            .iter()
+                            .any(|t| t.eq_ignore_ascii_case(expected_tag))
+                    {
+                        return None;
+                    }
+                    let rank = search_rank(manifest, &query, &transports)?;
+                    Some((rank, manifest))
+                })
+                .collect();
+            matched.sort_by(|(a_rank, a), (b_rank, b)| a_rank.cmp(b_rank).then(a.id.cmp(&b.id)));
+            let plugins: Vec<Value> = matched.into_iter().map(|(_, m)| summary(m)).collect();
+            json!({
+                "plugins": plugins,
+                "total": plugins.len(),
+                "source": registry_source
+            })
         }
         "list" => list(&directory)?,
         "config" => {
@@ -976,12 +1372,15 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
                     None
                 };
                 registry_update_manifest(operand, local.as_ref().map(|p| &p.manifest), &registry)?
-            } else if options.registry {
+            } else if options.registry
+                || options.registry_file.is_some()
+                || options.registry_url.is_some()
+            {
                 check_id(operand)?;
                 registry
                     .get(operand)
                     .cloned()
-                    .ok_or("plugin is not in the bundled registry")?
+                    .ok_or("plugin is not in the selected registry")?
             } else if check_id(operand).is_ok() && ensure_directory(&directory, false)? {
                 installed(&directory, operand)?
                     .map(|p| p.manifest)
@@ -996,10 +1395,99 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
             }
         }
         "validate" => {
-            let manifest = manifest_file(Path::new(&options.operands[0]))?;
-            json!({"valid":true,"id":manifest.id,"version":manifest.version})
+            if let Some(reg_path) = &options.registry_file {
+                let bytes = read_registry_file_bytes(Path::new(reg_path))?;
+                let digest = if let Some(expected) = &options.registry_sha256 {
+                    verify_sha256(&bytes, expected)?
+                } else {
+                    sha256_hex(&bytes)
+                };
+                let (parsed, map) = parse_registry_bytes(&bytes, "file")?;
+                let ids: Vec<&str> = parsed.plugins.iter().map(|p| p.id.as_str()).collect();
+                json!({
+                    "valid": true,
+                    "schema_version": parsed.schema_version,
+                    "count": map.len(),
+                    "sha256": digest,
+                    "ids": ids
+                })
+            } else {
+                let manifest = manifest_file(Path::new(&options.operands[0]))?;
+                json!({"valid":true,"id":manifest.id,"version":manifest.version})
+            }
         }
-        "publish" => serde_json::to_value(manifest_file(Path::new(&options.operands[0]))?)?,
+        "publish" => {
+            let manifest = manifest_file(Path::new(&options.operands[0]))?;
+            if let Some(target_path) = &options.into_registry {
+                let target = Path::new(target_path);
+                let mut reg = match fs::symlink_metadata(target) {
+                    Ok(meta) => {
+                        if !meta.file_type().is_file() {
+                            return Err("target registry path must be a regular file".into());
+                        }
+                        let bytes = read_registry_file_bytes(target)?;
+                        parse_registry_bytes(&bytes, "target")?.0
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Registry {
+                        schema_version: 1,
+                        plugins: Vec::new(),
+                    },
+                    Err(error) => return Err(error.into()),
+                };
+                let mut previous_version = None;
+                let mut changed = true;
+                if let Some(existing) = reg.plugins.iter_mut().find(|p| p.id == manifest.id) {
+                    previous_version = Some(existing.version.clone());
+                    if *existing == manifest {
+                        changed = false;
+                    } else {
+                        *existing = manifest.clone();
+                    }
+                } else {
+                    reg.plugins.push(manifest.clone());
+                }
+                let mut serialized = serde_json::to_string_pretty(&reg)?;
+                serialized.push('\n');
+                parse_registry_bytes(serialized.as_bytes(), "updated")?;
+                if changed {
+                    if let Some(parent) = target.parent()
+                        && !parent.as_os_str().is_empty()
+                    {
+                        fs::create_dir_all(parent)?;
+                    }
+                    editor::replace(target, &serialized)?;
+                }
+                json!({
+                    "action": "publish-into-registry",
+                    "id": manifest.id,
+                    "version": manifest.version,
+                    "previous_version": previous_version,
+                    "fingerprint": fingerprint(&manifest)?,
+                    "registry_path": target,
+                    "changed": changed,
+                    "count": reg.plugins.len()
+                })
+            } else if options.package {
+                let existing = registry.get(&manifest.id);
+                let status = match existing {
+                    None => "new",
+                    Some(old) if old == &manifest => "unchanged",
+                    Some(_) => "update",
+                };
+                json!({
+                    "manifest": manifest,
+                    "fingerprint": fingerprint(&manifest)?,
+                    "mounts": declared_mounts(&manifest),
+                    "transports": declared_transports(&manifest),
+                    "registry_source": registry_source,
+                    "registry_status": status,
+                    "existing_version": existing.map(|m| m.version.as_str()),
+                    "install_command": format!("ssmcp plugin install ./{}.json", manifest.id)
+                })
+            } else {
+                serde_json::to_value(manifest)?
+            }
+        }
         "init" => {
             let id = &options.operands[0];
             check_id(id)?;
@@ -1012,6 +1500,7 @@ pub(crate) fn command(args: &[OsString], explicit: Option<&Path>) -> Result<Exit
                 homepage: "https://example.com/".into(),
                 author: None,
                 license: None,
+                tags: vec!["stdio".into()],
                 config: format!(
                     "[mounts]\n\"/{id}\" = \"resource:/{id}\"\n\n[resources.\"/{id}\"]\ntype = \"stdio\"\ncommand = \"my-mcp-server\"\nargs = []\n"
                 ),
@@ -1234,6 +1723,7 @@ mod tests {
             homepage: "https://example.com/".into(),
             author: None,
             license: None,
+            tags: Vec::new(),
             config: config.into(),
         }
     }
@@ -1302,5 +1792,72 @@ mod tests {
         for id in ["../escape", "test/other", "_users", "Bad", "test-", ""] {
             assert!(check_id(id).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn bundled_registry_includes_expanded_official_presets() {
+        let registry = registry().unwrap();
+        for id in [
+            "p2mcp",
+            "desktop-commander",
+            "mcp-memory",
+            "mcp-sequential-thinking",
+            "mcp-fetch",
+            "mcp-git",
+        ] {
+            let plugin = registry.get(id).expect(id);
+            assert!(!plugin.tags.is_empty(), "{id} should declare tags");
+            assert!(!declared_transports(plugin).is_empty());
+        }
+    }
+
+    #[test]
+    fn manifest_validates_tags_and_rejects_duplicates_or_bad_format() {
+        let mut ok = manifest(VALID);
+        ok.tags = vec!["coding".into(), "mcp-2".into()];
+        assert!(ok.validate().is_ok());
+
+        let mut dup = manifest(VALID);
+        dup.tags = vec!["coding".into(), "coding".into()];
+        assert!(dup.validate().is_err());
+
+        for bad in ["", "Upper", "-lead", "trail-", "bad space", "a/b"] {
+            let mut m = manifest(VALID);
+            m.tags = vec![bad.into()];
+            assert!(m.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn search_ranking_prefers_exact_and_prefix_matches_and_multi_token() {
+        let reg = registry().unwrap();
+        let p2mcp = &reg["p2mcp"];
+        let git = &reg["mcp-git"];
+        assert_eq!(
+            search_rank(p2mcp, "p2mcp", &declared_transports(p2mcp)),
+            Some(0)
+        );
+        assert_eq!(
+            search_rank(p2mcp, "p2m", &declared_transports(p2mcp)),
+            Some(1)
+        );
+        assert_eq!(
+            search_rank(git, "git stdio", &declared_transports(git)),
+            Some(3)
+        );
+        assert_eq!(
+            search_rank(p2mcp, "git stdio", &declared_transports(p2mcp)),
+            None
+        );
+    }
+
+    #[test]
+    fn registry_url_rejects_non_https_and_credentials() {
+        assert!(validate_registry_url("https://example.com/registry.json").is_ok());
+        assert!(validate_registry_url("http://example.com/registry.json").is_err());
+        assert!(validate_registry_url("https://user:pass@example.com/registry.json").is_err());
+        assert!(verify_sha256(b"hello", "not-a-digest").is_err());
+        let expected = sha256_hex(b"hello");
+        assert_eq!(verify_sha256(b"hello", &expected).unwrap(), expected);
     }
 }

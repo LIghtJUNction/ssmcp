@@ -63,3 +63,16 @@ rustup target add wasm32-wasip2
 cargo build --manifest-path examples/wasmcp-plugin/Cargo.toml --release --target wasm32-wasip2
 ssmcpd --inspect-wasm examples/wasmcp-plugin/target/wasm32-wasip2/release/ssmcp_wasmcp_example.wasm
 ```
+
+## Managing `wasmcp` Manifests and Registries via CLI
+
+```sh
+ssmcp plugin wasm init my-tool path/to/my-tool.wasm > my-tool.json
+ssmcp plugin wasm validate my-tool.json --check-file
+ssmcp plugin wasm snippet my-tool.json --disabled
+ssmcp plugin wasm publish my-tool.json --package
+ssmcp plugin wasm publish my-tool.json --into-registry plugins/wasmcp-registry.json
+ssmcp plugin wasm search --registry-file plugins/wasmcp-registry.json
+```
+
+`validate --check-file` verifies the manifest schema and the `.wasm` file's SHA-256 digest; `snippet` renders a ready-to-paste `[[tools.wasm]]` block for `receiver.toml`; `search`, `inspect`, and `publish` support `--registry-file`, explicit HTTPS `--registry-url`, and `--registry-sha256` integrity pinning.

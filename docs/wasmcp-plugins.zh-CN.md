@@ -63,3 +63,16 @@ rustup target add wasm32-wasip2
 cargo build --manifest-path examples/wasmcp-plugin/Cargo.toml --release --target wasm32-wasip2
 ssmcpd --inspect-wasm examples/wasmcp-plugin/target/wasm32-wasip2/release/ssmcp_wasmcp_example.wasm
 ```
+
+## 通过 `ssmcp plugin wasm` 管理清单与注册表
+
+```sh
+ssmcp plugin wasm init my-tool path/to/my-tool.wasm > my-tool.json
+ssmcp plugin wasm validate my-tool.json --check-file
+ssmcp plugin wasm snippet my-tool.json --disabled
+ssmcp plugin wasm publish my-tool.json --package
+ssmcp plugin wasm publish my-tool.json --into-registry plugins/wasmcp-registry.json
+ssmcp plugin wasm search --registry-file plugins/wasmcp-registry.json
+```
+
+`validate --check-file` 会校验清单 Schema 并核对 `.wasm` 组件文件的真实 SHA-256；`snippet` 可直接生成 `receiver.toml` 的 `[[tools.wasm]]` 片段；`search` / `inspect` / `publish` 均支持 `--registry-file`、`--registry-url`（仅 HTTPS）与 `--registry-sha256` 完整性校验。
