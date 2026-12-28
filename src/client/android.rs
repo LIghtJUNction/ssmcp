@@ -106,7 +106,7 @@ fn ensure_named_config(path: &Path) -> Result<()> {
         .publisher_name()
         .is_none()
     {
-        document["publisher_name"] = toml_edit::value(crate::config::HOSTNAME_PUBLISHER);
+        document["prefix"] = toml_edit::value(crate::config::HOSTNAME_PUBLISHER);
     }
     let updated = document.to_string();
     if updated != contents {
@@ -1808,7 +1808,7 @@ ca_file = "receiver.pem"
         let saved = fs::read_to_string(&path).unwrap();
         let document = saved.parse::<toml_edit::DocumentMut>().unwrap();
         assert_eq!(
-            document["publisher_name"].as_str(),
+            document["prefix"].as_str(),
             Some(crate::config::HOSTNAME_PUBLISHER)
         );
         assert_eq!(document["mounts"]["/custom"].as_str(), Some(""));
