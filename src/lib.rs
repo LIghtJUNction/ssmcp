@@ -8,6 +8,7 @@ mod publisher_oauth;
 mod qr;
 mod server_trust;
 mod shell_program;
+mod sync;
 mod tunnel;
 mod update;
 mod wait_event;

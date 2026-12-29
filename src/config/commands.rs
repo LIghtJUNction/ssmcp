@@ -281,8 +281,10 @@ fn parse_options(action: &str, args: &[OsString]) -> Result<Options> {
         "scan" => None,
         _ => Some(0),
     };
-    if expected.is_some_and(|count| result.operands.len() != count) {
-        return Err(format!("{action} expects {} operand(s)", expected.unwrap()).into());
+    if let Some(count) = expected
+        && result.operands.len() != count
+    {
+        return Err(format!("{action} expects {count} operand(s)").into());
     }
     if result.force && result.output.is_none() {
         return Err("--force requires --output".into());

@@ -10,6 +10,7 @@ mod transfer;
 pub(crate) use shell::{ReadFile, render_read};
 pub(crate) use transfer::byte_range;
 
+use crate::sync::RwLockExt;
 use axum::{
     body::Body,
     extract::Request,
@@ -125,7 +126,7 @@ impl PublisherProxy {
     }
 
     pub(crate) fn replace_mounts(&self, mounts: Mounts) {
-        let mut current = self.current.write().expect("publisher proxy lock");
+        let mut current = self.current.write_unpoisoned();
         let proxy = Arc::new(Proxy {
             mounts,
             export_slots: export::slots(),
@@ -156,15 +157,14 @@ impl PublisherProxy {
 
     /// Run the same absolute-path filesystem operation used by the online shell.
     pub(crate) async fn filesystem(self: &Arc<Self>, command: &str) -> Result<serde_json::Value> {
-        let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+        let proxy = Arc::clone(&self.current.read_unpoisoned());
         let mut filesystem = proxy.filesystem.lock().await;
         filesystem.run(&proxy, command, None).await
     }
 
     pub(crate) fn invalidate_network(&self) {
         self.current
-            .read()
-            .expect("publisher proxy lock")
+            .read_unpoisoned()
             .transports
             .network
             .invalidate();
@@ -172,8 +172,7 @@ impl PublisherProxy {
 
     pub(crate) fn configure_network(&self, connection: network::RelayConnection) {
         self.current
-            .read()
-            .expect("publisher proxy lock")
+            .read_unpoisoned()
             .transports
             .network
             .configure(connection);
@@ -193,7 +192,7 @@ impl PublisherProxy {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let service = service_fn(move |request| {
-            let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+            let proxy = Arc::clone(&self.current.read_unpoisoned());
             let auth = Arc::clone(&auth);
             async move {
                 let request = request.map(Body::new);
@@ -224,7 +223,7 @@ impl PublisherProxy {
     ) -> Result<()> {
         let service = service_fn(move |request| {
             // Keep one generation for the request, including the lifetime of its response body.
-            let proxy = Arc::clone(&self.current.read().expect("publisher proxy lock"));
+            let proxy = Arc::clone(&self.current.read_unpoisoned());
             let owner_terminal = owner_terminal.clone();
             async move {
                 let request = request.map(Body::new);
@@ -956,7 +955,7 @@ mod tests {
                 },
             ),
         ]));
-        let state = proxy.current.read().unwrap().clone();
+        let _state = proxy.current.read_unpoisoned().clone();
         let body=serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":mcp::metadata("test"),"name":"shell","arguments":{"command":"exec /backend/wait {}"}}}).to_string();
         let (mut peer, local) = duplex(4096);
         let mut connection = tokio::spawn(proxy.serve(local));

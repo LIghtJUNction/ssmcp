@@ -30,7 +30,10 @@ use std::{
     convert::Infallible,
     net::SocketAddr,
     path::Path,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -57,9 +60,13 @@ use crate::{
     Result,
     config::{Mount, Mounts, canonical_mount, valid_mount, valid_publisher},
     proxy::{Proxy, strip_hop_headers},
+    sync::MutexExt,
 };
+use tokio_util::sync::CancellationToken;
 
 const MAX_HTTPS_CONNECTIONS: usize = 8192;
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+const DEFAULT_SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
 const MAX_IDLE_CHANNELS_PER_PUBLISHER: usize = 32;
 const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATIC_PREFIX: &str = "_auto-";
@@ -106,7 +113,7 @@ struct Lease(Arc<Publisher>);
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let mut owner = self.0.owner.lock().expect("tunnel owner poisoned");
+        let mut owner = self.0.owner.lock_unpoisoned();
         if let Some((_, channels)) = owner.as_mut() {
             *channels -= 1;
         }
@@ -116,30 +123,27 @@ impl Drop for Lease {
 impl Publisher {
     fn connected(&self) -> bool {
         self.owner
-            .lock()
-            .expect("tunnel owner poisoned")
+            .lock_unpoisoned()
             .as_ref()
             .is_some_and(|(_, channels)| *channels > 0)
     }
 
     fn tunnel(&self) -> Option<HeaderValue> {
         self.owner
-            .lock()
-            .expect("tunnel owner poisoned")
+            .lock_unpoisoned()
             .as_ref()
             .map(|(id, _)| id.clone())
     }
 
     fn accepts(&self, session: &HeaderValue) -> bool {
         self.owner
-            .lock()
-            .expect("tunnel owner poisoned")
+            .lock_unpoisoned()
             .as_ref()
             .is_none_or(|(current, _)| current == session)
     }
 
     fn claim(self: &Arc<Self>, session: HeaderValue) -> Option<Lease> {
-        let mut owner = self.owner.lock().expect("tunnel owner poisoned");
+        let mut owner = self.owner.lock_unpoisoned();
         match owner.as_mut() {
             None => *owner = Some((session, 1)),
             Some((current, channels)) if *current == session => *channels += 1,
@@ -159,7 +163,7 @@ impl Publisher {
 
     fn park_with_ack(&self, confirm_start: bool) -> Result<oneshot::Receiver<Assignment>> {
         let (send, receive) = oneshot::channel();
-        let mut idle = self.idle.lock().expect("idle tunnel pool poisoned");
+        let mut idle = self.idle.lock_unpoisoned();
         idle.retain(|(sender, _)| !sender.is_closed());
         if idle.len() >= MAX_IDLE_CHANNELS_PER_PUBLISHER {
             return Err("idle tunnel pool full".into());
@@ -172,7 +176,7 @@ impl Publisher {
     async fn give(&self, codec: Codec, wire: Option<WireTap>) -> Option<DuplexStream> {
         let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
         loop {
-            let next = self.idle.lock().expect("idle tunnel pool poisoned").pop();
+            let next = self.idle.lock_unpoisoned().pop();
             if let Some((next, confirm_start)) = next {
                 let (local, remote) = duplex(codec.capacity());
                 let (started_tx, started_rx) = if confirm_start {
@@ -247,6 +251,7 @@ pub(super) struct Relay {
     transfers: transfer::Transfers,
     networks: network::Networks,
     tools: Arc<tools::ToolRegistry>,
+    draining: AtomicBool,
 }
 
 pub(crate) struct Server {
@@ -311,6 +316,7 @@ impl Server {
                 transfers: transfer::Transfers::new(transfer_policy),
                 networks: crate::tunnel::server::network::Networks::default(),
                 tools: Arc::new(tools::ToolRegistry::default()),
+                draining: AtomicBool::new(false),
             }),
         })
     }
@@ -334,22 +340,54 @@ impl Server {
         Ok(self)
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn run(self) -> Result<()> {
+        self.run_until_shutdown(std::future::pending(), DEFAULT_SHUTDOWN_DRAIN)
+            .await
+    }
+
+    pub(crate) async fn run_until_shutdown<F>(
+        self,
+        shutdown: F,
+        drain_timeout: Duration,
+    ) -> Result<()>
+    where
+        F: std::future::Future<Output = Result<()>>,
+    {
         let listener = TcpListener::bind(self.address).await?;
         eprintln!("ssmcpd HTTPS on {}", listener.local_addr()?);
-        reap_relay_state(Arc::downgrade(&self.relay));
+        let shutdown_token = CancellationToken::new();
+        reap_relay_state(Arc::downgrade(&self.relay), shutdown_token.child_token());
         let limit = Arc::new(Semaphore::new(MAX_HTTPS_CONNECTIONS));
         let mut connections = JoinSet::new();
-        loop {
+        tokio::pin!(shutdown);
+        let shutdown_result = loop {
             tokio::select! {
+                result = &mut shutdown => {
+                    break result;
+                }
                 accepted = listener.accept() => {
-                    let (stream, _) = accepted?;
+                    let (stream, _) = match accepted {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
+                            eprintln!("ssmcpd: accept error: {error}");
+                            tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                            continue;
+                        }
+                    };
                     let _ = stream.set_nodelay(true);
                     if let Ok(permit) = limit.clone().try_acquire_owned() {
-                        let (tls, relay) = (self.tls.clone(), self.relay.clone());
+                        let (tls, relay, conn_shutdown) = (
+                            self.tls.clone(),
+                            self.relay.clone(),
+                            shutdown_token.child_token(),
+                        );
                         connections.spawn(async move {
                             let permit = Arc::new(permit);
-                            let stream = timeout(IO_TIMEOUT, tls.accept(stream)).await??;
+                            let stream = tokio::select! {
+                                accepted = timeout(IO_TIMEOUT, tls.accept(stream)) => accepted??,
+                                () = conn_shutdown.cancelled() => return Ok(()),
+                            };
                             let service = service_fn(move |request| {
                                 let relay = relay.clone();
                                 let permit = permit.clone();
@@ -358,42 +396,88 @@ impl Server {
                                     Ok::<_, Infallible>(reply)
                                 }
                             });
-                            server::conn::http1::Builder::new()
+                            let conn = server::conn::http1::Builder::new()
                                 .timer(TokioTimer::new())
                                 .header_read_timeout(IO_TIMEOUT)
                                 .serve_connection(TokioIo::new(stream), service)
-                                .with_upgrades()
-                                .await?;
+                                .with_upgrades();
+                            tokio::pin!(conn);
+                            tokio::select! {
+                                result = &mut conn => result?,
+                                () = conn_shutdown.cancelled() => {
+                                    conn.as_mut().graceful_shutdown();
+                                    conn.await?;
+                                }
+                            }
                             Ok::<_, crate::Error>(())
                         });
                     }
                 }
                 Some(result) = connections.join_next() => {
-                    // Invalid TLS connections and disconnected peers are ordinary network events.
-                    let _ = result?;
+                    log_connection_join(result);
+                }
+            }
+        };
+
+        self.relay.draining.store(true, Ordering::Release);
+        drop(listener);
+        shutdown_token.cancel();
+
+        let active = connections.len();
+        if active > 0 {
+            eprintln!("ssmcpd: draining {active} active connection(s)...");
+            let drain = async {
+                while let Some(result) = connections.join_next().await {
+                    log_connection_join(result);
+                }
+            };
+            if timeout(drain_timeout, drain).await.is_err() {
+                let remaining = connections.len();
+                eprintln!(
+                    "ssmcpd: drain timeout ({}s) reached; aborting {remaining} remaining connection(s)",
+                    drain_timeout.as_secs()
+                );
+                connections.abort_all();
+                while let Some(result) = connections.join_next().await {
+                    log_connection_join(result);
                 }
             }
         }
+        eprintln!("ssmcpd: shutdown complete");
+        shutdown_result
     }
 }
 
-fn reap_relay_state(relay: Weak<Relay>) {
+fn log_connection_join(result: std::result::Result<Result<()>, tokio::task::JoinError>) {
+    // Invalid TLS handshakes and peer disconnects are ordinary network events,
+    // but an isolated task panic must be logged without bringing down ssmcpd.
+    if let Err(error) = result
+        && error.is_panic()
+    {
+        eprintln!("ssmcpd: connection task panicked: {error}");
+    }
+}
+
+fn reap_relay_state(relay: Weak<Relay>, shutdown: CancellationToken) {
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(Duration::from_secs(60));
         loop {
-            timer.tick().await;
+            tokio::select! {
+                () = shutdown.cancelled() => break,
+                _ = timer.tick() => {}
+            }
             let Some(relay) = relay.upgrade() else {
                 break;
             };
             {
-                let mut sessions = relay.root_sessions.lock().expect("root sessions poisoned");
+                let mut sessions = relay.root_sessions.lock_unpoisoned();
                 sessions.retain(|_, entry| entry.last_request.elapsed() < ROOT_SESSION_IDLE);
                 if sessions.capacity() > sessions.len().saturating_mul(2) + 64 {
                     sessions.shrink_to_fit();
                 }
             }
             {
-                let mut accounts = relay.accounts.lock().expect("accounts poisoned");
+                let mut accounts = relay.accounts.lock_unpoisoned();
                 accounts.retain(|_, publishers| {
                     publishers.retain(|_, weak| weak.strong_count() > 0);
                     !publishers.is_empty()
@@ -446,14 +530,27 @@ impl Relay {
         if transfer::is_public_path(path) {
             return self.serve_transfer(request).await;
         }
+        if path == "/healthz" && request.method() == Method::GET {
+            return "ok\n".into_response();
+        }
+        if path == "/readyz" && request.method() == Method::GET {
+            return if self.draining.load(Ordering::Acquire) {
+                (StatusCode::SERVICE_UNAVAILABLE, "draining\n").into_response()
+            } else {
+                (StatusCode::OK, "ready\n").into_response()
+            };
+        }
         if path == "/tunnel" {
+            if self.draining.load(Ordering::Acquire) {
+                return (StatusCode::SERVICE_UNAVAILABLE, "relay is shutting down").into_response();
+            }
             return self.upgrade(&mut request, None, permit).await;
         }
         if let Some(username) = path.strip_prefix("/tunnel/").map(str::to_owned) {
+            if self.draining.load(Ordering::Acquire) {
+                return (StatusCode::SERVICE_UNAVAILABLE, "relay is shutting down").into_response();
+            }
             return self.upgrade(&mut request, Some(&username), permit).await;
-        }
-        if path == "/healthz" && request.method() == Method::GET {
-            return "ok\n".into_response();
         }
         let Some(path) = path.strip_prefix(MCP_ROOT) else {
             return StatusCode::NOT_FOUND.into_response();
@@ -671,7 +768,7 @@ impl Relay {
             data_encoding::HEXLOWER.encode(&fingerprint.as_ref()[..16])
         );
         let (lease, name) = {
-            let mut accounts = self.accounts.lock().expect("accounts poisoned");
+            let mut accounts = self.accounts.lock_unpoisoned();
             accounts.retain(|_, publishers| {
                 publishers.retain(|_, peer| peer.strong_count() > 0);
                 !publishers.is_empty()
@@ -722,10 +819,7 @@ impl Relay {
             }
             if owner_terminal.is_some() {
                 if let Some(grant) = terminal_meter_grant {
-                    *publisher
-                        .terminal_meter_grant
-                        .lock()
-                        .expect("terminal grant poisoned") = Some(grant);
+                    *publisher.terminal_meter_grant.lock_unpoisoned() = Some(grant);
                 }
                 reply
                     .headers_mut()
@@ -779,12 +873,7 @@ impl Relay {
                 let changed = self.publishers_changed.notified();
                 tokio::pin!(changed);
                 changed.as_mut().enable();
-                let publisher = self
-                    .accounts
-                    .lock()
-                    .expect("accounts poisoned")
-                    .get(key)
-                    .and_then(&find);
+                let publisher = self.accounts.lock_unpoisoned().get(key).and_then(&find);
                 if let Some(publisher) = publisher {
                     return publisher;
                 }
@@ -822,6 +911,7 @@ impl Relay {
             transfers: transfer::Transfers::default(),
             networks: network::Networks::default(),
             tools: Arc::new(tools::ToolRegistry::default()),
+            draining: AtomicBool::new(false),
         })
     }
 
@@ -938,7 +1028,7 @@ impl Relay {
             .filter(|_| root)
             .map(|id| (key.to_owned(), id.clone()));
         let bound_session = session_key.as_ref().and_then(|key| {
-            let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+            let mut sessions = self.root_sessions.lock_unpoisoned();
             let session = sessions.get_mut(key)?;
             if session.last_request.elapsed() >= ROOT_SESSION_IDLE {
                 sessions.remove(key);
@@ -1161,7 +1251,7 @@ impl Relay {
             (self.wait_for_publisher(key, &session.publisher).await, None)
         } else {
             let path = request.uri().path();
-            let accounts = self.accounts.lock().expect("accounts poisoned");
+            let accounts = self.accounts.lock_unpoisoned();
             let peers = accounts.get(key);
             let get = |name| {
                 peers
@@ -1215,7 +1305,7 @@ impl Relay {
         if bound_session.is_some()
             && let Some(key) = &session_key
         {
-            let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+            let mut sessions = self.root_sessions.lock_unpoisoned();
             if let Some(session) = sessions.get_mut(key) {
                 if publisher.is_some() {
                     session.disconnected_since = None;
@@ -1288,7 +1378,7 @@ impl Relay {
                 };
                 let mut response = public_response(response, billing).await;
                 if root && response.status().is_success() {
-                    let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+                    let mut sessions = self.root_sessions.lock_unpoisoned();
                     if method == Method::DELETE {
                         if let Some(key) = &session_key {
                             sessions.remove(key);
@@ -1514,6 +1604,7 @@ mod tests {
             transfers: crate::tunnel::server::transfer::Transfers::default(),
             networks: crate::tunnel::server::network::Networks::default(),
             tools: Arc::new(tools::ToolRegistry::default()),
+            draining: AtomicBool::new(false),
         });
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let permit = Arc::new(permit);
@@ -1584,9 +1675,81 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         assert_eq!(
-            relay.route(request, permit).await.status(),
+            relay.route(request, permit.clone()).await.status(),
             StatusCode::UNAUTHORIZED,
             "workload credentials must never bypass the live Meter policy"
         );
+
+        let health = Request::get("/healthz").body(Body::empty()).unwrap();
+        assert_eq!(
+            relay.route(health, permit.clone()).await.status(),
+            StatusCode::OK
+        );
+        let ready = Request::get("/readyz").body(Body::empty()).unwrap();
+        assert_eq!(
+            relay.route(ready, permit.clone()).await.status(),
+            StatusCode::OK
+        );
+
+        relay.draining.store(true, Ordering::Release);
+        let health_draining = Request::get("/healthz").body(Body::empty()).unwrap();
+        assert_eq!(
+            relay.route(health_draining, permit.clone()).await.status(),
+            StatusCode::OK,
+            "liveness probe stays 200 while draining"
+        );
+        let ready_draining = Request::get("/readyz").body(Body::empty()).unwrap();
+        assert_eq!(
+            relay.route(ready_draining, permit.clone()).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "readiness probe flips to 503 while draining"
+        );
+        let tunnel_draining = Request::get("/tunnel").body(Body::empty()).unwrap();
+        assert_eq!(
+            relay.route(tunnel_draining, permit).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "new tunnel upgrades are rejected while draining"
+        );
+    }
+
+    #[tokio::test]
+    async fn server_run_until_shutdown_drains_cleanly() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.cert.der().clone()],
+                PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into()),
+            )
+            .unwrap();
+        let relay = Relay::test_relay("https://localhost", b"shutdown-test-key");
+        let server = Server {
+            address: "127.0.0.1:0".parse().unwrap(),
+            tls: TlsAcceptor::from(Arc::new(tls)),
+            relay: relay.clone(),
+        };
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            server
+                .run_until_shutdown(
+                    async move {
+                        let _ = stop_rx.await;
+                        Ok(())
+                    },
+                    Duration::from_secs(2),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!relay.draining.load(Ordering::Acquire));
+        stop_tx.send(()).unwrap();
+        let outcome = timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("server shutdown timed out")
+            .expect("server task panicked");
+        assert!(outcome.is_ok(), "expected clean shutdown, got: {outcome:?}");
+        assert!(relay.draining.load(Ordering::Acquire));
     }
 }

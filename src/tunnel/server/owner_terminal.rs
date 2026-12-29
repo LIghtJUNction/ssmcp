@@ -306,6 +306,7 @@ mod tests {
             transfers: transfer::Transfers::default(),
             networks: network::Networks::default(),
             tools: std::sync::Arc::new(tools::ToolRegistry::default()),
+            draining: std::sync::atomic::AtomicBool::new(false),
         }
     }
 

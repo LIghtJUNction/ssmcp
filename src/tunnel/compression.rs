@@ -120,7 +120,7 @@ pub(super) struct Encoder {
 
 impl Encoder {
     fn compress_into(&mut self, bytes: &[u8], out: &mut [u8]) -> Result<Option<usize>> {
-        debug_assert!(bytes.len() <= super::LARGE_CHUNK_SIZE - 1);
+        debug_assert!(bytes.len() < super::LARGE_CHUNK_SIZE);
         if bytes.len() < MIN_BLOCK {
             self.skip = 0;
             self.incompressible_streak = 0;

@@ -77,11 +77,11 @@ pub(crate) fn staging_ttl_from_env() -> Duration {
         .unwrap_or_else(|| Duration::from_secs(DEFAULT_STAGING_TTL_SECS))
 }
 
-/// Periodically prunes expired temporary staging files (`.ssmcp-edit-transfer-*`)
-/// and stale transfer sub-artifacts inside a staging directory.
-pub(crate) fn cleanup_staging_dir(dir: &Path, max_age: Duration) -> io::Result<usize> {
+/// Prunes expired temporary staging files (`.ssmcp-edit-transfer-*`) inside a
+/// capability-scoped staging directory without escaping the mount boundary.
+pub(crate) fn cleanup_staging_dir_handle(dir: &Dir, max_age: Duration) -> io::Result<usize> {
     use std::time::SystemTime;
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(entries) = dir.entries() else {
         return Ok(0);
     };
     let cutoff = SystemTime::now()
@@ -91,19 +91,22 @@ pub(crate) fn cleanup_staging_dir(dir: &Path, max_age: Duration) -> io::Result<u
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        let is_staging_temp = name_str.starts_with(TEMP_PREFIX);
-        if !is_staging_temp {
+        if !name_str.starts_with(TEMP_PREFIX) {
             continue;
         }
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = dir.symlink_metadata(&name) else {
             continue;
         };
-        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let modified = meta
+            .modified()
+            .ok()
+            .map(cap_std::time::SystemTime::into_std)
+            .unwrap_or(SystemTime::UNIX_EPOCH);
         if modified <= cutoff {
             let res = if meta.is_dir() {
-                fs::remove_dir_all(entry.path())
+                dir.remove_dir_all(&name)
             } else {
-                fs::remove_file(entry.path())
+                dir.remove_file(&name)
             };
             if res.is_ok() {
                 removed += 1;
@@ -111,6 +114,14 @@ pub(crate) fn cleanup_staging_dir(dir: &Path, max_age: Duration) -> io::Result<u
         }
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+fn cleanup_staging_dir(dir: &Path, max_age: Duration) -> io::Result<usize> {
+    let Ok(handle) = Dir::open_ambient_dir(dir, cap_std::ambient_authority()) else {
+        return Ok(0);
+    };
+    cleanup_staging_dir_handle(&handle, max_age)
 }
 
 impl NativeMount {
@@ -214,6 +225,7 @@ impl NativeMount {
             }
             (None, None)
         };
+        let _ = cleanup_staging_dir_handle(&dir, staging_ttl_from_env());
         let target = name.to_path_buf();
         let random = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new())
             .map_err(|_| io::Error::other("could not generate temporary filename"))?;

@@ -2,6 +2,7 @@ use std::{
     env, fs,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
+    time::Duration,
 };
 
 use serde::Deserialize;
@@ -25,6 +26,12 @@ struct Config {
     lan: Option<Lan>,
 }
 
+const DEFAULT_SHUTDOWN_DRAIN_SECS: u64 = 10;
+
+const fn default_shutdown_drain_secs() -> u64 {
+    DEFAULT_SHUTDOWN_DRAIN_SECS
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Listener {
@@ -35,6 +42,21 @@ struct Listener {
     public_url: Option<String>,
     #[serde(default)]
     owner_terminal_enabled: bool,
+    #[serde(default = "default_shutdown_drain_secs")]
+    shutdown_drain_secs: u64,
+}
+
+impl Listener {
+    fn validate(&self) -> Result<()> {
+        if !(1..=300).contains(&self.shutdown_drain_secs) {
+            return Err("server.shutdown_drain_secs must be between 1 and 300".into());
+        }
+        Ok(())
+    }
+
+    fn drain_timeout(&self) -> Duration {
+        Duration::from_secs(self.shutdown_drain_secs)
+    }
 }
 
 #[derive(Deserialize)]
@@ -194,6 +216,8 @@ pub async fn run() -> Result<()> {
     if config.server.owner_terminal_enabled && (config.lan.is_some() || config.meter.is_some()) {
         return Err("server.owner_terminal_enabled requires native OAuth and no Meter; metered deployments use meter.owner_terminal_enabled".into());
     }
+    config.server.validate()?;
+    let drain_timeout = config.server.drain_timeout();
     config.transfer.validate()?;
     let enabled_tools = config.tools.validate()?;
     if matches!(command, [flag] if flag == "--check-config") {
@@ -273,10 +297,7 @@ pub async fn run() -> Result<()> {
     )?
     .with_native_owner_terminal(config.server.owner_terminal_enabled)?
     .with_tools(config.tools)?;
-    tokio::select! {
-        result = server.run() => result,
-        result = shutdown() => result,
-    }
+    server.run_until_shutdown(shutdown(), drain_timeout).await
 }
 
 #[cfg(test)]
@@ -298,5 +319,34 @@ mod transfer_policy_tests {
             assert!(p.validate().is_err());
         }
         assert!(toml::from_str::<TransferPolicy>("auto_resme=true").is_err());
+    }
+
+    #[test]
+    fn listener_shutdown_drain_defaults_and_bounds() {
+        let base = r#"
+listen = "127.0.0.1:8443"
+cert = "cert.pem"
+key = "key.pem"
+"#;
+        let listener: Listener = toml::from_str(base).unwrap();
+        assert_eq!(listener.shutdown_drain_secs, DEFAULT_SHUTDOWN_DRAIN_SECS);
+        assert_eq!(listener.drain_timeout(), Duration::from_secs(10));
+        assert!(listener.validate().is_ok());
+
+        for invalid in [0u64, 301] {
+            let listener: Listener = toml::from_str(&format!(
+                "{base}shutdown_drain_secs = {invalid}
+"
+            ))
+            .unwrap();
+            assert!(listener.validate().is_err());
+        }
+        let custom: Listener = toml::from_str(&format!(
+            "{base}shutdown_drain_secs = 25
+"
+        ))
+        .unwrap();
+        assert!(custom.validate().is_ok());
+        assert_eq!(custom.drain_timeout(), Duration::from_secs(25));
     }
 }

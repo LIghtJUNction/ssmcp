@@ -12,6 +12,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use crate::sync::MutexExt;
 use fuser::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
     ReplyEntry, ReplyIoctl, ReplyOpen, ReplyWrite, ReplyXattr, Request, TimeOrNow,
@@ -120,7 +121,7 @@ fn open_data_flags(cache_eligible: bool) -> u32 {
 
 impl Files {
     fn inode(&self, path: &str) -> Result<u64, i32> {
-        let mut nodes = self.nodes.lock().unwrap();
+        let mut nodes = self.nodes.lock_unpoisoned();
         if let Some(ino) = nodes.inodes.get(path) {
             return Ok(*ino);
         }
@@ -272,7 +273,7 @@ impl Files {
             }
         }
         let fh = self.next_handle.fetch_add(1, Ordering::Relaxed);
-        self.handles.lock().unwrap().insert(fh, file);
+        self.handles.lock_unpoisoned().insert(fh, file);
         Ok(fh)
     }
 
@@ -428,7 +429,7 @@ impl ToolFilesystem for Files {
     }
 
     fn release(&self, ino: u64, fh: u64) -> bool {
-        let mut handles = self.handles.lock().unwrap();
+        let mut handles = self.handles.lock_unpoisoned();
         if handles.get(&fh).is_none_or(|file| file.ino != ino) {
             return false;
         }
@@ -437,7 +438,7 @@ impl ToolFilesystem for Files {
     }
 
     fn clear_handles(&self) {
-        self.handles.lock().unwrap().clear();
+        self.handles.lock_unpoisoned().clear();
     }
 
     async fn invoke(
