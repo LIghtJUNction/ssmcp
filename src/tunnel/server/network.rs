@@ -26,7 +26,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{io::duplex, time::timeout};
+use tokio::time::timeout;
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{handshake::server::create_response_with_body, protocol::Role},
@@ -734,10 +734,9 @@ async fn native_stream(
     host: &str,
     port: u16,
 ) -> Result<TokioIo<hyper::upgrade::Upgraded>> {
-    let (local, remote) = duplex(network::CHUNK);
-    if !peer.give(remote, super::Codec::Raw, None).await {
+    let Some(local) = peer.give(super::Codec::Raw, None).await else {
         return Err("exit tunnel unavailable".into());
-    }
+    };
     let (mut sender, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(local)).await?;
     struct Driver(tokio::task::JoinHandle<()>);

@@ -86,12 +86,13 @@ struct Assignment {
     stream: DuplexStream,
     codec: Codec,
     wire: Option<WireTap>,
+    started: Option<oneshot::Sender<bool>>,
 }
 
 #[derive(Default)]
 struct Publisher {
     streaming: std::sync::atomic::AtomicBool,
-    idle: Mutex<Vec<oneshot::Sender<Assignment>>>,
+    idle: Mutex<Vec<(oneshot::Sender<Assignment>, bool)>>,
     http: keepalive::Pool,
     // A connection's framing is fixed at START. Never reuse a file channel for RPC.
     transfers: keepalive::Pool,
@@ -147,37 +148,61 @@ impl Publisher {
         Some(Lease(self.clone()))
     }
 
+    #[cfg(test)]
     fn park(&self) -> Result<oneshot::Receiver<Assignment>> {
+        self.park_with_ack(false)
+    }
+
+    fn park_channel(&self) -> Result<oneshot::Receiver<Assignment>> {
+        self.park_with_ack(true)
+    }
+
+    fn park_with_ack(&self, confirm_start: bool) -> Result<oneshot::Receiver<Assignment>> {
         let (send, receive) = oneshot::channel();
         let mut idle = self.idle.lock().expect("idle tunnel pool poisoned");
-        idle.retain(|sender| !sender.is_closed());
+        idle.retain(|(sender, _)| !sender.is_closed());
         if idle.len() >= MAX_IDLE_CHANNELS_PER_PUBLISHER {
             return Err("idle tunnel pool full".into());
         }
-        idle.push(send);
+        idle.push((send, confirm_start));
         self.available.notify_one();
         Ok(receive)
     }
 
-    async fn give(&self, stream: DuplexStream, codec: Codec, wire: Option<WireTap>) -> bool {
-        let mut assignment = Assignment {
-            stream,
-            codec,
-            wire,
-        };
+    async fn give(&self, codec: Codec, wire: Option<WireTap>) -> Option<DuplexStream> {
         let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
         loop {
             let next = self.idle.lock().expect("idle tunnel pool poisoned").pop();
-            if let Some(next) = next {
-                match next.send(assignment) {
-                    Ok(()) => return true,
-                    Err(returned) => assignment = returned,
+            if let Some((next, confirm_start)) = next {
+                let (local, remote) = duplex(codec.capacity());
+                let (started_tx, started_rx) = if confirm_start {
+                    let (tx, rx) = oneshot::channel();
+                    (Some(tx), Some(rx))
+                } else {
+                    (None, None)
+                };
+                let assignment = Assignment {
+                    stream: remote,
+                    codec,
+                    wire: wire.clone(),
+                    started: started_tx,
+                };
+                if next.send(assignment).is_err() {
+                    continue;
+                }
+                match started_rx {
+                    None => return Some(local),
+                    Some(rx) => match tokio::time::timeout_at(deadline, rx).await {
+                        Ok(Ok(true)) => return Some(local),
+                        Ok(Ok(false)) | Ok(Err(_)) => continue,
+                        Err(_) => return None,
+                    },
                 }
             } else if tokio::time::timeout_at(deadline, self.available.notified())
                 .await
                 .is_err()
             {
-                return false;
+                return None;
             }
         }
     }
@@ -1340,13 +1365,12 @@ async fn send_to_publisher(
     let mut connection = match pool.take().await {
         Some(connection) => connection,
         None => {
-            let (local, remote) = duplex(codec.capacity());
             // A legacy publisher may fall back to raw when it does not offer LZ4.
             let wire = is_file.then(WireTap::default);
-            if !publisher.give(remote, codec, wire.clone()).await {
+            let Some(local) = publisher.give(codec, wire.clone()).await else {
                 eprintln!("MCP request timed out waiting for a publisher channel");
                 return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
+            };
             keepalive::Connection::connect(local, wire)
                 .await
                 .map_err(|_| StatusCode::BAD_GATEWAY)?
@@ -1438,11 +1462,12 @@ async fn serve_channel(
         Some(super::websocket_config_for_chunk(ws_chunk)),
     )
     .await;
-    let mut assignment = lease.0.park()?;
+    let mut assignment = lease.0.park_channel()?;
     let Assignment {
         stream,
         codec,
         wire,
+        started,
     } = loop {
         tokio::select! {
             assigned = &mut assignment => break assigned?,
@@ -1459,6 +1484,9 @@ async fn serve_channel(
     };
     let codec = if lz4 { codec } else { Codec::Raw }.with_64k(allow_64k);
     timeout(IO_TIMEOUT, channel.send(Message::text(codec.start()))).await??;
+    if let Some(started) = started {
+        let _ = started.send(true);
+    }
     bridge_with_stats(channel, stream, codec, wire).await
 }
 

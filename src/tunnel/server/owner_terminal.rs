@@ -501,7 +501,7 @@ mod tests {
                     .lock()
                     .unwrap()
                     .iter()
-                    .all(|channel| channel.is_closed()),
+                    .all(|(channel, _)| channel.is_closed()),
                 "rejected request consumed the publisher idle slot"
             );
         }

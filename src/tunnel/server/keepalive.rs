@@ -455,4 +455,30 @@ mod tests {
         assert_eq!(b["destination"]["payload_bytes"], 20);
         assert_eq!(b["source"]["payload_bytes"], 0);
     }
+
+    #[tokio::test]
+    async fn retries_stale_idle_channel_before_start_ack() {
+        let publisher = Publisher::default();
+        // Park a healthy channel first (popped second, LIFO) and a stale channel second (popped first).
+        let healthy = publisher.park_channel().unwrap();
+        let stale = publisher.park_channel().unwrap();
+        let task = tokio::spawn(async move {
+            // Simulate START frame failure on a reset/half-open idle WebSocket: drop without acking.
+            let bad = stale.await.unwrap();
+            drop(bad);
+
+            let mut good = healthy.await.unwrap();
+            let _ = good.started.unwrap().send(true);
+            let mut buf = [0u8; 4096];
+            let n = good.stream.read(&mut buf).await.unwrap();
+            assert!(n > 0);
+            good.stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let response = send_to_publisher(&publisher, request()).await.unwrap();
+        assert_eq!(finish(response).await, b"ok");
+        stopped(task).await;
+    }
 }
