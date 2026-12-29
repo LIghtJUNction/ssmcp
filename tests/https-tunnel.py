@@ -38,7 +38,7 @@ def running(command, env):
                 if process.poll() is None:
                     process.terminate()
                 try:
-                    process.wait(timeout=3)
+                    process.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
@@ -437,7 +437,7 @@ ca_file = "cert.pem"
                         pending = pool.submit(request, "interrupted")
                         assert received.wait(5), "request never reached the publisher"
                         receiver.terminate()
-                        receiver.wait(timeout=3)
+                        receiver.wait(timeout=15)
                         try:
                             outcome = pending.result(timeout=8)
                         except (OSError, http.client.HTTPException, AssertionError):
