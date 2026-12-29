@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.lightjunction.ssmcp",
   "name": "SSMCP",
-  "version": "0.30.76",
+  "version": "0.30.77",
   "author": "LIghtJUNction",
   "license": "MIT",
   "description": "Manage SSMCP systemd services, view logs, and edit configuration files.",
