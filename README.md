@@ -9,7 +9,7 @@
 
 <div align="center">
 
-**English** · [简体中文](README.zh-CN.md) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca) · [Plugins](#plugins-and-registry) · [Explore further](#explore-further)
+**English** · [简体中文](README.zh-CN.md) · [Public demo](#public-live-demo) · [CLI install](#install-the-cli) · [Download](#download-and-install) · [Comparison](#ssmcp-vs-desktop-commander) · [Setup](#set-up-your-first-relay) · [AI reference](README.ai.md) · [Orca plugin](#ssmcp-for-orca) · [Plugins](#plugins-and-registry) · [Explore further](#explore-further)
 
 *SSMCP Shares Mounted Capabilities with Permission.*
 
@@ -24,6 +24,17 @@
 - **Receiver (`ssmcpd`):** `/etc/ssmcpd/tunnel.toml` by default (or its own `-F FILE`), independent of publisher fragments. [Config paths and overrides](docs/configuration.d.md) · [Android ordinary mode](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md)
 
 Check a project from your phone, copy files between devices, or use [p2mcp](https://github.com/LIghtJUNction/p2mcp) to continue a local Codex or Claude Code session.
+
+## Public live demo
+
+A live public SSMCP instance is running on a 2 vCPU / 2 GiB RAM Debian 13 server with a public IP (`177.3.91.61`), publishing the unprivileged `public` user's shell (`/bash`, `/sh`) and writable `/workspace` through `ssmcp` + `ssmcpd` with no account and no login required:
+
+- **Streamable HTTP MCP endpoint:** `https://public.lmm.best/mcp`
+- **Health check:** `https://public.lmm.best/healthz`
+- **Exposed mounts:** `/bash`, `/sh`, `/workspace`
+- **Isolation:** runs as the non-root `public` user (`NoNewPrivileges=yes`, zero Linux capabilities, no `sudo`, read-only service configs, 512 MiB memory / 128 task limit).
+
+Add `https://public.lmm.best/mcp` directly in any MCP client that supports Streamable HTTP (no Bearer token or OAuth flow needed), then invoke the `shell` tool, for example `ls /` or `{"interpreter":"/bash","command":"id; uname -a"}`. Because this server is shared publicly, do not place private data or credentials on it.
 
 ## SSMCP vs. Desktop Commander
 

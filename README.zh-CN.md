@@ -9,7 +9,7 @@
 
 <div align="center">
 
-[English](README.md) · **简体中文** · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca) · [插件与注册表](#插件与注册表) · [深入探索](#深入探索)
+[English](README.md) · **简体中文** · [公开体验](#公开体验服务器) · [CLI 安装](#安装-cli) · [下载](#下载与安装) · [项目对比](#ssmcp-与-desktop-commander-对比) · [交互配置](#首次登录与配置) · [给 AI 的操作手册](README.ai.md) · [Orca 插件](#ssmcp-for-orca) · [插件与注册表](#插件与注册表) · [深入探索](#深入探索)
 
 *SSMCP Shares Mounted Capabilities with Permission.* 只共享你挂载并授权的能力。
 
@@ -24,6 +24,17 @@
 - **接收端（`ssmcpd`）：** 默认使用 `/etc/ssmcpd/tunnel.toml`（或自身的 `-F FILE`），独立于发布端片段。[配置路径与覆盖规则](docs/configuration.d.md) · [Android 普通模式](https://github.com/LIghtJUNction/ssmcp-android/blob/main/README.md)
 
 通过 SSMCP，你可以从手机查看项目、在设备之间传文件，或通过 [p2mcp](https://github.com/LIghtJUNction/p2mcp) 继续电脑上的 Codex 或 Claude Code 会话。
+
+## 公开体验服务器
+
+我们部署了一台公开的 SSMCP 演示服务器（2 核 2 GiB 内存，Debian 13，公网 IP `177.3.91.61`），由本机 `ssmcp` 将无特权 `public` 用户的 Shell（`/bash`、`/sh`）与可写目录 `/workspace` 发布到本机 `ssmcpd`，对外开放免账号、免登录访问：
+
+- **Streamable HTTP MCP 地址：** `https://public.lmm.best/mcp`
+- **健康检查：** `https://public.lmm.best/healthz`
+- **已挂载能力：** `/bash`、`/sh`、`/workspace`
+- **权限隔离：** 以不可提权至 `root` 的 `public` 用户运行（开启 `NoNewPrivileges=yes`、零 Linux Capabilities、无 `sudo`、配置与二进制路径只读，并限制 512 MiB 内存与 128 进程）。
+
+在支持 Streamable HTTP 的任意 MCP 客户端直接填入 `https://public.lmm.best/mcp` 即可连接（无需 Token 或登录），随后通过 `shell` 工具执行 `ls /` 或 `{"interpreter":"/bash","command":"id; uname -a"}` 体验远端控制。该节点为公共共享环境，请勿存放任何敏感数据或凭据。
 
 ## SSMCP 与 Desktop Commander 对比
 
