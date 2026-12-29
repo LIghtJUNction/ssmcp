@@ -42,6 +42,7 @@ struct Channel {
 const MIN_IDLE_CONNECTIONS: usize = 2;
 const MAX_IDLE_CONNECTIONS: usize = 8;
 const IDLE_SCALE_DOWN_AFTER: Duration = Duration::from_secs(60);
+const HEALTHY_RECONNECT_DELAY: Duration = Duration::from_millis(100);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const CONFLICT_RETRY_DELAY: Duration = Duration::from_secs(120);
 
@@ -53,6 +54,16 @@ fn desired_idle_connections(active: usize) -> usize {
 
 fn retry_delay(failures: u32) -> Duration {
     (RETRY_DELAY * (1 << failures.min(3))).min(Duration::from_secs(15))
+}
+
+fn reconnect_base_delay(was_healthy: bool, is_conflict: bool, failures: u32) -> Duration {
+    if is_conflict {
+        CONFLICT_RETRY_DELAY
+    } else if was_healthy {
+        HEALTHY_RECONNECT_DELAY
+    } else {
+        retry_delay(failures)
+    }
 }
 
 fn reconnect_delay(base: Duration, is_conflict: bool, random_u32: u32) -> Duration {
@@ -595,15 +606,12 @@ impl Client {
             match result {
                 Ok(channel) => return channel,
                 Err(error) => {
-                    if was_connected && connected_at.elapsed() >= PEER_TIMEOUT {
+                    let was_healthy = was_connected && connected_at.elapsed() >= PEER_TIMEOUT;
+                    if was_healthy {
                         failures = 0;
                     }
                     let is_conflict = error_is_publisher_conflict(error.as_ref());
-                    let base = if is_conflict {
-                        CONFLICT_RETRY_DELAY
-                    } else {
-                        retry_delay(failures)
-                    };
+                    let base = reconnect_base_delay(was_healthy, is_conflict, failures);
                     // Spread concurrent idle-channel reconnects across a wider window to avoid thundering herds.
                     let mut jitter = [0u8; 4];
                     let random_u32 = ring::rand::SecureRandom::fill(
@@ -699,6 +707,24 @@ mod tests {
             reconnect_delay(CONFLICT_RETRY_DELAY, true, 30_000),
             Duration::from_secs(120)
         );
+    }
+
+    #[test]
+    fn healthy_idle_disconnect_reconnects_quickly_before_backing_off() {
+        assert_eq!(
+            reconnect_base_delay(true, false, 0),
+            HEALTHY_RECONNECT_DELAY
+        );
+        assert_eq!(
+            reconnect_delay(reconnect_base_delay(true, false, 0), false, 50),
+            Duration::from_millis(150)
+        );
+        assert_eq!(reconnect_base_delay(false, false, 0), RETRY_DELAY);
+        assert_eq!(
+            reconnect_base_delay(false, false, 1),
+            Duration::from_secs(4)
+        );
+        assert_eq!(reconnect_base_delay(true, true, 0), CONFLICT_RETRY_DELAY);
     }
 
     #[test]
