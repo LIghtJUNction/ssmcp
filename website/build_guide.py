@@ -212,13 +212,17 @@ def homepage_filters(unix: str, windows: str) -> str:
         '<p class="copy-zh" lang="zh-CN"><a href="/guide/zh#rescue">救援模式与扫码授权</a> · <a href="/guide/zh">只读挂载指南</a> · <a href="/guide/zh#transfer">跨设备传文件</a> · <a href="/guide/zh#plugins">官方插件目录</a> · <a href="/guide/en">English guide</a></p>'
         '<p class="copy-en" lang="en"><a href="/guide/en#rescue">Rescue mode &amp; QR auth</a> · <a href="/guide/en">Read-only mount guide</a> · <a href="/guide/en#transfer">File transfers</a> · <a href="/guide/en#plugins">Plugin catalog</a> · <a href="/guide/zh">简体中文</a></p>'
         '</section>'
-        '<section aria-labelledby="sponsor-title"><h2 id="sponsor-title"><span class="copy-zh" lang="zh-CN">项目赞助</span><span class="copy-en" lang="en">Sponsorship</span></h2>'
+        '<section aria-labelledby="sponsor-title">'
+        '<h2 id="sponsor-title">项目赞助 · Sponsorship</h2>'
+        '<p><a href="https://www.jtti.cc/zh?g=zzChromaOS" rel="sponsored noopener" target="_blank">'
+        '<img src="/guide/jtti-banner.png" alt="Jtti.cc HK/JP/US/SG CN2 Cloud Servers" width="420" height="88"></a></p>'
+        '<p><strong><a href="https://www.jtti.cc/zh?g=zzChromaOS" rel="sponsored noopener" target="_blank">Jtti.cc</a></strong>'
+        ' 感谢 Jtti 为 SSMCP 提供开源服务器赞助。 / Thanks to Jtti for sponsoring SSMCP open-source servers.</p>'
+        '<p>Jtti.cc 港/日/美/新CN2服务器40% OFF起，CN2 GIA/9929/CMIN2精品线路，无超售，建站首选<br>'
+        'Jtti.cc 一手自有硬件与IP资源，高峰期稳定，终身循环优惠，支持USDT/支付宝/PayPal</p>'
         '<p><a href="https://www.cloudns.net/" rel="sponsored">ClouDNS</a>'
-        '<span class="copy-zh" lang="zh-CN"> 为 SSMCP 官方赞助商。</span>'
-        '<span class="copy-en" lang="en"> is an official sponsor of SSMCP.</span></p>'
-        '<p><a href="https://www.jtti.cc/" rel="sponsored">Jtti</a>'
-        '<span class="copy-zh" lang="zh-CN"> 为 SSMCP 开源基础设施赞助商。</span>'
-        '<span class="copy-en" lang="en"> sponsors SSMCP open-source infrastructure.</span></p></section></main>'
+        ' 为 SSMCP 官方赞助商。 / ClouDNS is an official sponsor of SSMCP.</p>'
+        '</section></main>'
     )
     filters = [
         ('<meta name="description" content="通过一个 MCP 地址访问发布端挂载的本地服务、命令、技能和文件。">', ''),
@@ -254,6 +258,7 @@ def main() -> None:
     }
     for name, content in files.items():
         (args.output / name).write_text(content, encoding="utf-8")
+    (args.output / "jtti-banner.png").write_bytes((ROOT / "website/jtti-banner.png").read_bytes())
 
 
 if __name__ == "__main__":

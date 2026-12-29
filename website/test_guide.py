@@ -42,9 +42,14 @@ class PublicPages(unittest.TestCase):
         filters = site.homepage_filters(*site.install_commands())
         self.assertEqual(filters.count('id="sponsor-title"'), 1)
         self.assertEqual(filters.count('href="https://www.cloudns.net/" rel="sponsored"'), 1)
-        self.assertEqual(filters.count('href="https://www.jtti.cc/" rel="sponsored"'), 1)
+        self.assertEqual(filters.count('href="https://www.jtti.cc/zh?g=zzChromaOS" rel="sponsored noopener"'), 2)
+        self.assertIn('src="/guide/jtti-banner.png"', filters)
+        self.assertLess(filters.index('jtti-banner.png'), filters.index('cloudns.net'))
+        self.assertIn('Jtti.cc 港/日/美/新CN2服务器40% OFF起，CN2 GIA/9929/CMIN2精品线路，无超售，建站首选', filters)
+        self.assertIn('Jtti.cc 一手自有硬件与IP资源，高峰期稳定，终身循环优惠，支持USDT/支付宝/PayPal', filters)
+        self.assertIn('ClouDNS is an official sponsor of SSMCP.', filters)
         self.assertIn('为 SSMCP 官方赞助商。', filters)
-        self.assertIn('is an official sponsor of SSMCP.', filters)
+        self.assertIn('项目赞助 · Sponsorship', filters)
         for language in ("en", "zh-CN"):
             self.assertNotIn('id="sponsor-title"', site.guide(language))
 
