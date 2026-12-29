@@ -162,6 +162,7 @@ struct Agent {
     delivered: u64,
     host: Option<String>,
     notified: bool,
+    active_delegation: Option<super::delegation::DelegationScope>,
 }
 
 pub(super) struct Mailboxes {
@@ -216,6 +217,8 @@ struct Rename {
 struct SendMail {
     to: String,
     text: String,
+    #[serde(default)]
+    scope: Option<super::delegation::DelegationRequest>,
 }
 
 impl State {
@@ -259,6 +262,7 @@ impl State {
                 delivered: 0,
                 host: None,
                 notified: false,
+                active_delegation: None,
             },
         );
         Ok(address)
@@ -367,11 +371,25 @@ impl Mailboxes {
                 Ok(profile(address, agent))
             }
             ("send", args) => {
-                let SendMail { to, text } = serde_json::from_str(args)
+                let SendMail { to, text, scope } = serde_json::from_str(args)
                     .map_err(|_| "Use agent send with JSON to and text fields")?;
                 if text.trim().is_empty() || text.contains('\0') || text.len() > 4096 {
                     return Err("Use nonempty text of up to 4096 UTF-8 bytes");
                 }
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let sender_delegation = boxes
+                    .get(address)
+                    .and_then(|agent| agent.active_delegation.clone());
+                let effective_delegation = match (sender_delegation, scope.as_ref()) {
+                    (Some(parent), req) => Some(parent.attenuate(&to, req, now)?),
+                    (None, Some(req)) => {
+                        Some(super::delegation::DelegationScope::root(address, req, now)?)
+                    }
+                    (None, None) => None,
+                };
                 let target = boxes
                     .get_mut(&to)
                     .ok_or("Unknown or expired agent address")?;
@@ -387,15 +405,19 @@ impl Mailboxes {
                     "msg-{}",
                     mcp::new_id().map_err(|_| "Message ID unavailable")?
                 );
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                target.queue.push_back((
-                    json!({"id":id,"from":address,"text":text,"sent_at":now}),
-                    slot,
-                ));
-                Ok(json!({"id":id,"to":to,"queued":true}))
+                let mut msg = json!({"id":id,"from":address,"text":text,"sent_at":now});
+                if let Some(delegation) = &effective_delegation {
+                    msg["delegation"] = serde_json::to_value(delegation)
+                        .map_err(|_| "Failed to encode delegation scope")?;
+                    target.active_delegation = Some(delegation.clone());
+                }
+                target.queue.push_back((msg, slot));
+                let mut reply = json!({"id":id,"to":to,"queued":true});
+                if let Some(delegation) = &effective_delegation {
+                    reply["delegation"] = serde_json::to_value(delegation)
+                        .map_err(|_| "Failed to encode delegation scope")?;
+                }
+                Ok(reply)
             }
             _ => Err("Unknown agent command. Use agent help"),
         }

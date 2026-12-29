@@ -81,6 +81,12 @@ pub(crate) fn tool() -> Value {
                     "type": "boolean",
                     "default": false,
                     "description": "Stop immediately if a probe returns an error instead of retrying until timeout."
+                },
+                "notify_topic": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "Optional async event topic for relay push/webhook completion wakeup beyond the 300s poll ceiling."
                 }
             }
         }
@@ -100,6 +106,7 @@ struct RawArgs {
     timeout_ms: Option<u64>,
     poll_interval_ms: Option<u64>,
     return_on_error: Option<bool>,
+    notify_topic: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +136,7 @@ pub(crate) struct Request {
     pub(crate) timeout: Duration,
     pub(crate) poll_interval: Duration,
     pub(crate) return_on_error: bool,
+    pub(crate) notify_topic: Option<String>,
 }
 
 impl Request {
@@ -219,6 +227,21 @@ impl Request {
             }
         };
 
+        let notify_topic = match raw.notify_topic {
+            Some(topic) => {
+                let trimmed = topic.trim();
+                if trimmed.is_empty()
+                    || trimmed.len() > 128
+                    || !trimmed.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/' | b'.' | b':')
+                    })
+                {
+                    return Err("notify_topic must be 1-128 safe ASCII characters".to_owned());
+                }
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
         Ok(Self {
             probe_command,
             trigger,
@@ -226,6 +249,7 @@ impl Request {
             timeout: Duration::from_millis(timeout_ms),
             poll_interval: Duration::from_millis(poll_interval_ms),
             return_on_error: raw.return_on_error.unwrap_or(false),
+            notify_topic,
         })
     }
 }
@@ -262,7 +286,12 @@ fn extract_text(result: &Value) -> String {
     String::new()
 }
 
-fn format_response(payload: Value, is_error: bool) -> Value {
+fn format_response(mut payload: Value, is_error: bool, notify_topic: Option<&str>) -> Value {
+    if let Some(topic) = notify_topic
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("notify_topic".to_owned(), json!(topic));
+    }
     let text = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
     let mut response = json!({
         "content": [{"type": "text", "text": text}],
@@ -290,6 +319,7 @@ where
                 "polls": 0
             }),
             false,
+            request.notify_topic.as_deref(),
         );
     };
 
@@ -311,7 +341,7 @@ where
             if let Some(output) = last_output {
                 payload["last_output"] = json!(output);
             }
-            return format_response(payload, false);
+            return format_response(payload, false, request.notify_topic.as_deref());
         }
         polls += 1;
         let probed = match tokio::time::timeout(remaining_before_probe, probe(cmd)).await {
@@ -328,7 +358,7 @@ where
                 if let Some(output) = last_output {
                     payload["last_output"] = json!(output);
                 }
-                return format_response(payload, false);
+                return format_response(payload, false, request.notify_topic.as_deref());
             }
         };
         let probe_error = match probed {
@@ -361,6 +391,7 @@ where
                                     "output": text
                                 }),
                                 false,
+                                request.notify_topic.as_deref(),
                             );
                         }
                         Some(_) => None,
@@ -382,6 +413,7 @@ where
                             "output": text
                         }),
                         false,
+                        request.notify_topic.as_deref(),
                     );
                 }
                 last_output = Some(text);
@@ -401,6 +433,7 @@ where
                         "error": last_error
                     }),
                     true,
+                    request.notify_topic.as_deref(),
                 );
             }
         }
@@ -420,7 +453,7 @@ where
             if let Some(error) = last_error {
                 payload["last_error"] = json!(error);
             }
-            return format_response(payload, false);
+            return format_response(payload, false, request.notify_topic.as_deref());
         }
         tokio::time::sleep(request.poll_interval.min(remaining)).await;
     }

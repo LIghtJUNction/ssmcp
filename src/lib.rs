@@ -3,6 +3,7 @@
 mod compat;
 mod config;
 mod network;
+mod pairing;
 mod proxy;
 mod publisher_oauth;
 mod qr;

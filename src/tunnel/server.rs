@@ -1,5 +1,7 @@
 mod access;
 mod agents;
+mod delegation;
+mod events;
 mod hosts;
 mod keepalive;
 mod network;
