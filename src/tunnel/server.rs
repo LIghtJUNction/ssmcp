@@ -46,10 +46,11 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    Codec, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, PUBLISHER_ERROR, PUBLISHER_HEADER, PUBLISHERS_DIR,
-    RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER, USERS_DIR, WireStats, WireTap,
+    Codec, IO_TIMEOUT, MCP_ROOT, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR, PUBLISHER_HEADER,
+    PUBLISHERS_DIR, RELAY_HOST, RELAY_ORIGIN, SESSION_HEADER, USERS_DIR, WRITE_TIMEOUT, WireStats,
+    WireTap,
     auth::{Credentials, Scope},
-    bridge_with_stats, compression,
+    bridge_with_stats, compression, configure_tcp_stream,
     meter::{Meter, MeterConfig},
 };
 use crate::{
@@ -267,7 +268,7 @@ impl Server {
                         }
                     };
                     self.metrics.connections_accepted.fetch_add(1, Ordering::Relaxed);
-                    let _ = stream.set_nodelay(true);
+                    let _ = configure_tcp_stream(&stream);
                     if let Ok(permit) = limit.clone().try_acquire_owned() {
                         let tls = self.tls.acceptor();
                         let (relay, metrics, conn_shutdown) = (
@@ -1451,6 +1452,10 @@ async fn serve_channel(
     )
     .await;
     let mut assignment = lease.0.park_channel()?;
+    let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let peer_deadline = tokio::time::sleep(PEER_TIMEOUT);
+    tokio::pin!(peer_deadline);
     let Assignment {
         stream,
         codec,
@@ -1459,19 +1464,23 @@ async fn serve_channel(
     } = loop {
         tokio::select! {
             assigned = &mut assignment => break assigned?,
-            frame = timeout(PEER_TIMEOUT, channel.next()) => {
-                let frame = frame?;
-                    match frame.transpose()? {
-                        Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.flush()).await??,
-                        Some(Message::Pong(_)) => {},
-                        Some(Message::Close(_)) | None => return Ok(()),
-                        _ => return Err("unexpected idle tunnel frame".into()),
-                    }
+            frame = channel.next() => {
+                peer_deadline.as_mut().reset(Instant::now() + PEER_TIMEOUT);
+                match frame.transpose()? {
+                    Some(Message::Ping(_)) => timeout(WRITE_TIMEOUT, channel.flush()).await??,
+                    Some(Message::Pong(_)) => {},
+                    Some(Message::Close(_)) | None => return Ok(()),
+                    _ => return Err("unexpected idle tunnel frame".into()),
+                }
             }
+            _ = ping.tick() => {
+                timeout(WRITE_TIMEOUT, channel.send(Message::Ping(Default::default()))).await??;
+            }
+            _ = &mut peer_deadline => return Err("idle tunnel peer timed out".into()),
         }
     };
     let codec = if lz4 { codec } else { Codec::Raw }.with_64k(allow_64k);
-    timeout(IO_TIMEOUT, channel.send(Message::text(codec.start()))).await??;
+    timeout(WRITE_TIMEOUT, channel.send(Message::text(codec.start()))).await??;
     if let Some(started) = started {
         let _ = started.send(true);
     }

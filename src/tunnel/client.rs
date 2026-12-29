@@ -15,7 +15,7 @@ use tokio::{
     io::duplex,
     net::{TcpSocket, TcpStream},
     task::{AbortHandle, JoinSet},
-    time::{Instant, interval_at, sleep, timeout},
+    time::{Instant, MissedTickBehavior, interval_at, sleep, timeout},
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async_with_config,
@@ -28,7 +28,7 @@ use url::Url;
 use super::owner_terminal;
 use super::{
     Codec, IO_TIMEOUT, MAX_CONNECTIONS, PEER_TIMEOUT, PING_INTERVAL, PUBLISHER_ERROR,
-    PUBLISHER_HEADER, SESSION_HEADER, compression,
+    PUBLISHER_HEADER, SESSION_HEADER, WRITE_TIMEOUT, compression, configure_tcp_stream,
 };
 
 struct Channel {
@@ -42,6 +42,7 @@ struct Channel {
 const MIN_IDLE_CONNECTIONS: usize = 2;
 const MAX_IDLE_CONNECTIONS: usize = 8;
 const IDLE_SCALE_DOWN_AFTER: Duration = Duration::from_secs(60);
+const HEALTHY_CONNECTION_MIN_AGE: Duration = Duration::from_secs(15);
 const HEALTHY_RECONNECT_DELAY: Duration = Duration::from_millis(100);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const CONFLICT_RETRY_DELAY: Duration = Duration::from_secs(120);
@@ -261,7 +262,7 @@ pub(crate) async fn connect_tls(
         } else {
             TcpStream::connect((host, port)).await?
         };
-        stream.set_nodelay(true)?;
+        configure_tcp_stream(&stream)?;
         Ok(TlsConnector::from(tls.clone())
             .connect(ServerName::try_from(host.to_owned())?, stream)
             .await?)
@@ -606,7 +607,8 @@ impl Client {
             match result {
                 Ok(channel) => return channel,
                 Err(error) => {
-                    let was_healthy = was_connected && connected_at.elapsed() >= PEER_TIMEOUT;
+                    let was_healthy =
+                        was_connected && connected_at.elapsed() >= HEALTHY_CONNECTION_MIN_AGE;
                     if was_healthy {
                         failures = 0;
                     }
@@ -644,6 +646,7 @@ impl Client {
 
 async fn wait_for_start(mut channel: Channel, compression: Compression) -> Result<Channel> {
     let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let peer_deadline = sleep(PEER_TIMEOUT);
     tokio::pin!(peer_deadline);
     loop {
@@ -660,13 +663,13 @@ async fn wait_for_start(mut channel: Channel, compression: Compression) -> Resul
                             return Ok(channel);
                         }
                     }
-                    Some(Message::Ping(_)) => timeout(IO_TIMEOUT, channel.socket.flush()).await??,
+                    Some(Message::Ping(_)) => timeout(WRITE_TIMEOUT, channel.socket.flush()).await??,
                     Some(Message::Pong(_)) => {},
                     _ => return Err("idle tunnel closed before assignment".into()),
                 }
             }
             _ = ping.tick() => {
-                timeout(IO_TIMEOUT, channel.socket.send(Message::Ping(Default::default()))).await??;
+                timeout(WRITE_TIMEOUT, channel.socket.send(Message::Ping(Default::default()))).await??;
             }
             _ = &mut peer_deadline => return Err("tunnel peer timed out".into()),
         }

@@ -5,6 +5,7 @@ mod compression;
 mod meter;
 pub(crate) mod owner_terminal;
 mod server;
+mod tcp;
 mod wire;
 
 use self::wire::{WireStats, WireTap};
@@ -17,6 +18,7 @@ pub(crate) use client::connect_tls;
 pub(crate) use client::{Client, client_tls};
 pub(crate) use meter::MeterConfig;
 pub(crate) use server::{Server, ToolsConfig, inspect_component};
+pub(crate) use tcp::configure_tcp_stream;
 
 use self::compression::{Codec, Encoder};
 use crate::Result;
@@ -24,8 +26,8 @@ use futures_util::{SinkExt, StreamExt};
 use std::{env, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::oneshot,
-    time::{Instant, interval_at, timeout},
+    sync::{Notify, oneshot},
+    time::{Instant, MissedTickBehavior, interval_at, timeout},
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -36,8 +38,9 @@ use tokio_util::bytes::{BufMut, Bytes, BytesMut};
 const CHUNK_SIZE: usize = 16 * 1024;
 pub(crate) const LARGE_CHUNK_SIZE: usize = 64 * 1024;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
-const PEER_TIMEOUT: Duration = Duration::from_secs(60);
+const PEER_TIMEOUT: Duration = Duration::from_secs(90);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CONNECTIONS: usize = 256;
 const START: &str = "ssmcp-connect-v1";
 pub(crate) const MCP_ROOT: &str = "/mcp";
@@ -157,6 +160,7 @@ where
     let (mut sink, mut stream) = socket.split();
     let (mut read, mut write) = tokio::io::split(tcp);
     let (sent_fin, mut finished_sending) = oneshot::channel();
+    let pong_flush = Notify::new();
 
     // A blocked write in either direction must leave the other direction runnable.
     let outgoing = async {
@@ -165,6 +169,7 @@ where
         let mut buffer = BytesMut::with_capacity(codec.chunk_size());
         let mut compressed = BytesMut::new();
         let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+        ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 frame = read_frame(&mut read, &mut buffer, &mut compressed, &mut encoder, codec), if sent_fin.is_some() => {
@@ -173,7 +178,7 @@ where
                     // Keep the current request's counter across a pending flush.
                     let leg = wire.as_ref().and_then(|tap| tap.leg(true));
                     let payload = frame.len();
-                    timeout(IO_TIMEOUT, sink.send(Message::binary(frame))).await??;
+                    timeout(WRITE_TIMEOUT, sink.send(Message::binary(frame))).await??;
                     if let Some(meter) = &meter && payload > 0 { meter(true, payload); }
                     if let Some(leg) = leg {
                         leg.record(payload, count);
@@ -182,8 +187,12 @@ where
                         let _ = finished.send(());
                     }
                 }
+                _ = pong_flush.notified() => {
+                    // Flush tungstenite's queued automatic Pong immediately even when outbound TCP is idle.
+                    timeout(WRITE_TIMEOUT, sink.flush()).await??;
+                }
                 _ = ping.tick() => {
-                    timeout(IO_TIMEOUT, sink.send(Message::Ping(Default::default()))).await??;
+                    timeout(WRITE_TIMEOUT, sink.send(Message::Ping(Default::default()))).await??;
                 }
             }
         }
@@ -211,11 +220,11 @@ where
                                 if let Some(leg) = wire.as_ref().and_then(|tap| tap.leg(false)) {
                                     leg.record(bytes.len(), data.len());
                                 }
-                                timeout(IO_TIMEOUT, write.write_all(data)).await??;
+                                timeout(WRITE_TIMEOUT, write.write_all(data)).await??;
                             }
                         }
-                        // Tungstenite flushes its automatic pong on the next read or write.
-                        Some(Message::Ping(_) | Message::Pong(_)) => {},
+                        Some(Message::Ping(_)) => pong_flush.notify_one(),
+                        Some(Message::Pong(_)) => {},
                         Some(Message::Close(_)) | None => return Ok(()),
                         _ => return Err("unexpected tunnel frame".into()),
                     }
@@ -342,6 +351,36 @@ mod tests {
         local.read_exact(&mut rest).await.unwrap();
         assert!(rest.iter().all(|byte| *byte == 42));
         peer.send(Message::binary(Vec::new())).await.unwrap();
+        assert_eq!(local.read(&mut byte).await.unwrap(), 0);
+        local.shutdown().await.unwrap();
+        assert_eq!(
+            peer.next().await.unwrap().unwrap(),
+            Message::binary(Vec::new())
+        );
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn bridge_flushes_pong_immediately_when_outbound_is_idle() {
+        let (wire, peer) = duplex(CHUNK_SIZE);
+        let (mut local, tcp) = duplex(CHUNK_SIZE);
+        let channel = WebSocketStream::from_raw_socket(wire, Role::Server, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(peer, Role::Client, None).await;
+        let task = tokio::spawn(bridge(channel, tcp));
+
+        // Send a Ping while local TCP is completely idle; Pong must arrive well before PING_INTERVAL.
+        peer.send(Message::Ping(Bytes::from_static(b"hb")))
+            .await
+            .unwrap();
+        let frame = timeout(Duration::from_secs(1), peer.next())
+            .await
+            .expect("pong was not flushed promptly while outbound stream was idle")
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame, Message::Pong(Bytes::from_static(b"hb")));
+
+        peer.send(Message::binary(Vec::new())).await.unwrap();
+        let mut byte = [0];
         assert_eq!(local.read(&mut byte).await.unwrap(), 0);
         local.shutdown().await.unwrap();
         assert_eq!(
