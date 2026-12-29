@@ -4,6 +4,7 @@ use super::{
     hosts::{output, tool_error},
     send_to_publisher,
 };
+use crate::sync::MutexExt;
 use crate::{
     Result,
     network::{
@@ -404,7 +405,7 @@ impl Relay {
         self.network_access(&lease).await?;
         let token = network::random_id()?;
         {
-            let mut leases = self.networks.leases.lock().expect("network leases");
+            let mut leases = self.networks.leases.lock_unpoisoned();
             leases.retain(|_, l| l.usage.expires > tokio::time::Instant::now());
             if leases.len() >= 4096 || leases.values().filter(|l| l.owner == key).count() >= 64 {
                 return Err("network lease limit reached".into());
@@ -502,8 +503,7 @@ impl Relay {
             let leases: Vec<_> = self
                 .networks
                 .leases
-                .lock()
-                .expect("network leases")
+                .lock_unpoisoned()
                 .values()
                 .filter(|l| {
                     l.owner == key
@@ -650,13 +650,7 @@ impl Relay {
         else {
             return StatusCode::FORBIDDEN.into_response();
         };
-        let lease = self
-            .networks
-            .leases
-            .lock()
-            .expect("network leases")
-            .get(&token)
-            .cloned();
+        let lease = self.networks.leases.lock_unpoisoned().get(&token).cloned();
         let Some(lease) = lease else {
             return StatusCode::NOT_FOUND.into_response();
         };

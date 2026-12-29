@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 use axum::{body::Body, http::header, response::Response};
 use hyper::{
     body::{Body as HttpBody, Frame, Incoming, SizeHint},
@@ -56,7 +57,7 @@ impl Pool {
         let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
         loop {
             let mut connection = {
-                let mut idle = self.0.lock().expect("HTTP tunnel pool poisoned");
+                let mut idle = self.0.lock_unpoisoned();
                 loop {
                     let candidate = idle.pop()?;
                     if !candidate.sender.is_closed() && !candidate.driver.is_finished() {
@@ -81,7 +82,7 @@ impl Pool {
         if connection.sender.is_closed() || connection.driver.is_finished() {
             return;
         }
-        let mut idle = self.0.lock().expect("HTTP tunnel pool poisoned");
+        let mut idle = self.0.lock_unpoisoned();
         idle.retain(|connection| {
             !connection.sender.is_closed() && !connection.driver.is_finished()
         });

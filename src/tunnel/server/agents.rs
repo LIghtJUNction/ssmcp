@@ -5,6 +5,7 @@ use super::{
     hosts::{output, tool_error},
 };
 use crate::proxy::mcp;
+use crate::sync::MutexExt;
 use axum::{
     body::{Body, to_bytes},
     http::header,
@@ -277,7 +278,7 @@ impl Mailboxes {
     // Explicit and conversation identities can span multiple transport sessions.
     pub(super) fn close(&self, owner: &str, session: &str) {
         let identity = fingerprint("session", session);
-        if let Some(boxes) = self.state.lock().expect("mailboxes").owners.get_mut(owner) {
+        if let Some(boxes) = self.state.lock_unpoisoned().owners.get_mut(owner) {
             boxes.retain(|_, agent| agent.identity != identity);
         }
     }
@@ -304,7 +305,7 @@ impl Mailboxes {
                 skip(NO_ID)
             };
         };
-        let mut state = self.state.lock().expect("mailboxes");
+        let mut state = self.state.lock_unpoisoned();
         let address = match state.register(owner, identity) {
             Ok(address) => address,
             Err(error) => return skip(error),
@@ -435,7 +436,7 @@ impl Pending {
     }
 
     pub(super) fn deliver(&self, store: &Mailboxes, owner: &str, result: &mut Value) {
-        if let Some(boxes) = store.state.lock().expect("mailboxes").owners.get_mut(owner) {
+        if let Some(boxes) = store.state.lock_unpoisoned().owners.get_mut(owner) {
             self.append(boxes, result);
         }
     }

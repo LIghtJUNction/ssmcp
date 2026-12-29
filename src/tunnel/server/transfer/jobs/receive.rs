@@ -1,5 +1,6 @@
 //! Platform-provided HTTPS file references. Never serialize the signed source URL.
 use super::*;
+use crate::sync::MutexExt;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
@@ -389,12 +390,7 @@ async fn spool_response(
     }
     let mut staged = temporary_file()
         .map_err(|_| Failure::terminal("Receiver temporary storage unavailable"))?;
-    staged.reservation = job
-        .state
-        .lock()
-        .expect("transfer job poisoned")
-        .import_permit
-        .clone();
+    staged.reservation = job.state.lock_unpoisoned().import_permit.clone();
     let spool = Arc::new(staged);
     let mut stream = response.into_body().into_data_stream();
     let mut hash = digest::Context::new(&digest::SHA256);
@@ -479,7 +475,7 @@ async fn spool_response(
 async fn expire_import(job: &Job) -> bool {
     tokio::time::sleep_until(job.expires).await;
     job.cancel.cancel();
-    let mut state = job.state.lock().expect("transfer job poisoned");
+    let mut state = job.state.lock_unpoisoned();
     if state.active || matches!(state.status, "complete" | "cancelled") {
         false
     } else {
@@ -508,8 +504,7 @@ impl Relay {
         self.transfers
             .jobs
             .0
-            .lock()
-            .expect("transfer jobs poisoned")
+            .lock_unpoisoned()
             .retain(|_, job| job.expires > Instant::now());
         let permit = match IMPORT_SLOTS.try_acquire() {
             Ok(permit) => permit,
@@ -563,22 +558,12 @@ impl Relay {
             }),
         });
         {
-            let mut jobs = self
-                .transfers
-                .jobs
-                .0
-                .lock()
-                .expect("transfer jobs poisoned");
+            let mut jobs = self.transfers.jobs.0.lock_unpoisoned();
             jobs.retain(|_, job| job.expires > now);
             let own_import = jobs.values().any(|job| {
                 job.owner == key
                     && job.import.is_some()
-                    && job
-                        .state
-                        .lock()
-                        .expect("transfer job poisoned")
-                        .import_permit
-                        .is_some()
+                    && job.state.lock_unpoisoned().import_permit.is_some()
             });
             if own_import {
                 return tool_error(
@@ -594,7 +579,7 @@ impl Relay {
                     .values()
                     .filter(|job| !own_full || job.owner == key)
                     .filter(|job| {
-                        let state = job.state.lock().expect("transfer job poisoned");
+                        let state = job.state.lock_unpoisoned();
                         !state.active && matches!(state.status, "complete" | "failed" | "cancelled")
                     })
                     .min_by_key(|job| job.created)
@@ -623,13 +608,7 @@ impl Relay {
             let Some(job) = pending.upgrade() else { return };
             let cleanup = expire_import(&job).await;
             let Some(relay) = weak.upgrade() else { return };
-            relay
-                .transfers
-                .jobs
-                .0
-                .lock()
-                .expect("transfer jobs poisoned")
-                .remove(&job.id);
+            relay.transfers.jobs.0.lock_unpoisoned().remove(&job.id);
             if cleanup {
                 relay.launch_copy(job);
             }
@@ -707,13 +686,7 @@ impl Relay {
     }
 
     pub(super) async fn receive_source(&self, job: &Arc<Job>) -> Result<(), Failure> {
-        if job
-            .state
-            .lock()
-            .expect("transfer job poisoned")
-            .spool
-            .is_some()
-        {
+        if job.state.lock_unpoisoned().spool.is_some() {
             return Ok(());
         }
         // Native mount / read-only / overwrite checks precede any source DNS
@@ -722,7 +695,7 @@ impl Relay {
         if job.cancel.is_cancelled() {
             return Err(Failure::terminal("Cancellation requested"));
         }
-        job.state.lock().expect("transfer job poisoned").status = "downloading";
+        job.state.lock_unpoisoned().status = "downloading";
         let import = job.import.as_ref().expect("file import");
         let (response, _connection) = tokio::select! {
             _ = job.cancel.cancelled() => return Err(Failure::terminal("Cancellation requested")),
@@ -732,7 +705,7 @@ impl Relay {
         let (parts, body) = response.into_parts();
         let (spool, size, sha) =
             spool_response(Response::from_parts(parts, Body::new(body)), import, job).await?;
-        let mut state = job.state.lock().expect("transfer job poisoned");
+        let mut state = job.state.lock_unpoisoned();
         state.spool = Some(spool);
         state.size = Some(size);
         state.sha256 = Some(sha);
@@ -744,7 +717,7 @@ impl Relay {
         if job.tickets().1.is_none() {
             let (token,_,_) = self.prepare_copy_ticket(job,"upload",
                 json!({"path":job.destination,"size":size,"sha256":sha,"overwrite":job.overwrite})).await?;
-            job.state.lock().expect("transfer job poisoned").upload = Some(token);
+            job.state.lock_unpoisoned().upload = Some(token);
         }
         if job.cancel.is_cancelled() {
             return Err(Failure::terminal("Cancellation requested"));
@@ -756,19 +729,17 @@ impl Relay {
         };
         let spool = job
             .state
-            .lock()
-            .expect("transfer job poisoned")
+            .lock_unpoisoned()
             .spool
             .clone()
             .expect("spooled source");
-        job.state.lock().expect("transfer job poisoned").status = "running";
+        job.state.lock_unpoisoned().status = "running";
         loop {
             if job.cancel.is_cancelled() {
                 return Err(Failure::terminal("Cancellation requested"));
             }
             let started = Instant::now();
-            let count =
-                (size - offset).min(job.state.lock().expect("transfer job poisoned").segment);
+            let count = (size - offset).min(job.state.lock_unpoisoned().segment);
             let progress = job.clone();
             let body = Body::from_stream(futures_util::stream::try_unfold(
                 (spool.clone(), offset, count, progress),
@@ -836,7 +807,7 @@ impl Relay {
                 ));
             }
             {
-                let mut state = job.state.lock().expect("transfer job poisoned");
+                let mut state = job.state.lock_unpoisoned();
                 state.offset = next;
                 if self.transfers.policy.adaptive_segments {
                     state.segment = next_segment(state.segment, started.elapsed());

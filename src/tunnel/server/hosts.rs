@@ -1,5 +1,6 @@
 //! Device-qualified shell commands share the existing account's root MCP grant.
 
+use crate::sync::MutexExt;
 mod routing;
 use routing::{Route, device_entry, split, valid_context};
 pub(super) use routing::{output, tool_error};
@@ -56,7 +57,7 @@ pub(super) struct RootScopes {
 
 impl RootScopes {
     pub(super) fn reap(&self) {
-        let mut contexts = self.contexts.lock().expect("root scopes");
+        let mut contexts = self.contexts.lock_unpoisoned();
         contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
         if contexts.capacity() > contexts.len().saturating_mul(2) + 64 {
             contexts.shrink_to_fit();
@@ -175,7 +176,7 @@ impl Relay {
             let (verb, tail) = split(command.trim());
             let (context, _) = split(tail);
             if verb == "resume" && valid_context(context) {
-                let mut contexts = self.root_scopes.contexts.lock().expect("root scopes");
+                let mut contexts = self.root_scopes.contexts.lock_unpoisoned();
                 contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
                 let Some(saved) = contexts.get_mut(&(key.to_owned(), context.to_owned())) else {
                     return Err(Box::new(reply(
@@ -244,7 +245,7 @@ impl Relay {
                 .as_str()
                 .filter(|value| valid_context(value))
             {
-                let mut contexts = self.root_scopes.contexts.lock().expect("root scopes");
+                let mut contexts = self.root_scopes.contexts.lock_unpoisoned();
                 if contexts.len() >= MAX_ROOT_SESSIONS {
                     contexts.retain(|_, saved| saved.activity.elapsed() < ROOT_SESSION_IDLE);
                 }
@@ -548,7 +549,7 @@ impl Relay {
 
     async fn keep_bound_session_alive(&self, key: &str, headers: &HeaderMap) {
         let session = headers.get(MCP_SESSION_HEADER).and_then(|id| {
-            let mut sessions = self.root_sessions.lock().expect("root sessions poisoned");
+            let mut sessions = self.root_sessions.lock_unpoisoned();
             let session = sessions.get_mut(&(key.to_owned(), id.clone()))?;
             if session.last_request.elapsed() >= ROOT_SESSION_IDLE {
                 return None;
@@ -565,8 +566,7 @@ impl Relay {
             let _guard = session.keepalive.lock().await;
             let publisher = self
                 .accounts
-                .lock()
-                .expect("accounts poisoned")
+                .lock_unpoisoned()
                 .get(key)
                 .into_iter()
                 .flat_map(BTreeMap::values)
@@ -625,7 +625,7 @@ impl Relay {
         &self,
         key: &str,
     ) -> impl Iterator<Item = (String, Arc<Publisher>)> {
-        let accounts = self.accounts.lock().expect("accounts poisoned");
+        let accounts = self.accounts.lock_unpoisoned();
         accounts
             .get(key)
             .into_iter()

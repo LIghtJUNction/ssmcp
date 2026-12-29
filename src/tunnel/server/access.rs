@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::{sync::Arc, time::Instant};
@@ -655,11 +656,7 @@ impl Relay {
             return StatusCode::BAD_REQUEST.into_response();
         }
         let session = id.as_ref().and_then(|id| {
-            let mut sessions = self
-                .access_sessions
-                .sessions
-                .lock()
-                .expect("access sessions");
+            let mut sessions = self.access_sessions.sessions.lock_unpoisoned();
             sessions.retain(|_, entry| entry.activity.elapsed() < IDLE);
             let entry = sessions.get_mut(id)?;
             if entry.owner != key || entry.client != client || entry.endpoint != endpoint {
@@ -674,8 +671,7 @@ impl Relay {
         if request.method() == Method::DELETE && session.is_some() {
             self.access_sessions
                 .sessions
-                .lock()
-                .expect("access sessions")
+                .lock_unpoisoned()
                 .remove(id.as_ref().expect("session id"));
             return StatusCode::NO_CONTENT.into_response();
         }
@@ -908,11 +904,7 @@ impl Relay {
                     let command = if verb == "resume" {
                         let (context, command) = split(tail);
                         let saved = {
-                            let mut contexts = self
-                                .access_sessions
-                                .contexts
-                                .lock()
-                                .expect("access contexts");
+                            let mut contexts = self.access_sessions.contexts.lock_unpoisoned();
                             contexts.retain(|_, entry| entry.activity.elapsed() < CONTEXT_IDLE);
                             contexts
                                 .get_mut(context)
@@ -994,11 +986,7 @@ impl Relay {
                             Ok(id) => id,
                             Err(status) => return status.into_response(),
                         };
-                        let mut contexts = self
-                            .access_sessions
-                            .contexts
-                            .lock()
-                            .expect("access contexts");
+                        let mut contexts = self.access_sessions.contexts.lock_unpoisoned();
                         contexts.retain(|_, entry| entry.activity.elapsed() < CONTEXT_IDLE);
                         if contexts.len() >= MAX_SESSIONS {
                             return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -1031,11 +1019,7 @@ impl Relay {
                 Ok(id) => id,
                 Err(status) => return status.into_response(),
             };
-            let mut sessions = self
-                .access_sessions
-                .sessions
-                .lock()
-                .expect("access sessions");
+            let mut sessions = self.access_sessions.sessions.lock_unpoisoned();
             sessions.retain(|_, entry| entry.activity.elapsed() < IDLE);
             if !make_session_room(&mut sessions, key) {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();

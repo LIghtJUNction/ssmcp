@@ -1,4 +1,5 @@
 //! Device copies. The relay authorizes each range and coordinates LAN or tunneled delivery.
+use crate::sync::MutexExt;
 mod receive;
 #[derive(Clone)]
 pub(super) struct LanControl;
@@ -110,7 +111,7 @@ struct State {
 
 impl Job {
     fn receipt(&self) -> Value {
-        let state = self.state.lock().expect("transfer job poisoned");
+        let state = self.state.lock_unpoisoned();
         json!({
             "id": self.id,
             "source": self.source,
@@ -137,12 +138,12 @@ impl Job {
     }
 
     fn tickets(&self) -> (Option<String>, Option<String>) {
-        let state = self.state.lock().expect("transfer job poisoned");
+        let state = self.state.lock_unpoisoned();
         (state.download.clone(), state.upload.clone())
     }
 
     fn metadata(&self) -> (u64, String) {
-        let state = self.state.lock().expect("transfer job poisoned");
+        let state = self.state.lock_unpoisoned();
         (
             state.size.expect("prepared source"),
             state.sha256.clone().unwrap_or_else(|| {
@@ -153,7 +154,7 @@ impl Job {
     }
 
     fn finish(&self, status: &'static str, error: Option<String>) {
-        let mut state = self.state.lock().expect("transfer job poisoned");
+        let mut state = self.state.lock_unpoisoned();
         state.status = status;
         state.retry_at = None;
         state.error = error;
@@ -310,12 +311,7 @@ impl Relay {
         if matches!(action, "list" | "status" | "resume" | "cancel") {
             let argument = argument.trim();
             let job = {
-                let mut jobs = self
-                    .transfers
-                    .jobs
-                    .0
-                    .lock()
-                    .expect("transfer jobs poisoned");
+                let mut jobs = self.transfers.jobs.0.lock_unpoisoned();
                 jobs.retain(|_, job| job.expires > Instant::now());
                 if action == "list" {
                     if !argument.is_empty() {
@@ -343,7 +339,7 @@ impl Relay {
                 return output(job.receipt());
             }
             let launch = {
-                let mut state = job.state.lock().expect("transfer job poisoned");
+                let mut state = job.state.lock_unpoisoned();
                 if matches!(state.status, "complete" | "cancelled") {
                     false
                 } else if action == "cancel" {
@@ -388,7 +384,7 @@ impl Relay {
         // Capability is scoped to a publisher session. Recheck it on each
         // preparation in case one end has been replaced in the meantime.
         let streaming = self.transfers.policy.streaming_sha256 && {
-            let accounts = self.accounts.lock().expect("accounts poisoned");
+            let accounts = self.accounts.lock_unpoisoned();
             [&args.source, &args.destination].into_iter().all(|path| {
                 let name = path.split('/').nth(3).expect("validated device");
                 accounts
@@ -436,12 +432,7 @@ impl Relay {
             }),
         });
         {
-            let mut jobs = self
-                .transfers
-                .jobs
-                .0
-                .lock()
-                .expect("transfer jobs poisoned");
+            let mut jobs = self.transfers.jobs.0.lock_unpoisoned();
             jobs.retain(|_, job| job.expires > now);
             // Terminal receipts may be evicted under pressure; active and paused jobs never are.
             while jobs.len() >= MAX_JOBS
@@ -453,7 +444,7 @@ impl Relay {
                     .values()
                     .filter(|job| !own_full || job.owner == key)
                     .filter(|job| {
-                        let state = job.state.lock().expect("transfer job poisoned");
+                        let state = job.state.lock_unpoisoned();
                         !state.active && matches!(state.status, "complete" | "failed" | "cancelled")
                     })
                     .min_by_key(|job| job.created)
@@ -487,7 +478,7 @@ impl Relay {
                 .await
                 .is_err()
             {
-                let mut state = job.state.lock().expect("transfer job poisoned");
+                let mut state = job.state.lock_unpoisoned();
                 // A final receipt may already have confirmed publication before
                 // ticket cleanup stalled. Never downgrade that evidence.
                 if !matches!(state.status, "complete" | "cancelled") {
@@ -496,7 +487,7 @@ impl Relay {
                 }
                 state.active = false;
             }
-            let mut state = job.state.lock().expect("transfer job poisoned");
+            let mut state = job.state.lock_unpoisoned();
             if state.status != "paused" {
                 state.spool = None;
                 state.import_permit = None;
@@ -678,10 +669,7 @@ impl Relay {
                     "Destination metadata changed; start a new transfer",
                 ));
             }
-            job.state
-                .lock()
-                .expect("transfer job poisoned")
-                .confirm_lan(job, offset)?;
+            job.state.lock_unpoisoned().confirm_lan(job, offset)?;
             let status = headers
                 .get("ssmcp-transfer-status")
                 .and_then(|value| value.to_str().ok());
@@ -722,7 +710,7 @@ impl Relay {
             };
             let until = Instant::now() + Duration::from_secs(seconds);
             {
-                let mut state = job.state.lock().expect("transfer job poisoned");
+                let mut state = job.state.lock_unpoisoned();
                 if job.cancel.is_cancelled() || until >= job.expires {
                     return Err(failure);
                 }
@@ -738,7 +726,7 @@ impl Relay {
                 _ = tokio::time::sleep_until(until) => {}
                 _ = job.retry_now.notified() => {}
             }
-            let mut state = job.state.lock().expect("transfer job poisoned");
+            let mut state = job.state.lock_unpoisoned();
             if job.cancel.is_cancelled() {
                 return Err(Failure::terminal("Cancellation requested"));
             }
@@ -777,7 +765,7 @@ impl Relay {
             return Err(Failure::terminal("Source size changed"));
         }
         {
-            let mut state = job.state.lock().expect("transfer job poisoned");
+            let mut state = job.state.lock_unpoisoned();
             if state.sha256.as_ref().is_some_and(|old| old != &sha) {
                 return Err(Failure::terminal("Source digest changed"));
             }
@@ -879,8 +867,7 @@ impl Relay {
             return Err(Failure::terminal("Cancellation requested"));
         }
         // Keep only the range in memory. HEAD resolves a lost or interrupted reply.
-        job.state.lock().expect("transfer job poisoned").lan.pending =
-            Some((offset, offset + length));
+        job.state.lock_unpoisoned().lan.pending = Some((offset, offset + length));
         self.lan_control(
             job,
             upload,
@@ -901,7 +888,7 @@ impl Relay {
             let (token, size, sha) = self
                 .prepare_copy_ticket(job, "download", json!({"path":job.source}))
                 .await?;
-            let mut state = job.state.lock().expect("transfer job poisoned");
+            let mut state = job.state.lock_unpoisoned();
             state.download = Some(token);
             state.size = Some(size);
             if !job.streaming {
@@ -916,7 +903,7 @@ impl Relay {
         let (size, sha) = job.metadata();
         if job.tickets().1.is_none() {
             let (token,_,_) = self.prepare_copy_ticket(job,"upload",json!({"path":job.destination,"size":size,"sha256":sha,"overwrite":job.overwrite})).await?;
-            job.state.lock().expect("transfer job poisoned").upload = Some(token);
+            job.state.lock_unpoisoned().upload = Some(token);
         }
         if job.cancel.is_cancelled() {
             return Err(Failure::terminal("Cancellation requested"));
@@ -937,7 +924,7 @@ impl Relay {
             Destination::Complete => return Ok(()),
             Destination::Partial(offset) => offset,
         };
-        job.state.lock().expect("transfer job poisoned").status = "running";
+        job.state.lock_unpoisoned().status = "running";
         loop {
             if job.cancel.is_cancelled() {
                 return Err(Failure::terminal("Cancellation requested"));
@@ -946,17 +933,8 @@ impl Relay {
                 return self.finalize_stream(job, &download, &upload, size).await;
             }
             let started = Instant::now();
-            let count =
-                (size - offset).min(job.state.lock().expect("transfer job poisoned").segment);
-            if count > 0
-                && allow_lan
-                && !job
-                    .state
-                    .lock()
-                    .expect("transfer job poisoned")
-                    .lan
-                    .disabled
-            {
+            let count = (size - offset).min(job.state.lock_unpoisoned().segment);
+            if count > 0 && allow_lan && !job.state.lock_unpoisoned().lan.disabled {
                 let direct = tokio::select! {
                     _ = job.cancel.cancelled() => return Err(Failure::terminal("Cancellation requested")),
                     response = self.lan_segment(job,&download,&upload,offset,count) => response?,
@@ -969,7 +947,7 @@ impl Relay {
                         && receipt["sha256"] == sha
                         && receipt["status"] == if complete { "complete" } else { "partial" }
                 }) {
-                    let mut state = job.state.lock().expect("transfer job poisoned");
+                    let mut state = job.state.lock_unpoisoned();
                     state.confirm_lan(job, next)?;
                     if self.transfers.policy.adaptive_segments {
                         state.segment = next_segment(state.segment, started.elapsed());
@@ -979,11 +957,7 @@ impl Relay {
                     }
                     offset = next;
                 } else {
-                    job.state
-                        .lock()
-                        .expect("transfer job poisoned")
-                        .lan
-                        .disabled = true;
+                    job.state.lock_unpoisoned().lan.disabled = true;
                     offset = match self.destination_head(job, &upload).await? {
                         Destination::Complete => return Ok(()),
                         Destination::Partial(resume) => resume,
@@ -1069,7 +1043,7 @@ impl Relay {
                 ));
             }
             {
-                let mut state = job.state.lock().expect("transfer job poisoned");
+                let mut state = job.state.lock_unpoisoned();
                 state.offset = next;
                 if self.transfers.policy.adaptive_segments {
                     state.segment = next_segment(state.segment, started.elapsed());
@@ -1089,7 +1063,7 @@ impl Relay {
             .job_request(job, &token, Method::DELETE, &[], Body::empty())
             .await;
         if response.status().is_success() {
-            job.state.lock().expect("transfer job poisoned").download = None;
+            job.state.lock_unpoisoned().download = None;
         }
         // Revoked permission must not be bypassed for cleanup. Publisher TTL
         // still removes inaccessible receipts and unfinished temporary files.
@@ -1104,7 +1078,7 @@ impl Relay {
                 .job_request(job, &token, Method::DELETE, &[], Body::empty())
                 .await;
             if response.status() == StatusCode::NO_CONTENT {
-                job.state.lock().expect("transfer job poisoned").upload = None;
+                job.state.lock_unpoisoned().upload = None;
                 return Ok(Cancelled::Incomplete);
             }
             if response.status().is_success() {
@@ -1119,7 +1093,7 @@ impl Relay {
                     Failure::retry("Invalid cancellation receipt; publication is not yet confirmed")
                 })?;
                 if receipt["status"] == "complete" && receipt["cancelled"] == false {
-                    job.state.lock().expect("transfer job poisoned").upload = None;
+                    job.state.lock_unpoisoned().upload = None;
                     return Ok(Cancelled::Complete);
                 }
                 return Err(Failure::retry(
@@ -1199,7 +1173,7 @@ impl Relay {
             }
         }
         if !job.cancel.is_cancelled() && failure.retryable {
-            let mut state = job.state.lock().expect("transfer job poisoned");
+            let mut state = job.state.lock_unpoisoned();
             // Checking while holding the state lock closes the cancel/spawn race.
             if !job.cancel.is_cancelled() {
                 state.status = "paused";
@@ -1227,7 +1201,7 @@ impl Relay {
         match resolution {
             Ok(Cancelled::Complete) => job.finish("complete",None),
             Ok(Cancelled::Incomplete) => {
-                let mut state = job.state.lock().expect("transfer job poisoned");
+                let mut state = job.state.lock_unpoisoned();
                 state.status = if job.cancel.is_cancelled() {"cancelled"} else {"failed"};
                 state.error = if job.cancel.is_cancelled() {None} else {Some(failure.message)};
                 state.active = false;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::MutexExt;
 use crate::tunnel::{auth::Account, owner_terminal as protocol};
 
 // Only this handler can attach the marker allowing the two proof headers
@@ -74,11 +75,7 @@ impl Relay {
                 let Some(bearer) = consumer_bearer else {
                     return StatusCode::FORBIDDEN.into_response();
                 };
-                let grant = publisher
-                    .terminal_meter_grant
-                    .lock()
-                    .expect("terminal grant poisoned")
-                    .clone();
+                let grant = publisher.terminal_meter_grant.lock_unpoisoned().clone();
                 let Some(grant) =
                     grant.filter(|grant| grant.session == binding && publisher.connected())
                 else {
@@ -150,11 +147,7 @@ impl Relay {
             let Some(bearer) = consumer_bearer else {
                 return Err(tool_error("Authorization required for Windows terminal"));
             };
-            let grant = publisher
-                .terminal_meter_grant
-                .lock()
-                .expect("terminal grant poisoned")
-                .clone();
+            let grant = publisher.terminal_meter_grant.lock_unpoisoned().clone();
             let Some(grant) =
                 grant.filter(|grant| grant.session == binding && publisher.connected())
             else {

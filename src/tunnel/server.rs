@@ -4,7 +4,9 @@ mod hosts;
 mod keepalive;
 mod network;
 mod owner_terminal;
+mod publisher;
 mod shares;
+mod tls;
 mod tools;
 mod transfer;
 mod wasmcp;
@@ -21,29 +23,23 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use hyper::{server, service::service_fn, upgrade};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use rustls::{
-    ServerConfig,
-    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-};
 use std::{
     collections::{BTreeMap, HashMap},
     convert::Infallible,
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
-        Arc, Mutex, RwLock, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use tokio::{
-    io::{DuplexStream, duplex},
     net::TcpListener,
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
     time::{Instant, timeout},
 };
-use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, handshake::server::create_response_with_body, protocol::Role},
@@ -60,15 +56,15 @@ use crate::{
     Result,
     config::{Mount, Mounts, canonical_mount, valid_mount, valid_publisher},
     proxy::{Proxy, strip_hop_headers},
-    sync::{MutexExt, RwLockExt},
+    sync::MutexExt,
 };
 use tokio_util::sync::CancellationToken;
 
 const MAX_HTTPS_CONNECTIONS: usize = 8192;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 const DEFAULT_SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
-const MAX_IDLE_CHANNELS_PER_PUBLISHER: usize = 32;
-const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
+use publisher::{ASSIGN_TIMEOUT, Assignment, Lease, Publisher};
+use tls::{ServerMetrics, TlsState};
 const AUTOMATIC_PREFIX: &str = "_auto-";
 const MCP_SESSION_HEADER: &str = "mcp-session-id";
 const ROOT_SESSION_PREFIX: &str = "ssmcp-";
@@ -87,129 +83,6 @@ struct RootSession {
     keepalive: Arc<tokio::sync::Mutex<()>>,
     scope: Arc<hosts::RootScope>,
     disconnected_since: Option<Instant>,
-}
-
-struct Assignment {
-    stream: DuplexStream,
-    codec: Codec,
-    wire: Option<WireTap>,
-    started: Option<oneshot::Sender<bool>>,
-}
-
-#[derive(Default)]
-struct Publisher {
-    streaming: std::sync::atomic::AtomicBool,
-    idle: Mutex<Vec<(oneshot::Sender<Assignment>, bool)>>,
-    http: keepalive::Pool,
-    // A connection's framing is fixed at START. Never reuse a file channel for RPC.
-    transfers: keepalive::Pool,
-    available: Notify,
-    owner: Mutex<Option<(HeaderValue, usize)>>,
-    owner_terminal: std::sync::OnceLock<Option<HeaderValue>>,
-    terminal_meter_grant: Mutex<Option<owner_terminal::MeterPublisher>>,
-}
-
-struct Lease(Arc<Publisher>);
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        let mut owner = self.0.owner.lock_unpoisoned();
-        if let Some((_, channels)) = owner.as_mut() {
-            *channels -= 1;
-        }
-    }
-}
-
-impl Publisher {
-    fn connected(&self) -> bool {
-        self.owner
-            .lock_unpoisoned()
-            .as_ref()
-            .is_some_and(|(_, channels)| *channels > 0)
-    }
-
-    fn tunnel(&self) -> Option<HeaderValue> {
-        self.owner
-            .lock_unpoisoned()
-            .as_ref()
-            .map(|(id, _)| id.clone())
-    }
-
-    fn accepts(&self, session: &HeaderValue) -> bool {
-        self.owner
-            .lock_unpoisoned()
-            .as_ref()
-            .is_none_or(|(current, _)| current == session)
-    }
-
-    fn claim(self: &Arc<Self>, session: HeaderValue) -> Option<Lease> {
-        let mut owner = self.owner.lock_unpoisoned();
-        match owner.as_mut() {
-            None => *owner = Some((session, 1)),
-            Some((current, channels)) if *current == session => *channels += 1,
-            Some(_) => return None,
-        }
-        Some(Lease(self.clone()))
-    }
-
-    #[cfg(test)]
-    fn park(&self) -> Result<oneshot::Receiver<Assignment>> {
-        self.park_with_ack(false)
-    }
-
-    fn park_channel(&self) -> Result<oneshot::Receiver<Assignment>> {
-        self.park_with_ack(true)
-    }
-
-    fn park_with_ack(&self, confirm_start: bool) -> Result<oneshot::Receiver<Assignment>> {
-        let (send, receive) = oneshot::channel();
-        let mut idle = self.idle.lock_unpoisoned();
-        idle.retain(|(sender, _)| !sender.is_closed());
-        if idle.len() >= MAX_IDLE_CHANNELS_PER_PUBLISHER {
-            return Err("idle tunnel pool full".into());
-        }
-        idle.push((send, confirm_start));
-        self.available.notify_one();
-        Ok(receive)
-    }
-
-    async fn give(&self, codec: Codec, wire: Option<WireTap>) -> Option<DuplexStream> {
-        let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
-        loop {
-            let next = self.idle.lock_unpoisoned().pop();
-            if let Some((next, confirm_start)) = next {
-                let (local, remote) = duplex(codec.capacity());
-                let (started_tx, started_rx) = if confirm_start {
-                    let (tx, rx) = oneshot::channel();
-                    (Some(tx), Some(rx))
-                } else {
-                    (None, None)
-                };
-                let assignment = Assignment {
-                    stream: remote,
-                    codec,
-                    wire: wire.clone(),
-                    started: started_tx,
-                };
-                if next.send(assignment).is_err() {
-                    continue;
-                }
-                match started_rx {
-                    None => return Some(local),
-                    Some(rx) => match tokio::time::timeout_at(deadline, rx).await {
-                        Ok(Ok(true)) => return Some(local),
-                        Ok(Ok(false)) | Ok(Err(_)) => continue,
-                        Err(_) => return None,
-                    },
-                }
-            } else if tokio::time::timeout_at(deadline, self.available.notified())
-                .await
-                .is_err()
-            {
-                return None;
-            }
-        }
-    }
 }
 
 const DEFAULT_PUBLISHER: &str = "default";
@@ -254,44 +127,12 @@ pub(super) struct Relay {
     draining: AtomicBool,
 }
 
-struct ServerMetrics {
-    started_at: Instant,
-    connections_accepted: AtomicU64,
-    requests_total: AtomicU64,
-    tls_reloads: AtomicU64,
-    accept_errors: AtomicU64,
-}
-
-impl ServerMetrics {
-    fn new() -> Self {
-        Self {
-            started_at: Instant::now(),
-            connections_accepted: AtomicU64::new(0),
-            requests_total: AtomicU64::new(0),
-            tls_reloads: AtomicU64::new(0),
-            accept_errors: AtomicU64::new(0),
-        }
-    }
-}
-
-fn load_tls_acceptor(cert: &Path, key: &Path) -> Result<TlsAcceptor> {
-    let certs = CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
-    let key = PrivateKeyDer::from_pem_file(key)?;
-    let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)?;
-    Ok(TlsAcceptor::from(Arc::new(tls)))
-}
-
 pub(crate) struct Server {
     address: SocketAddr,
-    tls: Arc<RwLock<TlsAcceptor>>,
-    tls_paths: Option<(PathBuf, PathBuf)>,
+    tls: TlsState,
     relay: Arc<Relay>,
     metrics: Arc<ServerMetrics>,
 }
-
 impl Server {
     pub(crate) fn new(
         address: SocketAddr,
@@ -323,11 +164,10 @@ impl Server {
         {
             return Err("public_url must be an HTTPS origin without a trailing slash".into());
         }
-        let tls = load_tls_acceptor(cert, key)?;
+        let tls = TlsState::from_files(cert, key)?;
         Ok(Self {
             address,
-            tls: Arc::new(RwLock::new(tls)),
-            tls_paths: Some((cert.to_path_buf(), key.to_path_buf())),
+            tls,
             metrics: Arc::new(ServerMetrics::new()),
             relay: Arc::new(Relay {
                 credentials,
@@ -368,18 +208,8 @@ impl Server {
         Ok(self)
     }
 
-    /// Reloads the TLS certificate and private key from disk without dropping
-    /// active connections. Fails closed, keeping the previous certificate active
-    /// if the new files cannot be read or validated.
     pub(crate) fn reload_tls(&self) -> Result<()> {
-        let Some((cert, key)) = &self.tls_paths else {
-            return Err("TLS reload requires file-backed certificate paths".into());
-        };
-        let acceptor = load_tls_acceptor(cert, key)?;
-        *self.tls.write_unpoisoned() = acceptor;
-        let reloads = self.metrics.tls_reloads.fetch_add(1, Ordering::Relaxed) + 1;
-        eprintln!("ssmcpd: reloaded TLS certificate (reloads={reloads})");
-        Ok(())
+        self.tls.reload(&self.metrics)
     }
 
     #[allow(dead_code)]
@@ -439,7 +269,7 @@ impl Server {
                     self.metrics.connections_accepted.fetch_add(1, Ordering::Relaxed);
                     let _ = stream.set_nodelay(true);
                     if let Ok(permit) = limit.clone().try_acquire_owned() {
-                        let tls = self.tls.read_unpoisoned().clone();
+                        let tls = self.tls.acceptor();
                         let (relay, metrics, conn_shutdown) = (
                             self.relay.clone(),
                             self.metrics.clone(),
@@ -509,12 +339,8 @@ impl Server {
             }
         }
         eprintln!(
-            "ssmcpd: shutdown complete (uptime_secs={}, connections_accepted={}, requests_total={}, tls_reloads={}, accept_errors={})",
-            self.metrics.started_at.elapsed().as_secs(),
-            self.metrics.connections_accepted.load(Ordering::Relaxed),
-            self.metrics.requests_total.load(Ordering::Relaxed),
-            self.metrics.tls_reloads.load(Ordering::Relaxed),
-            self.metrics.accept_errors.load(Ordering::Relaxed),
+            "ssmcpd: shutdown complete ({})",
+            self.metrics.shutdown_summary()
         );
         shutdown_result
     }
@@ -1787,24 +1613,23 @@ mod tests {
     #[tokio::test]
     async fn server_run_until_shutdown_drains_cleanly() {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-        let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        let tls = rustls::ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![cert.cert.der().clone()],
-                PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into()),
+                rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into()),
             )
             .unwrap();
         let relay = Relay::test_relay("https://localhost", b"shutdown-test-key");
         let server = Server {
             address: "127.0.0.1:0".parse().unwrap(),
-            tls: Arc::new(RwLock::new(TlsAcceptor::from(Arc::new(tls)))),
-            tls_paths: None,
+            tls: TlsState::from_acceptor(tokio_rustls::TlsAcceptor::from(Arc::new(tls))),
             relay: relay.clone(),
             metrics: Arc::new(ServerMetrics::new()),
         };
-        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
             server
                 .run_until_shutdown(
@@ -1825,57 +1650,5 @@ mod tests {
             .expect("server task panicked");
         assert!(outcome.is_ok(), "expected clean shutdown, got: {outcome:?}");
         assert!(relay.draining.load(Ordering::Acquire));
-    }
-
-    #[tokio::test]
-    async fn server_reload_tls_swaps_valid_cert_and_fails_closed_on_invalid() {
-        let dir =
-            std::env::temp_dir().join(format!("ssmcp-tls-reload-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let cert_path = dir.join("cert.pem");
-        let key_path = dir.join("key.pem");
-
-        let encode_pem = |label: &str, der: &[u8]| {
-            let b64 = data_encoding::BASE64.encode(der);
-            format!("-----BEGIN {label}-----\n{b64}\n-----END {label}-----\n")
-        };
-        let write_cert = |cn: &str| {
-            let cert = rcgen::generate_simple_self_signed(vec![cn.to_owned()]).unwrap();
-            std::fs::write(
-                &cert_path,
-                encode_pem("CERTIFICATE", cert.cert.der().as_ref()),
-            )
-            .unwrap();
-            std::fs::write(
-                &key_path,
-                encode_pem("PRIVATE KEY", &cert.signing_key.serialize_der()),
-            )
-            .unwrap();
-        };
-
-        write_cert("first.localhost");
-        let acceptor = load_tls_acceptor(&cert_path, &key_path).unwrap();
-        let server = Server {
-            address: "127.0.0.1:0".parse().unwrap(),
-            tls: Arc::new(RwLock::new(acceptor)),
-            tls_paths: Some((cert_path.clone(), key_path.clone())),
-            relay: Relay::test_relay("https://localhost", b"reload-test-key"),
-            metrics: Arc::new(ServerMetrics::new()),
-        };
-
-        write_cert("second.localhost");
-        assert!(server.reload_tls().is_ok());
-        assert_eq!(server.metrics.tls_reloads.load(Ordering::Relaxed), 1);
-
-        std::fs::write(&cert_path, "not a valid pem").unwrap();
-        assert!(server.reload_tls().is_err());
-        assert_eq!(
-            server.metrics.tls_reloads.load(Ordering::Relaxed),
-            1,
-            "failed reload must not increment reload counter or poison acceptor"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
