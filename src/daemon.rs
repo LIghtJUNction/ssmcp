@@ -8,7 +8,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    Result, shutdown,
+    Result,
     tunnel::{Accounts, Credentials, MeterConfig, Server, ToolsConfig},
 };
 
@@ -297,7 +297,24 @@ pub async fn run() -> Result<()> {
     )?
     .with_native_owner_terminal(config.server.owner_terminal_enabled)?
     .with_tools(config.tools)?;
-    server.run_until_shutdown(shutdown(), drain_timeout).await
+    server
+        .run_until_shutdown(daemon_shutdown(), drain_timeout)
+        .await
+}
+
+async fn daemon_shutdown() -> Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result?,
+            _ = terminate.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ use super::{launch, reload, report_mount_diagnostics, watch_local_files};
 const DEFAULT_UNIX_MODE: u32 = 0o600;
 const MAX_LOCAL_CONNECTIONS: usize = 128;
 const ACCEPT_ERROR_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
+const DEFAULT_LOCAL_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Options {
@@ -191,11 +192,25 @@ pub(super) async fn command(args: &[OsString], launch: launch::Launch) -> Result
     }
     let proxy = PublisherProxy::new(plan.routes);
     let target = options.target.clone();
-    let result = tokio::select! {
-        result = serve(proxy.clone(), config.environment.as_ref(), options) => result,
-        result = watch_local_files(file, target, proxy) => result,
-        result = shutdown() => result,
-    };
+    let watcher_proxy = proxy.clone();
+    let watcher_stop = tokio_util::sync::CancellationToken::new();
+    let watcher_token = watcher_stop.child_token();
+    let watcher = tokio::spawn(async move {
+        tokio::select! {
+            () = watcher_token.cancelled() => Ok(()),
+            result = watch_local_files(file, target, watcher_proxy) => result,
+        }
+    });
+    let result = serve_until_shutdown(
+        proxy,
+        config.environment.as_ref(),
+        options,
+        shutdown(),
+        DEFAULT_LOCAL_DRAIN,
+    )
+    .await;
+    watcher_stop.cancel();
+    let _ = watcher.await;
     result?;
     Ok(ExitCode::SUCCESS)
 }
@@ -274,6 +289,26 @@ pub(super) async fn serve(
     env: &Environment,
     options: Options,
 ) -> Result<()> {
+    serve_until_shutdown(
+        proxy,
+        env,
+        options,
+        std::future::pending(),
+        DEFAULT_LOCAL_DRAIN,
+    )
+    .await
+}
+
+async fn serve_until_shutdown<F>(
+    proxy: Arc<PublisherProxy>,
+    env: &Environment,
+    options: Options,
+    shutdown_signal: F,
+    drain_timeout: std::time::Duration,
+) -> Result<()>
+where
+    F: std::future::Future<Output = Result<()>>,
+{
     options.validate()?;
     let token = resolve_token(env, options.token_env.as_deref())?;
 
@@ -317,71 +352,143 @@ pub(super) async fn serve(
     });
 
     let connections = Arc::new(tokio::sync::Semaphore::new(MAX_LOCAL_CONNECTIONS));
+    let shutdown_token = tokio_util::sync::CancellationToken::new();
+    let mut active = tokio::task::JoinSet::new();
+    tokio::pin!(shutdown_signal);
 
-    let tcp_task = async {
-        let Some(listener) = tcp else {
-            return std::future::pending::<Result<()>>().await;
-        };
-        loop {
-            let (stream, _) = match listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    eprintln!("ssmcp: local TCP accept error: {error}");
-                    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
-                    continue;
-                }
-            };
-            let Ok(permit) = connections.clone().try_acquire_owned() else {
-                drop(stream);
-                continue;
-            };
-            let _ = stream.set_nodelay(true);
-            let proxy = proxy.clone();
-            let auth = tcp_auth.clone();
-            tokio::spawn(async move {
-                let _permit = permit;
-                let _ = proxy.serve_local(stream, auth).await;
-            });
+    async fn accept_tcp(listener: Option<&TcpListener>) -> std::io::Result<tokio::net::TcpStream> {
+        match listener {
+            Some(listener) => listener.accept().await.map(|(stream, _)| stream),
+            None => std::future::pending().await,
         }
-    };
+    }
 
     #[cfg(unix)]
-    let unix_task = async {
-        let Some((listener, _guard)) = unix else {
-            return std::future::pending::<Result<()>>().await;
-        };
-        loop {
-            let (stream, _) = match listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    eprintln!("ssmcp: local Unix accept error: {error}");
-                    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
-                    continue;
+    async fn accept_unix(
+        listener: Option<&(tokio::net::UnixListener, UnixSocketGuard)>,
+    ) -> std::io::Result<tokio::net::UnixStream> {
+        match listener {
+            Some((listener, _)) => listener.accept().await.map(|(stream, _)| stream),
+            None => std::future::pending().await,
+        }
+    }
+
+    let shutdown_result = loop {
+        #[cfg(unix)]
+        {
+            tokio::select! {
+                result = &mut shutdown_signal => break result,
+                accepted = accept_tcp(tcp.as_ref()) => {
+                    let stream = match accepted {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            eprintln!("ssmcp: local TCP accept error: {error}");
+                            tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                            continue;
+                        }
+                    };
+                    let Ok(permit) = connections.clone().try_acquire_owned() else {
+                        drop(stream);
+                        continue;
+                    };
+                    let _ = stream.set_nodelay(true);
+                    let proxy = proxy.clone();
+                    let auth = tcp_auth.clone();
+                    let conn_stop = shutdown_token.child_token();
+                    active.spawn(async move {
+                        let _permit = permit;
+                        let _ = proxy.serve_local_until(stream, auth, conn_stop).await;
+                    });
                 }
-            };
-            let Ok(permit) = connections.clone().try_acquire_owned() else {
-                drop(stream);
-                continue;
-            };
-            let proxy = proxy.clone();
-            let auth = unix_auth.clone();
-            tokio::spawn(async move {
-                let _permit = permit;
-                let _ = proxy.serve_local(stream, auth).await;
-            });
+                accepted = accept_unix(unix.as_ref()) => {
+                    let stream = match accepted {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            eprintln!("ssmcp: local Unix accept error: {error}");
+                            tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                            continue;
+                        }
+                    };
+                    let Ok(permit) = connections.clone().try_acquire_owned() else {
+                        drop(stream);
+                        continue;
+                    };
+                    let proxy = proxy.clone();
+                    let auth = unix_auth.clone();
+                    let conn_stop = shutdown_token.child_token();
+                    active.spawn(async move {
+                        let _permit = permit;
+                        let _ = proxy.serve_local_until(stream, auth, conn_stop).await;
+                    });
+                }
+                Some(joined) = active.join_next() => {
+                    if let Err(error) = joined
+                        && error.is_panic()
+                    {
+                        eprintln!("ssmcp: local connection task panicked: {error}");
+                    }
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = &unix_auth;
+            tokio::select! {
+                result = &mut shutdown_signal => break result,
+                accepted = accept_tcp(tcp.as_ref()) => {
+                    let stream = match accepted {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            eprintln!("ssmcp: local TCP accept error: {error}");
+                            tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                            continue;
+                        }
+                    };
+                    let Ok(permit) = connections.clone().try_acquire_owned() else {
+                        drop(stream);
+                        continue;
+                    };
+                    let _ = stream.set_nodelay(true);
+                    let proxy = proxy.clone();
+                    let auth = tcp_auth.clone();
+                    let conn_stop = shutdown_token.child_token();
+                    active.spawn(async move {
+                        let _permit = permit;
+                        let _ = proxy.serve_local_until(stream, auth, conn_stop).await;
+                    });
+                }
+                Some(joined) = active.join_next() => {
+                    if let Err(error) = joined
+                        && error.is_panic()
+                    {
+                        eprintln!("ssmcp: local connection task panicked: {error}");
+                    }
+                }
+            }
         }
     };
 
-    #[cfg(not(unix))]
-    let unix_task = {
-        let _ = unix_auth;
-        std::future::pending::<Result<()>>()
-    };
+    drop(tcp);
+    #[cfg(unix)]
+    drop(unix);
+    shutdown_token.cancel();
 
-    tokio::select! {
-        result = tcp_task => result,
-        result = unix_task => result,
+    if !active.is_empty() {
+        let drain = async {
+            while let Some(joined) = active.join_next().await {
+                if let Err(error) = joined
+                    && error.is_panic()
+                {
+                    eprintln!("ssmcp: local connection task panicked: {error}");
+                }
+            }
+        };
+        if tokio::time::timeout(drain_timeout, drain).await.is_err() {
+            active.abort_all();
+            while active.join_next().await.is_some() {}
+        }
     }
+    shutdown_result
 }
 
 #[cfg(test)]
@@ -667,5 +774,42 @@ mod tests {
         server.abort();
         let _ = server.await;
         assert!(!sock_path.exists());
+    }
+
+    #[tokio::test]
+    async fn local_serve_until_shutdown_drains_cleanly() {
+        let proxy = PublisherProxy::new(Mounts::new());
+        let env = Environment::default();
+        let options = Options {
+            listen: Some("127.0.0.1:0".parse().unwrap()),
+            unix: None,
+            unix_mode: None,
+            token_env: None,
+            target: None,
+        };
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            serve_until_shutdown(
+                proxy,
+                &env,
+                options,
+                async move {
+                    let _ = stop_rx.await;
+                    Ok(())
+                },
+                std::time::Duration::from_secs(2),
+            )
+            .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        stop_tx.send(()).unwrap();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), handle)
+            .await
+            .expect("local server shutdown timed out")
+            .expect("local server task panicked");
+        assert!(
+            outcome.is_ok(),
+            "expected clean local shutdown, got: {outcome:?}"
+        );
     }
 }

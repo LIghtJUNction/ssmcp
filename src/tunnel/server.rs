@@ -29,10 +29,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     convert::Infallible,
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, RwLock, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -60,7 +60,7 @@ use crate::{
     Result,
     config::{Mount, Mounts, canonical_mount, valid_mount, valid_publisher},
     proxy::{Proxy, strip_hop_headers},
-    sync::MutexExt,
+    sync::{MutexExt, RwLockExt},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -254,10 +254,42 @@ pub(super) struct Relay {
     draining: AtomicBool,
 }
 
+struct ServerMetrics {
+    started_at: Instant,
+    connections_accepted: AtomicU64,
+    requests_total: AtomicU64,
+    tls_reloads: AtomicU64,
+    accept_errors: AtomicU64,
+}
+
+impl ServerMetrics {
+    fn new() -> Self {
+        Self {
+            started_at: Instant::now(),
+            connections_accepted: AtomicU64::new(0),
+            requests_total: AtomicU64::new(0),
+            tls_reloads: AtomicU64::new(0),
+            accept_errors: AtomicU64::new(0),
+        }
+    }
+}
+
+fn load_tls_acceptor(cert: &Path, key: &Path) -> Result<TlsAcceptor> {
+    let certs = CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_file(key)?;
+    let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    Ok(TlsAcceptor::from(Arc::new(tls)))
+}
+
 pub(crate) struct Server {
     address: SocketAddr,
-    tls: TlsAcceptor,
+    tls: Arc<RwLock<TlsAcceptor>>,
+    tls_paths: Option<(PathBuf, PathBuf)>,
     relay: Arc<Relay>,
+    metrics: Arc<ServerMetrics>,
 }
 
 impl Server {
@@ -291,16 +323,12 @@ impl Server {
         {
             return Err("public_url must be an HTTPS origin without a trailing slash".into());
         }
-        let certs =
-            CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
-        let key = PrivateKeyDer::from_pem_file(key)?;
-        let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth()
-            .with_single_cert(certs, key)?;
+        let tls = load_tls_acceptor(cert, key)?;
         Ok(Self {
             address,
-            tls: TlsAcceptor::from(Arc::new(tls)),
+            tls: Arc::new(RwLock::new(tls)),
+            tls_paths: Some((cert.to_path_buf(), key.to_path_buf())),
+            metrics: Arc::new(ServerMetrics::new()),
             relay: Arc::new(Relay {
                 credentials,
                 meter,
@@ -340,6 +368,20 @@ impl Server {
         Ok(self)
     }
 
+    /// Reloads the TLS certificate and private key from disk without dropping
+    /// active connections. Fails closed, keeping the previous certificate active
+    /// if the new files cannot be read or validated.
+    pub(crate) fn reload_tls(&self) -> Result<()> {
+        let Some((cert, key)) = &self.tls_paths else {
+            return Err("TLS reload requires file-backed certificate paths".into());
+        };
+        let acceptor = load_tls_acceptor(cert, key)?;
+        *self.tls.write_unpoisoned() = acceptor;
+        let reloads = self.metrics.tls_reloads.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!("ssmcpd: reloaded TLS certificate (reloads={reloads})");
+        Ok(())
+    }
+
     #[allow(dead_code)]
     pub(crate) async fn run(self) -> Result<()> {
         self.run_until_shutdown(std::future::pending(), DEFAULT_SHUTDOWN_DRAIN)
@@ -360,26 +402,47 @@ impl Server {
         reap_relay_state(Arc::downgrade(&self.relay), shutdown_token.child_token());
         let limit = Arc::new(Semaphore::new(MAX_HTTPS_CONNECTIONS));
         let mut connections = JoinSet::new();
+        #[cfg(unix)]
+        let mut hangup =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
         tokio::pin!(shutdown);
         let shutdown_result = loop {
+            #[cfg(unix)]
+            let sighup_recv = async {
+                match hangup.as_mut() {
+                    Some(signal) => signal.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            #[cfg(not(unix))]
+            let sighup_recv = std::future::pending::<Option<()>>();
+
             tokio::select! {
                 result = &mut shutdown => {
                     break result;
+                }
+                Some(()) = sighup_recv => {
+                    if let Err(error) = self.reload_tls() {
+                        eprintln!("ssmcpd: TLS reload failed (keeping existing certificate): {error}");
+                    }
                 }
                 accepted = listener.accept() => {
                     let (stream, _) = match accepted {
                         Ok(accepted) => accepted,
                         Err(error) => {
+                            self.metrics.accept_errors.fetch_add(1, Ordering::Relaxed);
                             eprintln!("ssmcpd: accept error: {error}");
                             tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
                             continue;
                         }
                     };
+                    self.metrics.connections_accepted.fetch_add(1, Ordering::Relaxed);
                     let _ = stream.set_nodelay(true);
                     if let Ok(permit) = limit.clone().try_acquire_owned() {
-                        let (tls, relay, conn_shutdown) = (
-                            self.tls.clone(),
+                        let tls = self.tls.read_unpoisoned().clone();
+                        let (relay, metrics, conn_shutdown) = (
                             self.relay.clone(),
+                            self.metrics.clone(),
                             shutdown_token.child_token(),
                         );
                         connections.spawn(async move {
@@ -391,7 +454,9 @@ impl Server {
                             let service = service_fn(move |request| {
                                 let relay = relay.clone();
                                 let permit = permit.clone();
+                                let metrics = metrics.clone();
                                 async move {
+                                    metrics.requests_total.fetch_add(1, Ordering::Relaxed);
                                     let reply = relay.route(request.map(Body::new), permit).await;
                                     Ok::<_, Infallible>(reply)
                                 }
@@ -443,7 +508,14 @@ impl Server {
                 }
             }
         }
-        eprintln!("ssmcpd: shutdown complete");
+        eprintln!(
+            "ssmcpd: shutdown complete (uptime_secs={}, connections_accepted={}, requests_total={}, tls_reloads={}, accept_errors={})",
+            self.metrics.started_at.elapsed().as_secs(),
+            self.metrics.connections_accepted.load(Ordering::Relaxed),
+            self.metrics.requests_total.load(Ordering::Relaxed),
+            self.metrics.tls_reloads.load(Ordering::Relaxed),
+            self.metrics.accept_errors.load(Ordering::Relaxed),
+        );
         shutdown_result
     }
 }
@@ -1727,8 +1799,10 @@ mod tests {
         let relay = Relay::test_relay("https://localhost", b"shutdown-test-key");
         let server = Server {
             address: "127.0.0.1:0".parse().unwrap(),
-            tls: TlsAcceptor::from(Arc::new(tls)),
+            tls: Arc::new(RwLock::new(TlsAcceptor::from(Arc::new(tls)))),
+            tls_paths: None,
             relay: relay.clone(),
+            metrics: Arc::new(ServerMetrics::new()),
         };
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
@@ -1751,5 +1825,57 @@ mod tests {
             .expect("server task panicked");
         assert!(outcome.is_ok(), "expected clean shutdown, got: {outcome:?}");
         assert!(relay.draining.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn server_reload_tls_swaps_valid_cert_and_fails_closed_on_invalid() {
+        let dir =
+            std::env::temp_dir().join(format!("ssmcp-tls-reload-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cert_path = dir.join("cert.pem");
+        let key_path = dir.join("key.pem");
+
+        let encode_pem = |label: &str, der: &[u8]| {
+            let b64 = data_encoding::BASE64.encode(der);
+            format!("-----BEGIN {label}-----\n{b64}\n-----END {label}-----\n")
+        };
+        let write_cert = |cn: &str| {
+            let cert = rcgen::generate_simple_self_signed(vec![cn.to_owned()]).unwrap();
+            std::fs::write(
+                &cert_path,
+                encode_pem("CERTIFICATE", cert.cert.der().as_ref()),
+            )
+            .unwrap();
+            std::fs::write(
+                &key_path,
+                encode_pem("PRIVATE KEY", &cert.signing_key.serialize_der()),
+            )
+            .unwrap();
+        };
+
+        write_cert("first.localhost");
+        let acceptor = load_tls_acceptor(&cert_path, &key_path).unwrap();
+        let server = Server {
+            address: "127.0.0.1:0".parse().unwrap(),
+            tls: Arc::new(RwLock::new(acceptor)),
+            tls_paths: Some((cert_path.clone(), key_path.clone())),
+            relay: Relay::test_relay("https://localhost", b"reload-test-key"),
+            metrics: Arc::new(ServerMetrics::new()),
+        };
+
+        write_cert("second.localhost");
+        assert!(server.reload_tls().is_ok());
+        assert_eq!(server.metrics.tls_reloads.load(Ordering::Relaxed), 1);
+
+        std::fs::write(&cert_path, "not a valid pem").unwrap();
+        assert!(server.reload_tls().is_err());
+        assert_eq!(
+            server.metrics.tls_reloads.load(Ordering::Relaxed),
+            1,
+            "failed reload must not increment reload counter or poison acceptor"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

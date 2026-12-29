@@ -34,6 +34,7 @@ use std::{
     time::Duration,
 };
 use tokio::{io::DuplexStream, sync::Semaphore};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     Result,
@@ -183,10 +184,24 @@ impl PublisherProxy {
         self.serve_terminal_bound(stream, None).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn serve_local<S>(
         self: Arc<Self>,
         stream: S,
         auth: Arc<LocalAuth>,
+    ) -> Result<()>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        self.serve_local_until(stream, auth, CancellationToken::new())
+            .await
+    }
+
+    pub(crate) async fn serve_local_until<S>(
+        self: Arc<Self>,
+        stream: S,
+        auth: Arc<LocalAuth>,
+        shutdown: CancellationToken,
     ) -> Result<()>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -207,12 +222,19 @@ impl PublisherProxy {
                 ))
             }
         });
-        http1::Builder::new()
+        let conn = http1::Builder::new()
             .half_close(true)
             .timer(TokioTimer::new())
             .header_read_timeout(Some(Duration::from_secs(30)))
-            .serve_connection(TokioIo::new(stream), service)
-            .await?;
+            .serve_connection(TokioIo::new(stream), service);
+        tokio::pin!(conn);
+        tokio::select! {
+            result = &mut conn => result?,
+            () = shutdown.cancelled() => {
+                conn.as_mut().graceful_shutdown();
+                conn.await?;
+            }
+        }
         Ok(())
     }
 

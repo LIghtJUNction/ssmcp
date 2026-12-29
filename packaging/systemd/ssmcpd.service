@@ -6,6 +6,7 @@ After=network.target
 Type=exec
 EnvironmentFile=-/etc/ssmcpd/ssmcpd.env
 ExecStart=/usr/bin/ssmcpd
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=3s
 NoNewPrivileges=yes
