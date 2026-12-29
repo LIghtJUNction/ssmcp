@@ -15,6 +15,19 @@
 
 </div>
 
+## Sponsors
+
+<p align="center">
+  <a href="https://www.jtti.cc/zh?g=zzChromaOS" target="_blank" rel="sponsored noopener">
+    <img src="website/jtti-banner.png" alt="Jtti.cc HK/JP/US/SG CN2 Cloud Servers" width="420" />
+  </a>
+</p>
+
+Special thanks to **[Jtti.cc](https://www.jtti.cc/zh?g=zzChromaOS)** for sponsoring open-source server infrastructure for SSMCP.
+
+- Jtti.cc HK/JP/US/SG CN2 servers from 40% OFF — premium CN2 GIA / 9929 / CMIN2 routes, no overselling, top choice for web hosting.
+- Jtti.cc first-hand owned hardware and IP resources — stable during peak hours, lifetime recurring discount, supports USDT / Alipay / PayPal.
+
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
 **Keep it simple. Convention over configuration.** One main configuration file plus one sibling `.d/` fragment directory, with credentials and runtime state kept separate.
@@ -358,7 +371,6 @@ Use this index to dive into SSMCP's architecture, specifications, and source cod
 
 - [DMIT](https://www.dmit.io/): The maintainer’s pick for self-hosting an SSMCP relay. DMIT offers Linux VPS instances in multiple regions and network-optimized plans, so you can choose a location and route that fit your devices. Run the relay with `ssmcpd`.
 - [ClouDNS](https://www.cloudns.net/managed-dns/): Managed DNS hosting for domains used by self-hosted SSMCP relays, including primary and secondary DNS options.
-- [Jtti](https://www.jtti.cc/): Cloud server provider sponsoring SSMCP open-source infrastructure.
 - [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs): A filesystem for parallel agent work. Each agent gets a writable workspace over shared history without copying the base, and can checkpoint, branch, rewind, or merge changes.
 - [p2mcp](https://github.com/LIghtJUNction/p2mcp): Connects an external AI over MCP to coding harnesses such as Codex and Claude Code.
 - [Awesome MCP List](https://github.com/MobinX/awesome-mcp-list): A curated directory of MCP servers organized by category.
