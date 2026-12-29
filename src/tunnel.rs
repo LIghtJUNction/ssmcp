@@ -2,6 +2,7 @@ mod accounts;
 mod auth;
 mod client;
 mod compression;
+pub(crate) mod dpop;
 mod meter;
 pub(crate) mod owner_terminal;
 mod server;

@@ -823,6 +823,8 @@ mod tests {
             networks: crate::tunnel::server::network::Networks::default(),
             tools: std::sync::Arc::new(crate::tunnel::server::tools::ToolRegistry::default()),
             draining: std::sync::atomic::AtomicBool::new(false),
+            identity_fingerprint: Default::default(),
+            dpop: Default::default(),
         }
     }
 

@@ -126,6 +126,8 @@ pub(super) struct Relay {
     networks: network::Networks,
     tools: Arc<tools::ToolRegistry>,
     draining: AtomicBool,
+    identity_fingerprint: Arc<std::sync::RwLock<String>>,
+    dpop: super::dpop::DpopVerifier,
 }
 
 pub(crate) struct Server {
@@ -166,6 +168,7 @@ impl Server {
             return Err("public_url must be an HTTPS origin without a trailing slash".into());
         }
         let tls = TlsState::from_files(cert, key)?;
+        let identity_fingerprint = tls.fingerprint_handle();
         Ok(Self {
             address,
             tls,
@@ -186,6 +189,8 @@ impl Server {
                 networks: crate::tunnel::server::network::Networks::default(),
                 tools: Arc::new(tools::ToolRegistry::default()),
                 draining: AtomicBool::new(false),
+                identity_fingerprint,
+                dpop: crate::tunnel::dpop::DpopVerifier::default(),
             }),
         })
     }
@@ -438,6 +443,44 @@ impl Relay {
             } else {
                 (StatusCode::OK, "ready\n").into_response()
             };
+        }
+        if path == crate::client::direct_route::IDENTITY_DESCRIPTOR_PATH
+            && request.method() == Method::GET
+        {
+            use crate::sync::RwLockExt;
+            let descriptor = crate::client::direct_route::IdentityDescriptor {
+                protocol: crate::client::direct_route::IDENTITY_PROTOCOL.to_owned(),
+                fingerprint: self.identity_fingerprint.read_unpoisoned().clone(),
+                origin: self.public_url.clone(),
+                capabilities: vec![
+                    "dpop-ed25519".to_owned(),
+                    "direct-identity".to_owned(),
+                    "delegation-attenuation".to_owned(),
+                ],
+            };
+            return (
+                [(header::CONTENT_TYPE, "application/json")],
+                serde_json::to_string(&descriptor).unwrap_or_else(|_| "{}".to_owned()),
+            )
+                .into_response();
+        }
+        if path == "/tunnel" || path == MCP_ROOT || path.starts_with("/mcp/") {
+            let target_htu = format!("{}{path}", self.public_url);
+            if let Err(err) = self.dpop.verify_request_header(
+                request.headers(),
+                request.method().as_str(),
+                &target_htu,
+            ) {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [(
+                        header::WWW_AUTHENTICATE,
+                        format!(r#"DPoP error="invalid_dpop_proof", error_description="{err}""#),
+                    )],
+                    "invalid DPoP proof",
+                )
+                    .into_response();
+            }
         }
         if path == "/tunnel" {
             if self.draining.load(Ordering::Acquire) {
@@ -811,6 +854,8 @@ impl Relay {
             networks: network::Networks::default(),
             tools: Arc::new(tools::ToolRegistry::default()),
             draining: AtomicBool::new(false),
+            identity_fingerprint: Default::default(),
+            dpop: Default::default(),
         })
     }
 
@@ -1512,6 +1557,8 @@ mod tests {
             networks: crate::tunnel::server::network::Networks::default(),
             tools: Arc::new(tools::ToolRegistry::default()),
             draining: AtomicBool::new(false),
+            identity_fingerprint: Arc::new(std::sync::RwLock::new("test-fingerprint".to_owned())),
+            dpop: crate::tunnel::dpop::DpopVerifier::default(),
         });
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let permit = Arc::new(permit);
@@ -1611,6 +1658,49 @@ mod tests {
             StatusCode::SERVICE_UNAVAILABLE,
             "readiness probe flips to 503 while draining"
         );
+        let identity_req = Request::get(crate::client::direct_route::IDENTITY_DESCRIPTOR_PATH)
+            .body(Body::empty())
+            .unwrap();
+        let identity_resp = relay.route(identity_req, permit.clone()).await;
+        assert_eq!(identity_resp.status(), StatusCode::OK);
+        let identity_body = axum::body::to_bytes(identity_resp.into_body(), 4096)
+            .await
+            .unwrap();
+        let identity_json: serde_json::Value = serde_json::from_slice(&identity_body).unwrap();
+        assert_eq!(identity_json["protocol"], "ssmcp-identity-v1");
+        assert_eq!(identity_json["fingerprint"], "test-fingerprint");
+
+        let bad_dpop = Request::post("/mcp")
+            .header(crate::tunnel::dpop::DPOP_HEADER, "not-a-valid-jwt")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            relay.route(bad_dpop, permit.clone()).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "malformed DPoP header must be rejected with 401"
+        );
+
+        let dpop_key = crate::tunnel::dpop::DpopKeyPair::generate().unwrap();
+        let valid_proof = dpop_key
+            .sign_proof("POST", "https://receiver.example/mcp", Some("tok-1"))
+            .unwrap();
+        let valid_dpop = Request::post("/mcp")
+            .header(header::AUTHORIZATION, "Bearer tok-1")
+            .header(crate::tunnel::dpop::DPOP_HEADER, &valid_proof)
+            .body(Body::empty())
+            .unwrap();
+        // Valid DPoP passes DPoP verification and proceeds to OAuth verification (which fails with invalid token, not DPoP error).
+        let valid_dpop_resp = relay.route(valid_dpop, permit.clone()).await;
+        assert_eq!(valid_dpop_resp.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            valid_dpop_resp
+                .headers()
+                .get(header::WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok())
+                .is_none_or(|v| !v.contains("invalid_dpop_proof")),
+            "valid DPoP proof must not fail DPoP verification"
+        );
+
         let tunnel_draining = Request::get("/tunnel").body(Body::empty()).unwrap();
         assert_eq!(
             relay.route(tunnel_draining, permit).await.status(),

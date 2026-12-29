@@ -3,6 +3,7 @@ use std::{env, path::PathBuf, process::ExitCode};
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(crate) mod android;
 pub(crate) mod desktop;
+pub(crate) mod direct_route;
 mod launch;
 pub(crate) mod local;
 #[cfg(target_os = "linux")]

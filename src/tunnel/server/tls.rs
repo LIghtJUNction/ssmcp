@@ -50,14 +50,16 @@ impl ServerMetrics {
 
 pub(super) struct TlsState {
     acceptor: RwLock<TlsAcceptor>,
+    fingerprint: Arc<RwLock<String>>,
     paths: Option<(PathBuf, PathBuf)>,
 }
 
 impl TlsState {
     pub(super) fn from_files(cert: &Path, key: &Path) -> Result<Self> {
-        let acceptor = load_tls_acceptor(cert, key)?;
+        let (acceptor, fp) = load_tls_acceptor(cert, key)?;
         Ok(Self {
             acceptor: RwLock::new(acceptor),
+            fingerprint: Arc::new(RwLock::new(fp)),
             paths: Some((cert.to_path_buf(), key.to_path_buf())),
         })
     }
@@ -66,12 +68,17 @@ impl TlsState {
     pub(super) fn from_acceptor(acceptor: TlsAcceptor) -> Self {
         Self {
             acceptor: RwLock::new(acceptor),
+            fingerprint: Arc::new(RwLock::new(String::new())),
             paths: None,
         }
     }
 
     pub(super) fn acceptor(&self) -> TlsAcceptor {
         self.acceptor.read_unpoisoned().clone()
+    }
+
+    pub(super) fn fingerprint_handle(&self) -> Arc<RwLock<String>> {
+        self.fingerprint.clone()
     }
 
     /// Reloads the TLS certificate and private key from disk without dropping
@@ -81,22 +88,35 @@ impl TlsState {
         let Some((cert, key)) = &self.paths else {
             return Err("TLS reload requires file-backed certificate paths".into());
         };
-        let acceptor = load_tls_acceptor(cert, key)?;
+        let (acceptor, fp) = load_tls_acceptor(cert, key)?;
         *self.acceptor.write_unpoisoned() = acceptor;
+        *self.fingerprint.write_unpoisoned() = fp;
         let reloads = metrics.tls_reloads.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!("ssmcpd: reloaded TLS certificate (reloads={reloads})");
         Ok(())
     }
 }
 
-fn load_tls_acceptor(cert: &Path, key: &Path) -> Result<TlsAcceptor> {
+fn load_tls_acceptor(cert: &Path, key: &Path) -> Result<(TlsAcceptor, String)> {
     let certs = CertificateDer::pem_file_iter(cert)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    let fingerprint = certs
+        .first()
+        .map(|leaf| {
+            let digest = ring::digest::digest(&ring::digest::SHA256, leaf.as_ref());
+            let mut hex = String::with_capacity(digest.as_ref().len() * 2);
+            for byte in digest.as_ref() {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{byte:02x}");
+            }
+            hex
+        })
+        .unwrap_or_default();
     let key = PrivateKeyDer::from_pem_file(key)?;
     let tls = ServerConfig::builder_with_provider(Arc::new(crate::tls_provider()))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
-    Ok(TlsAcceptor::from(Arc::new(tls)))
+    Ok((TlsAcceptor::from(Arc::new(tls)), fingerprint))
 }
 
 #[cfg(test)]

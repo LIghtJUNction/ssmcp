@@ -300,6 +300,8 @@ mod tests {
             networks: network::Networks::default(),
             tools: std::sync::Arc::new(tools::ToolRegistry::default()),
             draining: std::sync::atomic::AtomicBool::new(false),
+            identity_fingerprint: Default::default(),
+            dpop: Default::default(),
         }
     }
 
