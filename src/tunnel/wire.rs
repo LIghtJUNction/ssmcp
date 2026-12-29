@@ -1,6 +1,7 @@
 //! Per-job tunnel payload telemetry, independent of quota and progress tracking.
 //! Measures the data-carrying direction of each HTTP exchange, including its
 //! headers and retries. Control frames, WebSocket framing and TLS are excluded.
+use crate::sync::MutexExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ pub(super) struct Leg(Arc<Mutex<Counters>>);
 
 impl Leg {
     pub(super) fn record(&self, payload: usize, plain: usize) {
-        let mut counts = self.0.lock().expect("wire counters poisoned");
+        let mut counts = self.0.lock_unpoisoned();
         counts.payload_bytes += payload as u64;
         counts.uncompressed_bytes += plain as u64;
         // A compressed block must be strictly smaller than its decoded bytes.
@@ -25,7 +26,7 @@ impl Leg {
     }
 
     fn snapshot(&self) -> Counters {
-        *self.0.lock().expect("wire counters poisoned")
+        *self.0.lock_unpoisoned()
     }
 }
 
@@ -51,7 +52,7 @@ pub(super) struct WireTap(Arc<Mutex<Option<(bool, Leg)>>>);
 
 impl WireTap {
     pub(super) fn bind(&self, stats: Option<WireStats>, upload: bool) {
-        *self.0.lock().expect("wire tap poisoned") = stats.map(|stats| {
+        *self.0.lock_unpoisoned() = stats.map(|stats| {
             (
                 upload,
                 if upload {

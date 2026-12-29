@@ -9,12 +9,18 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll},
+    time::Duration,
 };
-use tokio::{io::DuplexStream, task::JoinHandle, time::timeout_at};
+use tokio::{
+    io::DuplexStream,
+    task::JoinHandle,
+    time::{Instant, timeout_at},
+};
 
 use super::{ASSIGN_TIMEOUT, WireTap};
 
 const MAX_IDLE_HTTP_CONNECTIONS: usize = 16;
+const MAX_IDLE_HTTP_AGE: Duration = Duration::from_secs(50);
 
 // A pool belongs to exactly one Publisher instance, never to a device name or
 // an account-wide route. Replacing a publisher cannot inherit its connections.
@@ -25,6 +31,7 @@ pub(super) struct Connection {
     pub(super) sender: SendRequest<Body>,
     pub(super) wire: Option<WireTap>,
     driver: JoinHandle<()>,
+    idle_since: Instant,
 }
 
 impl Connection {
@@ -40,7 +47,14 @@ impl Connection {
             sender,
             driver,
             wire,
+            idle_since: Instant::now(),
         })
+    }
+
+    fn is_usable(&self, now: Instant) -> bool {
+        !self.sender.is_closed()
+            && !self.driver.is_finished()
+            && now.saturating_duration_since(self.idle_since) < MAX_IDLE_HTTP_AGE
     }
 }
 
@@ -54,13 +68,14 @@ impl Drop for Connection {
 
 impl Pool {
     pub(super) async fn take(&self) -> Option<Connection> {
-        let deadline = tokio::time::Instant::now() + ASSIGN_TIMEOUT;
+        let deadline = Instant::now() + ASSIGN_TIMEOUT;
         loop {
             let mut connection = {
+                let now = Instant::now();
                 let mut idle = self.0.lock_unpoisoned();
                 loop {
                     let candidate = idle.pop()?;
-                    if !candidate.sender.is_closed() && !candidate.driver.is_finished() {
+                    if candidate.is_usable(now) {
                         break candidate;
                     }
                 }
@@ -75,17 +90,17 @@ impl Pool {
         }
     }
 
-    fn put(&self, connection: Connection) {
+    fn put(&self, mut connection: Connection) {
         if let Some(wire) = &connection.wire {
             wire.bind(None, false);
         }
         if connection.sender.is_closed() || connection.driver.is_finished() {
             return;
         }
+        let now = Instant::now();
+        connection.idle_since = now;
         let mut idle = self.0.lock_unpoisoned();
-        idle.retain(|connection| {
-            !connection.sender.is_closed() && !connection.driver.is_finished()
-        });
+        idle.retain(|entry| entry.is_usable(now));
         if idle.len() < MAX_IDLE_HTTP_CONNECTIONS {
             idle.push(connection);
         }
@@ -480,6 +495,16 @@ mod tests {
         });
         let response = send_to_publisher(&publisher, request()).await.unwrap();
         assert_eq!(finish(response).await, b"ok");
+        stopped(task).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn aged_out_idle_connection_is_evicted_before_reuse() {
+        let publisher = Publisher::default();
+        let task = peer(&publisher, |_| Response::new(Body::from("fresh")));
+        assert_eq!(finish(call(&publisher).await).await, b"fresh");
+        tokio::time::advance(MAX_IDLE_HTTP_AGE + Duration::from_secs(1)).await;
+        assert!(publisher.http.take().await.is_none());
         stopped(task).await;
     }
 }

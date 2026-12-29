@@ -1,5 +1,6 @@
 //! Publisher-side network resources; called only through the authenticated relay.
 use super::{Proxy, shell};
+use crate::sync::{MutexExt, RwLockExt};
 use crate::{
     Result,
     config::{Mount, TunnelConnect},
@@ -64,19 +65,19 @@ impl State {
         })
     }
     pub(crate) fn configure(&self, connection: RelayConnection) {
-        *self.connection.write().expect("network connector") = Some(connection);
+        *self.connection.write_unpoisoned() = Some(connection);
     }
     pub(crate) fn invalidate(&self) {
-        for (_, usage) in self.leases.lock().expect("network leases").values() {
+        for (_, usage) in self.leases.lock_unpoisoned().values() {
             usage.cancel.cancel();
         }
-        for (_, adapter) in self.adapters.lock().expect("network adapters").drain() {
+        for (_, adapter) in self.adapters.lock_unpoisoned().drain() {
             adapter.usage.cancel.cancel();
         }
     }
     fn usage(&self, policy: &Policy, grant: &Grant) -> Result<Arc<Usage>> {
         let grant = policy.bounds(grant)?;
-        let mut leases = self.leases.lock().expect("network leases");
+        let mut leases = self.leases.lock_unpoisoned();
         // Keep cancelled identities until their original deadline to reject replay.
         leases.retain(|_, (_, u)| u.expires > tokio::time::Instant::now());
         if let Some((old, usage)) = leases.get(&grant.id) {
@@ -93,10 +94,10 @@ impl State {
         Ok(usage)
     }
     fn close(&self, id: &str) {
-        if let Some((_, usage)) = self.leases.lock().expect("network leases").get(id) {
+        if let Some((_, usage)) = self.leases.lock_unpoisoned().get(id) {
             usage.cancel.cancel();
         }
-        if let Some(adapter) = self.adapters.lock().expect("network adapters").remove(id) {
+        if let Some(adapter) = self.adapters.lock_unpoisoned().remove(id) {
             adapter.usage.cancel.cancel();
         }
     }
@@ -228,9 +229,7 @@ pub(super) async fn forward(proxy: &Arc<Proxy>, mut request: Request) -> Respons
         // accounting boundaries distinct even when their publisher is shared.
         match query.side {
             StatusSide::Exit => {
-                if let Some((_, usage)) =
-                    state.leases.lock().expect("network leases").get(&query.id)
-                {
+                if let Some((_, usage)) = state.leases.lock_unpoisoned().get(&query.id) {
                     return response(usage.snapshot());
                 }
             }
@@ -382,7 +381,7 @@ async fn open_adapter(state: Arc<State>, open: Open) -> Result<Value> {
         target: target_label.clone(),
     });
     {
-        let mut adapters = state.adapters.lock().expect("network adapters");
+        let mut adapters = state.adapters.lock_unpoisoned();
         adapters.retain(|_, a| a.usage.live());
         if adapters.len() >= 64 || adapters.contains_key(&open.grant.id) {
             return Err("network adapter limit or duplicate lease".into());
@@ -426,7 +425,7 @@ async fn open_adapter(state: Arc<State>, open: Open) -> Result<Value> {
         }
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
-        state.adapters.lock().expect("network adapters").remove(&id);
+        state.adapters.lock_unpoisoned().remove(&id);
     });
     Ok(receipt)
 }

@@ -1,4 +1,5 @@
 //! Bounded-memory binary transfer over the existing publisher HTTP tunnel.
+use crate::sync::MutexExt;
 mod http;
 mod lan;
 use super::{Proxy, mcp};
@@ -82,13 +83,13 @@ impl Entry {
             || self
                 .idle_deadline
                 .as_ref()
-                .is_some_and(|deadline| now >= *deadline.lock().expect("idle deadline poisoned"))
+                .is_some_and(|deadline| now >= *deadline.lock_unpoisoned())
     }
 
     fn progress(&self) {
         if let Some(deadline) = &self.idle_deadline {
             let now = Instant::now();
-            let mut deadline = deadline.lock().expect("idle deadline poisoned");
+            let mut deadline = deadline.lock_unpoisoned();
             if now < *deadline {
                 *deadline = now + TTL;
             }
@@ -194,7 +195,7 @@ impl Transfers {
     }
 
     pub(super) fn invalidate(&self) {
-        let mut entries = self.entries.lock().expect("transfer registry poisoned");
+        let mut entries = self.entries.lock_unpoisoned();
         for entry in entries.values() {
             let _ = entry.lifecycle.compare_exchange(
                 ACTIVE,

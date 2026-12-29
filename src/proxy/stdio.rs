@@ -1,4 +1,5 @@
 //! Expose a command-based MCP server through a scoped Streamable HTTP session.
+use crate::sync::MutexExt;
 
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -125,7 +126,7 @@ impl Sessions {
     }
 
     fn get(&self, id: &str, path: &str, config: &Stdio) -> Option<Arc<Session>> {
-        let mut entries = self.entries.lock().expect("session registry poisoned");
+        let mut entries = self.entries.lock_unpoisoned();
         entries.retain(|_, session| !session.closed());
         entries
             .get(id)
@@ -165,7 +166,7 @@ impl Sessions {
         // Private handle to the child process. Reuse the same pipes if a
         // pre-initialize probe is rejected. No session header goes on stdio.
         if matches!(&result, Ok(Some(response)) if probe || response.get("result").is_some()) {
-            let mut entries = self.entries.lock().expect("session registry poisoned");
+            let mut entries = self.entries.lock_unpoisoned();
             entries.retain(|_, session| !session.closed());
             entries.insert(id.clone(), session);
             reply(result, Some(id))
@@ -185,7 +186,7 @@ struct Shared {
 
 impl Shared {
     fn touch(&self) {
-        *self.activity.lock().expect("session activity poisoned") = Instant::now();
+        *self.activity.lock_unpoisoned() = Instant::now();
     }
 
     fn close(&self) {
@@ -280,7 +281,7 @@ impl Session {
                             if message["method"].is_string() {
                                 if sender.try_send(message).is_err() { break; }
                             } else if let Some(id) = message.get("id") {
-                                let response = shared.pending.lock().expect("pending requests poisoned")
+                                let response = shared.pending.lock_unpoisoned()
                                     .get_mut(&id.to_string()).and_then(Option::take);
                                 if let Some(response) = response {
                                     let _ = response.send(message);
@@ -288,8 +289,8 @@ impl Session {
                             }
                         }
                         _ = idle.tick() => {
-                            let expired = shared.activity.lock().expect("session activity poisoned").elapsed() >= idle_timeout;
-                            if expired && shared.pending.lock().expect("pending requests poisoned").is_empty()
+                            let expired = shared.activity.lock_unpoisoned().elapsed() >= idle_timeout;
+                            if expired && shared.pending.lock_unpoisoned().is_empty()
                             {
                                 break;
                             }

@@ -905,7 +905,8 @@ impl Session {
         {
             let capabilities = self.android_capabilities(&metadata);
             if let Some(sender) = &self.android_capabilities {
-                *sender.lock().expect("Android login capabilities") = Some(capabilities);
+                use crate::sync::MutexExt;
+                *sender.lock_unpoisoned() = Some(capabilities);
             }
             if let Browser::AndroidMenuChoice(mode) = browser
                 && !capabilities.supports(mode)

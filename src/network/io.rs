@@ -1,5 +1,6 @@
 //! Count application bytes, enforce a shared quota and retain TCP half-close.
 use super::{CHUNK, Grant};
+use crate::sync::MutexExt;
 use std::{
     io,
     pin::Pin,
@@ -53,7 +54,7 @@ impl Usage {
     }
     pub(crate) fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({"sent_bytes":self.sent.load(Ordering::Relaxed),"received_bytes":self.received.load(Ordering::Relaxed),
-            "remaining_bytes":*self.remaining.lock().expect("network quota"),"expires_in":self.expires.saturating_duration_since(Instant::now()).as_secs(),
+            "remaining_bytes":*self.remaining.lock_unpoisoned(),"expires_in":self.expires.saturating_duration_since(Instant::now()).as_secs(),
             "active":self.live(),"active_connections":self.maximum_connections-self.permits.available_permits()})
     }
     pub(crate) async fn ended(&self) {
@@ -98,7 +99,7 @@ impl<T: AsyncRead + Unpin> AsyncRead for Metered<T> {
         }
         // Poll is nonblocking. Hold the shared budget only for this poll, and
         // charge accepted bytes; Pending never reserves another stream's quota.
-        let mut remaining = this.usage.remaining.lock().expect("network quota");
+        let mut remaining = this.usage.remaining.lock_unpoisoned();
         let allowed = match this.usage.allowance(*remaining, buf.remaining().min(CHUNK)) {
             Ok(n) => n,
             Err(e) => return Poll::Ready(Err(e)),
@@ -130,7 +131,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Metered<T> {
         if bytes.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let mut remaining = this.usage.remaining.lock().expect("network quota");
+        let mut remaining = this.usage.remaining.lock_unpoisoned();
         let allowed = match this.usage.allowance(*remaining, bytes.len().min(CHUNK)) {
             Ok(n) => n,
             Err(e) => return Poll::Ready(Err(e)),
