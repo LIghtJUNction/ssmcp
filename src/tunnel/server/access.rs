@@ -596,10 +596,12 @@ impl Relay {
                 .is_some_and(|peer| peer.owner_terminal.get().and_then(Option::as_ref).is_some())
         {
             for name in ["powershell", "cmd"] {
-                if !entries
-                    .iter()
-                    .any(|entry| entry["name"].as_str() == Some(name))
+                if let Some(existing) = entries
+                    .iter_mut()
+                    .find(|entry| entry["name"].as_str() == Some(name))
                 {
+                    existing["mode"] = json!("0500");
+                } else {
                     entries.push(json!({
                         "kind": "file",
                         "mode": "0500",

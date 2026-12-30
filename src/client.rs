@@ -437,7 +437,7 @@ async fn background(config: config::Config, file: Option<reload::ConfigFile>) ->
                         }
                         None => (config.clone(), None),
                     };
-                    publish(&current, &target, None, file).await
+                    publish_background(&current, &target, file).await
                 }
                 .await;
                 match result {
@@ -487,6 +487,24 @@ async fn publish(
     file: Option<reload::ConfigFile>,
 ) -> Result<ExitCode> {
     publish_plan(config, target, browser, file, &[], None, None).await
+}
+
+async fn publish_background(
+    config: &config::Config,
+    target: &str,
+    file: Option<reload::ConfigFile>,
+) -> Result<ExitCode> {
+    let mut shells = windows_shells::configured_shells(config.windows_terminal);
+    if !shells.is_empty() {
+        let (destination, host) = config.host(target)?;
+        if !windows_shells::supports_target(target, destination, host) {
+            shells.clear();
+        } else if let Err(error) = windows_shells::check_local(&shells) {
+            eprintln!("ssmcp {target}: background Windows terminal unavailable ({error}); continuing without shell execution");
+            shells.clear();
+        }
+    }
+    publish_plan(config, target, None, file, &shells, None, None).await
 }
 
 async fn publish_plan(

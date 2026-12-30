@@ -3,6 +3,8 @@ pub(super) const CONCURRENT_COMMANDS: usize = 32;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use execute::{call_fixed, call_handle};
+#[cfg(windows)]
+pub(crate) use execute::call_path;
 
 #[cfg(unix)]
 pub(super) struct ProcessGroup(pub(super) Option<u32>);
@@ -17,8 +19,9 @@ impl Drop for ProcessGroup {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 mod execute {
+    #[cfg(unix)]
     use super::ProcessGroup;
     use crate::proxy::local::tool_error;
     use serde::Deserialize;
@@ -44,6 +47,7 @@ mod execute {
 
     /// No shell expansion, environment, supplied arguments, stdin or working
     /// directory. The caller has verified this exact executable descriptor.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(crate) async fn call_fixed(
         program: std::fs::File,
         permits: &Semaphore,
@@ -64,6 +68,20 @@ mod execute {
         result
     }
 
+    #[cfg(windows)]
+    pub(crate) async fn call_path(
+        program: std::path::PathBuf,
+        cwd: std::path::PathBuf,
+        permits: &Semaphore,
+        arguments: &Value,
+    ) -> Result<Value, &'static str> {
+        let mut command = Command::new(program);
+        command.current_dir(cwd);
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        call_command(command, "mounted executable", true, permits, arguments).await
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(crate) async fn call_handle(
         program: std::fs::File,
         cwd: std::fs::File,

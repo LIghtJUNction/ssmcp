@@ -44,6 +44,8 @@ pub(crate) struct NativeMount {
     temporary: Option<TemporaryFile>,
     writes: Mutex<()>,
     #[cfg(windows)]
+    root_path: PathBuf,
+    #[cfg(windows)]
     windows_shell: Option<crate::client::windows_shells::Shell>,
 }
 
@@ -115,7 +117,7 @@ impl Info {
         // describes what the publishing process can actually do; all other
         // columns are capped by that same capability.
         let mut mode = ((raw & 0o077) | (effective << 6)) & (effective * 0o111);
-        if kind == "file" && !cfg!(any(target_os = "linux", target_os = "android")) {
+        if kind == "file" && !cfg!(any(target_os = "linux", target_os = "android", windows)) {
             mode &= !0o111;
         }
         Ok(Self {
@@ -243,20 +245,24 @@ impl NativeMount {
     }
 
     pub(crate) fn open(path: &Path, directory: bool, read_only: bool) -> Result<Self> {
-        let (root, file) = if directory {
+        let (root, file, root_path) = if directory {
             let path = path.canonicalize()?;
-            (open_mount_dir(&path)?, None)
+            (open_mount_dir(&path)?, None, path)
         } else {
             let parent = path.parent().ok_or("file mount needs a parent directory")?;
             let name = path.file_name().ok_or("file mount needs a filename")?;
-            (open_mount_dir(parent)?, Some(name.to_owned()))
+            (open_mount_dir(parent)?, Some(name.to_owned()), parent.to_path_buf())
         };
+        #[cfg(not(windows))]
+        let _ = root_path;
         let mount = Self {
             root,
             file,
             read_only,
             temporary: None,
             writes: Mutex::new(()),
+            #[cfg(windows)]
+            root_path,
             #[cfg(windows)]
             windows_shell: None,
         };

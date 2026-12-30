@@ -71,10 +71,43 @@ impl NativeMount {
                 .await
                 .map_err(Into::into)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        #[cfg(windows)]
+        {
+            let _ = cwd;
+            let program = if let Some(name) = &self.file {
+                if !path.is_empty() {
+                    return Err("file not found".into());
+                }
+                self.root_path.join(name)
+            } else {
+                let mut full = self.root_path.clone();
+                if path.is_empty() {
+                    return Err("expected a file path".into());
+                }
+                for part in path.split('/') {
+                    if !valid_segment(part) {
+                        return Err("invalid file path".into());
+                    }
+                    full.push(part);
+                }
+                full
+            };
+            let meta = std::fs::symlink_metadata(&program)?;
+            if !meta.is_file() {
+                return Err("expected a regular file".into());
+            }
+            let work_dir = program
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.root_path.clone());
+            crate::proxy::cli::call_path(program, work_dir, permits, arguments)
+                .await
+                .map_err(Into::into)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
         {
             let _ = (path, arguments, permits, cwd);
-            Err("native file execution requires Linux or Android".into())
+            Err("native file execution requires Linux, Android or Windows".into())
         }
     }
 }

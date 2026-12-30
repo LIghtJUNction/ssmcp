@@ -226,7 +226,7 @@ fn metadata_permissions(meta: &Metadata) -> io::Result<u16> {
             0o4
         } else {
             0o6
-        }) | if meta.is_dir() { 0o1 } else { 0 })
+        }) | 0o1)
     }
 }
 

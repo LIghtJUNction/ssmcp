@@ -102,20 +102,36 @@ pub(super) fn foreground(args: &[std::ffi::OsString]) -> Result<(&str, Browser)>
     Ok((target, browser))
 }
 
+pub(crate) fn configured_shells(policy: Option<crate::config::WindowsTerminal>) -> Vec<Shell> {
+    let Some(p) = policy else {
+        return Vec::new();
+    };
+    let mut selected = Vec::new();
+    if p.powershell {
+        selected.push(Shell::PowerShell);
+    }
+    if p.cmd {
+        selected.push(Shell::Cmd);
+    }
+    selected
+}
+
+pub(crate) fn supports_target(target: &str, destination: &str, host: &Host) -> bool {
+    target == destination
+        && host.lan_token_file.is_none()
+        && !destination
+            .to_ascii_lowercase()
+            .trim_end_matches('.')
+            .ends_with(".local")
+}
+
 pub(super) fn check_target(
     selected: &[Shell],
     target: &str,
     destination: &str,
     host: &Host,
 ) -> Result<()> {
-    if !selected.is_empty()
-        && (target != destination
-            || host.lan_token_file.is_some()
-            || destination
-                .to_ascii_lowercase()
-                .trim_end_matches('.')
-                .ends_with(".local"))
-    {
+    if !selected.is_empty() && !supports_target(target, destination, host) {
         return Err("Windows terminal requires the exact selected OAuth publisher account".into());
     }
     Ok(())
