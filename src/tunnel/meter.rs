@@ -443,7 +443,6 @@ impl Meter {
     }
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AuthClient {
     Workload(String),
@@ -486,9 +485,15 @@ mod auth_client_tests {
     fn parses_workload_and_oauth_client_headers() {
         let valid = "a".repeat(64);
         let mut h = HeaderMap::new();
-        assert_eq!(parse_client_header(&h, "x-ssmcp-oauth-client").unwrap(), None);
+        assert_eq!(
+            parse_client_header(&h, "x-ssmcp-oauth-client").unwrap(),
+            None
+        );
 
-        h.insert("x-ssmcp-oauth-client", HeaderValue::from_str(&valid).unwrap());
+        h.insert(
+            "x-ssmcp-oauth-client",
+            HeaderValue::from_str(&valid).unwrap(),
+        );
         assert_eq!(
             parse_client_header(&h, "x-ssmcp-oauth-client").unwrap(),
             Some(valid.clone())
