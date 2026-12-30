@@ -167,8 +167,13 @@ fn exportable(meta: &Metadata, effective: u16) -> bool {
         if meta.file_attributes() & (0x2 | 0x4 | 0x400) != 0 {
             return false;
         }
+        let _ = effective;
+        return meta.is_dir() || meta.is_file();
     }
-    meta.is_dir() || (meta.is_file() && effective & 1 == 0)
+    #[cfg(not(windows))]
+    {
+        meta.is_dir() || (meta.is_file() && effective & 1 == 0)
+    }
 }
 
 pub(crate) fn export_segment(name: &str) -> bool {

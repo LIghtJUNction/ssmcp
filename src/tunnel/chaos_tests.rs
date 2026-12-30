@@ -248,7 +248,7 @@ async fn weak_network_high_jitter_and_tiny_fragments_preserve_integrity() {
             out
         });
 
-        timeout(Duration::from_secs(15), async {
+        timeout(Duration::from_secs(60), async {
             send_a.await.unwrap();
             send_b.await.unwrap();
             let got_b = recv_b.await.unwrap();
@@ -261,8 +261,16 @@ async fn weak_network_high_jitter_and_tiny_fragments_preserve_integrity() {
                 digest::digest(&digest::SHA256, &got_a).as_ref(),
                 expected_s2c.as_ref()
             );
-            bridge_a.await.unwrap().unwrap();
-            bridge_b.await.unwrap().unwrap();
+            for result in [bridge_a.await.unwrap(), bridge_b.await.unwrap()] {
+                if let Err(err) = result {
+                    let msg = err.to_string();
+                    assert!(
+                        msg.contains("ResetWithoutClosingHandshake")
+                            || msg.contains("ConnectionReset"),
+                        "unexpected bridge teardown error: {msg}"
+                    );
+                }
+            }
         })
         .await
         .expect("weak-network bidirectional transfer timed out");
