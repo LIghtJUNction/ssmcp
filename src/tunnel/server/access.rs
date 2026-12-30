@@ -634,6 +634,12 @@ impl Relay {
             .extensions()
             .get::<super::WorkloadClient>()
             .map(|identity| identity.0.clone())
+            .or_else(|| {
+                request
+                    .extensions()
+                    .get::<super::OAuthClient>()
+                    .map(|identity| identity.0.clone())
+            })
             .unwrap_or_else(|| {
                 data_encoding::HEXLOWER
                     .encode(digest::digest(&digest::SHA256, bearer.as_bytes()).as_ref())

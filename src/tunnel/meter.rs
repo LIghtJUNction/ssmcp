@@ -363,7 +363,7 @@ impl Meter {
     pub(super) async fn authenticate(
         &self,
         bearer: &HeaderValue,
-    ) -> std::result::Result<Option<String>, StatusCode> {
+    ) -> std::result::Result<Option<AuthClient>, StatusCode> {
         self.submit(
             bearer,
             Usage {
@@ -379,7 +379,7 @@ impl Meter {
         &self,
         bearer: &HeaderValue,
         usage: Usage<'_>,
-    ) -> std::result::Result<Option<String>, StatusCode> {
+    ) -> std::result::Result<Option<AuthClient>, StatusCode> {
         let json = serde_json::to_vec(&usage).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let request = Request::post(self.endpoint.clone())
             .header(header::AUTHORIZATION, bearer)
@@ -393,27 +393,14 @@ impl Meter {
         };
         match reply.status() {
             StatusCode::NO_CONTENT => {
-                let mut values = reply.headers().get_all("x-ssmcp-workload-client").iter();
-                let client = values
-                    .next()
-                    .map(|value| {
-                        value
-                            .to_str()
-                            .ok()
-                            .filter(|value| {
-                                value.len() == 64
-                                    && value
-                                        .bytes()
-                                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                            })
-                            .map(str::to_owned)
-                            .ok_or(StatusCode::SERVICE_UNAVAILABLE)
-                    })
-                    .transpose()?;
-                if values.next().is_some() {
-                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                let workload = parse_client_header(reply.headers(), "x-ssmcp-workload-client")?;
+                let oauth = parse_client_header(reply.headers(), "x-ssmcp-oauth-client")?;
+                match (workload, oauth) {
+                    (Some(_), Some(_)) => Err(StatusCode::SERVICE_UNAVAILABLE),
+                    (Some(client), None) => Ok(Some(AuthClient::Workload(client))),
+                    (None, Some(client)) => Ok(Some(AuthClient::OAuth(client))),
+                    (None, None) => Ok(None),
                 }
-                Ok(client)
             }
             StatusCode::PAYMENT_REQUIRED => Err(StatusCode::PAYMENT_REQUIRED),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
@@ -453,5 +440,65 @@ impl Meter {
         Ok(Body::from_stream(
             stream::once(async move { Ok::<Bytes, io::Error>(first) }).chain(tail),
         ))
+    }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum AuthClient {
+    Workload(String),
+    OAuth(String),
+}
+
+fn parse_client_header(
+    headers: &axum::http::HeaderMap,
+    name: &str,
+) -> std::result::Result<Option<String>, StatusCode> {
+    let mut values = headers.get_all(name).iter();
+    let client = values
+        .next()
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .filter(|value| {
+                    value.len() == 64
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+                .map(str::to_owned)
+                .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+        })
+        .transpose()?;
+    if values.next().is_some() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(client)
+}
+
+#[cfg(test)]
+mod auth_client_tests {
+    use super::*;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn parses_workload_and_oauth_client_headers() {
+        let valid = "a".repeat(64);
+        let mut h = HeaderMap::new();
+        assert_eq!(parse_client_header(&h, "x-ssmcp-oauth-client").unwrap(), None);
+
+        h.insert("x-ssmcp-oauth-client", HeaderValue::from_str(&valid).unwrap());
+        assert_eq!(
+            parse_client_header(&h, "x-ssmcp-oauth-client").unwrap(),
+            Some(valid.clone())
+        );
+
+        let mut bad = HeaderMap::new();
+        bad.insert("x-ssmcp-oauth-client", HeaderValue::from_static("not-hex"));
+        assert_eq!(
+            parse_client_header(&bad, "x-ssmcp-oauth-client"),
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        );
     }
 }

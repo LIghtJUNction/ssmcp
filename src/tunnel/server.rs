@@ -79,6 +79,9 @@ const MAX_ROOT_SESSIONS: usize = 16_384;
 struct WorkloadClient(String);
 
 #[derive(Clone)]
+struct OAuthClient(String);
+
+#[derive(Clone)]
 struct RootSession {
     publisher: HeaderValue,
     upstream_id: HeaderValue,
@@ -581,11 +584,15 @@ impl Relay {
             .map(|(meter, bearer)| (meter, bearer.clone()));
         if let Some((meter, bearer)) = &billing {
             match meter.authenticate(bearer).await {
-                Ok(Some(client)) if workload => {
+                Ok(Some(super::meter::AuthClient::Workload(client))) if workload => {
                     request.extensions_mut().insert(WorkloadClient(client));
                 }
+                Ok(Some(super::meter::AuthClient::OAuth(client))) if !workload => {
+                    request.extensions_mut().insert(OAuthClient(client));
+                }
+                Ok(Some(_)) => return StatusCode::UNAUTHORIZED.into_response(),
                 Ok(None) if workload => return StatusCode::UNAUTHORIZED.into_response(),
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(status) => return status.into_response(),
             }
         }
