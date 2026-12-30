@@ -16,6 +16,8 @@ pub(crate) mod transfer;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::{
     ffi::OsString,
     io::{self, Read, Seek, SeekFrom, Write},
@@ -251,7 +253,11 @@ impl NativeMount {
         } else {
             let parent = path.parent().ok_or("file mount needs a parent directory")?;
             let name = path.file_name().ok_or("file mount needs a filename")?;
-            (open_mount_dir(parent)?, Some(name.to_owned()), parent.to_path_buf())
+            (
+                open_mount_dir(parent)?,
+                Some(name.to_owned()),
+                parent.to_path_buf(),
+            )
         };
         #[cfg(not(windows))]
         let _ = root_path;

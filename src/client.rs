@@ -500,7 +500,9 @@ async fn publish_background(
         if !windows_shells::supports_target(target, destination, host) {
             shells.clear();
         } else if let Err(error) = windows_shells::check_local(&shells) {
-            eprintln!("ssmcp {target}: background Windows terminal unavailable ({error}); continuing without shell execution");
+            eprintln!(
+                "ssmcp {target}: background Windows terminal unavailable ({error}); continuing without shell execution"
+            );
             shells.clear();
         }
     }
