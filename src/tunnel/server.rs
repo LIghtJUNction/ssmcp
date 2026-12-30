@@ -1,7 +1,7 @@
 mod access;
 mod agents;
-mod delegation;
-mod events;
+pub(crate) mod delegation;
+pub(crate) mod events;
 mod hosts;
 mod keepalive;
 mod network;
@@ -66,7 +66,8 @@ use tokio_util::sync::CancellationToken;
 const MAX_HTTPS_CONNECTIONS: usize = 8192;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 const DEFAULT_SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
-use publisher::{ASSIGN_TIMEOUT, Assignment, Lease, Publisher};
+pub(super) use publisher::Publisher;
+use publisher::{ASSIGN_TIMEOUT, Assignment, Lease};
 use tls::{ServerMetrics, TlsState};
 const AUTOMATIC_PREFIX: &str = "_auto-";
 const MCP_SESSION_HEADER: &str = "mcp-session-id";
@@ -1394,7 +1395,7 @@ impl Relay {
     }
 }
 
-async fn send_to_publisher(
+pub(super) async fn send_to_publisher(
     publisher: &Publisher,
     mut request: Request,
 ) -> std::result::Result<Response, StatusCode> {

@@ -1,9 +1,13 @@
 mod accounts;
 mod auth;
+#[cfg(test)]
+mod chaos_tests;
 mod client;
 mod compression;
 pub(crate) mod dpop;
 mod meter;
+#[cfg(test)]
+mod mutation_tests;
 pub(crate) mod owner_terminal;
 mod server;
 mod tcp;

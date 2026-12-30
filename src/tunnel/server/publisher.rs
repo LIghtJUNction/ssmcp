@@ -21,15 +21,15 @@ use crate::{
 const MAX_IDLE_CHANNELS_PER_PUBLISHER: usize = 32;
 pub(super) const ASSIGN_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) struct Assignment {
-    pub(super) stream: DuplexStream,
+pub(crate) struct Assignment {
+    pub(crate) stream: DuplexStream,
     pub(super) codec: Codec,
     pub(super) wire: Option<WireTap>,
-    pub(super) started: Option<oneshot::Sender<bool>>,
+    pub(crate) started: Option<oneshot::Sender<bool>>,
 }
 
 #[derive(Default)]
-pub(super) struct Publisher {
+pub(crate) struct Publisher {
     pub(super) streaming: AtomicBool,
     pub(super) idle: Mutex<Vec<(oneshot::Sender<Assignment>, bool)>>,
     pub(super) http: keepalive::Pool,
@@ -89,7 +89,7 @@ impl Publisher {
         self.park_with_ack(false)
     }
 
-    pub(super) fn park_channel(&self) -> Result<oneshot::Receiver<Assignment>> {
+    pub(crate) fn park_channel(&self) -> Result<oneshot::Receiver<Assignment>> {
         self.park_with_ack(true)
     }
 

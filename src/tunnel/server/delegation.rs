@@ -10,36 +10,36 @@
 
 use serde::{Deserialize, Serialize};
 
-pub(super) const MAX_DELEGATION_DEPTH: usize = 8;
+pub(crate) const MAX_DELEGATION_DEPTH: usize = 8;
 const MAX_PREFIXES: usize = 16;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct DelegationRequest {
+pub(crate) struct DelegationRequest {
     #[serde(default)]
-    pub(super) allowed_prefixes: Option<Vec<String>>,
+    pub(crate) allowed_prefixes: Option<Vec<String>>,
     #[serde(default)]
-    pub(super) read_only: Option<bool>,
+    pub(crate) read_only: Option<bool>,
     #[serde(default)]
-    pub(super) allow_interpreter: Option<bool>,
+    pub(crate) allow_interpreter: Option<bool>,
     #[serde(default)]
-    pub(super) ttl_secs: Option<u64>,
+    pub(crate) ttl_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct DelegationScope {
-    pub(super) origin_agent: String,
-    pub(super) chain: Vec<String>,
-    pub(super) allowed_prefixes: Vec<String>,
-    pub(super) read_only: bool,
-    pub(super) allow_interpreter: bool,
+pub(crate) struct DelegationScope {
+    pub(crate) origin_agent: String,
+    pub(crate) chain: Vec<String>,
+    pub(crate) allowed_prefixes: Vec<String>,
+    pub(crate) read_only: bool,
+    pub(crate) allow_interpreter: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) expires_at: Option<u64>,
+    pub(crate) expires_at: Option<u64>,
 }
 
 impl DelegationScope {
     /// Construct a root delegation scope initiated by `origin_agent`.
-    pub(super) fn root(
+    pub(crate) fn root(
         origin_agent: &str,
         req: &DelegationRequest,
         now_unix: u64,
@@ -62,7 +62,7 @@ impl DelegationScope {
     /// Derive a strictly attenuated child scope for `next_hop`.
     /// Rejects any attempt to widen permissions, extend TTL, exceed max depth,
     /// or create a delegation cycle.
-    pub(super) fn attenuate(
+    pub(crate) fn attenuate(
         &self,
         next_hop: &str,
         req: Option<&DelegationRequest>,
@@ -151,7 +151,7 @@ impl DelegationScope {
     }
 
     /// Enforce this capability scope against a concrete tool operation.
-    pub(super) fn check_operation(
+    pub(crate) fn check_operation(
         &self,
         target_path: Option<&str>,
         is_write: bool,
