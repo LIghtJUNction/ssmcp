@@ -615,22 +615,37 @@ struct ScanRow {
 
 fn known_sources() -> Result<Vec<SourcePath>> {
     let home = home_dir().ok_or("cannot determine home directory")?;
-    let paths = [
-        ("codex", ".codex/config.toml"),
-        ("claude", ".claude.json"),
-        ("pi", ".pi/agent/mcp.json"),
-        ("pi-adapter", ".pi/agent/mcp-adapter.json"),
-        ("gemini", ".gemini/settings.json"),
-        ("cursor", ".cursor/mcp.json"),
-        ("shared", ".config/mcp/mcp.json"),
-    ];
-    Ok(paths
-        .into_iter()
-        .map(|(name, path)| SourcePath {
+    let mut sources: Vec<SourcePath> = [
+        ("codex", &[".codex", "config.toml"][..]),
+        ("claude", &[".claude.json"][..]),
+        ("pi", &[".pi", "agent", "mcp.json"][..]),
+        ("pi-adapter", &[".pi", "agent", "mcp-adapter.json"][..]),
+        ("gemini", &[".gemini", "settings.json"][..]),
+        ("cursor", &[".cursor", "mcp.json"][..]),
+        ("shared", &[".config", "mcp", "mcp.json"][..]),
+    ]
+    .into_iter()
+    .map(|(name, parts)| {
+        let mut path = home.clone();
+        for part in parts {
+            path.push(part);
+        }
+        SourcePath {
             name: name.into(),
-            path: home.join(path),
-        })
-        .collect())
+            path,
+        }
+    })
+    .collect();
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|p| !p.is_empty()) {
+        sources.push(SourcePath {
+            name: "claude-desktop".into(),
+            path: PathBuf::from(&appdata)
+                .join("Claude")
+                .join("claude_desktop_config.json"),
+        });
+    }
+    Ok(sources)
 }
 
 fn inspect_source(source: &SourcePath) -> Result<ScanRow> {

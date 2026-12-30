@@ -1,10 +1,10 @@
 //! Execute native file capabilities with bounded output and process lifetime.
 pub(super) const CONCURRENT_COMMANDS: usize = 32;
 
-#[cfg(windows)]
-pub(crate) use execute::call_path;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use execute::{call_fixed, call_handle};
+#[cfg(windows)]
+pub(crate) use execute::{call_path, decode_process_output};
 
 #[cfg(unix)]
 pub(super) struct ProcessGroup(pub(super) Option<u32>);
@@ -69,16 +69,95 @@ mod execute {
     }
 
     #[cfg(windows)]
+    struct TempBatch(Option<std::path::PathBuf>);
+
+    #[cfg(windows)]
+    impl Drop for TempBatch {
+        fn drop(&mut self) {
+            if let Some(path) = self.0.take() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn windows_shell_kind(program: &std::path::Path) -> Option<&'static str> {
+        let stem = program.file_stem()?.to_str()?;
+        if stem.eq_ignore_ascii_case("cmd") {
+            Some("cmd")
+        } else if stem.eq_ignore_ascii_case("powershell") || stem.eq_ignore_ascii_case("pwsh") {
+            Some("powershell")
+        } else {
+            None
+        }
+    }
+
+    #[cfg(windows)]
     pub(crate) async fn call_path(
         program: std::path::PathBuf,
         cwd: std::path::PathBuf,
         permits: &Semaphore,
         arguments: &Value,
     ) -> Result<Value, &'static str> {
-        let mut command = Command::new(program);
+        let mut parsed = Arguments::deserialize(arguments)
+            .map_err(|_| "expected args: string[] and optional stdin: string")?;
+        let mut command = Command::new(&program);
         command.current_dir(cwd);
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        call_command(command, "mounted executable", true, permits, arguments).await
+        let mut _temp_batch = TempBatch(None);
+
+        // Translate POSIX-style `["-c", script]` (emitted by `interpreter` and `exec PATH -- SCRIPT`)
+        // for native Windows shells so agents can use `/cmd` and `/powershell` seamlessly.
+        if parsed.args.len() == 2 && parsed.args[0] == "-c" {
+            match windows_shell_kind(&program) {
+                Some("cmd") => {
+                    let script = std::mem::take(&mut parsed.args[1]);
+                    parsed.args.clear();
+                    if script.contains('\0') {
+                        return Ok(tool_error("mounted executable: NUL in Windows command"));
+                    }
+                    if script.contains(['\r', '\n']) {
+                        let Ok(random) =
+                            ring::rand::generate::<[u8; 8]>(&ring::rand::SystemRandom::new())
+                        else {
+                            return Ok(tool_error(
+                                "mounted executable: failed to allocate temp script",
+                            ));
+                        };
+                        let batch_path = std::env::temp_dir().join(format!(
+                            "ssmcp-cmd-{}.cmd",
+                            data_encoding::HEXLOWER.encode(&random.expose())
+                        ));
+                        let mut crlf = String::from("@echo off\r\n");
+                        for line in script.split('\n') {
+                            crlf.push_str(line.trim_end_matches('\r'));
+                            crlf.push_str("\r\n");
+                        }
+                        if let Err(err) = std::fs::write(&batch_path, crlf.as_bytes()) {
+                            return Ok(tool_error(format!("mounted executable: {err}")));
+                        }
+                        command.args(["/D", "/C"]);
+                        command.arg(&batch_path);
+                        _temp_batch.0 = Some(batch_path);
+                    } else {
+                        // Use raw_arg so cmd.exe's /S /C quote rules preserve pipes, &&, and inner quotes.
+                        command.raw_arg(format!("/D /S /C \"{script}\""));
+                    }
+                }
+                Some("powershell") => {
+                    let script = std::mem::take(&mut parsed.args[1]);
+                    parsed.args = vec![
+                        "-NoLogo".into(),
+                        "-NoProfile".into(),
+                        "-NonInteractive".into(),
+                        "-Command".into(),
+                        script,
+                    ];
+                }
+                _ => {}
+            }
+        }
+        call_parsed(command, "mounted executable", true, permits, parsed).await
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -126,6 +205,7 @@ mod execute {
         result
     }
 
+    #[cfg(not(windows))]
     async fn call_command(
         command: Command,
         label: &str,
@@ -135,6 +215,16 @@ mod execute {
     ) -> Result<Value, &'static str> {
         let arguments = Arguments::deserialize(arguments)
             .map_err(|_| "expected args: string[] and optional stdin: string")?;
+        call_parsed(command, label, mounted, permits, arguments).await
+    }
+
+    async fn call_parsed(
+        command: Command,
+        label: &str,
+        mounted: bool,
+        permits: &Semaphore,
+        arguments: Arguments,
+    ) -> Result<Value, &'static str> {
         let Ok(_permit) = permits.try_acquire() else {
             return Ok(tool_error("Too many commands are running"));
         };
@@ -259,6 +349,61 @@ mod execute {
         }
     }
 
+    #[cfg(windows)]
+    fn decode_windows_codepage(codepage: u32, bytes: &[u8]) -> Option<String> {
+        use windows_sys::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+        let len = i32::try_from(bytes.len()).ok()?;
+        if len == 0 {
+            return Some(String::new());
+        }
+        // SAFETY: bytes is valid for len bytes; passing null/0 queries required UTF-16 length.
+        let needed = unsafe {
+            MultiByteToWideChar(
+                codepage,
+                MB_ERR_INVALID_CHARS,
+                bytes.as_ptr(),
+                len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if needed <= 0 {
+            return None;
+        }
+        let mut wide = vec![0u16; needed as usize];
+        // SAFETY: wide has space for `needed` u16 units.
+        let written = unsafe {
+            MultiByteToWideChar(
+                codepage,
+                MB_ERR_INVALID_CHARS,
+                bytes.as_ptr(),
+                len,
+                wide.as_mut_ptr(),
+                needed,
+            )
+        };
+        if written <= 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&wide[..written as usize]))
+    }
+
+    pub(crate) fn decode_process_output(bytes: &[u8]) -> String {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return text.to_owned();
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Globalization::{CP_ACP, CP_OEMCP};
+            if let Some(text) = decode_windows_codepage(CP_OEMCP, bytes)
+                .or_else(|| decode_windows_codepage(CP_ACP, bytes))
+            {
+                return text;
+            }
+        }
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
     async fn capture(mut output: impl AsyncRead + Unpin) -> io::Result<Captured> {
         let mut bytes = Vec::new();
         let mut truncated = false;
@@ -274,7 +419,7 @@ mod execute {
         }
         // Drain excess bytes without retaining them so output limits do not
         // replace the process's real exit status with an output error.
-        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        let mut text = decode_process_output(&bytes);
         while text.len() > OUTPUT_LIMIT {
             text.pop();
             truncated = true;

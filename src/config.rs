@@ -1035,10 +1035,10 @@ pub(crate) fn read_config(file: Option<&Path>) -> Result<(PathBuf, String)> {
 
 pub(crate) fn default_path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()) {
-        return Ok(PathBuf::from(path).join("ssmcp/config.toml"));
+        return Ok(PathBuf::from(path).join("ssmcp").join("config.toml"));
     }
     let home = home_dir().ok_or("cannot determine the config directory; use -F FILE")?;
-    Ok(home.join(".config/ssmcp/config.toml"))
+    Ok(home.join(".config").join("ssmcp").join("config.toml"))
 }
 
 pub(crate) fn home_dir() -> Option<PathBuf> {

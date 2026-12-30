@@ -589,7 +589,10 @@ impl NativeMount {
                 security.apply(&temp)?;
             }
             #[cfg(not(any(target_os = "linux", target_os = "android")))]
-            if let Some((_, permissions)) = original {
+            if let Some((original_file, permissions)) = original {
+                // Drop the original handle before renaming over the target on Windows;
+                // an ignored `_` binding would keep the handle open until closure exit (ERROR_ACCESS_DENIED).
+                drop(original_file);
                 #[cfg(unix)]
                 let permissions = {
                     use cap_std::fs::PermissionsExt as _;

@@ -599,8 +599,8 @@ pub(super) async fn run(shell: Shell, args: &[String], deadline: Duration) -> io
         .map_err(io::Error::other)??;
     job.finish()?;
     let (code, stdout, stderr) = captured;
-    let stdout = String::from_utf8_lossy(&stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+    let stdout = crate::proxy::cli::decode_process_output(&stdout);
+    let stderr = crate::proxy::cli::decode_process_output(&stderr);
     let text = format!("Exit status: {code}\n\nstdout:\n{stdout}\n\nstderr:\n{stderr}");
     Ok(json!({
         "content": [{"type": "text", "text": text}],

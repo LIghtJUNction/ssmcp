@@ -73,7 +73,6 @@ impl NativeMount {
         }
         #[cfg(windows)]
         {
-            let _ = cwd;
             let program = if let Some(name) = &self.file {
                 if !path.is_empty() {
                     return Err("file not found".into());
@@ -96,9 +95,10 @@ impl NativeMount {
             if !meta.is_file() {
                 return Err("expected a regular file".into());
             }
-            let work_dir = program
-                .parent()
-                .map(Path::to_path_buf)
+            let work_dir = cwd
+                .as_ref()
+                .and_then(windows_handle_path)
+                .or_else(|| program.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| self.root_path.clone());
             crate::proxy::cli::call_path(program, work_dir, permits, arguments)
                 .await
@@ -109,6 +109,41 @@ impl NativeMount {
             let _ = (path, arguments, permits, cwd);
             Err("native file execution requires Linux, Android or Windows".into())
         }
+    }
+}
+
+#[cfg(windows)]
+fn windows_handle_path(file: &std::fs::File) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW,
+    };
+
+    let handle = file.as_raw_handle();
+    // SAFETY: handle is valid for the duration of this call; querying required length first.
+    let needed =
+        unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, FILE_NAME_NORMALIZED) };
+    if needed == 0 || needed > 32768 {
+        return None;
+    }
+    let mut wide = vec![0u16; needed as usize];
+    // SAFETY: wide has space for `needed` u16 units.
+    let written = unsafe {
+        GetFinalPathNameByHandleW(handle, wide.as_mut_ptr(), needed, FILE_NAME_NORMALIZED)
+    };
+    if written == 0 || written >= needed {
+        return None;
+    }
+    let raw = OsString::from_wide(&wide[..written as usize]);
+    let s = raw.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        Some(PathBuf::from(format!(r"\\{unc}")))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        Some(PathBuf::from(stripped))
+    } else {
+        Some(PathBuf::from(raw))
     }
 }
 
