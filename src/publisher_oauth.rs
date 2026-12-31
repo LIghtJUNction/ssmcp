@@ -27,15 +27,10 @@ use axum::{
 use data_encoding::BASE64URL_NOPAD;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
-use rustls::{ClientConfig, pki_types::ServerName};
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tokio::{
-    net::{TcpListener, TcpStream},
-    sync::oneshot,
-    time::timeout,
-};
+use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
-use tokio_rustls::TlsConnector;
 use url::{Position, Url};
 
 use crate::{Result, config::Host, server_trust::Store, tunnel};
@@ -323,6 +318,14 @@ fn plain_endpoint(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
+fn oauth_tunnel_connect_for_url<'a>(
+    requested: &Url,
+    url: &Url,
+    tunnel_connect: Option<&'a crate::config::TunnelConnect>,
+) -> Option<&'a crate::config::TunnelConnect> {
+    tunnel_connect.filter(|_| url.origin() == requested.origin())
+}
+
 async fn request(
     tls: &Arc<ClientConfig>,
     trust: &Store,
@@ -330,21 +333,13 @@ async fn request(
     purpose: &str,
     method: Method,
     url: &Url,
+    tunnel_connect: Option<&crate::config::TunnelConnect>,
     body: Option<(&str, String)>,
 ) -> Result<Response<Bytes>> {
-    let host = url
-        .host_str()
-        .ok_or("missing OAuth host")?
-        .trim_matches(['[', ']']);
-    let port = url.port_or_known_default().ok_or("missing OAuth port")?;
-    let stream = timeout(Duration::from_secs(12), async {
-        let stream = TcpStream::connect((host, port)).await?;
-        Ok::<_, crate::Error>(
-            TlsConnector::from(tls.clone())
-                .connect(ServerName::try_from(host.to_owned())?, stream)
-                .await?,
-        )
-    })
+    let stream = timeout(
+        Duration::from_secs(12),
+        tunnel::connect_tls(tls, url, tunnel_connect),
+    )
     .await??;
     // Complete CA, hostname and handshake verification before checking the actual
     // peer key. Human confirmation is deliberately outside network timeouts.
@@ -434,6 +429,7 @@ async fn discover_publisher(
     trust: &Store,
     interactive: bool,
     requested: &Url,
+    tunnel_connect: Option<&crate::config::TunnelConnect>,
 ) -> Result<(Url, Url, Option<ConnectionName>)> {
     let mut resource = requested.clone();
     let path = format!("/.well-known/oauth-protected-resource{}", resource.path());
@@ -445,6 +441,7 @@ async fn discover_publisher(
         "publisher discovery",
         Method::GET,
         &discovery,
+        oauth_tunnel_connect_for_url(requested, &discovery, tunnel_connect),
         None,
     )
     .await?;
@@ -478,6 +475,7 @@ async fn discover_publisher(
             ),
             Method::GET,
             &relay,
+            oauth_tunnel_connect_for_url(requested, &relay, tunnel_connect),
             None,
         )
         .await?
@@ -638,7 +636,7 @@ impl Session {
             };
             (resource, requested.join("/")?, None)
         } else {
-            discover_publisher(&tls, &trust, interactive, &requested)
+            discover_publisher(&tls, &trust, interactive, &requested, host.tunnel_connect.as_ref())
                 .await
                 .map_err(|error| -> crate::Error {
                     if error.is::<crate::server_trust::UntrustedServer>() {
@@ -806,6 +804,8 @@ impl Session {
         url: Url,
         body: Option<(&str, String)>,
     ) -> Result<T> {
+        let tunnel_connect =
+            oauth_tunnel_connect_for_url(&self.requested, &url, self.tunnel_connect.as_ref());
         decode_json(
             request(
                 &self.tls,
@@ -814,6 +814,7 @@ impl Session {
                 "OAuth endpoint",
                 method,
                 &url,
+                tunnel_connect,
                 body,
             )
             .await?,
@@ -1450,6 +1451,31 @@ fn open_browser(url: &Url) -> io::Result<tokio::process::Child> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn oauth_tunnel_connect_only_applies_to_requested_origin() {
+        let requested =
+            super::Url::parse("https://ssmcp.lmm.best:443/tunnel/lightjunction").unwrap();
+        let same_origin =
+            super::Url::parse("https://ssmcp.lmm.best/.well-known/oauth-authorization-server")
+                .unwrap();
+        let other_origin =
+            super::Url::parse("https://auth.example.com/.well-known/oauth-authorization-server")
+                .unwrap();
+        let conn = crate::config::TunnelConnect {
+            address: "216.126.239.69:443".parse().unwrap(),
+            interface: Some("wlan1".into()),
+        };
+
+        assert!(
+            super::oauth_tunnel_connect_for_url(&requested, &same_origin, Some(&conn))
+                == Some(&conn)
+        );
+        assert!(
+            super::oauth_tunnel_connect_for_url(&requested, &other_origin, Some(&conn)).is_none()
+        );
+        assert!(super::oauth_tunnel_connect_for_url(&requested, &same_origin, None).is_none());
+    }
+
     use super::exchange_request;
     use axum::{body::Body, http::Request};
     use std::{

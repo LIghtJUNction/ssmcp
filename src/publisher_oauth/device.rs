@@ -230,6 +230,11 @@ pub(super) async fn authorize(
                 "device token endpoint",
                 Method::POST,
                 &metadata.token_endpoint,
+                oauth_tunnel_connect_for_url(
+                    &session.requested,
+                    &metadata.token_endpoint,
+                    session.tunnel_connect.as_ref(),
+                ),
                 Some((
                     "application/x-www-form-urlencoded",
                     serde_urlencoded::to_string([
