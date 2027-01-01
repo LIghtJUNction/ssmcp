@@ -297,14 +297,17 @@ def main():
 
         # The transport address is not the TLS authority or SNI.
         server.reply = lambda _: (404, {}, None)
+        other.reply = lambda path: (404, {}, None) if path == discovery else (403, {}, None)
         saved_authorization(state, server.origin + "/tunnel/tester", server.origin + "/")
         config.write_text(base_config + f'tunnel_connect = {{ address = "127.0.0.1:{other.server_port}" }}\n')
         other.received.clear()
         result, received = connect(message="IDENTITY HAS CHANGED")
-        assert received == 1 and not other.received and server.authority in result.stderr
+        assert received == 0 and not other.received and server.authority in result.stderr
         other.context.load_cert_chain(first, first_key)
-        connect(message="HTTP 403")
-        assert len(other.received) == 1 and other.received[0][2]["authorization"] == "Bearer fixture-access-secret"
+        _, received = connect(message="HTTP 403")
+        assert received == 0 and len(other.received) == 2
+        assert other.received[0][1] == discovery and "authorization" not in other.received[0][2]
+        assert other.received[1][2]["authorization"] == "Bearer fixture-access-secret"
         config.write_text(base_config)
 
         # A key change between metadata and refresh is checked on the POST's own TLS stream.
