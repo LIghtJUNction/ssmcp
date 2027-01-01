@@ -28,6 +28,8 @@ Special thanks to **[Jtti.cc](https://www.jtti.cc/zh?g=zzChromaOS)** for sponsor
 - Jtti.cc HK/JP/US/SG CN2 servers from 40% OFF — premium CN2 GIA / 9929 / CMIN2 routes, no overselling, top choice for web hosting.
 - Jtti.cc first-hand owned hardware and IP resources — stable during peak hours, lifetime recurring discount, supports USDT / Alipay / PayPal.
 
+Special thanks to **[ClouDNS](https://www.cloudns.net/)** for sponsoring DDoS-protected Managed DNS and DNS Failover hosting for SSMCP.
+
 **SSMCP (Secure Sharing MCP) is a self-hostable Model Context Protocol (MCP) gateway and CLI.** Connect an AI client to selected files, commands and local MCP services across devices. [Quickstart](https://ssmcp.lmm.best/guide/en)
 
 **Keep it simple. Convention over configuration.** One main configuration file plus one sibling `.d/` fragment directory, with credentials and runtime state kept separate.

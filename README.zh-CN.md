@@ -28,6 +28,8 @@
 - Jtti.cc 港/日/美/新CN2服务器40% OFF起，CN2 GIA/9929/CMIN2精品线路，无超售，建站首选
 - Jtti.cc 一手自有硬件与IP资源，高峰期稳定，终身循环优惠，支持USDT/支付宝/PayPal
 
+特别感谢 **[ClouDNS](https://www.cloudns.net/)** 为 SSMCP 赞助抗 DDoS 托管 DNS 与 DNS 故障转移服务。
+
 **SSMCP（Secure Sharing MCP）是可自建的模型上下文协议（MCP）网关和命令行客户端。** AI 客户端通过一个地址访问你在不同设备上指定的文件、命令和本地 MCP 服务。[快速入门](https://ssmcp.lmm.best/guide/zh)
 
 **保持简单，约定优于配置。** 统一采用一个主配置文件加一个同级 `.d/` 片段目录，凭据与运行状态独立保存。
