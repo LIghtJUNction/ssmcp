@@ -41,7 +41,19 @@ const SESSION_LIMIT: usize = 256;
 const TOTAL_SESSION_LIMIT: usize = 4096;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(3600);
 const MESSAGE_LIMIT: usize = 1024 * 1024;
-const HELP: &str = "help                         Show this help\nls [PATH]                    List a directory or inspect a file\nstat PATH                    Show file/directory metadata and octal mode\nread/cat PATH                Read a file; executable MCP files contain their JSON schema\nexec PATH [JSON]             Execute a file with a JSON argument object\nexec {\"path\":\"…\",\"args\":{…}}  Execute a path containing spaces\ncd [PATH]                    Change directory; omit PATH to return to the root\npwd                          Show the current directory\nchroot PATH                  Limit this session to a subtree\nwrite {\"path\":\"…\",\"text\":\"…\"} Atomically replace an existing file\ncreate {\"path\":\"…\",\"text\":\"…\"} Atomically create a new file\nappend {\"path\":\"…\",\"text\":\"…\"} Append to a file\nedit {\"path\":\"…\",\"old_text\":\"…\",\"new_text\":\"…\"} Replace one exact match\nmkdir PATH                   Create a new directory inside a writable mount\nmv {\"path\":\"…\",\"to\":\"…\"}     Rename or move a file or directory within a mount\nrm {\"path\":\"…\",\"recursive\":false} Remove a file or directory inside a writable mount\nUse {\"path\":\"…\"} with ls, stat, cd, chroot or read for paths containing spaces.\nBinary read: {\"path\":\"…\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}.\nBinary writes: supply base64 instead of text. Ranged reads return next_offset and eof.\nFiles need r for reads, w for writes and x for execution. Directories need x for lookup,\nr+x for listing, and w+x for atomic create/replace. Execute does not require w.\nresume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session";
+const HELP: &str = "\
+Files & navigation (POSIX-style):
+  ls [-la] [PATH]              List a directory or inspect a file
+  stat PATH                    Show file/directory metadata and octal mode
+  cat PATH | read PATH         Read a file (JSON supports offset/limit/base64)
+  mkdir [-p] PATH              Create a directory inside a writable mount
+  mv FROM TO                   Rename or move within a mount
+  rm [-rf] PATH                Remove a file or directory inside a writable mount
+  touch PATH                   Create an empty file if it does not exist
+  echo [-n] [TEXT...]          Print literal text (no $ expansion)
+  cd [PATH] | pwd | chroot PATH  Change/show directory or limit session root
+  exec PATH [JSON] | exec PATH -- SCRIPT  Execute a file or mounted interpreter
+  resume CONTEXT COMMAND       Resume a saved cwd/root in a new MCP session";
 
 pub(super) struct Sessions {
     entries: Mutex<HashMap<String, Entry>>,
@@ -531,9 +543,20 @@ impl Shell {
         let mounts = catalog.map_or(&proxy.mounts, Arc::as_ref);
         let (verb, arg) = split(command.trim());
         match (verb, arg) {
-            ("help", "") => Ok(
-                json!({"content":[{"type":"text","text":format!("{HELP}\n{}",crate::shell_program::HELP)}]}),
-            ),
+            ("help", topic) => {
+                let text = if topic.is_empty() {
+                    format!("{HELP}\n{}", crate::shell_program::HELP)
+                } else if let Some(detail) = crate::shell_program::help_topic(topic) {
+                    detail.to_owned()
+                } else {
+                    return Err("unknown help topic; try help, help files, or help ssh".into());
+                };
+                Ok(json!({"content":[{"type":"text","text":text}]}))
+            }
+            (verb, arg) if crate::shell_program::is_help_flag(arg) => {
+                let detail = crate::shell_program::help_topic(verb).unwrap_or(HELP);
+                Ok(json!({"content":[{"type":"text","text":detail}]}))
+            }
             ("pwd", "") => Ok(output(self.location())),
             ("echo", input) => {
                 let text = crate::shell_program::echo_text(input)?;
@@ -565,7 +588,13 @@ impl Shell {
                 ))
             }
             ("ls" | "stat", input) => {
-                let path = self.resolve(&path_arg(input)?)?;
+                let raw_path = if verb == "ls" {
+                    let parsed = crate::shell_program::parse_ls_arg(input)?;
+                    path_arg(&parsed)?
+                } else {
+                    path_arg(input)?
+                };
+                let path = self.resolve(&raw_path)?;
                 let mut result = if verb == "ls" {
                     self.filesystem.list(proxy, mounts, &path).await?
                 } else {
@@ -683,9 +712,18 @@ impl Shell {
                 Ok(output(result))
             }
             ("mkdir", input) if !input.is_empty() => {
-                let path = self.resolve(&path_arg(input)?)?;
+                let (raw_path, parents) = crate::shell_program::parse_mkdir_arg(input)?;
+                let path = self.resolve(&raw_path)?;
                 if direct_file(mounts, &path) {
                     return Err("mkdir requires a directory mount".into());
+                }
+                if parents && let Ok(info) = self.filesystem.stat(proxy, mounts, &path).await {
+                    if info["kind"] == "directory" {
+                        return Ok(output(
+                            json!({"path":self.relative(&path),"status":"exists"}),
+                        ));
+                    }
+                    return Err("path already exists and is not a directory".into());
                 }
                 self.filesystem
                     .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
@@ -703,21 +741,10 @@ impl Shell {
                 ))
             }
             ("mv", input) if !input.is_empty() => {
-                let arguments = if input.starts_with('{') {
-                    serde_json::from_str::<RenameFile>(input)?
-                } else {
-                    let (raw_from, rest) = crate::shell_program::split_token(input)?;
-                    if rest.is_empty() {
-                        return Err("usage: mv FROM TO".into());
-                    }
-                    let (raw_to, trailing) = crate::shell_program::split_token(rest)?;
-                    if !trailing.is_empty() {
-                        return Err("usage: mv FROM TO".into());
-                    }
-                    RenameFile {
-                        path: crate::shell_program::unquote_path(raw_from)?.into_owned(),
-                        to: crate::shell_program::unquote_path(raw_to)?.into_owned(),
-                    }
+                let (from_raw, to_raw) = crate::shell_program::parse_mv_args(input)?;
+                let arguments = RenameFile {
+                    path: from_raw,
+                    to: to_raw,
                 };
                 let from = self.resolve(&arguments.path)?;
                 let to = self.resolve(&arguments.to)?;
@@ -749,35 +776,15 @@ impl Shell {
                 ))
             }
             ("rm", input) if !input.is_empty() => {
-                let arguments = if input.starts_with('{') {
-                    serde_json::from_str::<RemoveFile>(input)?
-                } else {
-                    let mut rest = input.trim_start();
-                    let mut recursive = false;
-                    while rest.starts_with('-') {
-                        let (flag, tail) = crate::shell_program::split_token(rest)?;
-                        match flag {
-                            "-r" | "-R" | "-rf" | "-fr" => recursive = true,
-                            "-f" => {}
-                            "--" => {
-                                rest = tail;
-                                break;
-                            }
-                            _ => return Err("usage: rm [-r] PATH".into()),
-                        }
-                        rest = tail;
-                    }
-                    if rest.is_empty() {
-                        return Err("usage: rm [-r] PATH".into());
-                    }
-                    RemoveFile {
-                        path: crate::shell_program::unquote_path(rest)?.into_owned(),
-                        recursive,
-                    }
-                };
-                let path = self.resolve(&arguments.path)?;
+                let (rm_path, recursive, force) = crate::shell_program::parse_rm_args(input)?;
+                let path = self.resolve(&rm_path)?;
                 if direct_file(mounts, &path) {
                     return Err("cannot remove a direct file mount".into());
+                }
+                if force && self.filesystem.stat(proxy, mounts, &path).await.is_err() {
+                    return Ok(output(
+                        json!({"path":self.relative(&path),"status":"deleted"}),
+                    ));
                 }
                 self.filesystem
                     .check(proxy, mounts, super::filesystem::parent(&path), 0o300)
@@ -789,7 +796,6 @@ impl Shell {
                 }
                 let mount = mount.clone();
                 let relative = relative.to_owned();
-                let recursive = arguments.recursive;
                 tokio::task::spawn_blocking(move || mount.remove(&relative, recursive)).await??;
                 Ok(output(
                     json!({"path":self.relative(&path),"status":"deleted"}),
@@ -906,14 +912,6 @@ struct EditFile {
 struct RenameFile {
     path: String,
     to: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RemoveFile {
-    path: String,
-    #[serde(default)]
-    recursive: bool,
 }
 
 fn path_arg(input: &str) -> Result<String> {

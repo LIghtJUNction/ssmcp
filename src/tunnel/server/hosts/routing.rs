@@ -25,13 +25,48 @@ pub(super) enum Route {
 
 pub(super) fn route(command: &str) -> Route {
     let (verb, argument) = split(command.trim());
+    if verb == "ssh"
+        && let Ok(crate::shell_program::SshAction::Exec {
+            owner: None,
+            device,
+            raw_path,
+            shell,
+            script,
+        }) = crate::shell_program::parse_ssh(argument)
+    {
+        if let Some(host) = device.filter(|h| valid_device(h)) {
+            let sh = shell.unwrap_or_else(|| "bash".to_owned());
+            let sh_path = format!("/{}", sh.trim_start_matches('/'));
+            let cmd = format!(
+                "exec {}",
+                json!({"path": sh_path, "args": {"args": ["-c", script]}})
+            );
+            return Route::Device(host, cmd);
+        }
+        if let Some(raw) = raw_path
+            && let Some(rest) = raw.strip_prefix("/_users/me/")
+        {
+            let (host, mount) = rest.split_once('/').unwrap_or((rest, ""));
+            if valid_device(host) {
+                let cmd = format!(
+                    "exec {}",
+                    json!({"path": format!("/{mount}"), "args": {"args": ["-c", script]}})
+                );
+                return Route::Device(host.to_owned(), cmd);
+            }
+        }
+    }
     let path_argument = argument
         .starts_with('{')
         .then(|| serde_json::from_str::<Value>(argument).ok())
         .flatten();
+    let ls_parsed = (verb == "ls" && path_argument.is_none())
+        .then(|| crate::shell_program::parse_ls_arg(argument).ok())
+        .flatten();
     let path = path_argument
         .as_ref()
         .and_then(|arguments| arguments["path"].as_str())
+        .or(ls_parsed.as_deref())
         .unwrap_or(argument);
     let plain_ls = verb == "ls"
         && path_argument.as_ref().is_none_or(|arguments| {
@@ -47,9 +82,74 @@ pub(super) fn route(command: &str) -> Route {
             (valid_device(host) && valid_context(context) && !tail.is_empty())
                 .then(|| (host.to_owned(), format!("resume {context} {tail}")))
         })
+    } else if verb == "mv" {
+        crate::shell_program::parse_mv_args(argument)
+            .ok()
+            .and_then(|(from, to)| {
+                let (from_host, from_mount) = from
+                    .strip_prefix("/_users/me/")?
+                    .split_once('/')
+                    .unwrap_or(("", ""));
+                let (to_host, to_mount) = to
+                    .strip_prefix("/_users/me/")?
+                    .split_once('/')
+                    .unwrap_or(("", ""));
+                (valid_device(from_host)
+                    && from_host == to_host
+                    && !from_mount.is_empty()
+                    && !to_mount.is_empty())
+                .then(|| {
+                    (
+                        from_host.to_owned(),
+                        format!(
+                            "mv {}",
+                            json!({"path": format!("/{from_mount}"), "to": format!("/{to_mount}")})
+                        ),
+                    )
+                })
+            })
+    } else if verb == "rm" {
+        crate::shell_program::parse_rm_args(argument).ok().and_then(
+            |(rm_path, recursive, force)| {
+                let rest = rm_path.strip_prefix("/_users/me/")?;
+                let (host, mount) = rest.split_once('/').unwrap_or((rest, ""));
+                valid_device(host).then(|| {
+                    let mut flags = String::new();
+                    if recursive {
+                        flags.push_str("-r ");
+                    }
+                    if force {
+                        flags.push_str("-f ");
+                    }
+                    (host.to_owned(), format!("rm {flags}/{mount}"))
+                })
+            },
+        )
+    } else if verb == "mkdir" {
+        crate::shell_program::parse_mkdir_arg(argument)
+            .ok()
+            .and_then(|(mk_path, parents)| {
+                let rest = mk_path.strip_prefix("/_users/me/")?;
+                let (host, mount) = rest.split_once('/').unwrap_or((rest, ""));
+                valid_device(host).then(|| {
+                    let flag = if parents { "-p " } else { "" };
+                    (host.to_owned(), format!("mkdir {flag}/{mount}"))
+                })
+            })
     } else if matches!(
         verb,
-        "stat" | "ls" | "read" | "edit" | "write" | "create" | "append" | "cd" | "chroot" | "exec"
+        "stat"
+            | "ls"
+            | "read"
+            | "cat"
+            | "touch"
+            | "edit"
+            | "write"
+            | "create"
+            | "append"
+            | "cd"
+            | "chroot"
+            | "exec"
     ) {
         path.strip_prefix("/_users/me/").and_then(|path| {
             let (host, mount) = path.split_once('/').unwrap_or((path, ""));

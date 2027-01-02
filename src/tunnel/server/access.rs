@@ -37,7 +37,56 @@ use session::{OWNER_SESSION_LIMIT, resumable};
 mod collaboration;
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const HELP: &str = "help                         Show this help\nagent help                   Discover agents and exchange same-account messages\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nstat PATH                    Show file type, mode and metadata\nls [PATH]                    List files and directories\nread PATH                    Read a file (JSON offset/limit and base64 supported)\nwrite/edit/create/append JSON Change file contents\nmkdir PATH                   Create a directory inside a writable mount\nmv {\"path\":\"...\",\"to\":\"...\"} Rename or move a file or directory within a device mount\nrm {\"path\":\"...\",\"recursive\":false} Delete a file or directory inside a writable mount\nexec PATH [JSON]             Execute a file with JSON arguments\nexec {\"path\":\"...\",\"args\":{...}}  Execute a path containing spaces\ncd/chroot PATH               Change the current directory or filesystem root\npwd                          Show the current directory and root\nresume CONTEXT COMMAND       Continue this client's saved directory session\nupload/download JSON         Transfer files over HTTPS\ntransfer SOURCE DESTINATION  Copy a file between devices\ntransfer status/resume/cancel ID; transfer list   Inspect background copies\nreceive_file JSON            Receive a platform HTTPS file reference\nls /_shared                  Browse shares from trusted relays\nls /_users                   List public user names\nls /_users/NAME              Browse a user's permitted files\nls /_users/NAME/DEVICE       Browse a user's device\naccess JSON                  Request a human-confirmed resource operation\nshare {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}\nshare {\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}   Human-confirmed link (public lists it). Use snapshot=true for a read-only offline copy (up to 32 MiB) when configured. Use user@relay for named shares, rw- for file replacement, --x for a fixed binary with no arguments\naccess {\"kind\":\"revoke_link\",\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"share_id\":\"ID\"}\nlock {\"path\":\"/docs\"}       Set a password on the returned human page\nchmod {\"path\":\"/docs\",\"mode\":\"0750\"}\nuser {\"visible\":true}        Request public name visibility\nhuman {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}\naction ID                    Read an action's status";
+const HELP: &str = "\
+Remote execution (SSH-style):
+  ssh [-s SHELL] HOST [--] CMD    Run command on a device (auto-selects bash/sh/pwsh/cmd)
+  ssh -L [BIND:]LPORT:RHOST:RPORT [-H SRC] VIA   Forward a TCP port via exit device
+  ssh -D [BIND:]LPORT [-H SRC] VIA               Open a SOCKS5 proxy via exit device
+  exec PATH [JSON] | exec PATH -- SCRIPT         Execute a mounted binary or interpreter
+
+File transfer (SCP-style):
+  scp [-f] SRC DST                Copy between devices (HOST:/mount/file or /_users/...)
+  cp [-f] SRC DST                 Alias for scp
+  transfer list|status|resume|cancel [ID]        Inspect or control background copies
+
+Files & navigation (POSIX-style):
+  ls [-la] [PATH]                 List files or devices (ls /_users, ls /_shared)
+  cat PATH | read PATH            Read a file (JSON supports offset/limit/base64)
+  stat PATH                       Show file type, mode, and metadata
+  mkdir [-p] PATH                 Create a directory inside a writable mount
+  mv FROM TO                      Rename or move within a mount
+  rm [-rf] PATH                   Delete a file or directory inside a writable mount
+  touch PATH                      Create an empty file if it does not exist
+  chmod MODE PATH                 Change permissions (e.g. chmod 0750 /docs)
+  cd [PATH] | pwd | chroot PATH   Change/show directory or filesystem root
+  echo [-n] [TEXT...]             Print literal text (no $ expansion)
+  whoami                          Show connected devices and current session location
+  resume CONTEXT COMMAND          Continue a saved directory session
+
+Subsystems & topic help:
+  net help                        Network exits, port forwarding, and proxied runs
+  agent help                      Same-account agent discovery and inbox messaging
+  help files                      write/edit/create/append JSON, binary base64, batch
+  help ssh                        SSH/SCP addressing, forwarding, and interpreter details
+  help share                      Sharing, links, access control, teams, collaboration";
+
+const HELP_SHARE: &str = "\
+Sharing, access control, and human-confirmed actions:
+  ls /_shared                     Browse shares from trusted relays
+  ls /_users                      List public user names
+  ls /_users/NAME[/DEVICE]        Browse a user's permitted files or device
+  chmod MODE PATH | chmod {\"path\":\"/docs\",\"mode\":\"0750\"}
+  share {\"path\":\"/docs\",\"user\":\"alice\",\"permissions\":\"r-x\"}
+  share {\"path\":\"/_users/OWNER/DEVICE/files/report.pdf\",\"visibility\":\"unlisted\",\"expires_in\":86400}
+    (snapshot=true for offline copy up to 32 MiB; user@relay for federation; rw- or --x)
+  access {\"kind\":\"revoke_link\",\"path\":\"...\",\"share_id\":\"ID\"}
+  access JSON                     Request a human-confirmed resource operation
+  lock {\"path\":\"/docs\"}          Set a password on the returned human page
+  user {\"visible\":true}           Request public name visibility
+  human {\"kind\":\"choice\",\"question\":\"Choose\",\"choices\":[\"A\",\"B\"]}
+  action ID                       Read an action's status
+  upload/download JSON            Transfer files over HTTPS
+  receive_file JSON               Receive a platform HTTPS file reference";
 
 #[derive(Clone, Copy)]
 pub(super) struct TransferTarget<'a> {
@@ -949,7 +998,7 @@ impl Relay {
                             request.extensions().get::<super::transfer::Audience>()
                         {
                             Ok(self
-                                .network_command(key, bearer, &audience.0, &client, network_input)
+                                .network_command(key, bearer, &audience.0, &client, &network_input)
                                 .await)
                         } else {
                             Err(tool_error("Network authorization context unavailable"))
@@ -1098,10 +1147,180 @@ impl Relay {
         check: Option<&super::agents::HostCheck>,
     ) -> Result<Value, Value> {
         let (verb, arg) = split(command.trim());
-        if verb == "help" && arg.is_empty() {
-            return Ok(
-                json!({"content":[{"type":"text","text":format!("{HELP}\n{}\n{}", collaboration::HELP,crate::shell_program::HELP)}]}),
-            );
+        if verb == "help" {
+            let text = if arg.is_empty() {
+                format!("{HELP}\n{}", crate::shell_program::HELP)
+            } else if matches!(
+                arg.trim().to_ascii_lowercase().as_str(),
+                "share" | "shares" | "access" | "team" | "collab" | "collaboration"
+            ) {
+                format!("{HELP_SHARE}\n{}", collaboration::HELP)
+            } else if let Some(detail) = crate::shell_program::help_topic(arg) {
+                detail.to_owned()
+            } else {
+                return Err(tool_error(
+                    "unknown help topic; try help, help files, help ssh, or help share",
+                ));
+            };
+            return Ok(json!({"content":[{"type":"text","text":text}]}));
+        }
+        if crate::shell_program::is_help_flag(arg) {
+            let text = if matches!(
+                verb,
+                "share"
+                    | "access"
+                    | "lock"
+                    | "user"
+                    | "human"
+                    | "team"
+                    | "request"
+                    | "invite"
+                    | "probe"
+                    | "inbox"
+                    | "cancel"
+            ) {
+                format!("{HELP_SHARE}\n{}", collaboration::HELP)
+            } else if let Some(detail) = crate::shell_program::help_topic(verb) {
+                detail.to_owned()
+            } else {
+                format!("{HELP}\n{}", crate::shell_program::HELP)
+            };
+            return Ok(json!({"content":[{"type":"text","text":text}]}));
+        }
+        if verb == "whoami" && arg.is_empty() {
+            let mut devices: Vec<String> =
+                self.connected_devices(key).map(|(name, _)| name).collect();
+            devices.sort();
+            let mut info = location(shell);
+            info["devices"] = json!(devices);
+            if let Ok(identity) = self
+                .access_query(bearer, json!({"op":"resolve","owner":null}), client)
+                .await
+                && let Some(owner) = identity["owner"].as_str()
+            {
+                info["user"] = json!(owner);
+            }
+            return Ok(output(info));
+        }
+        if verb == "ssh" {
+            let action = crate::shell_program::parse_ssh(arg).map_err(tool_error)?;
+            match action {
+                crate::shell_program::SshAction::Help => {
+                    return Ok(
+                        json!({"content":[{"type":"text","text":crate::shell_program::HELP_SSH}]}),
+                    );
+                }
+                crate::shell_program::SshAction::Net(_) => {
+                    return Err(tool_error(
+                        "ssh -L/-D requires a direct command in the root shell",
+                    ));
+                }
+                crate::shell_program::SshAction::Exec {
+                    owner,
+                    device,
+                    raw_path,
+                    shell: explicit_shell,
+                    script,
+                } => {
+                    let target = if let Some(raw) = raw_path {
+                        let resolved =
+                            normalized(&shell.root, &shell.cwd, &raw).map_err(tool_error)?;
+                        self.access_target(key, bearer, client, &resolved, shell.home.as_deref())
+                            .await?
+                    } else {
+                        let dev = device.ok_or_else(|| tool_error("ssh requires a target host"))?;
+                        let candidates: Vec<String> = match explicit_shell {
+                            Some(s) => vec![format!("/{}", s.trim_start_matches('/'))],
+                            None => vec![
+                                "/bash".to_owned(),
+                                "/sh".to_owned(),
+                                "/pwsh".to_owned(),
+                                "/cmd".to_owned(),
+                            ],
+                        };
+                        let mut chosen = None;
+                        let mut last_err = None;
+                        for cand in candidates {
+                            let candidate_target = match &owner {
+                                Some(o) => {
+                                    let display = format!("/_users/{o}/{dev}{cand}");
+                                    self.access_target(
+                                        key,
+                                        bearer,
+                                        client,
+                                        &display,
+                                        shell.home.as_deref(),
+                                    )
+                                    .await
+                                }
+                                None => self
+                                    .owned_device_target(key, bearer, client, &dev, &cand)
+                                    .await
+                                    .map_err(|e| e.response),
+                            };
+                            match candidate_target {
+                                Ok(t) => {
+                                    if self.publisher_stat(&t).await.is_ok() {
+                                        chosen = Some(t);
+                                        break;
+                                    }
+                                    last_err = Some(tool_error(&format!(
+                                        "shell {cand} not mounted on {dev}"
+                                    )));
+                                }
+                                Err(e) => {
+                                    last_err = Some(e);
+                                    if owner.is_none() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        chosen.ok_or_else(|| {
+                            last_err.unwrap_or_else(|| {
+                                tool_error("no executable shell (bash/sh/pwsh/cmd) mounted on target device; specify -s SHELL or use exec PATH")
+                            })
+                        })?
+                    };
+                    if target.key == key
+                        && let Some(check) = check
+                    {
+                        check.observe(&target.device);
+                    }
+                    self.access_check(bearer, client, &target, "exec").await?;
+                    let node = self.publisher_stat(&target).await?;
+                    let mode = node_mode(&node)
+                        .ok_or_else(|| tool_error("invalid filesystem metadata"))?;
+                    if node["kind"] != "file" {
+                        return Err(tool_error("ssh target shell must be an executable file"));
+                    }
+                    if mode & 0o100 == 0 {
+                        return Err(tool_error("file permission denied"));
+                    }
+                    let peer = self.access_peer(&target).await?;
+                    let args = json!({"args": ["-c", script]});
+                    if !target.projection
+                        && target.key == key
+                        && self.owner_terminal_enabled()
+                        && let Some(terminal) =
+                            super::owner_terminal::owner_terminal_path(&target.path)
+                        && peer.owner_terminal.get().and_then(Option::as_ref).is_some()
+                    {
+                        return self
+                            .owner_terminal_exec_for_shell(&peer, Some(bearer), terminal, &args)
+                            .await;
+                    }
+                    let cmd = format!("exec {}", json!({"path": target.path, "args": args}));
+                    return send_shell_in(
+                        &peer,
+                        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                            "params":{"name":"shell","arguments":{"command":cmd}}}),
+                        None,
+                    )
+                    .await
+                    .map_err(tool_error);
+                }
+            }
         }
         if matches!(
             verb,
@@ -1122,8 +1341,12 @@ impl Relay {
             verb,
             "access" | "share" | "lock" | "chmod" | "user" | "human"
         ) {
-            let mut action: Value = serde_json::from_str(arg)
-                .map_err(|_| tool_error("provide JSON action arguments"))?;
+            let mut action: Value = if verb == "chmod" {
+                crate::shell_program::parse_chmod_args(arg).map_err(tool_error)?
+            } else {
+                serde_json::from_str(arg)
+                    .map_err(|_| tool_error("provide JSON action arguments"))?
+            };
             if !action.is_object() {
                 return Err(tool_error("provide a JSON object"));
             }
@@ -1264,6 +1487,7 @@ impl Relay {
                 | "mkdir"
                 | "mv"
                 | "rm"
+                | "touch"
                 | "ls"
                 | "read"
                 | "write"
@@ -1276,11 +1500,37 @@ impl Relay {
         ) {
             return Err(tool_error("unknown command; run help"));
         }
-        let (raw, mut json_args) = if verb == "exec" {
-            let (path, args) = execution_arguments(arg).map_err(tool_error)?;
-            (path, Some(args))
-        } else {
-            arguments(arg).map_err(tool_error)?
+        let mut mkdir_parents = false;
+        let mut rm_force = false;
+        let (raw, mut json_args) = match verb {
+            "exec" => {
+                let (path, args) = execution_arguments(arg).map_err(tool_error)?;
+                (path, Some(args))
+            }
+            "ls" => {
+                let parsed = crate::shell_program::parse_ls_arg(arg).map_err(tool_error)?;
+                arguments(&parsed).map_err(tool_error)?
+            }
+            "mkdir" => {
+                let (path, parents) =
+                    crate::shell_program::parse_mkdir_arg(arg).map_err(tool_error)?;
+                mkdir_parents = parents;
+                (path.clone(), Some(json!({"path": path})))
+            }
+            "mv" => {
+                let (from, to) = crate::shell_program::parse_mv_args(arg).map_err(tool_error)?;
+                (from.clone(), Some(json!({"path": from, "to": to})))
+            }
+            "rm" => {
+                let (path, recursive, force) =
+                    crate::shell_program::parse_rm_args(arg).map_err(tool_error)?;
+                rm_force = force;
+                (
+                    path.clone(),
+                    Some(json!({"path": path, "recursive": recursive})),
+                )
+            }
+            _ => arguments(arg).map_err(tool_error)?,
         };
         let path = if verb == "cd" && raw.is_empty() {
             shell.root.clone()
@@ -1405,7 +1655,22 @@ impl Relay {
         if verb == "stat" {
             return self.access_stat(bearer, client, &target).await.map(output);
         }
-        if matches!(verb, "create" | "write" | "edit" | "mkdir" | "mv" | "rm") {
+        if verb == "mkdir"
+            && mkdir_parents
+            && let Ok(existing) = self.publisher_stat(&target).await
+        {
+            if existing["kind"] == "directory" {
+                return Ok(output(json!({"path": path, "status": "exists"})));
+            }
+            return Err(tool_error("path already exists and is not a directory"));
+        }
+        if verb == "rm" && rm_force && self.publisher_stat(&target).await.is_err() {
+            return Ok(output(json!({"path": path, "status": "deleted"})));
+        }
+        if matches!(
+            verb,
+            "create" | "write" | "edit" | "mkdir" | "mv" | "rm" | "touch"
+        ) {
             let mut parent = target.clone();
             parent.path = target
                 .path
@@ -1420,7 +1685,7 @@ impl Relay {
                 .to_owned();
             // Atomic replacement, entry creation, rename, delete, and mkdir all mutate the parent.
             self.access_check(bearer, client, &parent, "create").await?;
-            if matches!(verb, "create" | "mkdir" | "mv" | "rm") {
+            if matches!(verb, "create" | "mkdir" | "mv" | "rm" | "touch") {
                 let parent_node = self.publisher_stat(&parent).await?;
                 if parent_node["kind"] != "directory"
                     || node_mode(&parent_node).is_none_or(|mode| mode & 0o300 != 0o300)
@@ -1474,7 +1739,7 @@ impl Relay {
             }
             rename_display = Some(to_display);
         }
-        if !matches!(verb, "create" | "mkdir") {
+        if !matches!(verb, "create" | "mkdir" | "touch") {
             let permission = match verb {
                 "read" => "read",
                 "write" | "edit" | "append" | "mv" | "rm" => "write",

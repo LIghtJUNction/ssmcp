@@ -136,7 +136,7 @@ impl Decoration {
                 Self::Help => {
                     if let Some(text) = rpc["result"]["content"][0]["text"].as_str() {
                         rpc["result"]["content"][0]["text"] = json!(format!(
-                            "{text}\n{}\nnet VERB [JSON | options]     Discover and use authorized network exits; net help\nls /_users/OWNER             List connected devices\nls /_users/OWNER/DEVICE      List a device's files\nstat /_users/OWNER/DEVICE/PATH  Show type and permissions\nexec /_users/OWNER/DEVICE/FILE [JSON]  Execute a file\ntransfer SOURCE DESTINATION   Copy a file between your devices (JSON supports spaces/overwrite)\ntransfer status/resume/cancel ID; transfer list   Inspect and control background copies\nreceive_file JSON            Receive a platform HTTPS file reference into a device mount",
+                            "{text}\n\nRemote & multi-device commands:\n  ssh [-s SHELL] HOST [--] CMD   Run command on a connected device\n  ssh -L [BIND:]LPORT:RHOST:RPORT [-H SRC] VIA   Forward TCP port via exit\n  ssh -D [BIND:]LPORT [-H SRC] VIA               Open SOCKS5 proxy via exit\n  scp [-f] SRC DST | cp [-f] SRC DST             Copy between devices (HOST:/mount/file)\n  transfer list|status|resume|cancel [ID]        Inspect background copies\n  net help                                       Network exits & forwarding\n  ls /_users/me[/DEVICE]                         List connected devices or device files\n  receive_file JSON                              Receive a platform HTTPS file reference\n\n{}",
                             super::agents::HELP
                         ));
                     }
@@ -396,7 +396,7 @@ impl Relay {
                 let client = data_encoding::HEXLOWER.encode(
                     ring::digest::digest(&ring::digest::SHA256, bearer.as_bytes()).as_ref(),
                 );
-                self.network_command(key, bearer, &audience.0, &client, network_input)
+                self.network_command(key, bearer, &audience.0, &client, &network_input)
                     .await
             } else {
                 tool_error("Network authorization context unavailable")
@@ -427,6 +427,35 @@ impl Relay {
             };
             let response = mcp::success(&rpc, result);
             return ShellDispatch::Respond(public_response(response, billing.clone()).await);
+        }
+        if verb == "ssh" {
+            match crate::shell_program::parse_ssh(argument) {
+                Ok(crate::shell_program::SshAction::Help) => {
+                    let response = mcp::success(
+                        &rpc,
+                        json!({"content":[{"type":"text","text":crate::shell_program::HELP_SSH}]}),
+                    );
+                    return ShellDispatch::Respond(
+                        public_response(response, billing.clone()).await,
+                    );
+                }
+                Ok(crate::shell_program::SshAction::Net(_)) => {
+                    let response = mcp::success(
+                        &rpc,
+                        tool_error("ssh -L/-D requires a direct command in the root shell"),
+                    );
+                    return ShellDispatch::Respond(
+                        public_response(response, billing.clone()).await,
+                    );
+                }
+                Err(error) => {
+                    let response = mcp::success(&rpc, tool_error(error));
+                    return ShellDispatch::Respond(
+                        public_response(response, billing.clone()).await,
+                    );
+                }
+                Ok(crate::shell_program::SshAction::Exec { .. }) => {}
+            }
         }
         let (users_catalog, target) = match routing::route(command) {
             Route::UsersCatalog => (true, None),

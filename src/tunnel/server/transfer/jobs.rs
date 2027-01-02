@@ -181,22 +181,46 @@ struct CopyInput {
 }
 
 fn parse_copy(input: &str) -> Result<CopyInput, &'static str> {
+    let input = input.trim();
     let args: CopyInput = if input.starts_with('{') {
         serde_json::from_str(input)
             .map_err(|_| "provide source, destination and optional overwrite as JSON")?
     } else {
-        let mut words = input.split_whitespace();
-        let source = words.next().ok_or("usage: transfer SOURCE DESTINATION, or transfer {\"source\":\"...\",\"destination\":\"...\"}")?;
-        let destination = words
-            .next()
-            .ok_or("provide both source and destination paths")?;
-        if words.next().is_some() {
-            return Err("use JSON for paths containing spaces or an overwrite option");
+        let mut rest = input;
+        let mut overwrite = false;
+        while rest.starts_with('-') {
+            let (flag, tail) = crate::shell_program::split_token(rest)?;
+            match flag {
+                "-f" | "--force" | "--overwrite" => overwrite = true,
+                "--" => {
+                    rest = tail;
+                    break;
+                }
+                _ => {
+                    return Err(
+                        "usage: scp [-f] SOURCE DESTINATION (or transfer SOURCE DESTINATION)",
+                    );
+                }
+            }
+            rest = tail;
+        }
+        let (raw_src, after_src) = crate::shell_program::split_token(rest)?;
+        if raw_src.is_empty() {
+            return Err(
+                "usage: scp [-f] SOURCE DESTINATION (e.g. scp light:/files/a dmit:/files/a)",
+            );
+        }
+        let (raw_dst, trailing) = crate::shell_program::split_token(after_src)?;
+        if raw_dst.is_empty() {
+            return Err("provide both source and destination paths");
+        }
+        if !trailing.is_empty() {
+            return Err("unexpected extra arguments; quote paths containing spaces or use JSON");
         }
         CopyInput {
-            source: source.to_owned(),
-            destination: destination.to_owned(),
-            overwrite: false,
+            source: crate::shell_program::unquote_path(raw_src)?.into_owned(),
+            destination: crate::shell_program::unquote_path(raw_dst)?.into_owned(),
+            overwrite,
         }
     };
     if args.source.len() > MAX_PATH_BYTES || args.destination.len() > MAX_PATH_BYTES {
@@ -308,6 +332,9 @@ impl Relay {
         let client = data_encoding::HEXLOWER
             .encode(digest::digest(&digest::SHA256, bearer.as_bytes()).as_ref());
         let (action, argument) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+        if matches!(action, "help" | "-h" | "--help" | "") {
+            return json!({"content":[{"type":"text","text":crate::shell_program::HELP_SSH}]});
+        }
         if matches!(action, "list" | "status" | "resume" | "cancel") {
             let argument = argument.trim();
             let job = {
@@ -386,7 +413,9 @@ impl Relay {
         let streaming = self.transfers.policy.streaming_sha256 && {
             let accounts = self.accounts.lock_unpoisoned();
             [&args.source, &args.destination].into_iter().all(|path| {
-                let name = path.split('/').nth(3).expect("validated device");
+                let name = super::parse_transfer_target(path)
+                    .map(|(_, device, _)| device)
+                    .expect("validated device");
                 accounts
                     .get(key)
                     .and_then(|p| p.get(name))

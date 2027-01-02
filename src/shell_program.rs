@@ -5,24 +5,437 @@ use std::{borrow::Cow, collections::VecDeque, time::Duration};
 use serde_json::{Value, json};
 
 pub(crate) const HELP: &str = "\
-cat PATH                     Alias for read PATH
-echo [-n] [TEXT...]          Print literal text (no $ expansion)
-touch PATH                   Create an empty file if it does not exist
-mv FROM TO | mv JSON         Rename or move within a writable mount
-rm [-r] PATH | rm JSON       Delete a file or directory within a writable mount
-exec PATH -- SCRIPT          Run the remaining script with a mounted interpreter (-c)
-A shell tool call with interpreter=PATH passes command verbatim as SCRIPT.
-batch {\"commands\":[\"stat /a\",\"read /a\"]} Ordered file operations, indexed receipts, stop on failure.
-Chain mounted operations with &&, ||, ; or newlines. Pipe text with | exec PATH.
+Chain commands with &&, ||, ; or newlines. Pipe text with | exec PATH -- SCRIPT.
 Quote paths containing spaces or operators (\"/a;b\" or '/a b'; no $ expansion) or use JSON.
-Example: cat /notes | exec /bash -- grep -i todo | head";
+Run help files, help ssh, or help share for detailed syntax.";
+
+pub(crate) const HELP_FILES: &str = "\
+File reading, writing, editing, and batching:
+  ls [-la] [PATH]                     List files/directories
+  stat PATH                           Show metadata and octal mode
+  cat PATH | read PATH                Read text file
+  read {\"path\":\"...\",\"encoding\":\"base64\",\"offset\":0,\"limit\":262144}   Ranged/binary read
+  write {\"path\":\"...\",\"text\":\"...\"}  Atomically replace an existing file (or base64)
+  create {\"path\":\"...\",\"text\":\"...\"} Atomically create a new file (optional octal mode)
+  append {\"path\":\"...\",\"text\":\"...\"} Append text/base64 to a file
+  edit {\"path\":\"...\",\"old_text\":\"...\",\"new_text\":\"...\"}   Replace one exact match
+  mkdir [-p] PATH                     Create a directory inside a writable mount
+  mv FROM TO | mv {\"path\":\"...\",\"to\":\"...\"}   Rename or move within a mount
+  rm [-rf] PATH | rm {\"path\":\"...\",\"recursive\":false}   Delete inside a writable mount
+  touch PATH                          Create an empty file if it does not exist
+  batch {\"commands\":[\"stat /a\",\"read /a\"]}   Ordered file ops (1..16), stop on failure
+  Chain with &&, ||, ; or newlines. Pipe with | exec PATH -- SCRIPT.";
+
+pub(crate) const HELP_SSH: &str = "\
+SSH-style remote execution, file copy, and port forwarding:
+  ssh HOST CMD...                     Run CMD on HOST (auto-selects bash/sh/pwsh/cmd)
+  ssh [-s SHELL] HOST -- SCRIPT       Run multi-command/multiline SCRIPT verbatim
+  ssh OWNER@HOST CMD...               Run CMD on another user's device (also OWNER/HOST)
+  ssh -L [BIND:]LPORT:RHOST:RPORT [-H SRC] VIA [--ttl 600]   TCP port forward (maps to net forward)
+  ssh -D [BIND:]LPORT [-H SRC] VIA [--ttl 300]               SOCKS5 proxy (maps to net open)
+  scp [-f] SRC DST                    Copy file between devices (-f overwrites)
+  cp [-f] SRC DST                     Alias for scp
+    Path shorthand: HOST:/mount/file, OWNER@HOST:/mount/file, or /_users/OWNER/HOST/mount/file
+  transfer list | status ID | resume ID | cancel ID          Manage background transfers
+  exec PATH [JSON] | exec PATH -- SCRIPT                     Low-level executable invocation
+  A shell tool call with interpreter=PATH passes command verbatim as SCRIPT.";
+
+pub(crate) fn help_topic(topic: &str) -> Option<&'static str> {
+    match topic.trim().to_ascii_lowercase().as_str() {
+        "files" | "file" | "fs" | "batch" => Some(HELP_FILES),
+        "ssh" | "scp" | "cp" | "exec" | "transfer" => Some(HELP_SSH),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_help_flag(input: &str) -> bool {
+    matches!(input.trim(), "-h" | "--help")
+}
+
+/// Parse `ls` arguments, ignoring common POSIX display flags like `-l`, `-a`, `-la`, `-lh`.
+pub(crate) fn parse_ls_arg(input: &str) -> Result<String, &'static str> {
+    let mut rest = input.trim();
+    if rest.is_empty() || rest.starts_with('{') {
+        return Ok(rest.to_owned());
+    }
+    while rest.starts_with('-') {
+        let (flag, tail) = split_token(rest)?;
+        if flag == "--" {
+            rest = tail;
+            break;
+        }
+        if flag.len() > 1
+            && flag.starts_with('-')
+            && !flag.starts_with("--")
+            && flag[1..].bytes().all(|b| {
+                matches!(
+                    b,
+                    b'l' | b'a' | b'A' | b'h' | b'F' | b'1' | b't' | b'r' | b'S'
+                )
+            })
+        {
+            rest = tail;
+            continue;
+        }
+        return Err("usage: ls [-la] [PATH]");
+    }
+    if rest.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(unquote_path(rest)?.into_owned())
+}
+
+/// Parse `mkdir [-p] PATH` or JSON `{"path":"..."}`. Returns `(path, parents)`.
+pub(crate) fn parse_mkdir_arg(input: &str) -> Result<(String, bool), &'static str> {
+    let mut rest = input.trim();
+    if rest.starts_with('{') {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct MkdirJson {
+            path: String,
+            #[serde(default)]
+            parents: bool,
+        }
+        let parsed: MkdirJson =
+            serde_json::from_str(rest).map_err(|_| "invalid JSON arguments for mkdir")?;
+        return Ok((parsed.path, parsed.parents));
+    }
+    let mut parents = false;
+    while rest.starts_with('-') {
+        let (flag, tail) = split_token(rest)?;
+        match flag {
+            "-p" | "--parents" => parents = true,
+            "--" => {
+                rest = tail;
+                break;
+            }
+            _ => return Err("usage: mkdir [-p] PATH"),
+        }
+        rest = tail;
+    }
+    if rest.is_empty() {
+        return Err("usage: mkdir [-p] PATH");
+    }
+    Ok((unquote_path(rest)?.into_owned(), parents))
+}
+
+/// Parse `mv FROM TO` or JSON `{"path":"...","to":"..."}`.
+pub(crate) fn parse_mv_args(input: &str) -> Result<(String, String), &'static str> {
+    let input = input.trim();
+    if input.starts_with('{') {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct MvJson {
+            path: String,
+            to: String,
+        }
+        let parsed: MvJson =
+            serde_json::from_str(input).map_err(|_| r#"mv requires {"path":"...","to":"..."}"#)?;
+        return Ok((parsed.path, parsed.to));
+    }
+    let (raw_from, rest) = split_token(input)?;
+    if rest.is_empty() {
+        return Err("usage: mv FROM TO");
+    }
+    let (raw_to, trailing) = split_token(rest)?;
+    if !trailing.is_empty() {
+        return Err("usage: mv FROM TO");
+    }
+    Ok((
+        unquote_path(raw_from)?.into_owned(),
+        unquote_path(raw_to)?.into_owned(),
+    ))
+}
+
+/// Parse `rm [-r|-R|-f|-rf|-fr] PATH` or JSON `{"path":"...","recursive":false}`.
+/// Returns `(path, recursive, force)`.
+pub(crate) fn parse_rm_args(input: &str) -> Result<(String, bool, bool), &'static str> {
+    let mut rest = input.trim();
+    if rest.starts_with('{') {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RmJson {
+            path: String,
+            #[serde(default)]
+            recursive: bool,
+            #[serde(default)]
+            force: bool,
+        }
+        let parsed: RmJson =
+            serde_json::from_str(rest).map_err(|_| "invalid JSON arguments for rm")?;
+        return Ok((parsed.path, parsed.recursive, parsed.force));
+    }
+    let mut recursive = false;
+    let mut force = false;
+    while rest.starts_with('-') {
+        let (flag, tail) = split_token(rest)?;
+        match flag {
+            "-r" | "-R" | "--recursive" => recursive = true,
+            "-f" | "--force" => force = true,
+            "-rf" | "-fr" | "-Rf" | "-fR" => {
+                recursive = true;
+                force = true;
+            }
+            "--" => {
+                rest = tail;
+                break;
+            }
+            _ => return Err("usage: rm [-rf] PATH"),
+        }
+        rest = tail;
+    }
+    if rest.is_empty() {
+        return Err("usage: rm [-rf] PATH");
+    }
+    Ok((unquote_path(rest)?.into_owned(), recursive, force))
+}
+
+/// Parse `chmod MODE PATH` or JSON `{"path":"...","mode":"0750"}`.
+pub(crate) fn parse_chmod_args(input: &str) -> Result<Value, &'static str> {
+    let input = input.trim();
+    if input.starts_with('{') {
+        let value: Value =
+            serde_json::from_str(input).map_err(|_| "provide JSON action arguments")?;
+        return Ok(value);
+    }
+    let (raw_mode, rest) = split_token(input)?;
+    if rest.is_empty() {
+        return Err("usage: chmod MODE PATH (e.g. chmod 0750 /docs)");
+    }
+    let mode_raw = unquote_path(raw_mode)?;
+    let mode = if mode_raw.len() == 3 && mode_raw.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        format!("0{mode_raw}")
+    } else if mode_raw.len() == 4 && mode_raw.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        mode_raw.into_owned()
+    } else {
+        return Err("mode must be an octal string such as 0750 or 750");
+    };
+    let path = unquote_path(rest)?.into_owned();
+    if path.is_empty() {
+        return Err("usage: chmod MODE PATH (e.g. chmod 0750 /docs)");
+    }
+    Ok(json!({"kind": "permissions", "path": path, "mode": mode}))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SshAction {
+    Help,
+    Net(String),
+    Exec {
+        owner: Option<String>,
+        device: Option<String>,
+        raw_path: Option<String>,
+        shell: Option<String>,
+        script: String,
+    },
+}
+
+fn parse_forward_spec(spec: &str) -> Result<(String, String), &'static str> {
+    // [bind_addr:]local_port:target_host:target_port
+    let parts: Vec<&str> = spec.split(':').collect();
+    match parts.as_slice() {
+        [lport, thost, tport] if !lport.is_empty() && !thost.is_empty() && !tport.is_empty() => {
+            Ok((format!("127.0.0.1:{lport}"), format!("{thost}:{tport}")))
+        }
+        [bind, lport, thost, tport]
+            if !bind.is_empty() && !lport.is_empty() && !thost.is_empty() && !tport.is_empty() =>
+        {
+            Ok((format!("{bind}:{lport}"), format!("{thost}:{tport}")))
+        }
+        _ => Err("usage: ssh -L [BIND:]LOCAL_PORT:TARGET_HOST:TARGET_PORT [-H SOURCE] VIA"),
+    }
+}
+
+fn parse_socks_spec(spec: &str) -> Result<String, &'static str> {
+    if let Some((bind, port)) = spec.split_once(':') {
+        if bind.is_empty() || port.is_empty() {
+            return Err("usage: ssh -D [BIND:]LOCAL_PORT [-H SOURCE] VIA");
+        }
+        Ok(format!("{bind}:{port}"))
+    } else if !spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(format!("127.0.0.1:{spec}"))
+    } else {
+        Err("usage: ssh -D [BIND:]LOCAL_PORT [-H SOURCE] VIA")
+    }
+}
+
+/// Parse SSH-style invocation:
+/// - `ssh [-s SHELL] HOST [--] COMMAND...`
+/// - `ssh -L [BIND:]LPORT:RHOST:RPORT [-H SRC] VIA [--ttl N]`
+/// - `ssh -D [BIND:]LPORT [-H SRC] VIA [--ttl N]`
+pub(crate) fn parse_ssh(input: &str) -> Result<SshAction, &'static str> {
+    let mut rest = input.trim_start();
+    if rest.is_empty() || is_help_flag(rest) {
+        return Ok(SshAction::Help);
+    }
+    let mut shell: Option<String> = None;
+    let mut forward: Option<(String, String)> = None;
+    let mut socks: Option<String> = None;
+    let mut source_host: Option<String> = None;
+    let mut ttl: Option<String> = None;
+
+    while rest.starts_with('-') {
+        let (flag, tail) = split_token(rest)?;
+        match flag {
+            "-h" | "--help" => return Ok(SshAction::Help),
+            "-N" | "-T" | "-t" | "-q" | "-n" | "-f" => {
+                rest = tail;
+            }
+            "-s" | "--shell" => {
+                let (val, next) = split_token(tail)?;
+                if val.is_empty() {
+                    return Err("ssh -s requires a shell name (e.g. bash, sh, pwsh, cmd)");
+                }
+                shell = Some(unquote_path(val)?.into_owned());
+                rest = next;
+            }
+            "-L" => {
+                let (val, next) = split_token(tail)?;
+                forward = Some(parse_forward_spec(&unquote_path(val)?)?);
+                rest = next;
+            }
+            "-D" => {
+                let (val, next) = split_token(tail)?;
+                socks = Some(parse_socks_spec(&unquote_path(val)?)?);
+                rest = next;
+            }
+            "-H" | "--host" | "--from" | "-J" => {
+                let (val, next) = split_token(tail)?;
+                if val.is_empty() {
+                    return Err("ssh -H requires a source device name");
+                }
+                source_host = Some(unquote_path(val)?.into_owned());
+                rest = next;
+            }
+            "--ttl" => {
+                let (val, next) = split_token(tail)?;
+                if val.is_empty() {
+                    return Err("ssh --ttl requires seconds");
+                }
+                ttl = Some(unquote_path(val)?.into_owned());
+                rest = next;
+            }
+            "-o" => {
+                // Ignore common SSH option pairs like `-o StrictHostKeyChecking=no`
+                let (_, next) = split_token(tail)?;
+                rest = next;
+            }
+            "--" => {
+                rest = tail;
+                break;
+            }
+            _ => return Err("unknown ssh option; run ssh --help"),
+        }
+    }
+
+    if forward.is_some() && socks.is_some() {
+        return Err("cannot combine -L and -D in one ssh call");
+    }
+
+    if let Some((listen, target)) = forward {
+        let (raw_via, trailing) = split_token(rest)?;
+        let via = unquote_path(raw_via)?;
+        if via.is_empty() {
+            return Err("usage: ssh -L [BIND:]LOCAL_PORT:TARGET_HOST:TARGET_PORT [-H SOURCE] VIA");
+        }
+        if !trailing.is_empty() {
+            return Err("unexpected arguments after VIA in ssh -L; place options before VIA");
+        }
+        let mut cmd = String::from("forward");
+        if let Some(src) = source_host {
+            cmd.push_str(&format!(" --host {src}"));
+        }
+        cmd.push_str(&format!(" --via {via} --listen {listen} --target {target}"));
+        if let Some(t) = ttl {
+            cmd.push_str(&format!(" --ttl {t}"));
+        }
+        return Ok(SshAction::Net(cmd));
+    }
+
+    if let Some(listen) = socks {
+        let (raw_via, trailing) = split_token(rest)?;
+        let via = unquote_path(raw_via)?;
+        if via.is_empty() {
+            return Err("usage: ssh -D [BIND:]LOCAL_PORT [-H SOURCE] VIA");
+        }
+        if !trailing.is_empty() {
+            return Err("unexpected arguments after VIA in ssh -D; place options before VIA");
+        }
+        let mut cmd = String::from("open");
+        if let Some(src) = source_host {
+            cmd.push_str(&format!(" --host {src}"));
+        }
+        cmd.push_str(&format!(" --via {via} --listen {listen} --mode socks5"));
+        if let Some(t) = ttl {
+            cmd.push_str(&format!(" --ttl {t}"));
+        }
+        return Ok(SshAction::Net(cmd));
+    }
+
+    let (raw_target, cmd_tail) = split_token(rest)?;
+    if raw_target.is_empty() {
+        return Ok(SshAction::Help);
+    }
+    let target = unquote_path(raw_target)?.into_owned();
+    let script_raw = if let Some(after) = cmd_tail.strip_prefix("--") {
+        if after.is_empty() {
+            ""
+        } else if after.starts_with(char::is_whitespace) {
+            after.trim_start()
+        } else {
+            cmd_tail
+        }
+    } else {
+        cmd_tail
+    };
+    if script_raw.trim().is_empty() {
+        return Err("ssh requires a command (non-interactive shell); e.g. ssh light uname -a");
+    }
+    let script = if !cmd_tail.starts_with("--")
+        && script_raw.starts_with(['\'', '\"'])
+        && unquote_path(script_raw).is_ok()
+    {
+        unquote_path(script_raw)?.into_owned()
+    } else {
+        script_raw.to_owned()
+    };
+
+    if target.starts_with('/') {
+        return Ok(SshAction::Exec {
+            owner: None,
+            device: None,
+            raw_path: Some(target),
+            shell,
+            script,
+        });
+    }
+    if let Some((owner, device)) = target.split_once('@').or_else(|| target.split_once('/')) {
+        if owner.is_empty() || device.is_empty() || device.contains('/') {
+            return Err("invalid ssh target; use HOST, OWNER@HOST, or OWNER/HOST");
+        }
+        return Ok(SshAction::Exec {
+            owner: Some(owner.to_owned()),
+            device: Some(device.to_owned()),
+            raw_path: None,
+            shell,
+            script,
+        });
+    }
+    Ok(SshAction::Exec {
+        owner: None,
+        device: Some(target),
+        raw_path: None,
+        shell,
+        script,
+    })
+}
 
 pub(crate) fn tool() -> Value {
     json!({
         "name":"shell",
         // A mounted interpreter can change files and contact external services.
         "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true},
-        "description":"Operate authorized mounts. Use help for syntax. Batch file operations with batch {\"commands\":[\"stat /a\",\"read /a\"]}; chain operations with &&, ||, ; or | exec. For full shell syntax use interpreter or exec PATH -- SCRIPT.",
+        "description":"Operate authorized devices and mounts using standard SSH/POSIX commands: ssh HOST CMD, scp/cp SRC DST, ls, cat, stat, mkdir, mv, rm, touch, chmod, cd, pwd, whoami, net, agent. Chain with &&, ||, ; or | exec. Run help or help <files|ssh|share>.",
         "inputSchema":{
             "type":"object",
             "properties":{
@@ -423,7 +836,49 @@ fn operator(input: &str) -> Option<usize> {
     None
 }
 
+fn has_ssh_verbatim_script(input: &str) -> bool {
+    let (verb, mut rest) = split(input.trim_start());
+    if verb != "ssh" {
+        return false;
+    }
+    // Walk tokens until we find TARGET then `-- `
+    let mut saw_target = false;
+    while !rest.is_empty() {
+        let Ok((tok, tail)) = split_token(rest) else {
+            return false;
+        };
+        if !saw_target {
+            if matches!(
+                tok,
+                "-s" | "--shell" | "-L" | "-D" | "-H" | "--host" | "--from" | "-J" | "--ttl" | "-o"
+            ) {
+                let Ok((_, after_val)) = split_token(tail) else {
+                    return false;
+                };
+                rest = after_val;
+                continue;
+            }
+            if tok.starts_with('-') && tok != "--" {
+                rest = tail;
+                continue;
+            }
+            if tok == "--" {
+                rest = tail;
+                continue;
+            }
+            saw_target = true;
+            rest = tail;
+            continue;
+        }
+        return tok == "--" && !tail.is_empty();
+    }
+    false
+}
+
 fn boundary(input: &str) -> Result<usize, &'static str> {
+    if has_ssh_verbatim_script(input) {
+        return Ok(input.len());
+    }
     let Some(index) = operator(input) else {
         return Ok(input.len());
     };
@@ -566,6 +1021,8 @@ impl Program {
                     | "mv"
                     | "rm"
                     | "exec"
+                    | "ssh"
+                    | "whoami"
             ) {
                 return Err(
                     "expected a mounted operation; use exec PATH -- SCRIPT for shell syntax",
@@ -1171,5 +1628,115 @@ mod tests {
         assert_eq!(args["stdin"], "hi");
 
         assert!(Program::parse("touch /a && rm -r \"/b c\"").is_ok());
+    }
+
+    #[test]
+    fn ssh_and_posix_parsers_align_with_standard_cli() {
+        assert_eq!(parse_ls_arg("").unwrap(), "");
+        assert_eq!(parse_ls_arg("-la").unwrap(), "");
+        assert_eq!(parse_ls_arg("-lah /docs").unwrap(), "/docs");
+        assert_eq!(parse_ls_arg(r#"-l "/my docs""#).unwrap(), "/my docs");
+        assert_eq!(
+            parse_ls_arg(r#"{"path":"/a"}"#).unwrap(),
+            r#"{"path":"/a"}"#
+        );
+        assert!(parse_ls_arg("--unknown /a").is_err());
+
+        assert_eq!(parse_mkdir_arg("/a").unwrap(), ("/a".into(), false));
+        assert_eq!(parse_mkdir_arg("-p /a/b").unwrap(), ("/a/b".into(), true));
+        assert_eq!(
+            parse_mkdir_arg(r#"--parents "/a b""#).unwrap(),
+            ("/a b".into(), true)
+        );
+
+        assert_eq!(
+            parse_mv_args(r#""/a b" "/c d""#).unwrap(),
+            ("/a b".into(), "/c d".into())
+        );
+        assert_eq!(
+            parse_mv_args(r#"{"path":"/a","to":"/b"}"#).unwrap(),
+            ("/a".into(), "/b".into())
+        );
+
+        assert_eq!(
+            parse_rm_args("-rf /tmp/x").unwrap(),
+            ("/tmp/x".into(), true, true)
+        );
+        assert_eq!(
+            parse_rm_args(r#"-f "/a b""#).unwrap(),
+            ("/a b".into(), false, true)
+        );
+        assert_eq!(
+            parse_rm_args("-r /dir").unwrap(),
+            ("/dir".into(), true, false)
+        );
+
+        assert_eq!(
+            parse_chmod_args("750 /docs").unwrap(),
+            json!({"kind": "permissions", "path": "/docs", "mode": "0750"})
+        );
+        assert_eq!(
+            parse_chmod_args(r#"0644 "/my docs""#).unwrap(),
+            json!({"kind": "permissions", "path": "/my docs", "mode": "0644"})
+        );
+        assert!(parse_chmod_args("999 /docs").is_err());
+
+        assert_eq!(
+            parse_ssh("light uname -a").unwrap(),
+            SshAction::Exec {
+                owner: None,
+                device: Some("light".into()),
+                raw_path: None,
+                shell: None,
+                script: "uname -a".into(),
+            }
+        );
+        assert_eq!(
+            parse_ssh("-s pwsh alice@winbox 'Get-Date'").unwrap(),
+            SshAction::Exec {
+                owner: Some("alice".into()),
+                device: Some("winbox".into()),
+                raw_path: None,
+                shell: Some("pwsh".into()),
+                script: "Get-Date".into(),
+            }
+        );
+        assert_eq!(
+            parse_ssh("-T light -- cd /repo && git status").unwrap(),
+            SshAction::Exec {
+                owner: None,
+                device: Some("light".into()),
+                raw_path: None,
+                shell: None,
+                script: "cd /repo && git status".into(),
+            }
+        );
+        // Verbatim `--` script after ssh must not be split by Program::parse
+        assert!(
+            Program::parse("ssh light -- cd /repo && git status")
+                .unwrap()
+                .is_none()
+        );
+        // Separate ssh stages joined by && are split as expected
+        assert!(
+            Program::parse("ssh light hostname && ssh dmit hostname")
+                .unwrap()
+                .is_some()
+        );
+
+        assert_eq!(
+            parse_ssh("-N -L 18080:127.0.0.1:8080 -H light --ttl 600 arch-dmit").unwrap(),
+            SshAction::Net("forward --host light --via arch-dmit --listen 127.0.0.1:18080 --target 127.0.0.1:8080 --ttl 600".into())
+        );
+        assert_eq!(
+            parse_ssh("-D 1080 -H light arch-dmit").unwrap(),
+            SshAction::Net(
+                "open --host light --via arch-dmit --listen 127.0.0.1:1080 --mode socks5".into()
+            )
+        );
+        assert_eq!(parse_ssh("--help").unwrap(), SshAction::Help);
+        assert!(help_topic("files").is_some());
+        assert!(help_topic("ssh").is_some());
+        assert!(help_topic("nonexistent").is_none());
     }
 }

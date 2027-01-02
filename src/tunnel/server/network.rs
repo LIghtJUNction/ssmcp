@@ -89,12 +89,21 @@ struct Input {
     proxy_aware: bool,
     overwrite: bool,
 }
-pub(super) fn command(command: &str) -> Option<&str> {
-    let (verb, tail) = command
-        .trim()
+pub(super) fn command(command: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let trimmed = command.trim();
+    let (verb, tail) = trimmed
         .split_once(char::is_whitespace)
-        .unwrap_or((command.trim(), ""));
-    (verb == "net").then_some(tail.trim())
+        .unwrap_or((trimmed, ""));
+    if verb == "net" {
+        return Some(std::borrow::Cow::Borrowed(tail.trim()));
+    }
+    if verb == "ssh"
+        && let Ok(crate::shell_program::SshAction::Net(net_cmd)) =
+            crate::shell_program::parse_ssh(tail)
+    {
+        return Some(std::borrow::Cow::Owned(net_cmd));
+    }
+    None
 }
 fn parse(input: &str) -> Result<(String, Input)> {
     if input.len() > network::CONTROL_LIMIT {
@@ -473,7 +482,7 @@ impl Relay {
         command: &str,
     ) -> Result<Value> {
         let (verb, mut input) = parse(command)?;
-        if verb == "help" || verb.is_empty() {
+        if matches!(verb.as_str(), "help" | "-h" | "--help" | "") {
             return Ok(
                 json!({"protocol":network::PROTOCOL,"commands":["list","info","test","dns","open","forward","map","run","fetch","status","close","revoke"],
                 "syntax":"net VERB JSON | net VERB --host SOURCE --via EXIT [--listen 127.0.0.1:LOCAL_PORT] [--target HOST:PORT] [-- COMMAND...]",

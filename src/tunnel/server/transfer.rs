@@ -136,7 +136,7 @@ fn safe_id(value: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn parse_transfer_target(raw: &str) -> Result<(Option<&str>, &str, &str), &'static str> {
+pub(super) fn parse_transfer_target(raw: &str) -> Result<(Option<&str>, &str, &str), &'static str> {
     if let Some(rest) = raw.strip_prefix("/_users/") {
         let (owner, after_owner) = rest
             .split_once('/')
@@ -154,8 +154,33 @@ fn parse_transfer_target(raw: &str) -> Result<(Option<&str>, &str, &str), &'stat
             return Err("provide a native mounted file below /_users/OWNER/DEVICE/MOUNT/");
         }
         Ok((Some(owner), device, tail))
+    } else if !raw.starts_with('/')
+        && !raw.contains("://")
+        && let Some((host_part, path_part)) = raw.split_once(':')
+    {
+        if path_part.starts_with("//") {
+            return Err("URLs are not valid scp/transfer device paths");
+        }
+        let tail = path_part.trim_start_matches('/');
+        if !tail.contains('/') {
+            return Err("provide a mounted file path like DEVICE:/MOUNT/file");
+        }
+        if let Some((owner, device)) = host_part
+            .split_once('@')
+            .or_else(|| host_part.split_once('/'))
+        {
+            if owner.is_empty() || owner.starts_with('_') || device.is_empty() {
+                return Err("invalid owner or device in scp path");
+            }
+            Ok((Some(owner), device, tail))
+        } else {
+            if host_part.is_empty() {
+                return Err("invalid device in scp path");
+            }
+            Ok((None, host_part, tail))
+        }
     } else {
-        Err("upload/download require an absolute /_users/OWNER/DEVICE/mounted/file path")
+        Err("transfer requires DEVICE:/MOUNT/file or /_users/OWNER/DEVICE/MOUNT/file")
     }
 }
 
@@ -316,8 +341,11 @@ pub(super) fn command(command: &str) -> Option<(&str, &str)> {
     let (verb, rest) = command
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
-    matches!(verb, "upload" | "download" | "transfer" | "receive_file")
-        .then_some((verb, rest.trim()))
+    match verb {
+        "upload" | "download" | "transfer" | "receive_file" => Some((verb, rest.trim())),
+        "scp" | "cp" => Some(("transfer", rest.trim())),
+        _ => None,
+    }
 }
 
 pub(super) fn is_file_body(request: &Request) -> bool {
